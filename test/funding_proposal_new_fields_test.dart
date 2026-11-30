@@ -108,12 +108,12 @@ void main() {
             ourEntities: const [],
             counterparties: const [],
             onBack: () {},
-            showBusinessApprovals: false,
           ),
         ),
       ),
     );
     await tester.pumpAndSettle();
+    expect(find.text('业务审批'), findsNothing);
     expect(find.text('融资提案 · 审批摘要'), findsOneWidget);
     expect(find.text('100 万元'), findsOneWidget);
     expect(find.text('示例支行'), findsWidgets);

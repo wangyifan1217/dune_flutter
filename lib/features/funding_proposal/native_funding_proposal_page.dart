@@ -938,7 +938,7 @@ class FundingProposalEditor extends StatefulWidget {
     required this.counterparties,
     this.sectors = const [],
     required this.onBack,
-    this.showBusinessApprovals = true,
+    this.showBusinessApprovals = false,
   });
 
   final bool showBusinessApprovals;
@@ -1554,7 +1554,7 @@ class _FundingEditorState extends State<FundingProposalEditor> {
           ),
           const Spacer(),
           _progressToggle(),
-          if (_row.id > 0) ...[
+          if (widget.showBusinessApprovals && _row.id > 0) ...[
             const SizedBox(width: 6),
             DecoratedBox(
               decoration: _topToolDecoration,

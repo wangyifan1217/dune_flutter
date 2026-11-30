@@ -112,6 +112,7 @@ class _NativeFundingProposalPageState extends State<NativeFundingProposalPage> {
   List<ProposalPerson> _people = const [];
   List<CatalogRef> _ourEntities = const [];
   List<CatalogRef> _counterparties = const [];
+  List<CatalogRef> _sectors = const [];
 
   String _scope = 'mine';
   FundingListResult _list = const FundingListResult();
@@ -213,8 +214,20 @@ class _NativeFundingProposalPageState extends State<NativeFundingProposalPage> {
       _catalog.fetchCounterpartyEntities,
       const <CatalogRef>[],
     );
+    var sectors = await safe(
+      _catalog.fetchProductCategoryL1,
+      const <CatalogRef>[],
+    );
+    if (sectors.isEmpty) {
+      final options = await safe(() => _intake.fetchOptions(), null);
+      sectors = [
+        for (final name in options?.sectors ?? <String>[])
+          CatalogRef.fromName(name),
+      ];
+    }
     if (!_alive) return;
     setState(() {
+      _sectors = sectors;
       _people = people;
       _ourEntities = ours;
       _counterparties = theirs;
@@ -254,7 +267,18 @@ class _NativeFundingProposalPageState extends State<NativeFundingProposalPage> {
     if (_creating) return;
     setState(() => _creating = true);
     try {
-      final row = await _service.create(const {});
+      final row = await _service.create(const {
+        'proposalType': 'factoring',
+        'factoringRules': [
+          {'rowId': 'factoring-default'},
+        ],
+        'creditSubjects': [
+          {'rowId': 'credit-default'},
+        ],
+        'postLoanRequirements': [
+          {'rowId': 'post-loan-default'},
+        ],
+      });
       if (!_alive) return;
       _ensureLookups();
       setState(() => _open = row);
@@ -343,6 +367,7 @@ class _NativeFundingProposalPageState extends State<NativeFundingProposalPage> {
         people: _people,
         ourEntities: _ourEntities,
         counterparties: _counterparties,
+        sectors: _sectors,
         onBack: _closeEditor,
       ),
     );
@@ -374,12 +399,19 @@ class _NativeFundingProposalPageState extends State<NativeFundingProposalPage> {
   }
 
   List<ProposalListStep> _fundingSteps(FundingProposal row) {
-    const nodes = [
-      ('funding', '资金'),
-      ('finance', '财务'),
-      ('risk', '风控'),
-      ('gm', '总经理'),
-    ];
+    final nodes = _isNewFunding(row.form)
+        ? const [
+            ('direct', '直属主管'),
+            ('division', '部门主管'),
+            ('finance_director', '财务总监'),
+            ('president', '总裁'),
+          ]
+        : const [
+            ('funding', '资金'),
+            ('finance', '财务'),
+            ('risk', '风控'),
+            ('gm', '总经理'),
+          ];
     if (row.status == kFundingStatusApproved) {
       return [
         for (final node in nodes)
@@ -435,7 +467,9 @@ class _NativeFundingProposalPageState extends State<NativeFundingProposalPage> {
       scale: financing.isEmpty ? '—' : financing,
       mid: [
         ProposalListCardMetric(
-          label: carrier ? '实际授信额度' : '融资需求',
+          label: carrier
+              ? '实际授信额度（元）'
+              : (_isNewFunding(form) ? '融资额度（万元）' : '融资需求（元）'),
           value: financing.isEmpty ? '—' : financing,
           mono: true,
         ),
@@ -597,20 +631,13 @@ class _NativeFundingProposalPageState extends State<NativeFundingProposalPage> {
         .where((row) => row.status == kFundingStatusApproved)
         .length;
     var financing = 0.0;
-    final onlyCarrier = _list.items.every(
-      (row) => '${row.form['proposalType'] ?? ''}' == 'carrier',
-    );
-    final hasCarrier = _list.items.any(
-      (row) => '${row.form['proposalType'] ?? ''}' == 'carrier',
-    );
     for (final row in _list.items) {
-      if (!onlyCarrier && '${row.form['proposalType'] ?? ''}' == 'carrier') {
-        continue;
-      }
+      final carrier = '${row.form['proposalType'] ?? ''}' == 'carrier';
       final raw =
-          '${row.form[onlyCarrier ? 'actualCredit' : 'financingAmount'] ?? ''}'
+          '${row.form[carrier ? 'actualCredit' : 'financingAmount'] ?? ''}'
               .replaceAll(',', '');
-      financing += double.tryParse(raw) ?? 0;
+      final amount = double.tryParse(raw) ?? 0;
+      financing += _isNewFunding(row.form) ? amount : amount / 10000;
     }
     final text = financing == financing.roundToDouble()
         ? _grouped(financing.toStringAsFixed(0))
@@ -680,15 +707,7 @@ class _NativeFundingProposalPageState extends State<NativeFundingProposalPage> {
       children: [
         tile('审批中', '$reviewing', ' 份'),
         SizedBox(width: compact ? 6 : 10),
-        tile(
-          onlyCarrier
-              ? '实际授信'
-              : hasCarrier
-              ? '能源融资需求'
-              : '融资需求',
-          text.isEmpty ? '0' : text,
-          ' 元',
-        ),
+        tile('融资额度', text.isEmpty ? '0' : text, ' 万元'),
         SizedBox(width: compact ? 6 : 10),
         tile('已通过', '$approved', ' 份'),
       ],
@@ -917,6 +936,7 @@ class FundingProposalEditor extends StatefulWidget {
     required this.people,
     required this.ourEntities,
     required this.counterparties,
+    this.sectors = const [],
     required this.onBack,
     this.showBusinessApprovals = true,
   });
@@ -929,11 +949,25 @@ class FundingProposalEditor extends StatefulWidget {
   final List<ProposalPerson> people;
   final List<CatalogRef> ourEntities;
   final List<CatalogRef> counterparties;
+  final List<CatalogRef> sectors;
   final VoidCallback onBack;
 
   @override
   State<FundingProposalEditor> createState() => _FundingEditorState();
 }
+
+const _fixedFundingRules = <String, (String, List<(String, String)>)>{
+  '连连保理': (
+    '卓悦、亿力',
+    [
+      ('数据放款', '到期后在线上传数据，按上传数据金额的 80% 放款。'),
+      ('发票要求', '近 3 个月开具的发票金额 × 80% 高于融资额度。'),
+    ],
+  ),
+  '深担保理': ('天琨', [('计算关系', '放款金额 ÷ 80% = 资产金额'), ('资产依据', '平安下单的制券邮件')]),
+  '杭金投': ('亿力', [('回款要求', '出款金额 = 15 日合计回款 ≥ 双重验证制券金额的 60%')]),
+  '深圳工行': ('深圳星和', [('业务要求', '主体业务规模提升')]),
+};
 
 class _FundingEditorState extends State<FundingProposalEditor> {
   late FundingProposal _row = widget.initial;
@@ -956,6 +990,9 @@ class _FundingEditorState extends State<FundingProposalEditor> {
   FundingPermissions get _perm => _row.permissions;
   bool get _editable => _perm.canEdit;
   bool get _carrier => _text('proposalType') == 'carrier';
+  bool get _v2 => _isNewFunding(_form);
+  bool get _presidentReview =>
+      _v2 && _perm.canDecide && _row.currentNode == 'president';
 
   /// 业务审批面板沿用销售提案那一块，这里只换来源和「已通过」状态。
   ProposalIntakeRow _asIntake() {
@@ -983,6 +1020,26 @@ class _FundingEditorState extends State<FundingProposalEditor> {
     return decoded is Map
         ? Map<String, dynamic>.from(decoded)
         : <String, dynamic>{};
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    if (_v2 && _editable) {
+      if (_form['factoringRules'] == null) {
+        _form['factoringRules'] = <Map<String, dynamic>>[
+          {'rowId': 'factoring-default'},
+        ];
+      }
+      if (_form['creditSubjects'] == null)
+        _form['creditSubjects'] = <Map<String, dynamic>>[
+          {'rowId': 'credit-default'},
+        ];
+      if (_form['postLoanRequirements'] == null)
+        _form['postLoanRequirements'] = <Map<String, dynamic>>[
+          {'rowId': 'post-loan-default'},
+        ];
+    }
   }
 
   @override
@@ -1364,10 +1421,16 @@ class _FundingEditorState extends State<FundingProposalEditor> {
             final form = Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _businessSection(context),
-                _financingSection(context),
-                if (!_carrier) _materialsSection(context),
-                _approversSection(context),
+                if (_v2) ...[
+                  _newFundingSection(context),
+                  if (_text('proposalType') == 'factoring')
+                    _newBusinessSection(context),
+                ] else ...[
+                  _businessSection(context),
+                  _financingSection(context),
+                  if (!_carrier) _materialsSection(context),
+                  _approversSection(context),
+                ],
                 _noteSection(context),
                 if (_row.events.isNotEmpty || _perm.canDecide)
                   _historySection(context),
@@ -1396,7 +1459,11 @@ class _FundingEditorState extends State<FundingProposalEditor> {
                             children: [
                               _titleBlock(context),
                               const SizedBox(height: 16),
-                              if (_carrier)
+                              if (_presidentReview) ...[
+                                _presidentOverview(context),
+                                const SizedBox(height: 16),
+                              ],
+                              if (_carrier || _v2)
                                 form
                               else if (wide)
                                 Row(
@@ -1725,6 +1792,764 @@ class _FundingEditorState extends State<FundingProposalEditor> {
   }
 
   // ---- 各板块 ----
+
+  List<Map<String, dynamic>> _newRows(String key) {
+    final value = _form[key];
+    final rows = value is List
+        ? [
+            for (final row in value)
+              if (row is Map) Map<String, dynamic>.from(row),
+          ]
+        : <Map<String, dynamic>>[];
+    _form[key] = rows;
+    return rows;
+  }
+
+  Widget _rowInput(
+    String listKey,
+    Map<String, dynamic> row,
+    String field, {
+    bool number = false,
+    String? hint,
+  }) {
+    final id = '${row['rowId']}';
+    final value = '${row[field] ?? ''}';
+    if (!_editable) return _readText(context, value);
+    return TextField(
+      controller: _ctl('new:$listKey:$id:$field', value),
+      keyboardType: number
+          ? const TextInputType.numberWithOptions(decimal: true)
+          : TextInputType.text,
+      inputFormatters: number
+          ? [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))]
+          : null,
+      decoration: proposalInputDecoration(
+        context: context,
+        hint: hint,
+        forceUnderline: true,
+      ),
+      onChanged: (value) {
+        final rows = _newRows(listKey);
+        for (final r in rows) {
+          if (r['rowId'] == id) r[field] = value.trim();
+        }
+        _form[listKey] = rows;
+        _changed();
+      },
+    );
+  }
+
+  Widget _rowSelect(
+    String listKey,
+    Map<String, dynamic> row,
+    String field,
+    List<String> options,
+  ) {
+    final value = '${row[field] ?? ''}';
+    if (!_editable) return _readText(context, value);
+    return ProposalSelectField<String>(
+      value: options.contains(value) ? value : null,
+      options: [
+        for (final option in options)
+          ProposalSelectOption(value: option, label: option),
+      ],
+      onSelected: (value) {
+        final rows = _newRows(listKey);
+        for (final r in rows) {
+          if (r['rowId'] == row['rowId']) r[field] = value ?? '';
+        }
+        _form[listKey] = rows;
+        _changed();
+      },
+    );
+  }
+
+  Widget _newRowsSection(
+    String key,
+    String label,
+    List<Widget> Function(Map<String, dynamic>) fields,
+  ) {
+    final rows = _newRows(key);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final row in rows)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _FieldGrid(children: fields(row)),
+                  if (_editable)
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: () {
+                          final list = _newRows(key)
+                            ..removeWhere((r) => r['rowId'] == row['rowId']);
+                          _form[key] = list;
+                          _changed();
+                        },
+                        child: const Text('删除'),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        if (_editable)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () {
+                final list = _newRows(key)
+                  ..add({
+                    'rowId': DateTime.now().microsecondsSinceEpoch.toString(),
+                  });
+                _form[key] = list;
+                _changed();
+              },
+              icon: const Icon(Icons.add),
+              label: Text('添加$label'),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _presidentOverview(BuildContext context) {
+    String display(String key, {String suffix = ''}) {
+      final value = _text(key);
+      return value.isEmpty ? '未填写' : '$value$suffix';
+    }
+
+    final kind = switch (_text('proposalType')) {
+      'factoring' => '保理',
+      'credit' => '信用贷',
+      'mortgage' => '抵押',
+      'pledge' => '质押',
+      _ => '融资',
+    };
+    final amount = display('financingAmount', suffix: ' 万元');
+    final credit = display('creditAmount', suffix: ' 万元');
+    final loan = display('loanAmount', suffix: ' 万元');
+    Widget fact(String label, String value) => Expanded(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                color: _c(context, ProposalPalette.text2),
+              ),
+            ),
+            const SizedBox(height: 5),
+            Text(
+              value,
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: _c(context, ProposalPalette.text),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    return Container(
+      padding: const EdgeInsets.all(22),
+      decoration: BoxDecoration(
+        color: _c(context, Colors.white, role: DunesColorRole.surface),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: _c(
+            context,
+            const Color(0xFFE8E2F4),
+            role: DunesColorRole.border,
+          ),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF564298).withValues(alpha: .08),
+            blurRadius: 24,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
+            runSpacing: 8,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '融资提案 · 审批摘要',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: _c(context, ProposalPalette.purpleDeep),
+                    ),
+                  ),
+                  const SizedBox(height: 5),
+                  Text(
+                    '请审阅本次融资申请',
+                    style: TextStyle(
+                      fontSize: 21,
+                      fontWeight: FontWeight.w800,
+                      color: _c(context, ProposalPalette.text),
+                    ),
+                  ),
+                ],
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 7,
+                ),
+                decoration: BoxDecoration(
+                  color: _c(
+                    context,
+                    ProposalPalette.soft,
+                    role: DunesColorRole.surface,
+                  ),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  '待总裁审批',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: _c(context, ProposalPalette.purpleDeep),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 20),
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [Color(0xFF534096), Color(0xFF8468D0)],
+              ),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        '总融资额度',
+                        style: TextStyle(color: Colors.white70, fontSize: 12),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        amount,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 25,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Text(
+                  kind,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              fact('融资主体', display('ourPartyName')),
+              fact('资金方 / 机构', display('institution')),
+            ],
+          ),
+          Row(children: [fact('授信额度', credit), fact('放款额度', loan)]),
+          Row(
+            children: [
+              fact('年化利率', display('bankRate', suffix: '%')),
+              fact('贷款周期', display('loanPeriod')),
+            ],
+          ),
+          const SizedBox(height: 8),
+          const Divider(),
+          const SizedBox(height: 8),
+          Text(
+            '申请说明',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: _c(context, ProposalPalette.text2),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            display('applyNote'),
+            style: TextStyle(
+              fontSize: 14,
+              height: 1.55,
+              color: _c(context, ProposalPalette.text),
+            ),
+          ),
+          if (_text('proposalType') == 'factoring') ...[
+            const SizedBox(height: 14),
+            Text(
+              '业务与保理要求',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: _c(context, ProposalPalette.text2),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              [
+                    _text('businessLineName'),
+                    _text('businessName'),
+                    _text('financingRequirements'),
+                  ].where((v) => v.isNotEmpty).join(' · ').isEmpty
+                  ? '未填写'
+                  : [
+                      _text('businessLineName'),
+                      _text('businessName'),
+                      _text('financingRequirements'),
+                    ].where((v) => v.isNotEmpty).join(' · '),
+              style: TextStyle(
+                fontSize: 14,
+                height: 1.5,
+                color: _c(context, ProposalPalette.text),
+              ),
+            ),
+          ],
+          for (final rule in _newRows('factoringRules'))
+            if (_fixedFundingRules.containsKey('${rule['type'] ?? ''}')) ...[
+              const SizedBox(height: 16),
+              Text(
+                '${rule['type']}',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: _c(context, ProposalPalette.text),
+                ),
+              ),
+              const SizedBox(height: 6),
+              _RuleDescription(
+                subject: _fixedFundingRules['${rule['type']}']!.$1,
+                items: _fixedFundingRules['${rule['type']}']!.$2,
+              ),
+            ],
+          const SizedBox(height: 20),
+          const Divider(),
+          const SizedBox(height: 12),
+          Text(
+            '审批意见',
+            style: TextStyle(
+              fontWeight: FontWeight.w700,
+              color: _c(context, ProposalPalette.text),
+            ),
+          ),
+          TextField(
+            controller: _decisionComment,
+            maxLines: 3,
+            minLines: 2,
+            decoration: proposalInputDecoration(
+              context: context,
+              hint: '同意可不填；驳回时请说明原因',
+              forceUnderline: true,
+            ),
+          ),
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              _ActionButton(
+                label: '驳回',
+                onPressed: _busy ? null : _reject,
+                tone: _ActionTone.danger,
+              ),
+              _ActionButton(
+                label: '同意',
+                onPressed: _busy ? null : _approve,
+                tone: _ActionTone.primary,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _newFundingSection(BuildContext context) {
+    final credit = _text('proposalType') == 'credit';
+    return _Section(
+      index: '1',
+      title: '融资信息',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _FieldGrid(
+            children: [
+              _Field(
+                label: '融资类型',
+                required: true,
+                child: _optionSelect(context, 'proposalType', const [
+                  FundingOption(value: 'factoring', label: '保理'),
+                  FundingOption(value: 'credit', label: '信用贷'),
+                  FundingOption(value: 'mortgage', label: '抵押'),
+                  FundingOption(value: 'pledge', label: '质押'),
+                ]),
+              ),
+              _Field(
+                label: '我方主体',
+                required: true,
+                child: _entitySelect(
+                  context,
+                  catalog: widget.ourEntities,
+                  code: _text('ourParty'),
+                  name: _text('ourPartyName'),
+                  hint: '选择我方主体',
+                  onPick: (code, name) {
+                    _form['ourParty'] = code;
+                    _form['ourPartyName'] = name;
+                    _changed();
+                  },
+                ),
+              ),
+              _Field(
+                label: '总融资额度（万元）',
+                required: true,
+                child: _textInput(context, 'financingAmount', number: true),
+              ),
+              _Field(
+                label: '机构（具体支行）',
+                required: true,
+                child: _textInput(context, 'institution'),
+              ),
+              _Field(
+                label: '授信额度（万元）',
+                child: _textInput(context, 'creditAmount', number: true),
+              ),
+              _Field(
+                label: '放款额度（万元）',
+                child: _textInput(context, 'loanAmount', number: true),
+              ),
+              _Field(
+                label: '年化利率（%）',
+                required: true,
+                child: _textInput(context, 'bankRate', number: true),
+              ),
+              _Field(
+                label: '第三方担保费（万元）',
+                child: _textInput(context, 'guaranteeFee', number: true),
+              ),
+              _Field(
+                label: '还本付息方式',
+                required: true,
+                child: _optionSelect(
+                  context,
+                  'repayMethod',
+                  _opts.repayMethods,
+                ),
+              ),
+              _Field(
+                label: '贷款周期',
+                required: true,
+                child: _textInput(context, 'loanPeriod', hint: '例如 12 个月'),
+              ),
+              _Field(
+                label: '放款账户',
+                required: true,
+                child: _optionSelect(
+                  context,
+                  'collectionAccount',
+                  _opts.collectionAccounts,
+                ),
+              ),
+              _Field(
+                label: '提款日（选填）',
+                child: _dateInput(
+                  context,
+                  _text('drawDate'),
+                  (value) => _set('drawDate', value),
+                ),
+              ),
+              _Field(
+                label: '融资负责人',
+                child: _textInput(context, 'financingManager'),
+              ),
+              _Field(
+                label: '申请说明（为什么需要这笔钱）',
+                child: _textInput(context, 'applyNote', maxLines: 3),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          const Text('授信主体', style: TextStyle(fontWeight: FontWeight.bold)),
+          _newRowsSection(
+            'creditSubjects',
+            '授信主体',
+            (row) => [
+              _Field(
+                label: '授信主体',
+                child: _rowInput('creditSubjects', row, 'subject'),
+              ),
+              _Field(
+                label: '银行名称',
+                child: _rowInput('creditSubjects', row, 'bank'),
+              ),
+              _Field(
+                label: '业务种类',
+                child: _rowSelect('creditSubjects', row, 'businessType', [
+                  '流动资金贷款',
+                  '有追索权的国内卖方保理融资',
+                  '银行承兑汇票',
+                ]),
+              ),
+              _Field(
+                label: '授信额度（万元）',
+                child: _rowInput(
+                  'creditSubjects',
+                  row,
+                  'creditAmount',
+                  number: true,
+                ),
+              ),
+              _Field(
+                label: '使用额度（万元）',
+                child: _rowInput(
+                  'creditSubjects',
+                  row,
+                  'usedAmount',
+                  number: true,
+                ),
+              ),
+              _Field(
+                label: '担保方式',
+                child: _rowInput('creditSubjects', row, 'guaranteeMethod'),
+              ),
+              _Field(
+                label: '担保方 / 抵押物（协商填写）',
+                child: _rowInput(
+                  'creditSubjects',
+                  row,
+                  'guarantor',
+                  hint: '公司主体、个人或抵押物',
+                ),
+              ),
+            ],
+          ),
+          if (_text('proposalType') != 'factoring')
+            _fundingRulesSection(context),
+          if (credit) ...[
+            const SizedBox(height: 16),
+            const Text('贷后要求', style: TextStyle(fontWeight: FontWeight.bold)),
+            _newRowsSection(
+              'postLoanRequirements',
+              '贷后要求',
+              (row) => [
+                _Field(
+                  label: '指标',
+                  child: _rowSelect('postLoanRequirements', row, 'type', [
+                    '日均回款流水',
+                    '月均回款流水',
+                  ]),
+                ),
+                _Field(
+                  label: '达标金额（万元）',
+                  child: _rowInput(
+                    'postLoanRequirements',
+                    row,
+                    'amount',
+                    number: true,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _fundingRulesSection(BuildContext context) {
+    const options = [
+      '连连保理',
+      '深担保理',
+      '杭金投',
+      '深圳工行',
+      '发票',
+      '银行流水',
+      '应收账单/对账文件',
+      '采购订单',
+    ];
+    Widget amount(Map<String, dynamic> row, String label, String field) =>
+        _Field(
+          label: label,
+          child: _rowInput('factoringRules', row, field, number: true),
+        );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 16),
+        const Text('资金方融资规则', style: TextStyle(fontWeight: FontWeight.bold)),
+        _newRowsSection('factoringRules', '规则', (row) {
+          final type = '${row['type'] ?? ''}';
+          final fixed = _fixedFundingRules.containsKey(type);
+          return [
+            _Field(
+              label: '规则类型',
+              child: _rowSelect('factoringRules', row, 'type', options),
+            ),
+            if (fixed)
+              _RuleDescription(
+                subject: _fixedFundingRules[type]!.$1,
+                items: _fixedFundingRules[type]!.$2,
+              ),
+            if (!fixed) ...[
+              _Field(
+                label: '周期数值',
+                child: _rowInput('factoringRules', row, 'period', number: true),
+              ),
+              _Field(
+                label: '周期单位',
+                child: _rowSelect('factoringRules', row, 'periodUnit', [
+                  '天',
+                  '月',
+                  '年',
+                ]),
+              ),
+              amount(row, '达标金额（万元）', 'amount'),
+              _Field(
+                label: '放款比例（%）',
+                child: _rowInput('factoringRules', row, 'ratio', number: true),
+              ),
+            ],
+            _Field(
+              label: '佐证材料',
+              child: Wrap(
+                children: [
+                  for (
+                    var i = 0;
+                    i < _filesOf('rule_${row['rowId']}').length;
+                    i++
+                  )
+                    InputChip(
+                      label: Text(
+                        '${_filesOf('rule_${row['rowId']}')[i]['fileName'] ?? '文件'}',
+                      ),
+                      onPressed: () => unawaited(
+                        _openFile(_filesOf('rule_${row['rowId']}')[i]),
+                      ),
+                      onDeleted: _editable
+                          ? () => unawaited(
+                              _removeFile('rule_${row['rowId']}', i),
+                            )
+                          : null,
+                    ),
+                  if (_editable)
+                    TextButton(
+                      onPressed: _uploading
+                          ? null
+                          : () => unawaited(_pickFiles('rule_${row['rowId']}')),
+                      child: const Text('上传'),
+                    ),
+                ],
+              ),
+            ),
+          ];
+        }),
+      ],
+    );
+  }
+
+  Widget _newBusinessSection(BuildContext context) {
+    return _Section(
+      index: '2',
+      title: '业务板块',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _FieldGrid(
+            children: [
+              _Field(
+                label: '业务板块',
+                required: true,
+                child: _entitySelect(
+                  context,
+                  catalog: widget.sectors,
+                  code: _text('businessLine'),
+                  name: _text('businessLineName'),
+                  hint: '选择业务板块',
+                  onPick: (code, name) {
+                    _form['businessLine'] = code;
+                    _form['businessLineName'] = name;
+                    _changed();
+                  },
+                ),
+              ),
+              _Field(
+                label: '对方主体',
+                required: true,
+                child: _entitySelect(
+                  context,
+                  catalog: widget.counterparties,
+                  code: _text('counterparty'),
+                  name: _text('counterpartyName'),
+                  hint: '选择对方主体',
+                  onPick: (code, name) {
+                    _form['counterparty'] = code;
+                    _form['counterpartyName'] = name;
+                    _changed();
+                  },
+                ),
+              ),
+              _Field(label: '对应应收', child: _textInput(context, 'receivables')),
+              _Field(
+                label: '业务主体',
+                child: _entitySelect(
+                  context,
+                  catalog: widget.ourEntities,
+                  code: _text('businessParty'),
+                  name: _text('businessPartyName'),
+                  hint: '选择业务所属主体',
+                  onPick: (code, name) {
+                    _form['businessParty'] = code;
+                    _form['businessPartyName'] = name;
+                    _changed();
+                  },
+                ),
+              ),
+              _Field(
+                label: '对应业务',
+                child: _textInput(context, 'businessName', hint: '填写办理保理的具体业务'),
+              ),
+            ],
+          ),
+          _fundingRulesSection(context),
+        ],
+      ),
+    );
+  }
 
   Widget _businessSection(BuildContext context) {
     return _Section(
@@ -2425,7 +3250,9 @@ class _FundingEditorState extends State<FundingProposalEditor> {
 
   Widget _noteSection(BuildContext context) {
     return _Section(
-      index: _carrier ? '4' : '5',
+      index: _v2
+          ? (_text('proposalType') == 'factoring' ? '3' : '2')
+          : (_carrier ? '4' : '5'),
       title: '其他说明',
       child: _textInput(
         context,
@@ -2439,12 +3266,14 @@ class _FundingEditorState extends State<FundingProposalEditor> {
   Widget _historySection(BuildContext context) {
     final events = [..._row.events]..sort((a, b) => b.id.compareTo(a.id));
     return _Section(
-      index: _carrier ? '5' : '6',
+      index: _v2
+          ? (_text('proposalType') == 'factoring' ? '4' : '3')
+          : (_carrier ? '5' : '6'),
       title: '审批记录',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (_perm.canDecide) ...[
+          if (_perm.canDecide && !_presidentReview) ...[
             Container(
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
@@ -2831,7 +3660,7 @@ class _Section extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: _c(
                     context,
-                    ProposalPalette.purpleSoft,
+                    ProposalPalette.soft,
                     role: DunesColorRole.surface,
                   ),
                   borderRadius: BorderRadius.circular(6),
@@ -2867,6 +3696,109 @@ class _Section extends StatelessWidget {
 }
 
 /// 字段自动排成 1～3 列。
+class _RuleDescription extends StatelessWidget {
+  const _RuleDescription({required this.subject, required this.items});
+  final String subject;
+  final List<(String, String)> items;
+
+  @override
+  Widget build(BuildContext context) {
+    final purple = _c(context, ProposalPalette.purpleDeep);
+    return Container(
+      margin: const EdgeInsets.only(top: 2),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: _c(
+          context,
+          const Color(0xFFF7F4FD),
+          role: DunesColorRole.surface,
+        ),
+        border: Border.all(
+          color: _c(
+            context,
+            const Color(0xFFE8E0F5),
+            role: DunesColorRole.border,
+          ),
+        ),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Icon(Icons.description_outlined, size: 17, color: purple),
+              Text(
+                '固定规则说明',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: purple,
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: _c(
+                    context,
+                    Colors.white,
+                    role: DunesColorRole.surface,
+                  ),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  '适用主体 · $subject',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: purple,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          for (final item in items)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 9),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 64,
+                    child: Text(
+                      item.$1,
+                      style: TextStyle(
+                        fontSize: 12,
+                        height: 1.55,
+                        fontWeight: FontWeight.w600,
+                        color: _c(context, ProposalPalette.text2),
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: Text(
+                      item.$2,
+                      style: TextStyle(
+                        fontSize: 13,
+                        height: 1.55,
+                        fontWeight: FontWeight.w600,
+                        color: _c(context, ProposalPalette.text),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 class _FieldGrid extends StatelessWidget {
   const _FieldGrid({required this.children, this.minColumnWidth = 220});
 
@@ -2889,7 +3821,10 @@ class _FieldGrid extends StatelessWidget {
           runSpacing: 14,
           children: [
             for (final child in children)
-              SizedBox(width: itemWidth, child: child),
+              SizedBox(
+                width: child is _RuleDescription ? width : itemWidth,
+                child: child,
+              ),
           ],
         );
       },
@@ -3010,6 +3945,19 @@ class _ActionButton extends StatelessWidget {
 }
 
 /// 页头的四个节点：已同意 / 当前 / 未到 / 驳回。
+bool _isNewFunding(Map<String, dynamic> form) => const [
+  'factoring',
+  'credit',
+  'mortgage',
+  'pledge',
+].contains(form['proposalType']);
+const _newFundingNodes = [
+  'direct',
+  'division',
+  'finance_director',
+  'president',
+];
+
 class _ApprovalPath extends StatelessWidget {
   const _ApprovalPath({required this.row, required this.options});
 
@@ -3033,8 +3981,11 @@ class _ApprovalPath extends StatelessWidget {
       }
     }
     final items = <Widget>[];
-    for (var i = 0; i < kFundingNodeOrder.length; i++) {
-      final node = kFundingNodeOrder[i];
+    final nodes = _isNewFunding(row.form)
+        ? _newFundingNodes
+        : kFundingNodeOrder;
+    for (var i = 0; i < nodes.length; i++) {
+      final node = nodes[i];
       final ap = approvers[node] is Map
           ? Map<String, dynamic>.from(approvers[node] as Map)
           : const <String, dynamic>{};
@@ -3110,7 +4061,7 @@ class _EventDot extends StatelessWidget {
         ProposalPalette.amber,
         Icons.undo,
       ),
-      _ => (ProposalPalette.purpleSoft, ProposalPalette.purpleDeep, Icons.send),
+      _ => (ProposalPalette.soft, ProposalPalette.purpleDeep, Icons.send),
     };
     return Container(
       width: 26,

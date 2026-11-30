@@ -135,16 +135,23 @@ class FundingOptions {
   factory FundingOptions.fromJson(Map<String, dynamic> json) {
     final config = _m(json['config']);
     return FundingOptions(
-      funderTypes: [for (final o in _l(json['funderTypes'])) FundingOption.fromJson(o)],
-      repayMethods: [for (final o in _l(json['repayMethods'])) FundingOption.fromJson(o)],
+      funderTypes: [
+        for (final o in _l(json['funderTypes'])) FundingOption.fromJson(o),
+      ],
+      repayMethods: [
+        for (final o in _l(json['repayMethods'])) FundingOption.fromJson(o),
+      ],
       collectionAccounts: [
-        for (final o in _l(json['collectionAccounts'])) FundingOption.fromJson(o),
+        for (final o in _l(json['collectionAccounts']))
+          FundingOption.fromJson(o),
       ],
       materials: [
-        for (final o in _l(json['materials'])) FundingMaterialOption.fromJson(o),
+        for (final o in _l(json['materials']))
+          FundingMaterialOption.fromJson(o),
       ],
       approvalNodes: [
-        for (final o in _l(json['approvalNodes'])) FundingNodeOption.fromJson(o),
+        for (final o in _l(json['approvalNodes']))
+          FundingNodeOption.fromJson(o),
       ],
       dayBasis: _iOrNull(config['dayBasis']) ?? 360,
       bufferDays: _iOrNull(config['bufferDays']) ?? 10,
@@ -159,6 +166,13 @@ class FundingOptions {
   }
 
   String nodeLabel(String key) {
+    const fixed = {
+      "direct": "直属主管",
+      "division": "部门主管",
+      "finance_director": "财务总监",
+      "president": "总裁",
+    };
+    if (fixed.containsKey(key)) return fixed[key]!;
     for (final n in approvalNodes) {
       if (n.key == key) return n.label;
     }
@@ -324,7 +338,9 @@ class FundingEstimate {
     _m(m['fields']).forEach((k, v) => fields[k] = FundingValue.fromJson(v));
     return FundingEstimate(
       fields: fields,
-      funders: [for (final f in _l(m['funders'])) FundingFunderResult.fromJson(f)],
+      funders: [
+        for (final f in _l(m['funders'])) FundingFunderResult.fromJson(f),
+      ],
       composition: [
         for (final s in _l(m['composition'])) FundingSlice.fromJson(s),
       ],

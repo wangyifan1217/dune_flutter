@@ -2247,6 +2247,7 @@ class _FundingEditorState extends State<FundingProposalEditor> {
               ),
               _Field(
                 label: '授信额度（万元）',
+                required: true,
                 child: _textInput(context, 'creditAmount', number: true),
               ),
               _Field(
@@ -2295,6 +2296,7 @@ class _FundingEditorState extends State<FundingProposalEditor> {
               ),
               _Field(
                 label: '融资负责人',
+                required: true,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -2333,6 +2335,7 @@ class _FundingEditorState extends State<FundingProposalEditor> {
               ),
               _Field(
                 label: '申请说明（为什么需要这笔钱）',
+                required: true,
                 child: _textInput(context, 'applyNote', maxLines: 3),
               ),
             ],
@@ -2345,6 +2348,7 @@ class _FundingEditorState extends State<FundingProposalEditor> {
             (row) => [
               _Field(
                 label: '授信主体',
+                required: true,
                 child: _rowInput('creditSubjects', row, 'subject'),
               ),
               _Field(

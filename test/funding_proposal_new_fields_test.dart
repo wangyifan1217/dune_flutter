@@ -1,6 +1,7 @@
 import 'package:dunes_app/features/funding_proposal/funding_proposal_models.dart';
 import 'package:dunes_app/features/funding_proposal/native_funding_proposal_page.dart';
 import 'package:dunes_app/features/proposal_intake/proposal_intake_service.dart';
+import 'package:dunes_app/features/proposal_intake/proposal_intake_models.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'funding_proposal_carrier_test.dart' as fixture;
@@ -163,5 +164,70 @@ void main() {
       expect(find.text('双重验证制券金额（万元）'), findsNothing);
       expect(find.text('佐证材料'), findsOneWidget);
     }
+  });
+  testWidgets('融资负责人可查询人员并保存账号和姓名', (tester) async {
+    tester.view.physicalSize = const Size(1400, 1800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final service = fixture.FakeService();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: FundingProposalEditor(
+            initial: fixture.row({'proposalType': 'credit'}),
+            service: service,
+            intake: ProposalIntakeService(session: fixture.session),
+            options: const FundingOptions(),
+            people: const [
+              ProposalPerson(
+                userId: 88,
+                name: '李小明',
+                positionName: '经理',
+                departmentName: '财务部',
+              ),
+            ],
+            ourEntities: const [],
+            counterparties: const [],
+            onBack: () {},
+            showBusinessApprovals: false,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final picker = find.byKey(const ValueKey('funding-financing-manager'));
+    await tester.ensureVisible(picker);
+    final input = find.descendant(of: picker, matching: find.byType(TextField));
+    await tester.enterText(input, '李小');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('李小明').last);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('保存').first);
+    await tester.tap(find.text('保存').first);
+    await tester.pumpAndSettle();
+    expect(service.saved?['financingManagerId'], '88');
+    expect(service.saved?['financingManager'], '李小明');
+    expect(find.text('李小明'), findsWidgets);
+    await tester.pumpWidget(
+      MaterialApp(
+        key: const ValueKey('readonly'),
+        home: Scaffold(
+          body: FundingProposalEditor(
+            initial: fixture.row(service.saved!, editable: false),
+            service: service,
+            intake: ProposalIntakeService(session: fixture.session),
+            options: const FundingOptions(),
+            people: const [],
+            ourEntities: const [],
+            counterparties: const [],
+            onBack: () {},
+            showBusinessApprovals: false,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('李小明'), findsOneWidget);
   });
 }

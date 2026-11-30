@@ -2295,7 +2295,41 @@ class _FundingEditorState extends State<FundingProposalEditor> {
               ),
               _Field(
                 label: '融资负责人',
-                child: _textInput(context, 'financingManager'),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (_editable &&
+                        _text('financingManagerId').isEmpty &&
+                        _text('financingManager').isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Text(
+                          '原填写：${_text('financingManager')}，可重新选择',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: _c(context, ProposalPalette.text2),
+                          ),
+                        ),
+                      ),
+                    KeyedSubtree(
+                      key: const ValueKey('funding-financing-manager'),
+                      child: _personSelect(
+                        context,
+                        current: {
+                          'userId': _text('financingManagerId'),
+                          'name': _text('financingManager'),
+                        },
+                        onPick: (person) {
+                          _form['financingManagerId'] = person == null
+                              ? ''
+                              : '${person.userId}';
+                          _form['financingManager'] = person?.name ?? '';
+                          _changed();
+                        },
+                      ),
+                    ),
+                  ],
+                ),
               ),
               _Field(
                 label: '申请说明（为什么需要这笔钱）',

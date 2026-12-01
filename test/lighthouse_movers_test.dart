@@ -32,6 +32,20 @@ Map<String, dynamic> _json({int count = 4, bool early = false}) => {
 };
 
 void main() {
+  testWidgets('真实数据、基准不足和接口失败不会显示示例', (tester) async {
+    expect(lhMoversForDisplay(null)!.available, isFalse);
+    expect(lhMoversForDisplay(const LhMovers(restricted: true)), isNull);
+    final real = LhMovers.fromJson({..._json(), 'baselineDays': 1, 'simulated': true});
+    expect(identical(lhMoversForDisplay(real), real), isTrue);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Column(children: [
+      LhMoversChip(movers: real, open: false, onTap: () {}),
+      LhMoversChip(movers: lhMoversForDisplay(null)!, open: false, onTap: () {}, loadFailed: true),
+    ]))));
+    expect(find.text('异动 · 基准不足'), findsOneWidget);
+    expect(find.text('获取失败，请稍后重试'), findsOneWidget);
+    expect(find.text('示例'), findsNothing);
+  });
+
   test('解析后端返回，徽标文案按类型', () {
     final m = LhMovers.fromJson(_json());
     expect(m.usable, isTrue);
@@ -156,8 +170,8 @@ void main() {
 
   testWidgets('没有快照或同期基准时显示原因', (tester) async {
     for (final (movers, message) in const [
-      (LhMovers(), '暂无分时快照'),
-      (LhMovers(available: true), '平常数据不足'),
+      (LhMovers(), '数据准备中'),
+      (LhMovers(available: true), '历史基准不足'),
     ]) {
       await tester.pumpWidget(
         MaterialApp(

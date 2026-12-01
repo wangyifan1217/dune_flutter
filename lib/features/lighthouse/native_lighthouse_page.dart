@@ -15491,9 +15491,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
   /// 这一帧大数旁边实际放出来的那份异动（[_profitSplitHost] 拿它画盖满 Hero 的面板）。
   LhMovers? _moversShown;
 
-  /// 正式数据出来之前的示例（按今天利润 + 时刻缓存，避免每帧重建）。
-  LhMovers? _moversDemo;
-  String _moversDemoKey = '';
+  bool _moversFailed = false;
   bool _moversLoading = false;
   final Set<String> _intradayLoading = {};
 
@@ -15553,36 +15551,24 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     _moversLoading = true;
     try {
       LhMovers? next;
+      var failed = false;
       try {
         next = LhMovers.fromJson(await _service.fetchIntradayMovers());
       } catch (_) {
-        next = null; // 后端还没上这个接口 / 暂时不可用：页面上放示例（见 _buildIntradayHero）
+        failed = true;
       }
       if (!mounted) return;
       final result = next;
       setState(() {
-        _movers = result;
-        // 只有正式结果说「没有异动」时才收起；示例照样能开着看。
+        // 刷新失败时保留上一次拿到的结果，不让一次网络抖动把真实数据换成「获取失败」。
+        if (!failed) _movers = result;
+        _moversFailed = failed;
+        // 正式结果说「没有异动」时收起面板。
         if (result != null && result.isFormal && !result.hasMovers) _moversOpen = false;
       });
     } finally {
       _moversLoading = false;
     }
-  }
-
-  /// 大数旁边放哪份异动：正式（后端基准够天数）用真的；还没有时放一份示例看效果
-  /// （标「示例 · 明日起真实」）；受数据规则限制的什么都不放。
-  LhMovers? _moversForHero(double todayValue, DateTime asOf) {
-    final real = _movers;
-    if (real != null && real.restricted) return null;
-    if (real != null && real.isFormal) return real;
-    final minute = asOf.hour * 60 + asOf.minute;
-    final key = '${todayValue.round()}|$minute|${_intradayDateKey(0)}';
-    if (_moversDemoKey != key || _moversDemo == null) {
-      _moversDemoKey = key;
-      _moversDemo = lhDemoMovers(today: todayValue, minute: minute, now: _nowCST());
-    }
-    return _moversDemo;
   }
 
   /// 今日异动和利润分布一样：点开从小卡那一点画圆盖满主 Hero；两个只开一个。
@@ -15958,6 +15944,8 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     required ({double pct, bool isUp})? delta,
     double? pnlAfter,
   }) {
+    // 最早那个月的环比要再往前一个月：同上，补历史预取。
+    _scheduleHeroHistoryPreload();
     final months = _monthlyHeroBuckets(metric, value, delta: delta, isRate: isRate);
     final scope = _detailKey == null ? 'l1:$_tab' : _detailRouteKey();
     final preview = _monthHeroPreview;
@@ -16187,6 +16175,9 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     required ({double pct, bool isUp})? fallbackDelta,
     required bool paged,
   }) {
+    // 2026-12-01 · 每天的环比要找上月同日，summary 只给最近 7 天：
+    // 原来的历史预取挂在旧走势图上，换成这张卡后就没人拉了，这里补上（一页 90 天够用）。
+    _scheduleHeroHistoryPreload();
     final days = _intradayDays(
       mastheadKey,
       committedValue: value,
@@ -16202,7 +16193,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     );
     final shown = selected == committed ? value : (selDay.value ?? 0);
     final asOf = _lastSyncedAt ?? _nowCST();
-    final movers = _moversForHero(value, asOf);
+    final movers = lhMoversForDisplay(_movers);
     // 交给外面的 [_profitSplitHost]：它在画这张卡之后执行（卡是它的参数）。
     final showMovers = _detailKey == null &&
         widget.sharedCard == null &&
@@ -16244,7 +16235,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       toggle: paged && !_heroQuickActionsVisible ? _stackedHeroToggle(0) : null,
       // 今日异动：只在一级、看的就是今天、大数是利润时出（异动按全公司利润算）。
       summaryTrailing: showMovers
-          ? LhMoversChip(movers: movers, open: _moversOpen, onTap: _toggleMovers)
+          ? LhMoversChip(movers: movers, open: _moversOpen, onTap: _toggleMovers, loadFailed: _moversFailed)
           : null,
       // 点开不再在大数下面就地展开：由 [_profitSplitHost] 画圆盖满主 Hero（同利润分布）。
       // 「数据分析」是一级的入口，详情页不放。

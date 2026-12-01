@@ -370,17 +370,23 @@ Color _border(BuildContext context, Color c) =>
 /// 小卡宽度固定：展开面板上的小尖角按它的中线对。
 const double kLhMoversChipWidth = 112;
 
+/// 不用示例数替代接口结果；权限受限时隐藏卡片。
+LhMovers? lhMoversForDisplay(LhMovers? result) =>
+    result?.restricted == true ? null : (result ?? const LhMovers());
+
 class LhMoversChip extends StatelessWidget {
   const LhMoversChip({
     super.key,
     required this.movers,
     required this.open,
     required this.onTap,
+    this.loadFailed = false,
   });
 
   final LhMovers movers;
   final bool open;
   final VoidCallback onTap;
+  final bool loadFailed;
 
   @override
   Widget build(BuildContext context) {
@@ -390,11 +396,11 @@ class LhMoversChip extends StatelessWidget {
       final pct = (o.pct.abs() * 100).round();
       final title = m.usable && !m.early ? '今日平稳' : '今日异动';
       final message = switch ((m.available, m.baselineDays, m.early)) {
-        (false, _, _) => '暂无分时快照',
-        (true, 0, _) => '平常数据不足',
+        (false, _, _) => loadFailed ? '获取失败，请稍后重试' : '数据准备中',
+        (true, 0, _) => '历史基准不足',
         (true, _, true) => '数据还少，稍晚再看',
         _ when m.simulated && m.simBasis == 'time' => '模拟 · 按时间粗估',
-        _ when m.simulated => '模拟 · ${m.formalLabel} 起正式',
+        _ when m.simulated => '基准不足，仅供参考',
         _ => '和平常只差 $pct%',
       };
       return Container(
@@ -482,7 +488,7 @@ class LhMoversChip extends StatelessWidget {
                     const SizedBox(width: 5),
                     Expanded(
                       child: Text(
-                        '今日异动',
+                        m.simulated && !m.isDemo ? '异动 · 基准不足' : '今日异动',
                         maxLines: 1,
                         overflow: TextOverflow.clip,
                         softWrap: false,
@@ -808,7 +814,7 @@ class _LhMoversPanelState extends State<LhMoversPanel> with SingleTickerProvider
         _chip(context, '${m.count} 项', const Color(0xFFEEE9FB), _kDeep, k),
         if (m.simulated) ...[
           SizedBox(width: 6 * k),
-          _chip(context, m.isDemo ? '示例' : '模拟', const Color(0xFFFFF1D6), const Color(0xFFA86A12), k),
+          _chip(context, m.isDemo ? '示例' : '基准不足', const Color(0xFFFFF1D6), const Color(0xFFA86A12), k),
         ],
         SizedBox(width: 8 * k),
         Expanded(
@@ -870,7 +876,7 @@ class _LhMoversPanelState extends State<LhMoversPanel> with SingleTickerProvider
         ? '以下为示例效果，数字不代表今天的真实情况。${m.formalLabel} 起显示真实异动。'
         : m.simBasis == 'time'
         ? '今天为模拟：还没有分时快照，先按时间进度粗估。快照记满 2 天后正式启用。'
-        : '今天为模拟：平常数据只有昨天，先按昨日同一时刻估算。${m.formalLabel} 起正式启用。';
+        : '历史基准天数不足，当前结果仅供参考；积累足够的有效快照后正式启用。';
     return Container(
       padding: EdgeInsets.symmetric(horizontal: 10 * k, vertical: 7 * k),
       decoration: BoxDecoration(

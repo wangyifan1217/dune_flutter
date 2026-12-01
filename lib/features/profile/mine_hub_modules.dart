@@ -12,6 +12,7 @@ import '../kb/native_kb_service.dart';
 import '../meeting/native_meeting_models.dart';
 import '../meeting/native_meeting_service.dart';
 import '../tasks/task_api.dart';
+import '../weekly_report/native_weekly_report_page.dart';
 import 'mine_home.dart';
 
 /// 苹果风 Bento 精致卡片：通透纯净白底 + 0.5px 极细发丝描边 + 轻柔投影（无 BackdropFilter 顶部灰条瑕疵）。
@@ -702,6 +703,20 @@ class _MineHubOverviewSectionState extends State<MineHubOverviewSection> {
           color: const Color(0xFF7B5CD8),
           onTap: widget.onOpenPerformance!,
         ),
+      _QuickEntry(
+        icon: Icons.assignment_turned_in_rounded,
+        label: '周报汇报',
+        color: const Color(0xFF6743D3),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (ctx) => NativeWeeklyReportPage(
+              session: widget.session,
+              initialTab: 0,
+              onBack: () => Navigator.of(ctx).pop(),
+            ),
+          ),
+        ),
+      ),
       if (widget.onOpenWorkbench != null)
         _QuickEntry(
           icon: Icons.grid_view_rounded,

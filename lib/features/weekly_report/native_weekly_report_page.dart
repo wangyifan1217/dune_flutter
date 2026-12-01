@@ -1,11 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/platform/desktop_features.dart';
 import '../../core/theme/dunes_theme.dart';
 import '../../core/util/friendly_error.dart';
 import '../auth/auth_session.dart';
+import '../chat/im_ui_kit.dart';
 import '../conversation/conversation_picker_sheet.dart';
 import '../conversation/conversation_service.dart';
 import '../shell/dunes_toast.dart';
@@ -59,6 +61,7 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
 
   WeeklyMyBundle? _myBundle;
   WeeklyDualTreeReportModel? _dualTree;
+  final Set<String> _knownSectors = <String>{};
   List<WeeklyReportModel> _pendingReviews = const [];
 
   final _sectorCtrl = TextEditingController();
@@ -68,6 +71,7 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
   final _nextPlanCtrl = TextEditingController();
   String _departmentType = 'business';
   List<WeeklyReportItemModel> _draftItems = [];
+  final Set<int> _collapsedIndices = <int>{};
 
   @override
   void initState() {
@@ -161,7 +165,13 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
         setState(() {
           _myBundle = bundle;
           _pendingReviews = pending;
-          _sectorCtrl.text = report?.sector ?? '';
+          _sectorCtrl.text = (report?.sector ?? '').trim().isNotEmpty
+              ? report!.sector
+              : (bundle.defaultSector.isNotEmpty
+                    ? bundle.defaultSector
+                    : bundle.candidates
+                          .map((c) => c.marketSector.trim())
+                          .firstWhere((s) => s.isNotEmpty, orElse: () => ''));
           _departmentType = report?.departmentType ?? 'business';
           _summaryCtrl.text = report?.summary ?? '';
           _highlightsCtrl.text = report?.highlights ?? '';
@@ -170,6 +180,12 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
           _draftItems = report != null && report.items.isNotEmpty
               ? List<WeeklyReportItemModel>.from(report.items)
               : List<WeeklyReportItemModel>.from(bundle.candidates);
+          _collapsedIndices
+            ..clear()
+            ..addAll([
+              if (_draftItems.length > 3)
+                for (var i = 2; i < _draftItems.length; i++) i,
+            ]);
           _loading = false;
         });
       } else if (_tabIdx == 1) {
@@ -184,6 +200,10 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
         if (!mounted) return;
         setState(() {
           _dualTree = dual;
+          for (final r in dual.rows) {
+            final s = r.marketSector.trim();
+            if (s.isNotEmpty) _knownSectors.add(s);
+          }
           _pendingReviews = pending;
           _loading = false;
         });
@@ -236,27 +256,38 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
 
   @override
   Widget build(BuildContext context) {
-    final bg = DunesColors.resolve(
-      context,
-      DunesColors.bgApp,
-      role: DunesColorRole.surface,
-    );
+    final dark = ImVisualTokens.isDark(context);
+    final canvasBg = dark ? const Color(0xFF12121A) : const Color(0xFFF0EDF7);
+    final accent = ImVisualTokens.accent(context);
     final periodLabel = _tabIdx == 0
         ? (_myBundle?.period.label ?? '加载中…')
         : (_dualTree?.period.label ?? '加载中…');
 
     return Scaffold(
-      backgroundColor: bg,
+      backgroundColor: canvasBg,
       appBar: AppBar(
+        backgroundColor: canvasBg,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
         leading: widget.onBack != null
             ? BackButton(onPressed: widget.onBack)
             : null,
-        title: const Text('周报与双树汇报'),
+        title: Text(
+          '周报与双树汇报',
+          style: DunesTypography.sans(
+            context: context,
+            fontSize: 17,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.2,
+            color: DunesColors.resolve(context, DunesColors.text),
+          ),
+        ),
         actions: [
           IconButton(
             tooltip: '刷新',
             onPressed: _loading ? null : _load,
-            icon: const Icon(Icons.refresh_rounded),
+            icon: Icon(Icons.refresh_rounded, color: accent),
           ),
         ],
       ),
@@ -265,26 +296,51 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
           _buildTopToolbar(periodLabel),
           Expanded(
             child: _loading
-                ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
+                ? Center(
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: accent,
+                    ),
+                  )
                 : _error != null
                 ? Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          _error!,
-                          style: DunesTypography.sans(
-                            context: context,
-                            fontSize: 13,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.cloud_off_rounded,
+                            size: 36,
                             color: DunesColors.resolve(
                               context,
-                              DunesColors.coral,
+                              DunesColors.text3,
                             ),
                           ),
-                        ),
-                        const SizedBox(height: 10),
-                        FilledButton(onPressed: _load, child: const Text('重试')),
-                      ],
+                          const SizedBox(height: 10),
+                          Text(
+                            _error!,
+                            textAlign: TextAlign.center,
+                            style: DunesTypography.sans(
+                              context: context,
+                              fontSize: 13,
+                              color: DunesColors.resolve(
+                                context,
+                                DunesColors.coral,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          FilledButton(
+                            onPressed: _load,
+                            style: FilledButton.styleFrom(
+                              backgroundColor: accent,
+                              shape: const StadiumBorder(),
+                            ),
+                            child: const Text('重试'),
+                          ),
+                        ],
+                      ),
                     ),
                   )
                 : _tabIdx == 0
@@ -299,30 +355,78 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
   }
 
   Widget _buildTopToolbar(String periodLabel) {
-    final accent = DunesColors.resolve(context, DunesColors.brandPurple);
-    final accentSoft = DunesColors.resolve(
-      context,
-      DunesColors.brandPurpleSoft,
-      role: DunesColorRole.surface,
-    );
-    final border = DunesColors.resolve(
-      context,
-      DunesColors.borderSoft,
-      role: DunesColorRole.border,
-    );
+    final dark = ImVisualTokens.isDark(context);
+    final accent = ImVisualTokens.accent(context);
+    final accentText = ImVisualTokens.accentText(context);
+    final border = ImVisualTokens.hairlineBorder(context);
+    final slotBg = dark
+        ? Colors.white.withValues(alpha: 0.06)
+        : const Color(0xFFE7E2F3);
+    final activeBg = ImVisualTokens.cardSurface(context);
 
-    Widget pill(String label, bool active, VoidCallback onTap) {
-      return InkWell(
-        borderRadius: BorderRadius.circular(8),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-          decoration: BoxDecoration(
-            color: active ? accentSoft : Colors.transparent,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: active ? accent.withValues(alpha: 0.4) : border,
+    Widget segTab(String label, bool active, VoidCallback onTap) {
+      return Expanded(
+        child: ImTapScale(
+          onTap: () {
+            HapticFeedback.selectionClick();
+            onTap();
+          },
+          borderRadius: BorderRadius.circular(10),
+          pressedScale: 0.97,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            curve: Curves.easeOutCubic,
+            padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 6),
+            decoration: BoxDecoration(
+              color: active ? activeBg : Colors.transparent,
+              borderRadius: BorderRadius.circular(10),
+              boxShadow: active ? ImVisualTokens.softCardShadow(context) : null,
             ),
+            alignment: Alignment.center,
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: DunesTypography.sans(
+                context: context,
+                fontSize: 12.5,
+                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                color: active
+                    ? accentText
+                    : DunesColors.resolve(context, DunesColors.text2),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    Widget periodPill(String code, String label) {
+      final active = _periodType == code;
+      return ImTapScale(
+        onTap: () {
+          if (active) return;
+          HapticFeedback.selectionClick();
+          setState(() => _periodType = code);
+          unawaited(_load());
+        },
+        borderRadius: BorderRadius.circular(8),
+        pressedScale: 0.96,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(
+            color: active ? activeBg : Colors.transparent,
+            borderRadius: BorderRadius.circular(8),
+            boxShadow: active
+                ? [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: dark ? 0.2 : 0.05),
+                      blurRadius: 4,
+                      offset: const Offset(0, 1),
+                    ),
+                  ]
+                : null,
           ),
           child: Text(
             label,
@@ -331,7 +435,7 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
               fontSize: 12,
               fontWeight: active ? FontWeight.w700 : FontWeight.w500,
               color: active
-                  ? accent
+                  ? accentText
                   : DunesColors.resolve(context, DunesColors.text2),
             ),
           ),
@@ -340,229 +444,982 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
     }
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
       decoration: BoxDecoration(
-        color: DunesColors.resolve(
-          context,
-          Colors.white,
-          role: DunesColorRole.surface,
-        ),
-        border: Border(bottom: BorderSide(color: border, width: 0.8)),
+        color: dark ? const Color(0xFF12121A) : const Color(0xFFF0EDF7),
+        border: Border(bottom: BorderSide(color: border, width: 0.7)),
       ),
-      child: Wrap(
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 10,
-        runSpacing: 8,
-        children: [
-          pill('我的周报', _tabIdx == 0, () {
-            if (_tabIdx == 0) return;
-            setState(() => _tabIdx = 0);
-            unawaited(_load());
-          }),
-          pill(
-            _pendingReviews.isEmpty
-                ? '待我复核'
-                : '待我复核 (${_pendingReviews.length})',
-            _tabIdx == 2,
-            () {
-              if (_tabIdx == 2) return;
-              setState(() => _tabIdx = 2);
-              unawaited(_load());
-            },
-          ),
-          pill('三列双树汇总', _tabIdx == 1, () {
-            if (_tabIdx == 1) return;
-            setState(() => _tabIdx = 1);
-            unawaited(_load());
-          }),
-          const SizedBox(width: 8),
-          for (final (code, label) in const [
-            ('week', '周报(周日~周六)'),
-            ('month', '月报'),
-            ('quarter', '季报'),
-          ])
-            pill(label, _periodType == code, () {
-              if (_periodType == code) return;
-              setState(() => _periodType = code);
-              unawaited(_load());
-            }),
-          Row(
-            mainAxisSize: MainAxisSize.min,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 960),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                onPressed: () => _shiftPeriod(-1),
-                icon: const Icon(Icons.chevron_left_rounded),
-              ),
-              Text(
-                periodLabel,
-                style: DunesTypography.sans(
-                  context: context,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: DunesColors.resolve(context, DunesColors.text),
+              // 第一行：iOS 分段胶囊主 Tab
+              Container(
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  color: slotBg,
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: Row(
+                  children: [
+                    segTab('我的周报', _tabIdx == 0, () {
+                      if (_tabIdx == 0) return;
+                      setState(() => _tabIdx = 0);
+                      unawaited(_load());
+                    }),
+                    segTab(
+                      _pendingReviews.isEmpty
+                          ? '待我复核'
+                          : '待我复核 (${_pendingReviews.length})',
+                      _tabIdx == 2,
+                      () {
+                        if (_tabIdx == 2) return;
+                        setState(() => _tabIdx = 2);
+                        unawaited(_load());
+                      },
+                    ),
+                    segTab('三列双树汇总', _tabIdx == 1, () {
+                      if (_tabIdx == 1) return;
+                      setState(() => _tabIdx = 1);
+                      unawaited(_load());
+                    }),
+                  ],
                 ),
               ),
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                onPressed: () => _shiftPeriod(1),
-                icon: const Icon(Icons.chevron_right_rounded),
+              const SizedBox(height: 10),
+              // 第二行：周期切换 + 日期翻页器
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(2.5),
+                    decoration: BoxDecoration(
+                      color: slotBg,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        periodPill('week', '周报'),
+                        periodPill('month', '月报'),
+                        periodPill('quarter', '季报'),
+                      ],
+                    ),
+                  ),
+                  const Spacer(),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: activeBg,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: border, width: 0.7),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: () => _shiftPeriod(-1),
+                          child: Padding(
+                            padding: const EdgeInsets.all(4),
+                            child: Icon(
+                              Icons.chevron_left_rounded,
+                              size: 18,
+                              color: accent,
+                            ),
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          child: Text(
+                            periodLabel,
+                            style: DunesTypography.sans(
+                              context: context,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: DunesColors.resolve(
+                                context,
+                                DunesColors.text,
+                              ),
+                            ),
+                          ),
+                        ),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: () => _shiftPeriod(1),
+                          child: Padding(
+                            padding: const EdgeInsets.all(4),
+                            child: Icon(
+                              Icons.chevron_right_rounded,
+                              size: 18,
+                              color: accent,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
-        ],
+        ),
+      ),
+    );
+  }
+
+  InputDecoration _inputDecoration(String label, {String? hint}) {
+    final dark = ImVisualTokens.isDark(context);
+    final accent = ImVisualTokens.accent(context);
+    final border = ImVisualTokens.hairlineBorder(context);
+    final fill = dark
+        ? Colors.white.withValues(alpha: 0.05)
+        : const Color(0xFFF6F4FB);
+    final baseBorder = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: BorderSide(color: border, width: 0.8),
+    );
+    return InputDecoration(
+      labelText: label,
+      hintText: hint,
+      isDense: true,
+      filled: true,
+      fillColor: fill,
+      labelStyle: DunesTypography.sans(
+        context: context,
+        fontSize: 12.5,
+        color: DunesColors.resolve(context, DunesColors.text2),
+      ),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+      border: baseBorder,
+      enabledBorder: baseBorder,
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide(color: accent, width: 1.3),
       ),
     );
   }
 
   Widget _buildMyReportBody() {
     final tree = _myBundle?.techTree ?? const <TechProductNode>[];
-    final accent = DunesColors.resolve(context, DunesColors.brandPurple);
-    final border = DunesColors.resolve(
-      context,
-      DunesColors.borderSoft,
-      role: DunesColorRole.border,
-    );
+    final accent = ImVisualTokens.accent(context);
+    final accentText = ImVisualTokens.accentText(context);
+    final border = ImVisualTokens.hairlineBorder(context);
+    final status = _myBundle?.report?.status ?? 'draft';
+    final (statusLabel, statusColor) = switch (status) {
+      'approved' => ('已复核通过', DunesColors.resolve(context, DunesColors.green)),
+      'returned' => ('已退回修改', DunesColors.resolve(context, DunesColors.coral)),
+      'submitted' || 'escalated' || 'sector_reviewed' => (
+        '已提交 · 审批中',
+        accentText,
+      ),
+      _ => ('草稿', DunesColors.resolve(context, DunesColors.text3)),
+    };
+    final allCollapsed =
+        _draftItems.isNotEmpty &&
+        _collapsedIndices.length >= _draftItems.length;
+    final avgPct = _draftItems.isEmpty
+        ? 0
+        : (_draftItems.fold<int>(0, (s, e) => s + e.selfEvalProgress) /
+                  _draftItems.length)
+              .round();
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 36),
+    return Column(
       children: [
-        _card(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
             children: [
-              Row(
-                children: [
-                  Icon(Icons.account_tree_outlined, size: 17, color: accent),
-                  const SizedBox(width: 8),
-                  Text(
-                    '上报链路：个人自评 → 板块负责人（周日汇总）→ 部门上报 → 终审',
-                    style: DunesTypography.sans(
-                      context: context,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: DunesColors.resolve(context, DunesColors.text2),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _sectorCtrl,
-                      decoration: const InputDecoration(
-                        labelText: '所属板块（如：卫健 / 能源 / 数字权益 / 研发）',
-                        isDense: true,
-                        border: OutlineInputBorder(),
+              Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 960),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _card(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 7,
+                              ),
+                              decoration: BoxDecoration(
+                                color: ImVisualTokens.accentSoftSurface(
+                                  context,
+                                ),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.account_tree_outlined,
+                                    size: 16,
+                                    color: accentText,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      '上报链路：个人自评 → 板块负责人（周日汇总）→ 部门上报 → 终审',
+                                      style: DunesTypography.sans(
+                                        context: context,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: accentText,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 2.5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: statusColor.withValues(
+                                        alpha: 0.14,
+                                      ),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      statusLabel,
+                                      style: DunesTypography.sans(
+                                        context: context,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: statusColor,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          final wide = constraints.maxWidth >= 520;
+                          final sectorField = TextField(
+                            controller: _sectorCtrl,
+                            decoration: _inputDecoration('所属板块（由关联任务/提案自动带出）'),
+                          );
+                          final dark = ImVisualTokens.isDark(context);
+                          final slotBg = dark
+                              ? Colors.white.withValues(alpha: 0.06)
+                              : const Color(0xFFE7E2F3);
+                          Widget deptPill(String val, String label) {
+                            final active = _departmentType == val;
+                            return Expanded(
+                              child: ImTapScale(
+                                onTap: () {
+                                  HapticFeedback.selectionClick();
+                                  setState(() => _departmentType = val);
+                                },
+                                borderRadius: BorderRadius.circular(9),
+                                pressedScale: 0.97,
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 150),
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 9,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: active
+                                        ? ImVisualTokens.cardSurface(context)
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(9),
+                                    boxShadow: active
+                                        ? ImVisualTokens.softCardShadow(context)
+                                        : null,
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Text(
+                                    label,
+                                    style: DunesTypography.sans(
+                                      context: context,
+                                      fontSize: 12.5,
+                                      fontWeight: active
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                      color: active
+                                          ? accentText
+                                          : DunesColors.resolve(
+                                              context,
+                                              DunesColors.text2,
+                                            ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
+                          }
+
+                          final deptField = Container(
+                            padding: const EdgeInsets.all(3),
+                            decoration: BoxDecoration(
+                              color: slotBg,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Row(
+                              children: [
+                                deptPill('business', '业务部门'),
+                                deptPill('rd', '研发部门'),
+                              ],
+                            ),
+                          );
+                          if (wide) {
+                            return Row(
+                              children: [
+                                Expanded(flex: 3, child: sectorField),
+                                const SizedBox(width: 12),
+                                Expanded(flex: 2, child: deptField),
+                              ],
+                            );
+                          }
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              sectorField,
+                              const SizedBox(height: 10),
+                              deptField,
+                            ],
+                          );
+                        },
                       ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  DropdownButton<String>(
-                    value: _departmentType,
-                    items: const [
-                      DropdownMenuItem(value: 'business', child: Text('业务部门')),
-                      DropdownMenuItem(value: 'rd', child: Text('研发部门')),
                     ],
-                    onChanged: (v) {
-                      if (v != null) setState(() => _departmentType = v);
-                    },
                   ),
-                ],
+                ),
+                const SizedBox(height: 16),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 3.5,
+                        height: 15,
+                        decoration: BoxDecoration(
+                          gradient: ImVisualTokens.primaryGradient(context),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '本周任务自评 (${_draftItems.length})',
+                        style: DunesTypography.sans(
+                          context: context,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: DunesColors.resolve(context, DunesColors.text),
+                        ),
+                      ),
+                      const Spacer(),
+                      if (_draftItems.length > 1) ...[
+                        ImTapScale(
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            setState(() {
+                              if (allCollapsed) {
+                                _collapsedIndices.clear();
+                              } else {
+                                _collapsedIndices
+                                  ..clear()
+                                  ..addAll([
+                                    for (var i = 0; i < _draftItems.length; i++)
+                                      i,
+                                  ]);
+                              }
+                            });
+                          },
+                          borderRadius: BorderRadius.circular(999),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 5,
+                            ),
+                            child: Text(
+                              allCollapsed ? '全部展开' : '全部收起',
+                              style: DunesTypography.sans(
+                                context: context,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: DunesColors.resolve(
+                                  context,
+                                  DunesColors.text2,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                      ImTapScale(
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          unawaited(_openCandidatePickerSheet());
+                        },
+                        borderRadius: BorderRadius.circular(999),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 11,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: ImVisualTokens.accentSoftSurface(context),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.add_rounded, size: 15, color: accentText),
+                              const SizedBox(width: 3),
+                              Text(
+                                '选择任务 / 提案',
+                                style: DunesTypography.sans(
+                                  context: context,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: accentText,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                for (var i = 0; i < _draftItems.length; i++)
+                  _buildDraftItemCard(_draftItems[i], i, tree, border),
+                const SizedBox(height: 6),
+                _card(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        '本周总结与计划',
+                        style: DunesTypography.sans(
+                          context: context,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: DunesColors.resolve(context, DunesColors.text),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _summaryCtrl,
+                        minLines: 2,
+                        maxLines: 6,
+                        decoration: _inputDecoration('本周总结（支持多行输入）'),
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: _highlightsCtrl,
+                        minLines: 2,
+                        maxLines: 6,
+                        decoration: _inputDecoration('核心成果 / 增长亮点'),
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: _risksCtrl,
+                        minLines: 2,
+                        maxLines: 5,
+                        decoration: _inputDecoration('风险与阻塞'),
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: _nextPlanCtrl,
+                        minLines: 2,
+                        maxLines: 5,
+                        decoration: _inputDecoration('下周计划'),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    ),
+        ),
+        // 吸底保存 / 提交操作栏（填写长文时随时可保存）
+        Container(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+          decoration: BoxDecoration(
+            color: ImVisualTokens.cardSurface(context),
+            border: Border(top: BorderSide(color: border, width: 0.7)),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.05),
+                blurRadius: 12,
+                offset: const Offset(0, -3),
               ),
             ],
           ),
-        ),
-        const SizedBox(height: 14),
-        Row(
-          children: [
-            Text(
-              '本周任务自评与三列归属 (${_draftItems.length})',
-              style: DunesTypography.sans(
-                context: context,
-                fontSize: 14,
-                fontWeight: FontWeight.w700,
-                color: DunesColors.resolve(context, DunesColors.text),
+          child: SafeArea(
+            top: false,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 960),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '已选 ${_draftItems.length} 项 · 均进度 $avgPct%',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: DunesTypography.sans(
+                          context: context,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: DunesColors.resolve(
+                            context,
+                            DunesColors.text2,
+                          ),
+                        ),
+                      ),
+                    ),
+                    OutlinedButton(
+                      onPressed: _saving ? null : () => _save(submit: false),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: accentText,
+                        side: BorderSide(
+                          color: accent.withValues(alpha: 0.35),
+                        ),
+                        shape: const StadiumBorder(),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 10,
+                        ),
+                      ),
+                      child: Text(_saving ? '保存中...' : '保存草稿'),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton.icon(
+                      onPressed: _saving ? null : () => _save(submit: true),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: accent,
+                        shape: const StadiumBorder(),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 10,
+                        ),
+                      ),
+                      icon: const Icon(Icons.send_rounded, size: 15),
+                      label: const Text('提交周报'),
+                    ),
+                  ],
+                ),
               ),
             ),
-            const Spacer(),
-            TextButton.icon(
-              onPressed: () => setState(
-                () => _draftItems.add(
-                  WeeklyReportItemModel(marketSector: _sectorCtrl.text.trim()),
-                ),
-              ),
-              icon: const Icon(Icons.add_rounded, size: 17),
-              label: const Text('新增条目'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        for (var i = 0; i < _draftItems.length; i++)
-          _buildDraftItemCard(_draftItems[i], i, tree, border),
-        const SizedBox(height: 10),
-        _card(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TextField(
-                controller: _summaryCtrl,
-                maxLines: 2,
-                decoration: const InputDecoration(
-                  labelText: '本周总结',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _highlightsCtrl,
-                maxLines: 2,
-                decoration: const InputDecoration(
-                  labelText: '核心成果 / 增长亮点',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _risksCtrl,
-                maxLines: 2,
-                decoration: const InputDecoration(
-                  labelText: '风险与阻塞',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _nextPlanCtrl,
-                maxLines: 2,
-                decoration: const InputDecoration(
-                  labelText: '下周计划',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 14),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  OutlinedButton(
-                    onPressed: _saving ? null : () => _save(submit: false),
-                    child: const Text('保存草稿'),
-                  ),
-                  const SizedBox(width: 10),
-                  FilledButton.icon(
-                    onPressed: _saving ? null : () => _save(submit: true),
-                    icon: const Icon(Icons.send_rounded, size: 16),
-                    label: const Text('提交周报'),
-                  ),
-                ],
-              ),
-            ],
           ),
         ),
       ],
     );
+  }
+
+  Future<void> _openCandidatePickerSheet() async {
+    final usedTaskIds = _draftItems
+        .map((e) => e.taskId)
+        .whereType<int>()
+        .toSet();
+    final usedProposalIds = _draftItems
+        .where((e) => e.taskId == null && e.proposalId != null)
+        .map((e) => e.proposalId!)
+        .toSet();
+
+    List<WeeklyReportItemModel> filterUnused(List<WeeklyReportItemModel> src) {
+      return src
+          .where(
+            (c) =>
+                (c.taskId == null || !usedTaskIds.contains(c.taskId)) &&
+                (c.taskId != null ||
+                    c.proposalId == null ||
+                    !usedProposalIds.contains(c.proposalId)),
+          )
+          .toList();
+    }
+
+    var available = filterUnused(
+      _myBundle?.candidates ?? const <WeeklyReportItemModel>[],
+    );
+    final selectedKeys = <String>{};
+    String itemKey(WeeklyReportItemModel c, int idx) => c.taskId != null
+        ? 't:${c.taskId}'
+        : (c.proposalId != null ? 'p:${c.proposalId}' : 'i:$idx');
+
+    var query = '';
+    var searching = false;
+    Timer? debounce;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        final dark = ImVisualTokens.isDark(ctx);
+        final accent = ImVisualTokens.accent(ctx);
+        final accentText = ImVisualTokens.accentText(ctx);
+        final border = ImVisualTokens.hairlineBorder(ctx);
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            Future<void> triggerRemoteSearch(String qText) async {
+              setSheetState(() => searching = true);
+              try {
+                final remote = await _api.searchCandidates(query: qText);
+                if (!ctx.mounted) return;
+                setSheetState(() {
+                  available = filterUnused(remote);
+                  searching = false;
+                });
+              } catch (_) {
+                if (!ctx.mounted) return;
+                setSheetState(() => searching = false);
+              }
+            }
+
+            final q = query.trim().toLowerCase();
+            final filtered = <int>[
+              for (var i = 0; i < available.length; i++)
+                if (q.isEmpty ||
+                    available[i].taskTitle.toLowerCase().contains(q) ||
+                    available[i].marketSector.toLowerCase().contains(q) ||
+                    available[i].marketTagL1.toLowerCase().contains(q) ||
+                    available[i].techProductL1.toLowerCase().contains(q))
+                  i,
+            ];
+            return SafeArea(
+              child: Container(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(ctx).height * 0.78,
+                ),
+                decoration: BoxDecoration(
+                  color: ImVisualTokens.cardSurface(ctx),
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(22),
+                  ),
+                ),
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 36,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: border,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Text(
+                          '选择本周任务 / 关联提案',
+                          style: DunesTypography.sans(
+                            context: ctx,
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w700,
+                            color: DunesColors.resolve(ctx, DunesColors.text),
+                          ),
+                        ),
+                        const Spacer(),
+                        if (searching)
+                          SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 1.8,
+                              color: accent,
+                            ),
+                          )
+                        else
+                          Text(
+                            '${filtered.length} 项可选',
+                            style: DunesTypography.sans(
+                              context: ctx,
+                              fontSize: 12,
+                              color: DunesColors.resolve(
+                                ctx,
+                                DunesColors.text3,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      decoration: _inputDecoration(
+                        '搜索任务或提案（标题 / 板块 / 标签 / 科技产品）',
+                      ),
+                      onChanged: (v) {
+                        setSheetState(() => query = v);
+                        debounce?.cancel();
+                        debounce = Timer(
+                          const Duration(milliseconds: 300),
+                          () => unawaited(triggerRemoteSearch(v)),
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    if (filtered.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 28),
+                        child: Center(
+                          child: Text(
+                            searching
+                                ? '正在搜索任务与提案…'
+                                : (q.isEmpty
+                                      ? '你的进行中任务已全部加入本周自评'
+                                      : '没有匹配「$query」的任务或提案'),
+                            style: DunesTypography.sans(
+                              context: ctx,
+                              fontSize: 13,
+                              color: DunesColors.resolve(
+                                ctx,
+                                DunesColors.text3,
+                              ),
+                            ),
+                          ),
+                        ),
+                      )
+                    else
+                      Flexible(
+                        child: ListView.separated(
+                          shrinkWrap: true,
+                          itemCount: filtered.length,
+                          separatorBuilder: (_, _) => const SizedBox(height: 8),
+                          itemBuilder: (_, listIdx) {
+                            final idx = filtered[listIdx];
+                            final c = available[idx];
+                            final key = itemKey(c, idx);
+                            final checked = selectedKeys.contains(key);
+                            final isProposalOnly =
+                                c.taskId == null && c.proposalId != null;
+                            final tags = [
+                              if (c.marketSector.trim().isNotEmpty)
+                                c.marketSector,
+                              if (c.marketTagL1.trim().isNotEmpty)
+                                c.marketTagL1,
+                              if (c.techProductL1.trim().isNotEmpty)
+                                c.techProductL1,
+                            ];
+                            return ImTapScale(
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                setSheetState(() {
+                                  if (checked) {
+                                    selectedKeys.remove(key);
+                                  } else {
+                                    selectedKeys.add(key);
+                                  }
+                                });
+                              },
+                              borderRadius: BorderRadius.circular(14),
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 140),
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: checked
+                                      ? ImVisualTokens.accentSoftSurface(ctx)
+                                      : (dark
+                                            ? Colors.white.withValues(
+                                                alpha: 0.04,
+                                              )
+                                            : const Color(0xFFF6F4FB)),
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: checked
+                                        ? accent.withValues(alpha: 0.45)
+                                        : border,
+                                    width: checked ? 1.1 : 0.7,
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      checked
+                                          ? Icons.check_circle_rounded
+                                          : Icons.radio_button_unchecked_rounded,
+                                      size: 20,
+                                      color: checked
+                                          ? accent
+                                          : DunesColors.resolve(
+                                              ctx,
+                                              DunesColors.text3,
+                                            ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      horizontal: 5,
+                                                      vertical: 1,
+                                                    ),
+                                                decoration: BoxDecoration(
+                                                  color: ImVisualTokens
+                                                      .accentSoftSurface(ctx),
+                                                  borderRadius:
+                                                      BorderRadius.circular(5),
+                                                ),
+                                                child: Text(
+                                                  isProposalOnly ? '提案' : '任务',
+                                                  style: DunesTypography.sans(
+                                                    context: ctx,
+                                                    fontSize: 10,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: accentText,
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 6),
+                                              Expanded(
+                                                child: Text(
+                                                  c.taskTitle.isEmpty
+                                                      ? '未命名'
+                                                      : c.taskTitle,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: DunesTypography.sans(
+                                                    context: ctx,
+                                                    fontSize: 13.5,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: DunesColors.resolve(
+                                                      ctx,
+                                                      DunesColors.text,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          if (tags.isNotEmpty) ...[
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              tags.join(' · '),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: DunesTypography.sans(
+                                                context: ctx,
+                                                fontSize: 11.5,
+                                                color: accentText,
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      '${c.selfEvalProgress}%',
+                                      style: DunesTypography.mono(
+                                        context: ctx,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: accentText,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () {
+                              setState(
+                                () => _draftItems.add(
+                                  WeeklyReportItemModel(
+                                    marketSector: _sectorCtrl.text.trim(),
+                                  ),
+                                ),
+                              );
+                              Navigator.of(ctx).pop();
+                            },
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: accentText,
+                              side: BorderSide(color: border),
+                              shape: const StadiumBorder(),
+                              padding: const EdgeInsets.symmetric(vertical: 11),
+                            ),
+                            icon: const Icon(Icons.edit_note_rounded, size: 17),
+                            label: const Text('新增临时事项'),
+                          ),
+                        ),
+                        if (selectedKeys.isNotEmpty) ...[
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: FilledButton.icon(
+                              onPressed: () {
+                                setState(() {
+                                  for (var i = 0; i < available.length; i++) {
+                                    final c = available[i];
+                                    if (!selectedKeys.contains(
+                                      itemKey(c, i),
+                                    )) {
+                                      continue;
+                                    }
+                                    _draftItems.add(
+                                      WeeklyReportItemModel(
+                                        taskId: c.taskId,
+                                        proposalId: c.proposalId,
+                                        marketSector: c.marketSector,
+                                        marketTagL1: c.marketTagL1,
+                                        marketChannel: c.marketChannel,
+                                        techProductL1: c.techProductL1,
+                                        techCapabilityL2: c.techCapabilityL2,
+                                        taskTitle: c.taskTitle,
+                                        selfEvalProgress: c.selfEvalProgress,
+                                        growthRelevance: c.growthRelevance,
+                                      ),
+                                    );
+                                  }
+                                });
+                                Navigator.of(ctx).pop();
+                              },
+                              style: FilledButton.styleFrom(
+                                backgroundColor: accent,
+                                shape: const StadiumBorder(),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 11,
+                                ),
+                              ),
+                              icon: const Icon(Icons.check_rounded, size: 16),
+                              label: Text('确认加入 (${selectedKeys.length})'),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+    debounce?.cancel();
   }
 
   Widget _buildDraftItemCard(
@@ -571,189 +1428,349 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
     List<TechProductNode> tree,
     Color border,
   ) {
-    final selectedProduct = tree.cast<TechProductNode?>().firstWhere(
-      (n) => n?.name == item.techProductL1,
-      orElse: () => null,
-    );
-    final caps = selectedProduct?.capabilities ?? const <TechProductNode>[];
+    final dark = ImVisualTokens.isDark(context);
+    final accent = ImVisualTokens.accent(context);
+    final accentText = ImVisualTokens.accentText(context);
+    final isLinked = item.taskId != null || item.proposalId != null;
+    final isCollapsed = _collapsedIndices.contains(index);
+
+    final inheritedTags = <String>[
+      if (item.marketSector.trim().isNotEmpty) item.marketSector.trim(),
+      if (item.marketTagL1.trim().isNotEmpty) item.marketTagL1.trim(),
+      if (item.marketChannel.trim().isNotEmpty) item.marketChannel.trim(),
+      if (item.techProductL1.trim().isNotEmpty)
+        item.techCapabilityL2.trim().isNotEmpty
+            ? '${item.techProductL1.trim()} · ${item.techCapabilityL2.trim()}'
+            : item.techProductL1.trim(),
+    ];
+
+    final slotBg = dark
+        ? Colors.white.withValues(alpha: 0.06)
+        : const Color(0xFFE7E2F3);
+
+    Widget growthPill(String code, String label) {
+      final active = item.growthRelevance == code;
+      return Expanded(
+        child: ImTapScale(
+          onTap: () {
+            HapticFeedback.selectionClick();
+            setState(() => item.growthRelevance = code);
+          },
+          borderRadius: BorderRadius.circular(8),
+          pressedScale: 0.96,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            padding: const EdgeInsets.symmetric(vertical: 7),
+            decoration: BoxDecoration(
+              color: active
+                  ? ImVisualTokens.cardSurface(context)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(8),
+              boxShadow: active ? ImVisualTokens.softCardShadow(context) : null,
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              label,
+              style: DunesTypography.sans(
+                context: context,
+                fontSize: 11.5,
+                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                color: active
+                    ? accentText
+                    : DunesColors.resolve(context, DunesColors.text2),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.only(bottom: 12),
       child: _card(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
+                Container(
+                  width: 24,
+                  height: 24,
+                  decoration: BoxDecoration(
+                    color: ImVisualTokens.accentSoftSurface(context),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    '${index + 1}',
+                    style: DunesTypography.mono(
+                      context: context,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: accentText,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
                 Expanded(
-                  child: TextFormField(
-                    initialValue: item.taskTitle,
-                    decoration: const InputDecoration(
-                      labelText: '事项 / 任务标题',
-                      isDense: true,
-                      border: OutlineInputBorder(),
-                    ),
-                    onChanged: (v) => item.taskTitle = v,
-                  ),
+                  child: isLinked || isCollapsed
+                      ? InkWell(
+                          onTap: () => setState(() {
+                            if (isCollapsed) {
+                              _collapsedIndices.remove(index);
+                            } else {
+                              _collapsedIndices.add(index);
+                            }
+                          }),
+                          child: Text(
+                            item.taskTitle.isEmpty ? '未命名任务' : item.taskTitle,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: DunesTypography.sans(
+                              context: context,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              color: DunesColors.resolve(
+                                context,
+                                DunesColors.text,
+                              ),
+                            ),
+                          ),
+                        )
+                      : TextFormField(
+                          initialValue: item.taskTitle,
+                          decoration: _inputDecoration('事项 / 任务标题'),
+                          onChanged: (v) => item.taskTitle = v,
+                        ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 4),
+                if (isCollapsed) ...[
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 2.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: ImVisualTokens.accentSoftSurface(context),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '${item.selfEvalProgress}%',
+                      style: DunesTypography.mono(
+                        context: context,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: accentText,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                ],
                 IconButton(
-                  tooltip: '移除条目',
-                  onPressed: () => setState(() => _draftItems.removeAt(index)),
-                  icon: const Icon(Icons.delete_outline_rounded, size: 19),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: [
-                SizedBox(
-                  width: 180,
-                  child: TextFormField(
-                    initialValue: item.marketTagL1,
-                    decoration: const InputDecoration(
-                      labelText: '第一列 · 标签一（产品/项目）',
-                      isDense: true,
-                      border: OutlineInputBorder(),
-                    ),
-                    onChanged: (v) => item.marketTagL1 = v,
-                  ),
-                ),
-                SizedBox(
-                  width: 140,
-                  child: TextFormField(
-                    initialValue: item.marketChannel,
-                    decoration: const InputDecoration(
-                      labelText: '渠道（能源多渠道等）',
-                      isDense: true,
-                      border: OutlineInputBorder(),
-                    ),
-                    onChanged: (v) => item.marketChannel = v,
-                  ),
-                ),
-                SizedBox(
-                  width: 150,
-                  child: DropdownButtonFormField<String>(
-                    initialValue: tree.any((n) => n.name == item.techProductL1)
-                        ? item.techProductL1
-                        : '',
-                    isDense: true,
-                    decoration: const InputDecoration(
-                      labelText: '第二列 · 科技产品',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: [
-                      const DropdownMenuItem(value: '', child: Text('未选择')),
-                      for (final node in tree)
-                        DropdownMenuItem(
-                          value: node.name,
-                          child: Text(node.name),
-                        ),
-                    ],
-                    onChanged: (v) => setState(() {
-                      item.techProductL1 = v ?? '';
-                      item.techCapabilityL2 = '';
-                    }),
-                  ),
-                ),
-                SizedBox(
-                  width: 170,
-                  child: DropdownButtonFormField<String>(
-                    initialValue:
-                        caps.any((n) => n.name == item.techCapabilityL2)
-                        ? item.techCapabilityL2
-                        : '',
-                    isDense: true,
-                    decoration: const InputDecoration(
-                      labelText: '二级能力',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: [
-                      const DropdownMenuItem(value: '', child: Text('未选择')),
-                      for (final cap in caps)
-                        DropdownMenuItem(
-                          value: cap.name,
-                          child: Text(cap.name),
-                        ),
-                    ],
-                    onChanged: (v) =>
-                        setState(() => item.techCapabilityL2 = v ?? ''),
-                  ),
-                ),
-                SizedBox(
-                  width: 130,
-                  child: DropdownButtonFormField<String>(
-                    initialValue: item.growthRelevance,
-                    isDense: true,
-                    decoration: const InputDecoration(
-                      labelText: '第三列 · 成长相关性',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: const [
-                      DropdownMenuItem(value: 'high', child: Text('高相关')),
-                      DropdownMenuItem(value: 'medium', child: Text('中相关')),
-                      DropdownMenuItem(value: 'low', child: Text('低相关')),
-                    ],
-                    onChanged: (v) =>
-                        setState(() => item.growthRelevance = v ?? 'medium'),
-                  ),
-                ),
-                SizedBox(
-                  width: 130,
-                  child: TextFormField(
-                    initialValue: item.receivableAmount?.toString() ?? '',
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: '应收金额（元）',
-                      isDense: true,
-                      border: OutlineInputBorder(),
-                    ),
-                    onChanged: (v) =>
-                        item.receivableAmount = double.tryParse(v.trim()),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            TextFormField(
-              initialValue: item.businessOutcome,
-              decoration: const InputDecoration(
-                labelText: '第三列 · 经营成果 / 推进结论',
-                isDense: true,
-                border: OutlineInputBorder(),
-              ),
-              onChanged: (v) => item.businessOutcome = v,
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Text(
-                  '自评进度：${item.selfEvalProgress}%',
-                  style: DunesTypography.mono(
-                    context: context,
-                    fontSize: 12,
+                  tooltip: isCollapsed ? '展开填写' : '收起',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => setState(() {
+                    if (isCollapsed) {
+                      _collapsedIndices.remove(index);
+                    } else {
+                      _collapsedIndices.add(index);
+                    }
+                  }),
+                  icon: Icon(
+                    isCollapsed
+                        ? Icons.expand_more_rounded
+                        : Icons.expand_less_rounded,
+                    size: 20,
                     color: DunesColors.resolve(context, DunesColors.text2),
                   ),
                 ),
-                Expanded(
-                  child: Slider(
-                    value: item.selfEvalProgress.toDouble(),
-                    min: 0,
-                    max: 100,
-                    divisions: 20,
-                    onChanged: (v) =>
-                        setState(() => item.selfEvalProgress = v.round()),
+                IconButton(
+                  tooltip: '移除条目',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => setState(() {
+                    _collapsedIndices.remove(index);
+                    _draftItems.removeAt(index);
+                  }),
+                  icon: Icon(
+                    Icons.delete_outline_rounded,
+                    size: 18,
+                    color: DunesColors.resolve(context, DunesColors.text3),
                   ),
-                ),
-                FilterChip(
-                  label: const Text('高亮'),
-                  selected: item.isHighlighted,
-                  onSelected: (v) => setState(() => item.isHighlighted = v),
                 ),
               ],
             ),
+            if (inheritedTags.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final tag in inheritedTags)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: ImVisualTokens.accentSoftSurface(context),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        tag,
+                        style: DunesTypography.sans(
+                          context: context,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: accentText,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+            if (isCollapsed && item.businessOutcome.trim().isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                item.businessOutcome.trim(),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: DunesTypography.sans(
+                  context: context,
+                  fontSize: 12,
+                  color: DunesColors.resolve(context, DunesColors.text2),
+                ),
+              ),
+            ],
+            if (!isCollapsed) ...[
+              const SizedBox(height: 12),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final wide = constraints.maxWidth >= 520;
+                  final growthSeg = Container(
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                      color: slotBg,
+                      borderRadius: BorderRadius.circular(11),
+                    ),
+                    child: Row(
+                      children: [
+                        growthPill('high', '高成长'),
+                        growthPill('medium', '中成长'),
+                        growthPill('low', '低成长'),
+                      ],
+                    ),
+                  );
+                  final receivableField = TextFormField(
+                    initialValue: item.receivableAmount?.toString() ?? '',
+                    keyboardType: TextInputType.number,
+                    decoration: _inputDecoration('应收金额（元，选填）'),
+                    onChanged: (v) =>
+                        item.receivableAmount = double.tryParse(v.trim()),
+                  );
+                  if (wide) {
+                    return Row(
+                      children: [
+                        Expanded(flex: 3, child: growthSeg),
+                        const SizedBox(width: 10),
+                        Expanded(flex: 2, child: receivableField),
+                      ],
+                    );
+                  }
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      growthSeg,
+                      const SizedBox(height: 10),
+                      receivableField,
+                    ],
+                  );
+                },
+              ),
+              const SizedBox(height: 10),
+              TextFormField(
+                initialValue: item.businessOutcome,
+                minLines: 2,
+                maxLines: 5,
+                decoration: _inputDecoration('经营成果 / 推进结论（支持多行）'),
+                onChanged: (v) => item.businessOutcome = v,
+              ),
+              const SizedBox(height: 10),
+              TextFormField(
+                initialValue: item.workDone,
+                minLines: 1,
+                maxLines: 4,
+                decoration: _inputDecoration('工作明细 / 补充说明（选填）'),
+                onChanged: (v) => item.workDone = v,
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Text(
+                    '自评进度：${item.selfEvalProgress}%',
+                    style: DunesTypography.mono(
+                      context: context,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: accentText,
+                    ),
+                  ),
+                  Expanded(
+                    child: SliderTheme(
+                      data: SliderTheme.of(context).copyWith(
+                        activeTrackColor: accent,
+                        thumbColor: accent,
+                        inactiveTrackColor: border,
+                      ),
+                      child: Slider(
+                        value: item.selfEvalProgress.toDouble(),
+                        min: 0,
+                        max: 100,
+                        divisions: 20,
+                        onChanged: (v) =>
+                            setState(() => item.selfEvalProgress = v.round()),
+                      ),
+                    ),
+                  ),
+                  ImTapScale(
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      setState(
+                        () => item.isHighlighted = !item.isHighlighted,
+                      );
+                    },
+                    borderRadius: BorderRadius.circular(999),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: item.isHighlighted
+                            ? const Color(0xFFDE8800).withValues(alpha: 0.14)
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: item.isHighlighted
+                              ? const Color(0xFFDE8800).withValues(alpha: 0.5)
+                              : border,
+                        ),
+                      ),
+                      child: Text(
+                        item.isHighlighted ? '★ 已高亮' : '高亮',
+                        style: DunesTypography.sans(
+                          context: context,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: item.isHighlighted
+                              ? const Color(0xFFDE8800)
+                              : DunesColors.resolve(context, DunesColors.text2),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
       ),
@@ -763,431 +1780,543 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
   Widget _buildDualTreeBody() {
     final data = _dualTree;
     if (data == null) return const SizedBox.shrink();
-    final accent = DunesColors.resolve(context, DunesColors.brandPurple);
+    final dark = ImVisualTokens.isDark(context);
+    final accent = ImVisualTokens.accent(context);
+    final accentText = ImVisualTokens.accentText(context);
+    final border = ImVisualTokens.hairlineBorder(context);
     final green = DunesColors.resolve(context, DunesColors.green);
     final amber = DunesColors.resolve(context, DunesColors.amber);
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 36),
-      children: [
-        Row(
-          children: [
-            ChoiceChip(
-              label: const Text('管理精简版'),
-              selected: _dualView == 'executive',
-              onSelected: (_) {
-                if (_dualView == 'executive') return;
-                setState(() => _dualView = 'executive');
-                unawaited(_load());
-              },
+    final sectors = <String>{
+      ..._knownSectors,
+      for (final r in data.rows)
+        if (r.marketSector.trim().isNotEmpty) r.marketSector.trim(),
+      if (_sectorFilter.trim().isNotEmpty) _sectorFilter.trim(),
+    }.toList()..sort();
+
+    Widget filterPill(String label, bool active, VoidCallback onTap) {
+      return ImTapScale(
+        onTap: () {
+          if (active) return;
+          HapticFeedback.selectionClick();
+          onTap();
+        },
+        borderRadius: BorderRadius.circular(999),
+        pressedScale: 0.96,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+          decoration: BoxDecoration(
+            color: active
+                ? ImVisualTokens.accentSoftSurface(context)
+                : ImVisualTokens.cardSurface(context),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: active ? accent.withValues(alpha: 0.45) : border,
+              width: 0.75,
             ),
-            const SizedBox(width: 8),
-            ChoiceChip(
-              label: const Text('执行明细版'),
-              selected: _dualView == 'detail',
-              onSelected: (_) {
-                if (_dualView == 'detail') return;
-                setState(() => _dualView = 'detail');
-                unawaited(_load());
-              },
+          ),
+          child: Text(
+            label,
+            style: DunesTypography.sans(
+              context: context,
+              fontSize: 12,
+              fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+              color: active
+                  ? accentText
+                  : DunesColors.resolve(context, DunesColors.text2),
             ),
-            const SizedBox(width: 14),
-            ChoiceChip(
-              label: const Text('市场树视角'),
-              selected: _groupBy == 'market',
-              onSelected: (_) {
-                if (_groupBy == 'market') return;
-                setState(() => _groupBy = 'market');
-                unawaited(_load());
-              },
+          ),
+        ),
+      );
+    }
+
+    Widget buildCol1(WeeklyDualTreeRowModel row) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            _groupBy == 'tech'
+                ? '科技产品 · 一级/二级能力'
+                : '市场标签一 · ${row.marketSector}',
+            style: DunesTypography.sans(
+              context: context,
+              fontSize: 11,
+              color: DunesColors.resolve(context, DunesColors.text3),
             ),
-            const SizedBox(width: 6),
-            ChoiceChip(
-              label: const Text('科技树视角'),
-              selected: _groupBy == 'tech',
-              onSelected: (_) {
-                if (_groupBy == 'tech') return;
-                setState(() => _groupBy = 'tech');
-                unawaited(_load());
-              },
+          ),
+          const SizedBox(height: 4),
+          Text(
+            _groupBy == 'tech'
+                ? (row.techProductL1.isEmpty ? '通用科技能力' : row.techProductL1)
+                : row.marketTagL1,
+            style: DunesTypography.sans(
+              context: context,
+              fontSize: 14.5,
+              fontWeight: FontWeight.w700,
+              color: DunesColors.resolve(context, DunesColors.text),
             ),
-            const Spacer(),
+          ),
+          if (_groupBy == 'tech' && row.techCapabilityL2.isNotEmpty) ...[
+            const SizedBox(height: 3),
             Text(
-              '已提交 ${data.submittedCount} 份 · 共 ${data.totalItems} 项 · 高亮 ${data.highlighted} · 应收 ¥${data.receivableTotal.toStringAsFixed(0)}',
+              '二级能力：${row.techCapabilityL2}',
               style: DunesTypography.sans(
                 context: context,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
+                fontSize: 11.5,
                 color: DunesColors.resolve(context, DunesColors.text2),
               ),
             ),
-            const SizedBox(width: 10),
-            OutlinedButton.icon(
-              onPressed: _forwardingToIm ? null : _forwardDualTreeToIm,
-              icon: const Icon(Icons.reply_rounded, size: 16, textDirection: TextDirection.rtl),
-              label: Text(_forwardingToIm ? '发送中...' : '发送到 IM'),
+          ],
+          if (_groupBy == 'tech' && row.rdTaskCount > 0) ...[
+            const SizedBox(height: 4),
+            Text(
+              '独立研发任务：${row.rdTaskCount} 项（不绑提案）',
+              style: DunesTypography.sans(
+                context: context,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: accentText,
+              ),
             ),
           ],
-        ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: [
-            for (final (code, label) in const [
-              ('', '全部板块'),
-              ('卫健', '卫健双树'),
-              ('能源', '能源（多渠道）'),
-              ('研发部', '研发部'),
-            ])
-              ChoiceChip(
-                label: Text(label),
-                selected: _sectorFilter == code,
-                onSelected: (_) {
-                  if (_sectorFilter == code) return;
-                  setState(() => _sectorFilter = code);
-                  unawaited(_load());
-                },
+          if (_groupBy != 'tech' && row.channels.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              '渠道：${row.channels.join('、')}',
+              style: DunesTypography.sans(
+                context: context,
+                fontSize: 11.5,
+                color: DunesColors.resolve(context, DunesColors.text2),
               ),
+            ),
           ],
-        ),
-        const SizedBox(height: 12),
-        if (data.rows.isEmpty)
-          _card(
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 28),
+        ],
+      );
+    }
+
+    Widget buildCol2(WeeklyDualTreeRowModel row) {
+      final tags = _groupBy == 'tech' ? row.marketTags : row.techProducts;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            _groupBy == 'tech' ? '赋能市场标签一' : '科技产品与能力',
+            style: DunesTypography.sans(
+              context: context,
+              fontSize: 11,
+              color: DunesColors.resolve(context, DunesColors.text3),
+            ),
+          ),
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 6,
+            runSpacing: 5,
+            children: [
+              if (tags.isEmpty)
+                Text(
+                  _groupBy == 'tech' ? '研发底座 / 通用建设' : '—',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: DunesColors.resolve(context, DunesColors.text3),
+                  ),
+                )
+              else
+                for (final tag in tags)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: ImVisualTokens.accentSoftSurface(context),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      tag,
+                      style: DunesTypography.sans(
+                        context: context,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: accentText,
+                      ),
+                    ),
+                  ),
+            ],
+          ),
+          if (_groupBy != 'tech' && row.relatedTechProgress.isNotEmpty) ...[
+            const SizedBox(height: 7),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+              decoration: BoxDecoration(
+                color: dark
+                    ? Colors.white.withValues(alpha: 0.04)
+                    : const Color(0xFFF6F4FB),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '关联本周研发进展：',
+                    style: DunesTypography.sans(
+                      context: context,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: accentText,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  for (final rp in row.relatedTechProgress)
+                    Text(
+                      '• $rp',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: DunesTypography.sans(
+                        context: context,
+                        fontSize: 11,
+                        color: DunesColors.resolve(context, DunesColors.text2),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+          if (row.techCapabilities.isNotEmpty) ...[
+            const SizedBox(height: 5),
+            Text(
+              row.techCapabilities.join(' · '),
+              style: DunesTypography.sans(
+                context: context,
+                fontSize: 11.5,
+                color: DunesColors.resolve(context, DunesColors.text2),
+              ),
+            ),
+          ],
+        ],
+      );
+    }
+
+    Widget buildCol3(WeeklyDualTreeRowModel row) {
+      final growthColor = row.maxGrowth == 'high' ? green : amber;
+      final growthLabel = row.maxGrowth == 'high'
+          ? '高成长相关'
+          : row.maxGrowth == 'low'
+          ? '低成长相关'
+          : '中成长相关';
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
                 child: Text(
-                  '本周期暂无已提交的周报数据',
+                  '经营成果 · 成长 · 应收',
                   style: DunesTypography.sans(
                     context: context,
-                    fontSize: 13,
+                    fontSize: 11,
                     color: DunesColors.resolve(context, DunesColors.text3),
                   ),
                 ),
               ),
-            ),
-          )
-        else
-          for (final row in data.rows)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: _card(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        // 第一列：市场视角=市场标签一；科技视角=科技一级产品/二级能力
-                        Expanded(
-                          flex: 3,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                _groupBy == 'tech'
-                                    ? '科技产品 · 一级/二级能力'
-                                    : '市场标签一 · ${row.marketSector}',
-                                style: DunesTypography.sans(
-                                  context: context,
-                                  fontSize: 11,
-                                  color: DunesColors.resolve(
-                                    context,
-                                    DunesColors.text3,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                _groupBy == 'tech'
-                                    ? (row.techProductL1.isEmpty
-                                          ? '通用科技能力'
-                                          : row.techProductL1)
-                                    : row.marketTagL1,
-                                style: DunesTypography.sans(
-                                  context: context,
-                                  fontSize: 14.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: DunesColors.resolve(
-                                    context,
-                                    DunesColors.text,
-                                  ),
-                                ),
-                              ),
-                              if (_groupBy == 'tech' &&
-                                  row.techCapabilityL2.isNotEmpty) ...[
-                                const SizedBox(height: 3),
-                                Text(
-                                  '二级能力：${row.techCapabilityL2}',
-                                  style: DunesTypography.sans(
-                                    context: context,
-                                    fontSize: 11.5,
-                                    color: DunesColors.resolve(
-                                      context,
-                                      DunesColors.text2,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                              if (_groupBy == 'tech' &&
-                                  row.rdTaskCount > 0) ...[
-                                const SizedBox(height: 4),
-                                Text(
-                                  '独立研发任务：${row.rdTaskCount} 项（不绑提案）',
-                                  style: DunesTypography.sans(
-                                    context: context,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w600,
-                                    color: accent,
-                                  ),
-                                ),
-                              ],
-                              if (_groupBy != 'tech' &&
-                                  row.channels.isNotEmpty) ...[
-                                const SizedBox(height: 4),
-                                Text(
-                                  '渠道：${row.channels.join('、')}',
-                                  style: DunesTypography.sans(
-                                    context: context,
-                                    fontSize: 11.5,
-                                    color: DunesColors.resolve(
-                                      context,
-                                      DunesColors.text2,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        // 第二列：市场视角=科技产品+同产品研发进展；科技视角=赋能市场标签一
-                        Expanded(
-                          flex: 3,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                _groupBy == 'tech' ? '赋能市场标签一' : '科技产品与能力',
-                                style: DunesTypography.sans(
-                                  context: context,
-                                  fontSize: 11,
-                                  color: DunesColors.resolve(
-                                    context,
-                                    DunesColors.text3,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Wrap(
-                                spacing: 6,
-                                runSpacing: 4,
-                                children: [
-                                  if ((_groupBy == 'tech'
-                                          ? row.marketTags
-                                          : row.techProducts)
-                                      .isEmpty)
-                                    Text(
-                                      _groupBy == 'tech' ? '研发底座 / 通用建设' : '—',
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        color: DunesColors.resolve(
-                                          context,
-                                          DunesColors.text3,
-                                        ),
-                                      ),
-                                    )
-                                  else
-                                    for (final tag
-                                        in (_groupBy == 'tech'
-                                            ? row.marketTags
-                                            : row.techProducts))
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 7,
-                                          vertical: 2,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: DunesColors.resolveNullable(
-                                            context,
-                                            accent.withValues(alpha: 0.11),
-                                            role: DunesColorRole.surface,
-                                          ),
-                                          borderRadius: BorderRadius.circular(
-                                            6,
-                                          ),
-                                        ),
-                                        child: Text(
-                                          tag,
-                                          style: DunesTypography.sans(
-                                            context: context,
-                                            fontSize: 11.5,
-                                            fontWeight: FontWeight.w600,
-                                            color: accent,
-                                          ),
-                                        ),
-                                      ),
-                                ],
-                              ),
-                              if (_groupBy != 'tech' &&
-                                  row.relatedTechProgress.isNotEmpty) ...[
-                                const SizedBox(height: 6),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 5,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: DunesColors.resolveNullable(
-                                      context,
-                                      accent.withValues(alpha: 0.06),
-                                      role: DunesColorRole.surface,
-                                    ),
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        '关联本周研发进展：',
-                                        style: DunesTypography.sans(
-                                          context: context,
-                                          fontSize: 10.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: accent,
-                                        ),
-                                      ),
-                                      for (final rp in row.relatedTechProgress)
-                                        Text(
-                                          '• $rp',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: DunesTypography.sans(
-                                            context: context,
-                                            fontSize: 11,
-                                            color: DunesColors.resolve(
-                                              context,
-                                              DunesColors.text2,
-                                            ),
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                              if (row.techCapabilities.isNotEmpty) ...[
-                                const SizedBox(height: 4),
-                                Text(
-                                  row.techCapabilities.join(' · '),
-                                  style: DunesTypography.sans(
-                                    context: context,
-                                    fontSize: 11.5,
-                                    color: DunesColors.resolve(
-                                      context,
-                                      DunesColors.text2,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        // 第三列：经营成果、成长相关性、应收
-                        Expanded(
-                          flex: 4,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Text(
-                                    '经营成果 · 成长 · 应收',
-                                    style: DunesTypography.sans(
-                                      context: context,
-                                      fontSize: 11,
-                                      color: DunesColors.resolve(
-                                        context,
-                                        DunesColors.text3,
-                                      ),
-                                    ),
-                                  ),
-                                  const Spacer(),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 7,
-                                      vertical: 2,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: DunesColors.resolveNullable(
-                                        context,
-                                        (row.maxGrowth == 'high'
-                                                ? green
-                                                : amber)
-                                            .withValues(alpha: 0.12),
-                                        role: DunesColorRole.surface,
-                                      ),
-                                      borderRadius: BorderRadius.circular(999),
-                                    ),
-                                    child: Text(
-                                      row.maxGrowth == 'high'
-                                          ? '高成长相关'
-                                          : row.maxGrowth == 'low'
-                                          ? '低成长相关'
-                                          : '中成长相关',
-                                      style: DunesTypography.sans(
-                                        context: context,
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w600,
-                                        color: row.maxGrowth == 'high'
-                                            ? green
-                                            : amber,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                row.outcomes.isEmpty
-                                    ? '平均进度 ${row.avgProgress}%（${row.itemCount} 项）'
-                                    : row.outcomes.join('；'),
-                                style: DunesTypography.sans(
-                                  context: context,
-                                  fontSize: 12.5,
-                                  height: 1.45,
-                                  color: DunesColors.resolve(
-                                    context,
-                                    DunesColors.text,
-                                  ),
-                                ),
-                              ),
-                              if (row.receivableTotal > 0) ...[
-                                const SizedBox(height: 4),
-                                Text(
-                                  '关联应收：¥${row.receivableTotal.toStringAsFixed(2)}',
-                                  style: DunesTypography.mono(
-                                    context: context,
-                                    fontSize: 11.5,
-                                    color: green,
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (_dualView == 'detail' && row.items.isNotEmpty) ...[
-                      const Divider(height: 18),
-                      for (final it in row.items) _drilldownTaskTile(it),
-                    ],
-                  ],
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: growthColor.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  growthLabel,
+                  style: DunesTypography.sans(
+                    context: context,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: growthColor,
+                  ),
                 ),
               ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          Text(
+            row.outcomes.isEmpty
+                ? '平均进度 ${row.avgProgress}%（${row.itemCount} 项）'
+                : row.outcomes.join('；'),
+            style: DunesTypography.sans(
+              context: context,
+              fontSize: 12.5,
+              height: 1.45,
+              color: DunesColors.resolve(context, DunesColors.text),
             ),
+          ),
+          if (row.receivableTotal > 0) ...[
+            const SizedBox(height: 5),
+            Text(
+              '关联应收：¥${row.receivableTotal.toStringAsFixed(2)}',
+              style: DunesTypography.mono(
+                context: context,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: green,
+              ),
+            ),
+          ],
+        ],
+      );
+    }
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 40),
+      children: [
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 960),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // 汇总条 + 视图/视角切换 + 发送 IM
+                _card(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          filterPill(
+                            '管理精简版',
+                            _dualView == 'executive',
+                            () {
+                              setState(() => _dualView = 'executive');
+                              unawaited(_load());
+                            },
+                          ),
+                          filterPill(
+                            '执行明细版',
+                            _dualView == 'detail',
+                            () {
+                              setState(() => _dualView = 'detail');
+                              unawaited(_load());
+                            },
+                          ),
+                          Container(
+                            width: 1,
+                            height: 16,
+                            color: border,
+                          ),
+                          filterPill(
+                            '市场树视角',
+                            _groupBy == 'market',
+                            () {
+                              setState(() => _groupBy = 'market');
+                              unawaited(_load());
+                            },
+                          ),
+                          filterPill(
+                            '科技树视角',
+                            _groupBy == 'tech',
+                            () {
+                              setState(() => _groupBy = 'tech');
+                              unawaited(_load());
+                            },
+                          ),
+                        ],
+                      ),
+                      if (sectors.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            filterPill('全部板块', _sectorFilter.isEmpty, () {
+                              setState(() => _sectorFilter = '');
+                              unawaited(_load());
+                            }),
+                            for (final sec in sectors)
+                              filterPill(sec, _sectorFilter == sec, () {
+                                setState(() => _sectorFilter = sec);
+                                unawaited(_load());
+                              }),
+                          ],
+                        ),
+                      ],
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: dark
+                              ? Colors.white.withValues(alpha: 0.04)
+                              : const Color(0xFFF6F4FB),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '已提交 ${data.submittedCount} 份 · 共 ${data.totalItems} 项 · 高亮 ${data.highlighted} · 应收 ¥${data.receivableTotal.toStringAsFixed(0)}',
+                                style: DunesTypography.sans(
+                                  context: context,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: DunesColors.resolve(
+                                    context,
+                                    DunesColors.text2,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            ImTapScale(
+                              onTap: _forwardingToIm ? null : _forwardDualTreeToIm,
+                              borderRadius: BorderRadius.circular(999),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 11,
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: ImVisualTokens.accentSoftSurface(context),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.reply_rounded,
+                                      size: 14,
+                                      textDirection: TextDirection.rtl,
+                                      color: accentText,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      _forwardingToIm ? '发送中...' : '发送到 IM',
+                                      style: DunesTypography.sans(
+                                        context: context,
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: accentText,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                if (data.rows.isEmpty)
+                  _card(
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 36),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.inbox_outlined,
+                              size: 32,
+                              color: DunesColors.resolve(
+                                context,
+                                DunesColors.text3,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              '本周期暂无已提交的周报数据',
+                              style: DunesTypography.sans(
+                                context: context,
+                                fontSize: 13,
+                                color: DunesColors.resolve(
+                                  context,
+                                  DunesColors.text3,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  for (final row in data.rows)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: _card(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            LayoutBuilder(
+                              builder: (context, constraints) {
+                                if (constraints.maxWidth >= 700) {
+                                  return IntrinsicHeight(
+                                    child: Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Expanded(flex: 3, child: buildCol1(row)),
+                                        VerticalDivider(
+                                          width: 24,
+                                          thickness: 0.7,
+                                          color: border,
+                                        ),
+                                        Expanded(flex: 3, child: buildCol2(row)),
+                                        VerticalDivider(
+                                          width: 24,
+                                          thickness: 0.7,
+                                          color: border,
+                                        ),
+                                        Expanded(flex: 4, child: buildCol3(row)),
+                                      ],
+                                    ),
+                                  );
+                                }
+                                return Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    buildCol1(row),
+                                    Divider(
+                                      height: 18,
+                                      thickness: 0.7,
+                                      color: border,
+                                    ),
+                                    buildCol2(row),
+                                    Divider(
+                                      height: 18,
+                                      thickness: 0.7,
+                                      color: border,
+                                    ),
+                                    buildCol3(row),
+                                  ],
+                                );
+                              },
+                            ),
+                            if (_dualView == 'detail' &&
+                                row.items.isNotEmpty) ...[
+                              Divider(
+                                height: 20,
+                                thickness: 0.7,
+                                color: border,
+                              ),
+                              for (final it in row.items)
+                                _drilldownTaskTile(it),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+              ],
+            ),
+          ),
+        ),
       ],
     );
   }
@@ -1302,93 +2431,125 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
     }
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 36),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 40),
       children: [
-        for (final rep in _pendingReviews)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: _card(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '${rep.userName.isEmpty ? '成员#${rep.userId}' : rep.userName} · ${rep.sector.isEmpty ? '综合板块' : rep.sector}',
-                              style: DunesTypography.sans(
-                                context: context,
-                                fontSize: 15,
-                                fontWeight: FontWeight.w800,
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 960),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final rep in _pendingReviews)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: _card(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Wrap(
+                            spacing: 10,
+                            runSpacing: 10,
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${rep.userName.isEmpty ? '成员#${rep.userId}' : rep.userName} · ${rep.sector.isEmpty ? '综合板块' : rep.sector}',
+                                    style: DunesTypography.sans(
+                                      context: context,
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '周期：${rep.periodStart} ~ ${rep.periodEnd} · 共 ${rep.items.length} 条任务自评',
+                                    style: DunesTypography.sans(
+                                      context: context,
+                                      fontSize: 11.5,
+                                      color: DunesColors.resolve(
+                                        context,
+                                        DunesColors.text3,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ),
-                            const SizedBox(height: 2),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  OutlinedButton(
+                                    onPressed: _reviewing
+                                        ? null
+                                        : () => _handleReviewAction(
+                                            rep,
+                                            action: 'returned',
+                                          ),
+                                    style: OutlinedButton.styleFrom(
+                                      shape: const StadiumBorder(),
+                                    ),
+                                    child: const Text('退回修改'),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  FilledButton.icon(
+                                    onPressed: _reviewing
+                                        ? null
+                                        : () => _handleReviewAction(
+                                            rep,
+                                            action: 'escalated',
+                                          ),
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: accent,
+                                      shape: const StadiumBorder(),
+                                    ),
+                                    icon: const Icon(
+                                      Icons.check_rounded,
+                                      size: 16,
+                                    ),
+                                    label: const Text('通过并上报'),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                          if (rep.summary.isNotEmpty) ...[
+                            const SizedBox(height: 10),
                             Text(
-                              '周期：${rep.periodStart} ~ ${rep.periodEnd} · 共 ${rep.items.length} 条任务自评',
+                              '本周总结：${rep.summary}',
                               style: DunesTypography.sans(
                                 context: context,
-                                fontSize: 11.5,
-                                color: DunesColors.resolve(
-                                  context,
-                                  DunesColors.text3,
-                                ),
+                                fontSize: 12.5,
                               ),
                             ),
                           ],
-                        ),
+                          if (rep.highlights.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              '高亮成果：${rep.highlights}',
+                              style: DunesTypography.sans(
+                                context: context,
+                                fontSize: 12.5,
+                                color: accent,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                          if (rep.items.isNotEmpty) ...[
+                            const SizedBox(height: 10),
+                            const Divider(height: 1),
+                            const SizedBox(height: 8),
+                            for (final it in rep.items) _drilldownTaskTile(it),
+                          ],
+                        ],
                       ),
-                      OutlinedButton(
-                        onPressed: _reviewing
-                            ? null
-                            : () => _handleReviewAction(rep, action: 'returned'),
-                        child: const Text('退回修改'),
-                      ),
-                      const SizedBox(width: 8),
-                      FilledButton.icon(
-                        onPressed: _reviewing
-                            ? null
-                            : () =>
-                                  _handleReviewAction(rep, action: 'escalated'),
-                        icon: const Icon(Icons.check_rounded, size: 16),
-                        label: const Text('通过并上报'),
-                      ),
-                    ],
+                    ),
                   ),
-                  if (rep.summary.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    Text(
-                      '本周总结：${rep.summary}',
-                      style: DunesTypography.sans(
-                        context: context,
-                        fontSize: 12.5,
-                      ),
-                    ),
-                  ],
-                  if (rep.highlights.isNotEmpty) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      '高亮成果：${rep.highlights}',
-                      style: DunesTypography.sans(
-                        context: context,
-                        fontSize: 12.5,
-                        color: accent,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                  if (rep.items.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    const Divider(height: 1),
-                    const SizedBox(height: 8),
-                    for (final it in rep.items) _drilldownTaskTile(it),
-                  ],
-                ],
-              ),
+              ],
             ),
           ),
+        ),
       ],
     );
   }
@@ -1651,21 +2812,15 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
   Widget _card({required Widget child}) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(
-        color: DunesColors.resolve(
-          context,
-          Colors.white,
-          role: DunesColorRole.surface,
-        ),
-        borderRadius: BorderRadius.circular(14),
+        color: ImVisualTokens.cardSurface(context),
+        borderRadius: BorderRadius.circular(18),
         border: Border.all(
-          color: DunesColors.resolve(
-            context,
-            DunesColors.borderSoft,
-            role: DunesColorRole.border,
-          ),
+          color: ImVisualTokens.hairlineBorder(context),
+          width: 0.75,
         ),
+        boxShadow: ImVisualTokens.softCardShadow(context),
       ),
       child: child,
     );

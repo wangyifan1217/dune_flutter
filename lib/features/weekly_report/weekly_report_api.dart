@@ -58,7 +58,28 @@ class WeeklyReportApi {
           .whereType<Map>()
           .map((e) => TechProductNode.fromJson(Map<String, dynamic>.from(e)))
           .toList(growable: false),
+      defaultSector: '${data['defaultSector'] ?? ''}'.trim(),
     );
+  }
+
+  Future<List<WeeklyReportItemModel>> searchCandidates({
+    String query = '',
+    int limit = 50,
+  }) async {
+    final resp = await http.get(
+      _uri('weekly-reports/candidates', {
+        if (query.trim().isNotEmpty) 'q': query.trim(),
+        'limit': '$limit',
+      }),
+      headers: _headers,
+    );
+    final data = Map<String, dynamic>.from(_unwrap(resp) as Map);
+    return (data['items'] as List? ?? const [])
+        .whereType<Map>()
+        .map(
+          (e) => WeeklyReportItemModel.fromJson(Map<String, dynamic>.from(e)),
+        )
+        .toList(growable: false);
   }
 
   Future<WeeklyReportModel> saveMy({

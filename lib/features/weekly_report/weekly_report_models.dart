@@ -192,12 +192,14 @@ class WeeklyMyBundle {
     this.report,
     this.candidates = const [],
     this.techTree = const [],
+    this.defaultSector = '',
   });
 
   final WeeklyPeriodRange period;
   final WeeklyReportModel? report;
   final List<WeeklyReportItemModel> candidates;
   final List<TechProductNode> techTree;
+  final String defaultSector;
 }
 
 class WeeklyDualTreeRowModel {

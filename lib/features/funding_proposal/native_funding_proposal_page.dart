@@ -12,6 +12,8 @@ import '../../core/theme/dunes_theme.dart';
 import '../../core/util/friendly_error.dart';
 import '../auth/auth_session.dart';
 import '../proposal_intake/proposal_business_approvals.dart';
+import '../proposal_intake/proposal_horizontal_topology.dart';
+import '../proposal_intake/proposal_meeting_minutes.dart';
 import '../proposal_intake/proposal_estimate_summary.dart';
 import '../proposal_intake/proposal_intake_models.dart';
 import '../proposal_intake/proposal_intake_select.dart';
@@ -1492,6 +1494,27 @@ class _FundingEditorState extends State<FundingProposalEditor> {
                                     funding: true,
                                     people: widget.people,
                                   ),
+                                ),
+                              ],
+                              if (_row.id > 0) ...[
+                                const SizedBox(height: 16),
+                                ProposalHorizontalTopologySection(
+                                  session: widget.service.session,
+                                  proposalId: _row.id,
+                                  proposalTitle: _row.title,
+                                  proposalStatus: _row.status,
+                                  proposalVersion: _row.version,
+                                  proposalType: 'funding',
+                                  minutes: const [],
+                                ),
+                                const SizedBox(height: 12),
+                                ProposalMeetingMinutesBind(
+                                  session: widget.service.session,
+                                  proposalId: _row.id,
+                                  proposalKind: 'funding',
+                                  minutes: const [],
+                                  canEdit: false,
+                                  onChanged: (_) {},
                                 ),
                               ],
                             ],

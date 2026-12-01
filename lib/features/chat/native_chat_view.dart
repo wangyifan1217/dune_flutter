@@ -55,6 +55,7 @@ import '../kpi/kpi_score_summary_card.dart';
 import '../hr_performance/hr_performance_chat_card.dart';
 import '../kpi/kpi_summary_person_sheet.dart';
 import '../robots/dunes_weekly_report_card.dart';
+import '../weekly_report/dual_tree_weekly_report_card.dart';
 import '../robots/robot_markdown.dart';
 import '../shell/dunes_toast.dart';
 import '../weekly_summary/native_weekly_summary_page.dart';
@@ -5012,10 +5013,9 @@ class _NativeChatViewState extends State<NativeChatView>
       await _emitPreparedImageDrafts(confirmed, sourceLabel: sourceLabel);
       return;
     }
-    // 多文件拖入时不逐张弹预览：默认压缩后发送/暂存。
-    final compressed = await compressChatImageForSend(bytes, fileName: name);
-    final outBytes = compressed ?? bytes;
-    final outName = compressed == null ? name : chatImageEditedFileName(name);
+    // 多文件拖入时直接发送原始图片。
+    final outBytes = bytes;
+    final outName = name;
     if (!_checkSizeLimit(outBytes.length, _maxImageBytes, outName)) return;
     if (_useDesktopAttachmentStaging) {
       _stageDesktopAttachment(
@@ -10329,6 +10329,16 @@ class _NativeChatViewState extends State<NativeChatView>
     if(isHrPerformancePayload(m.payload)){
       return Align(alignment:mine?Alignment.centerRight:Alignment.centerLeft,child:HrPerformanceChatCard(payload:m.payload!,session:widget.session));
     }
+    if (isDualTreeWeeklyReportPayload(m.payload)) {
+      return Align(
+        alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+        child: DualTreeWeeklyReportShareTile(
+          markdown: m.bodyText,
+          payload: m.payload,
+          session: widget.session,
+        ),
+      );
+    }
     if (isForwardedDunesWeeklyReport(m.payload)) {
       return Align(
         alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
@@ -10620,6 +10630,13 @@ class _NativeChatViewState extends State<NativeChatView>
       );
     }
     if(isHrPerformancePayload(e.payload)){return HrPerformanceChatCard(payload:e.payload!,session:widget.session);}
+    if (isDualTreeWeeklyReportPayload(e.payload)) {
+      return DualTreeWeeklyReportShareTile(
+        markdown: e.text,
+        payload: e.payload,
+        session: widget.session,
+      );
+    }
     if (isForwardedDunesWeeklyReport(e.payload)) {
       return DunesWeeklyReportShareTile(markdown: e.text);
     }

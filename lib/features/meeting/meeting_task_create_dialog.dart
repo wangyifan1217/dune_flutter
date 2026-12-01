@@ -9,6 +9,7 @@ import '../tasks/task_avatar.dart';
 import '../tasks/task_create_confirm.dart';
 import '../tasks/task_first_use_guide.dart';
 import '../tasks/task_models.dart';
+import '../tasks/task_proposal_bind_section.dart';
 import '../tasks/task_widgets.dart';
 
 class MeetingTaskCreateDraft {
@@ -21,6 +22,8 @@ class MeetingTaskCreateDraft {
     required this.startAt,
     required this.dueAt,
     this.parentTaskId,
+    this.proposalId,
+    this.proposalKind = 'sales',
   });
 
   final String? title;
@@ -31,6 +34,8 @@ class MeetingTaskCreateDraft {
   final DateTime startAt;
   final DateTime dueAt;
   final int? parentTaskId;
+  final int? proposalId;
+  final String proposalKind;
 }
 
 String? meetingTaskRangeError(DateTime? startAt, DateTime? dueAt) {
@@ -45,6 +50,7 @@ Future<MeetingTaskCreateDraft?> showMeetingTaskCreateDialog(
   String description = '',
   String acceptanceCriteria = '',
   int batchCount = 1,
+  TaskProposalChoice? initialProposal,
 }) {
   return showDialog<MeetingTaskCreateDraft>(
     context: context,
@@ -54,6 +60,7 @@ Future<MeetingTaskCreateDraft?> showMeetingTaskCreateDialog(
       description: description,
       acceptanceCriteria: acceptanceCriteria,
       batchCount: batchCount,
+      initialProposal: initialProposal,
     ),
   );
 }
@@ -65,6 +72,7 @@ class _MeetingTaskCreateDialog extends StatefulWidget {
     required this.description,
     required this.acceptanceCriteria,
     required this.batchCount,
+    this.initialProposal,
   });
 
   final AuthSession session;
@@ -72,6 +80,7 @@ class _MeetingTaskCreateDialog extends StatefulWidget {
   final String description;
   final String acceptanceCriteria;
   final int batchCount;
+  final TaskProposalChoice? initialProposal;
 
   @override
   State<_MeetingTaskCreateDialog> createState() =>
@@ -93,6 +102,7 @@ class _MeetingTaskCreateDialogState extends State<_MeetingTaskCreateDialog> {
   List<TaskItem> _goals = const [];
   bool _linkExisting = false;
   int? _parentTaskId;
+  late TaskProposalChoice? _proposal = widget.initialProposal;
   bool _guideAutoStarted = false;
 
   bool get _batch => widget.batchCount > 1;
@@ -334,6 +344,8 @@ class _MeetingTaskCreateDialogState extends State<_MeetingTaskCreateDialog> {
         startAt: _startAt!,
         dueAt: _dueAt!,
         parentTaskId: _linkExisting ? _parentTaskId : null,
+        proposalId: _proposal?.id,
+        proposalKind: _proposal?.kind ?? 'sales',
       ),
     );
   }
@@ -823,26 +835,7 @@ class _MeetingTaskCreateDialogState extends State<_MeetingTaskCreateDialog> {
                       if (_linkExisting) ...[
                         const SizedBox(height: 14),
                         _sectionLabel('选择主目标', required: true),
-                        DropdownButtonFormField<int>(
-                          initialValue: _parentTaskId,
-                          isExpanded: true,
-                          decoration: _fieldDecoration(
-                            _goals.isEmpty ? '正在加载主目标…' : '选择要关联的主目标',
-                          ),
-                          items: [
-                            for (final goal in _goals)
-                              DropdownMenuItem(
-                                value: goal.id,
-                                child: Text(
-                                  goal.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                          ],
-                          onChanged: (value) =>
-                              setState(() => _parentTaskId = value),
-                        ),
+                        _goalSelectorTile(),
                       ],
                       if (_showCopy) ...[
                         const SizedBox(height: 18),
@@ -862,21 +855,24 @@ class _MeetingTaskCreateDialogState extends State<_MeetingTaskCreateDialog> {
                         ),
                         const SizedBox(height: 16),
                         _sectionLabel('验收标准', required: !_linkExisting),
-                        DropdownButtonFormField<String>(
-                          initialValue: _acceptPreset,
-                          isExpanded: true,
-                          decoration: _fieldDecoration('选择验收方式'),
-                          items: [
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
                             for (final (value, label) in taskAcceptancePresets)
-                              DropdownMenuItem(value: value, child: Text(label)),
+                              _presetChip(
+                                label: label,
+                                selected: _acceptPreset == value,
+                                onTap: () => setState(() {
+                                  _acceptCtrl.text = taskAcceptanceText(
+                                    _acceptCtrl.text,
+                                    _acceptPreset,
+                                    value,
+                                  );
+                                  _acceptPreset = value;
+                                }),
+                              ),
                           ],
-                          onChanged: (value) {
-                            if (value == null) return;
-                            setState(() {
-                              _acceptCtrl.text = taskAcceptanceText(_acceptCtrl.text, _acceptPreset, value);
-                              _acceptPreset = value;
-                            });
-                          },
                         ),
                         const SizedBox(height: 8),
                         TextField(
@@ -914,6 +910,9 @@ class _MeetingTaskCreateDialogState extends State<_MeetingTaskCreateDialog> {
                           ),
                         ],
                       ),
+                      const SizedBox(height: 16),
+                      _sectionLabel('关联提案（可选）'),
+                      _proposalSelectorTile(),
                       if (_error != null) ...[
                         const SizedBox(height: 14),
                         Container(
@@ -1022,6 +1021,509 @@ class _MeetingTaskCreateDialogState extends State<_MeetingTaskCreateDialog> {
                     ),
                   ],
                 ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _presetChip({
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    final purple = DunesColors.resolve(context, DunesColors.brandPurple);
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+        decoration: BoxDecoration(
+          color: selected
+              ? DunesColors.resolve(
+                  context,
+                  const Color(0xFFF3EFFD),
+                  role: DunesColorRole.surface,
+                )
+              : DunesColors.resolve(
+                  context,
+                  const Color(0xFFF5F4F8),
+                  role: DunesColorRole.surface,
+                ),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: selected
+                ? purple
+                : DunesColors.resolve(
+                    context,
+                    const Color(0xFFE6E3EE),
+                    role: DunesColorRole.border,
+                  ),
+            width: selected ? 1.2 : 1,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (selected) ...[
+              Icon(Icons.check_rounded, size: 14, color: purple),
+              const SizedBox(width: 4),
+            ],
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: selected
+                    ? purple
+                    : DunesColors.resolve(context, DunesColors.text2),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _goalSelectorTile() {
+    TaskItem? selected;
+    for (final g in _goals) {
+      if (g.id == _parentTaskId) {
+        selected = g;
+        break;
+      }
+    }
+    final purple = DunesColors.resolve(context, DunesColors.brandPurple);
+    final hasSelection = selected != null;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: _goals.isEmpty ? null : _pickParentGoal,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            color: DunesColors.resolve(
+              context,
+              hasSelection ? const Color(0xFFF8F6FE) : const Color(0xFFF5F4F8),
+              role: DunesColorRole.surface,
+            ),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: hasSelection
+                  ? purple.withValues(alpha: 0.45)
+                  : DunesColors.resolve(
+                      context,
+                      const Color(0xFFE8E5EF),
+                      role: DunesColorRole.border,
+                    ),
+            ),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  color: DunesColors.resolve(
+                    context,
+                    const Color(0xFFECE6FB),
+                    role: DunesColorRole.surface,
+                  ),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Icon(Icons.flag_outlined, size: 16, color: purple),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      hasSelection
+                          ? selected.title
+                          : (_goals.isEmpty ? '正在加载主目标…' : '点击选择要关联的主目标'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: hasSelection
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                        color: hasSelection
+                            ? DunesColors.resolve(context, DunesColors.text)
+                            : DunesColors.resolve(context, DunesColors.text3),
+                      ),
+                    ),
+                    if (hasSelection) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        '当前进度 ${selected.progressPct}%'
+                        '${selected.dueAt != null ? ' · 截止 ${_fmt(selected.dueAt)}' : ''}',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: DunesColors.resolve(
+                            context,
+                            DunesColors.text3,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              Icon(
+                Icons.unfold_more_rounded,
+                size: 18,
+                color: DunesColors.resolve(context, DunesColors.text3),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickParentGoal() async {
+    final picked = await showDialog<int>(
+      context: context,
+      builder: (_) => _ParentGoalPickerDialog(
+        goals: _goals,
+        selectedId: _parentTaskId,
+        formatDate: _fmt,
+      ),
+    );
+    if (picked != null && mounted) {
+      setState(() => _parentTaskId = picked);
+    }
+  }
+
+  Widget _proposalSelectorTile() {
+    final p = _proposal;
+    final purple = DunesColors.resolve(context, DunesColors.brandPurple);
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () async {
+          final picked = await showTaskProposalPickerDialog(
+            context,
+            session: widget.session,
+          );
+          if (picked != null && mounted) {
+            setState(() => _proposal = picked);
+          }
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          decoration: BoxDecoration(
+            color: DunesColors.resolve(
+              context,
+              p != null ? const Color(0xFFF8F6FE) : const Color(0xFFF5F4F8),
+              role: DunesColorRole.surface,
+            ),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: p != null
+                  ? purple.withValues(alpha: 0.45)
+                  : DunesColors.resolve(
+                      context,
+                      const Color(0xFFE8E5EF),
+                      role: DunesColorRole.border,
+                    ),
+            ),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  color: DunesColors.resolve(
+                    context,
+                    const Color(0xFFECE6FB),
+                    role: DunesColorRole.surface,
+                  ),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Icon(Icons.description_outlined, size: 16, color: purple),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      p != null ? p.title : '点击绑定销售 / 采购 / 资金提案',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: p != null
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                        color: p != null
+                            ? DunesColors.resolve(context, DunesColors.text)
+                            : DunesColors.resolve(context, DunesColors.text3),
+                      ),
+                    ),
+                    if (p != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        '${p.kindLabel} · #${p.id}',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: purple,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (p != null)
+                IconButton(
+                  tooltip: '取消关联',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => setState(() => _proposal = null),
+                  icon: const Icon(Icons.close_rounded, size: 16),
+                )
+              else
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 18,
+                  color: DunesColors.resolve(context, DunesColors.text3),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ParentGoalPickerDialog extends StatefulWidget {
+  const _ParentGoalPickerDialog({
+    required this.goals,
+    required this.selectedId,
+    required this.formatDate,
+  });
+
+  final List<TaskItem> goals;
+  final int? selectedId;
+  final String Function(DateTime?) formatDate;
+
+  @override
+  State<_ParentGoalPickerDialog> createState() =>
+      _ParentGoalPickerDialogState();
+}
+
+class _ParentGoalPickerDialogState extends State<_ParentGoalPickerDialog> {
+  final _searchCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final q = _searchCtrl.text.trim().toLowerCase();
+    final filtered = q.isEmpty
+        ? widget.goals
+        : widget.goals
+              .where((g) => g.title.toLowerCase().contains(q))
+              .toList(growable: false);
+    final purple = DunesColors.resolve(context, DunesColors.brandPurple);
+    final border = DunesColors.resolve(
+      context,
+      const Color(0xFFE8E5EF),
+      role: DunesColorRole.border,
+    );
+
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 460, maxHeight: 520),
+        child: Material(
+          color: DunesColors.resolve(
+            context,
+            const Color(0xFFFCFBFE),
+            role: DunesColorRole.surface,
+          ),
+          borderRadius: BorderRadius.circular(20),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 16, 10, 10),
+                child: Row(
+                  children: [
+                    Icon(Icons.flag_outlined, size: 18, color: purple),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '选择主目标（${widget.goals.length}）',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: DunesColors.resolve(context, DunesColors.text),
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.pop(context),
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                child: TextField(
+                  controller: _searchCtrl,
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    hintText: '搜索主目标名称…',
+                    prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                    isDense: true,
+                    filled: true,
+                    fillColor: DunesColors.resolve(
+                      context,
+                      const Color(0xFFF3F2F8),
+                      role: DunesColorRole.surface,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide.none,
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                  ),
+                ),
+              ),
+              Divider(height: 1, color: border),
+              Flexible(
+                child: filtered.isEmpty
+                    ? Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 36),
+                        child: Text(
+                          '没有匹配的主目标',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: DunesColors.resolve(
+                              context,
+                              DunesColors.text3,
+                            ),
+                          ),
+                        ),
+                      )
+                    : ListView.separated(
+                        shrinkWrap: true,
+                        padding: const EdgeInsets.all(12),
+                        itemCount: filtered.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 6),
+                        itemBuilder: (ctx, i) {
+                          final g = filtered[i];
+                          final isSelected = g.id == widget.selectedId;
+                          return Material(
+                            color: Colors.transparent,
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: () => Navigator.pop(ctx, g.id),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 10,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: isSelected
+                                      ? DunesColors.resolve(
+                                          context,
+                                          const Color(0xFFF3EFFD),
+                                          role: DunesColorRole.surface,
+                                        )
+                                      : DunesColors.resolve(
+                                          context,
+                                          Colors.white,
+                                          role: DunesColorRole.surface,
+                                        ),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: isSelected ? purple : border,
+                                    width: isSelected ? 1.3 : 1,
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            g.title,
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: isSelected
+                                                  ? FontWeight.w700
+                                                  : FontWeight.w600,
+                                              color: isSelected
+                                                  ? purple
+                                                  : DunesColors.resolve(
+                                                      context,
+                                                      DunesColors.text,
+                                                    ),
+                                            ),
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            '进度 ${g.progressPct}%'
+                                            '${g.dueAt != null ? ' · 截止 ${widget.formatDate(g.dueAt)}' : ''}',
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              color: DunesColors.resolve(
+                                                context,
+                                                DunesColors.text3,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    if (isSelected)
+                                      Icon(
+                                        Icons.check_circle_rounded,
+                                        size: 18,
+                                        color: purple,
+                                      )
+                                    else
+                                      Icon(
+                                        Icons.chevron_right_rounded,
+                                        size: 18,
+                                        color: DunesColors.resolve(
+                                          context,
+                                          DunesColors.text3,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
               ),
             ],
           ),

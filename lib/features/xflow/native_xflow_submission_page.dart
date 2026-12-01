@@ -289,11 +289,16 @@ class _NativeXflowSubmissionPageState extends State<NativeXflowSubmissionPage> {
   bool get _isApprover => _myTodo != null;
 
   bool get _canWithdraw {
-    if (_isApprover) return false;
     final detail = _detail;
-    return detail != null &&
-        detail.status.toUpperCase() == 'PENDING' &&
-        _trail != null;
+    if (detail == null) return false;
+    return canWithdrawXflowSubmission(
+      userId: widget.session.userId,
+      createdById: detail.createdById,
+      initiatorId: _trail?.initiatorId ?? 0,
+      status: detail.status,
+      hasTrail: _trail != null,
+      isApprover: _isApprover,
+    );
   }
 
   bool get _withdrawHasReview {
@@ -816,7 +821,10 @@ class _NativeXflowSubmissionPageState extends State<NativeXflowSubmissionPage> {
                 busy: _taskBusy,
                 onComplete: _completeMyTask,
               )
-            else if (_canWithdraw || detail?.status.toUpperCase() == 'DRAFT')
+            else if (_canWithdraw ||
+                (detail?.status.toUpperCase() == 'DRAFT' &&
+                    widget.session.userId > 0 &&
+                    detail?.createdById == widget.session.userId))
               XflowXfActionBar(
                 label: detail?.status.toUpperCase() == 'DRAFT'
                     ? '编辑并重新提交'

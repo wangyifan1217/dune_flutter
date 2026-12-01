@@ -11,7 +11,19 @@ import '../chat/native_audio_recorder.dart';
 
 import 'meeting_audio_converter.dart';
 import 'meeting_upload_storage.dart';
+import 'native_meeting_models.dart';
 import 'native_meeting_service.dart';
+
+bool meetingUploadAccepted(MeetingUploadJob job, NativeMeetingDetail detail) {
+  if (detail.meetingId != job.meetingId || detail.audioObjectKey.trim().isEmpty) {
+    return false;
+  }
+  final status = detail.status.trim().toUpperCase();
+  if (job.generate) {
+    return const {'TRANSCRIBING', 'GENERATING', 'GENERATED', 'COMPLETED', 'DONE', 'SUCCESS', 'FAILED'}.contains(status);
+  }
+  return const {'DRAFT', 'TRANSCRIBING', 'GENERATING', 'GENERATED', 'COMPLETED', 'DONE', 'SUCCESS', 'FAILED'}.contains(status);
+}
 
 /// 创建会议或上传因断网失败时，录音应留在本机等待重试。
 bool meetingSaveFailureIsOffline(Object error) {
@@ -408,6 +420,10 @@ class MeetingUploadCoordinator extends ChangeNotifier {
         return;
       }
     }
+    if (await _retireIfAccepted(job, svc)) return;
+    index = _indexOfJob(job.meetingId);
+    if (index < 0 || _service != svc) return;
+    job = _jobs[index];
     if (!await File(job.localFilePath).exists()) {
       final recovered = await _locateLocalAudio(job);
       debugPrint(
@@ -471,6 +487,7 @@ class MeetingUploadCoordinator extends ChangeNotifier {
       _jobs = List<MeetingUploadJob>.from(_jobs)..[attachIdx] = job;
       await _persistJobs();
       notifyListeners();
+      _scheduleAttachStatusCheck(job.meetingId, svc);
 
       if (job.generate) {
         await svc.confirmUpload(
@@ -479,7 +496,7 @@ class MeetingUploadCoordinator extends ChangeNotifier {
           audioUrl: audioUrl,
           contentType: contentType,
           durationSeconds: durationSeconds,
-        );
+        ).timeout(const Duration(seconds: 45));
       } else {
         await svc.saveDraftAudio(
           meetingId: job.meetingId,
@@ -487,17 +504,13 @@ class MeetingUploadCoordinator extends ChangeNotifier {
           audioUrl: audioUrl,
           contentType: contentType,
           durationSeconds: durationSeconds,
-        );
+        ).timeout(const Duration(seconds: 45));
       }
 
       // 上传成功后保留 App 本地录音，仅清掉后台上传任务。
-      final doneIdx = _indexOfJob(job.meetingId);
-      if (doneIdx < 0) return;
-      _retiredMeetingIds.add(job.meetingId);
-      _jobs = List<MeetingUploadJob>.from(_jobs)..removeAt(doneIdx);
-      await _persistJobs();
-      notifyListeners();
+      await _retireJob(job.meetingId);
     } catch (e) {
+      if (await _retireIfAccepted(job, svc)) return;
       final latestIdx = _indexOfJob(job.meetingId);
       if (latestIdx < 0) return;
       final latest = _jobs[latestIdx];
@@ -505,6 +518,40 @@ class MeetingUploadCoordinator extends ChangeNotifier {
       final permanent = latest.retryCount + 1 >= _maxRetries;
       await _markFailed(latestIdx, latest, message, permanent: permanent);
     }
+  }
+
+  Future<void> _retireJob(int meetingId) async {
+    final index = _indexOfJob(meetingId);
+    if (index < 0) return;
+    _retiredMeetingIds.add(meetingId);
+    _jobs = List<MeetingUploadJob>.from(_jobs)..removeAt(index);
+    await _persistJobs();
+    notifyListeners();
+  }
+
+  Future<bool> _retireIfAccepted(MeetingUploadJob job, NativeMeetingService service) async {
+    if (job.meetingId <= 0) return false;
+    try {
+      final detail = await service.fetchDetail(job.meetingId).timeout(const Duration(seconds: 10));
+      if (!meetingUploadAccepted(job, detail)) return false;
+      if (_session?.userId != job.userId && job.userId > 0) return false;
+      await _retireJob(job.meetingId);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void _scheduleAttachStatusCheck(int meetingId, NativeMeetingService service) {
+    Future<void>.delayed(const Duration(seconds: 10), () async {
+      final index = _indexOfJob(meetingId);
+      if (index < 0 || _service != service) return;
+      final job = _jobs[index];
+      if (job.phase != MeetingUploadPhase.attaching) return;
+      if (!await _retireIfAccepted(job, service)) {
+        _scheduleAttachStatusCheck(meetingId, service);
+      }
+    });
   }
 
   Future<({int index, MeetingUploadJob job})> _promoteOfflineDraft(

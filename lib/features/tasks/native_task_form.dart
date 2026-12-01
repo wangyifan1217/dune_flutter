@@ -14,6 +14,7 @@ import 'task_create_confirm.dart';
 import 'task_first_use_guide.dart';
 import 'task_helper_picker.dart';
 import 'task_models.dart';
+import 'task_proposal_bind_section.dart';
 import 'task_widgets.dart';
 
 const _themePurple = Color(0xFF7B5CD8);
@@ -213,6 +214,7 @@ class _TaskEditorBodyState extends State<_TaskEditorBody> {
   String _acceptPreset = 'custom';
   bool _categoryEdited = false;
   bool _repeatMonthly = false;
+  TaskProposalChoice? _proposal;
   int? _ownerId;
   String _ownerName = '';
   DateTime? _startAt;
@@ -862,6 +864,16 @@ class _TaskEditorBodyState extends State<_TaskEditorBody> {
           }
         }
       }
+      if (_proposal != null && created.id > 0) {
+        try {
+          await bindTaskProposal(
+            widget.session,
+            created.id,
+            _proposal!.id,
+            proposalKind: _proposal!.kind,
+          );
+        } catch (_) {}
+      }
       if (!mounted) return;
       widget.onCreated(created);
     } catch (e) {
@@ -1288,6 +1300,38 @@ class _TaskEditorBodyState extends State<_TaskEditorBody> {
               onChanged: (value) => setState(() => _repeatMonthly = value == true),
             ),
           ),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(
+              child: _pickerField(
+                label: '关联提案（可选）',
+                value: _proposal == null
+                    ? '选择销售 / 采购 / 资金提案'
+                    : '[${_proposal!.kindLabel}] ${_proposal!.title}',
+                placeholder: _proposal == null,
+                onTap: () async {
+                  final picked = await showTaskProposalPickerDialog(
+                    context,
+                    session: widget.session,
+                  );
+                  if (picked != null && mounted) {
+                    setState(() => _proposal = picked);
+                  }
+                },
+              ),
+            ),
+            if (_proposal != null) ...[
+              const SizedBox(width: 6),
+              IconButton(
+                tooltip: '取消关联提案',
+                onPressed: () => setState(() => _proposal = null),
+                icon: const Icon(Icons.close_rounded, size: 18),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 14),
         _field(_descCtrl, '描述', hint: '背景 / 目标（可选）', maxLines: 2),
         const SizedBox(height: 14),
         _dropdownField(

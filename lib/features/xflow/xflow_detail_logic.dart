@@ -4,6 +4,21 @@ import 'xflow_upload_field.dart';
 
 const detailPreviewLimit = 6;
 
+bool canWithdrawXflowSubmission({
+  required int userId,
+  required int createdById,
+  required int initiatorId,
+  required String status,
+  required bool hasTrail,
+  required bool isApprover,
+}) =>
+    userId > 0 &&
+    createdById == userId &&
+    hasTrail &&
+    initiatorId == userId &&
+    status.toUpperCase() == 'PENDING' &&
+    !isApprover;
+
 const colLabels = <String, String>{
   'cycle': '周期类型',
   'term': '账期',

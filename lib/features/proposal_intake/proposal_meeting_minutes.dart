@@ -1,13 +1,19 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 
+import '../../core/platform/desktop_features.dart';
 import '../../core/theme/dunes_theme.dart';
 import '../../core/util/friendly_error.dart';
 import '../auth/auth_session.dart';
 import '../meeting/native_meeting_detail_page.dart';
 import '../meeting/native_meeting_models.dart';
 import '../meeting/native_meeting_service.dart';
+import '../tasks/native_task_detail_page.dart';
+import '../tasks/task_link_api.dart';
+import '../tasks/task_link_models.dart';
 
 const kProposalMeetingMinutesKey = 'meetingMinutes';
 
@@ -78,44 +84,212 @@ List<Map<String, dynamic>> proposalMeetingMinutesToJson(
   return [for (final item in minutes) item.toJson()];
 }
 
-/// 销售提案「项目概况」里的会议纪要。通知最终人之前可绑定、解除，点开弹框看明细。
-class ProposalMeetingMinutesBind extends StatelessWidget {
+/// 销售提案「项目概况」里的会议纪要及关联会议跟进任务。
+class ProposalMeetingMinutesBind extends StatefulWidget {
   const ProposalMeetingMinutesBind({
     super.key,
     required this.session,
+    this.proposalId = 0,
+    this.proposalKind = 'sales',
     required this.minutes,
     required this.canEdit,
     required this.onChanged,
   });
 
   final AuthSession session;
+  final int proposalId;
+  final String proposalKind;
   final List<ProposalMeetingMinute> minutes;
   final bool canEdit;
   final ValueChanged<List<ProposalMeetingMinute>> onChanged;
 
-  Future<void> _open(BuildContext context, ProposalMeetingMinute minute) {
-    return showNativeMeetingDetail(
+  @override
+  State<ProposalMeetingMinutesBind> createState() =>
+      _ProposalMeetingMinutesBindState();
+}
+
+class _ProposalMeetingMinutesBindState
+    extends State<ProposalMeetingMinutesBind> {
+  late final TaskLinkApi _taskLinkApi = TaskLinkApi(widget.session);
+  List<MeetingSyncedTask> _linkedTasks = const [];
+  String _loadedKey = '';
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadTasks());
+  }
+
+  @override
+  void didUpdateWidget(covariant ProposalMeetingMinutesBind oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final nextKey = _idsKey(widget.minutes);
+    if (nextKey != _loadedKey) {
+      unawaited(_loadTasks());
+    }
+  }
+
+  String _idsKey(List<ProposalMeetingMinute> list) =>
+      'p${widget.proposalKind}:${widget.proposalId}:${list.map((m) => m.meetingId).where((id) => id > 0).join(',')}';
+
+  Future<List<MeetingSyncedTask>> _fetchDirectProposalTasks() async {
+    if (widget.proposalId <= 0) return const [];
+    final base = widget.session.apiBase.replaceAll(RegExp(r'/+$'), '');
+    final resp = await http.get(
+      Uri.parse(
+        '$base/qianji/proposals/${widget.proposalId}/linked-tasks',
+      ).replace(queryParameters: {'kind': widget.proposalKind}),
+      headers: {'Authorization': 'Bearer ${widget.session.token}'},
+    );
+    if (resp.statusCode >= 400) return const [];
+    final body = jsonDecode(utf8.decode(resp.bodyBytes));
+    final items = body is Map && body['data'] is Map
+        ? (body['data']['items'] as List? ?? const [])
+        : const [];
+    return items
+        .whereType<Map>()
+        .map((e) => MeetingSyncedTask.fromJson(Map<String, dynamic>.from(e)))
+        .where((t) => t.taskId > 0)
+        .toList(growable: false);
+  }
+
+  Future<void> _loadTasks({bool force = false}) async {
+    final ids = widget.minutes
+        .map((m) => m.meetingId)
+        .where((id) => id > 0)
+        .toList(growable: false);
+    final key = _idsKey(widget.minutes);
+    if (!force && key == _loadedKey) return;
+    _loadedKey = key;
+    if (ids.isEmpty && widget.proposalId <= 0) {
+      if (mounted && _linkedTasks.isNotEmpty) {
+        setState(() => _linkedTasks = const []);
+      }
+      return;
+    }
+    try {
+      final results = await Future.wait([
+        ids.isEmpty
+            ? Future.value(const <MeetingSyncedTask>[])
+            : _taskLinkApi.fetchLinkedTasksForMeetings(ids),
+        _fetchDirectProposalTasks(),
+      ]);
+      if (!mounted || _idsKey(widget.minutes) != key) return;
+      final seen = <int>{};
+      final merged = <MeetingSyncedTask>[];
+      for (final list in results) {
+        for (final t in list) {
+          if (t.taskId > 0 && seen.add(t.taskId)) {
+            merged.add(t);
+          }
+        }
+      }
+      setState(() => _linkedTasks = merged);
+    } catch (_) {}
+  }
+
+  Future<void> _open(BuildContext context, ProposalMeetingMinute minute) async {
+    await showNativeMeetingDetail(
       context: context,
-      session: session,
+      session: widget.session,
       meetingId: minute.meetingId,
       asDialog: true,
     );
+    if (mounted) unawaited(_loadTasks(force: true));
+  }
+
+  Future<void> _openTask(BuildContext context, MeetingSyncedTask task) async {
+    if (isDesktopCommOnly) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) {
+          final size = MediaQuery.sizeOf(ctx);
+          return Dialog(
+            insetPadding: const EdgeInsets.symmetric(
+              horizontal: 36,
+              vertical: 24,
+            ),
+            backgroundColor: Colors.transparent,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: 840,
+                maxHeight: size.height * 0.90,
+                minWidth: 520,
+                minHeight: 420,
+              ),
+              child: Material(
+                color: DunesColors.resolve(
+                  ctx,
+                  DunesColors.bgApp,
+                  role: DunesColorRole.surface,
+                ),
+                borderRadius: BorderRadius.circular(14),
+                clipBehavior: Clip.antiAlias,
+                child: NativeTaskDetailView(
+                  session: widget.session,
+                  taskId: task.taskId,
+                  backLabel: '提案',
+                  onBack: () => Navigator.of(ctx).maybePop(),
+                ),
+              ),
+            ),
+          );
+        },
+      );
+    } else {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (ctx) => Scaffold(
+            body: SafeArea(
+              child: NativeTaskDetailView(
+                session: widget.session,
+                taskId: task.taskId,
+                backLabel: '提案',
+                onBack: () => Navigator.of(ctx).pop(),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    if (mounted) unawaited(_loadTasks(force: true));
   }
 
   Future<void> _pick(BuildContext context) async {
     final next = await showDialog<List<ProposalMeetingMinute>>(
       context: context,
-      builder: (ctx) =>
-          _ProposalMeetingPicker(session: session, selected: minutes),
+      builder: (ctx) => _ProposalMeetingPicker(
+        session: widget.session,
+        selected: widget.minutes,
+      ),
     );
     if (next == null) return;
-    onChanged(next);
+    widget.onChanged(next);
+  }
+
+  String _taskStatusLabel(MeetingSyncedTask t) {
+    if (t.progressPct >= 100 || t.taskStatus == 'done') return '已完成';
+    return switch (t.taskStatus) {
+      'in_progress' => '进行中',
+      'pending' || 'todo' => '待开始',
+      'blocked' => '已阻塞',
+      'cancelled' => '已取消',
+      _ => t.progressPct > 0 ? '进行中' : '待跟进',
+    };
   }
 
   @override
   Widget build(BuildContext context) {
     final text = DunesColors.resolve(context, DunesColors.text);
     final muted = DunesColors.resolve(context, DunesColors.text3);
+    final accent = DunesColors.resolve(context, DunesColors.brandPurple);
+    final green = DunesColors.resolve(context, DunesColors.green);
+    final border = DunesColors.resolve(
+      context,
+      DunesColors.borderSoft,
+      role: DunesColorRole.border,
+    );
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(0, 8, 0, 4),
       child: Column(
@@ -132,33 +306,159 @@ class ProposalMeetingMinutesBind extends StatelessWidget {
                 ),
               ),
               const Spacer(),
-              if (canEdit)
+              if (widget.canEdit)
                 TextButton.icon(
                   onPressed: () => _pick(context),
                   icon: const Icon(Icons.add_link, size: 16),
-                  label: Text(minutes.isEmpty ? '绑定会议纪要' : '调整绑定'),
+                  label: Text(widget.minutes.isEmpty ? '绑定会议纪要' : '调整绑定'),
                 ),
             ],
           ),
-          if (minutes.isEmpty)
+          if (widget.minutes.isEmpty)
             Padding(
               padding: const EdgeInsets.only(bottom: 6),
               child: Text(
-                canEdit ? '可绑定你主持的会议纪要，点开查看明细' : '未绑定',
+                widget.canEdit ? '可绑定你主持的会议纪要，点开查看明细' : '未绑定',
                 style: TextStyle(fontSize: 12.5, color: muted),
               ),
             )
           else
-            for (final minute in minutes)
+            for (final minute in widget.minutes)
               _MinuteRow(
                 minute: minute,
-                canEdit: canEdit,
+                canEdit: widget.canEdit,
                 onOpen: () => _open(context, minute),
-                onRemove: () => onChanged([
-                  for (final item in minutes)
+                onRemove: () => widget.onChanged([
+                  for (final item in widget.minutes)
                     if (item.meetingId != minute.meetingId) item,
                 ]),
               ),
+          if (_linkedTasks.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+              decoration: BoxDecoration(
+                color: DunesColors.resolve(
+                  context,
+                  DunesColors.bgSoft,
+                  role: DunesColorRole.surface,
+                ),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: border),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.task_alt_outlined, size: 15, color: accent),
+                      const SizedBox(width: 6),
+                      Text(
+                        '关联会议跟进任务 (${_linkedTasks.length})',
+                        style: DunesTypography.sans(
+                          context: context,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: text,
+                        ),
+                      ),
+                      const Spacer(),
+                      Text(
+                        '点击查看 / 更新进度',
+                        style: DunesTypography.sans(
+                          context: context,
+                          fontSize: 11,
+                          color: muted,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  for (final t in _linkedTasks)
+                    InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () => unawaited(_openTask(context, t)),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 6,
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              t.progressPct >= 100 || t.taskStatus == 'done'
+                                  ? Icons.check_circle_rounded
+                                  : Icons.timelapse_rounded,
+                              size: 15,
+                              color:
+                                  t.progressPct >= 100 || t.taskStatus == 'done'
+                                  ? green
+                                  : accent,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                t.taskTitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: DunesTypography.sans(
+                                  context: context,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w500,
+                                  color: text,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              _taskStatusLabel(t),
+                              style: DunesTypography.sans(
+                                context: context,
+                                fontSize: 11,
+                                color: muted,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            SizedBox(
+                              width: 44,
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(999),
+                                child: LinearProgressIndicator(
+                                  value: (t.progressPct.clamp(0, 100)) / 100,
+                                  minHeight: 4,
+                                  backgroundColor: border,
+                                  valueColor: AlwaysStoppedAnimation<Color>(
+                                    t.progressPct >= 100 ||
+                                            t.taskStatus == 'done'
+                                        ? green
+                                        : accent,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              '${t.progressPct}%',
+                              style: DunesTypography.mono(
+                                context: context,
+                                fontSize: 11,
+                                color: muted,
+                              ),
+                            ),
+                            const SizedBox(width: 2),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              size: 16,
+                              color: muted,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );

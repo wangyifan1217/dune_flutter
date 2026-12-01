@@ -5067,6 +5067,7 @@ void main() {
       isNot(contains('请填写发票（万元）')),
     );
     expect(proposalIntakeSalesFinanceFillIssues({}), contains('请填写结算账户一'));
+    expect(proposalIntakeSalesFinanceFillIssues({}), isNot(contains('请填写财务备注')));
     expect(proposalIntakeSkuSettleIssues({}), isEmpty);
 
     final form = <String, dynamic>{

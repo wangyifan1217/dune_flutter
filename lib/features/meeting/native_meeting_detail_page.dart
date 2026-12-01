@@ -23,6 +23,8 @@ import 'meeting_list_cache.dart';
 import 'meeting_minutes_chat_share.dart';
 import 'meeting_task_suggestions_section.dart';
 import 'meeting_minutes_export.dart';
+import 'meeting_direction_summary.dart';
+import 'meeting_direction_followup.dart';
 import 'meeting_minutes_markdown.dart';
 import 'meeting_upload_coordinator.dart';
 import 'meeting_upload_storage.dart';
@@ -144,8 +146,8 @@ Future<void> showNativeMeetingDetail({
           backgroundColor: Colors.transparent,
           child: ConstrainedBox(
             constraints: BoxConstraints(
-              maxWidth: 720,
-              maxHeight: size.height * 0.88,
+              maxWidth: 840,
+              maxHeight: size.height * 0.90,
               minWidth: narrow ? 0 : 480,
               minHeight: narrow ? 0 : 420,
             ),
@@ -227,6 +229,10 @@ class _NativeMeetingDetailPageState extends State<NativeMeetingDetailPage> {
   String? _downloadLabel;
   bool _transcriptExpanded = false;
   int _activeSectionIdx = 0;
+  bool _programmaticScrolling = false;
+  final ScrollController _detailScrollController = ScrollController();
+  final TextEditingController _transcriptSearch = TextEditingController();
+  final GlobalKey _scrollViewportKey = GlobalKey();
   final GlobalKey _summarySectionKey = GlobalKey();
   final GlobalKey _tasksSectionKey = GlobalKey();
   final GlobalKey _transcriptSectionKey = GlobalKey();
@@ -237,6 +243,7 @@ class _NativeMeetingDetailPageState extends State<NativeMeetingDetailPage> {
   @override
   void initState() {
     super.initState();
+    _detailScrollController.addListener(_syncActiveSectionOnScroll);
     if (widget.meetingId <= 0) {
       _loading = false;
       _error = '无效的会议 ID';
@@ -298,11 +305,52 @@ class _NativeMeetingDetailPageState extends State<NativeMeetingDetailPage> {
 
   @override
   void dispose() {
+    _detailScrollController.removeListener(_syncActiveSectionOnScroll);
+    _detailScrollController.dispose();
+    _transcriptSearch.dispose();
     MeetingUploadCoordinator.instance.removeListener(_onUploadUpdate);
     KbDocumentCoordinator.instance.removeListener(_onKbDocumentsChanged);
     _poller?.cancel();
     _player.dispose();
     super.dispose();
+  }
+
+  double? _sectionRelativeTop(GlobalKey key) {
+    final viewportObj = _scrollViewportKey.currentContext?.findRenderObject();
+    final targetObj = key.currentContext?.findRenderObject();
+    if (viewportObj is! RenderBox ||
+        !viewportObj.hasSize ||
+        targetObj is! RenderBox ||
+        !targetObj.hasSize) {
+      return null;
+    }
+    return targetObj.localToGlobal(Offset.zero, ancestor: viewportObj).dy;
+  }
+
+  double _sectionHeight(GlobalKey key) {
+    final targetObj = key.currentContext?.findRenderObject();
+    if (targetObj is! RenderBox || !targetObj.hasSize) return 0;
+    return targetObj.size.height;
+  }
+
+  void _syncActiveSectionOnScroll() {
+    if (!mounted || widget.summaryOnly || _programmaticScrolling) return;
+    const threshold = 56.0;
+    var nextIdx = 0;
+    final tasksTop = _sectionRelativeTop(_tasksSectionKey);
+    if (!widget.readOnly &&
+        _sectionHeight(_tasksSectionKey) > 1 &&
+        tasksTop != null &&
+        tasksTop <= threshold) {
+      nextIdx = 1;
+    }
+    final transcriptTop = _sectionRelativeTop(_transcriptSectionKey);
+    if (transcriptTop != null && transcriptTop <= threshold) {
+      nextIdx = 2;
+    }
+    if (nextIdx != _activeSectionIdx) {
+      setState(() => _activeSectionIdx = nextIdx);
+    }
   }
 
   Future<void> _load({bool silent = false}) async {
@@ -943,6 +991,29 @@ class _NativeMeetingDetailPageState extends State<NativeMeetingDetailPage> {
     if (mounted) setState(() {});
   }
 
+  Future<void> _seekAndPlay(int startMs) async {
+    final detail = _detail;
+    if (detail == null) return;
+    var url = detail.audioPlayUrl.trim();
+    if (url.isEmpty) {
+      url = await _service.resolveAudioDownloadUrl(detail);
+    }
+    if (url.isEmpty) return;
+    try {
+      if (_player.duration == null ||
+          _player.processingState == ProcessingState.idle) {
+        await _player.setUrl(url);
+      }
+      await _player.seek(Duration(milliseconds: startMs.clamp(0, 24 * 60 * 60 * 1000)));
+      if (!_player.playing) {
+        await _player.play();
+      }
+      if (mounted) setState(() {});
+    } catch (_) {
+      if (mounted) showDunesToast(context, '录音跳转播放失败');
+    }
+  }
+
   Future<void> _regenerate() async {
     final detail = _detail;
     if (detail == null) return;
@@ -1111,7 +1182,10 @@ class _NativeMeetingDetailPageState extends State<NativeMeetingDetailPage> {
     String twoDigits(int n) => n.toString().padLeft(2, '0');
     final minutes = twoDigits(duration.inMinutes.remainder(60));
     final seconds = twoDigits(duration.inSeconds.remainder(60));
-    return '${twoDigits(duration.inHours)}:$minutes:$seconds';
+    if (duration.inHours > 0) {
+      return '${twoDigits(duration.inHours)}:$minutes:$seconds';
+    }
+    return '$minutes:$seconds';
   }
 
   String _summaryText(NativeMeetingDetail d) {
@@ -1145,7 +1219,10 @@ class _NativeMeetingDetailPageState extends State<NativeMeetingDetailPage> {
     };
   }
 
-  String _summaryDisplayMarkdown(NativeMeetingDetail d) {
+  String _summaryDisplayMarkdown(
+    NativeMeetingDetail d, {
+    bool includeMeta = false,
+  }) {
     final summary = d.summary.trim();
     final items = d.actionItems
         .map((e) => e.trim())
@@ -1153,11 +1230,13 @@ class _NativeMeetingDetailPageState extends State<NativeMeetingDetailPage> {
         .toList(growable: false);
 
     final buf = StringBuffer();
-    if (d.meetingDate.trim().isNotEmpty) {
-      buf.writeln('- 会议日期：${d.meetingDate.trim()}');
+    if (includeMeta) {
+      if (d.meetingDate.trim().isNotEmpty) {
+        buf.writeln('- 会议日期：${d.meetingDate.trim()}');
+      }
+      buf.writeln('- 记录时间：${d.displayTime}');
+      buf.writeln();
     }
-    buf.writeln('- 记录时间：${d.displayTime}');
-    buf.writeln();
 
     if (summary.isNotEmpty) {
       buf.writeln(summary);
@@ -1190,6 +1269,32 @@ class _NativeMeetingDetailPageState extends State<NativeMeetingDetailPage> {
       'DRAFT' => '草稿',
       _ => status.isEmpty ? '处理中' : status,
     };
+  }
+
+  Color _statusColor(String status) {
+    return switch (status.toUpperCase()) {
+      'GENERATED' => DunesColors.resolve(context, DunesColors.green),
+      'TRANSCRIBING' ||
+      'GENERATING' => DunesColors.resolve(context, DunesColors.amber),
+      'FAILED' => DunesColors.resolve(context, DunesColors.coral),
+      _ => DunesColors.resolve(context, DunesColors.text3),
+    };
+  }
+
+  Color _speakerColor(String speaker) {
+    const palette = <Color>[
+      Color(0xFF6B5CE7),
+      Color(0xFF2B7FD9),
+      Color(0xFF1F9D73),
+      Color(0xFFD97706),
+      Color(0xFFC24178),
+      Color(0xFF0E8FA8),
+    ];
+    var hash = 0;
+    for (final code in speaker.codeUnits) {
+      hash = (hash * 31 + code) & 0x7FFFFFFF;
+    }
+    return DunesColors.resolve(context, palette[hash % palette.length]);
   }
 
   String _formatMillis(int ms) {
@@ -1489,7 +1594,7 @@ class _NativeMeetingDetailPageState extends State<NativeMeetingDetailPage> {
   }
 
   Future<void> _copyMeetingSummary(NativeMeetingDetail d) async {
-    final text = _summaryDisplayMarkdown(d).trim();
+    final text = _summaryDisplayMarkdown(d, includeMeta: true).trim();
     if (text.isEmpty) {
       showDunesToast(context, '暂无可复制的会议纪要');
       return;
@@ -1502,29 +1607,48 @@ class _NativeMeetingDetailPageState extends State<NativeMeetingDetailPage> {
 
   void _jumpToDetailSection(int idx) {
     HapticFeedback.selectionClick();
+    final needsExpand = idx == 2 && !_transcriptExpanded;
     setState(() {
       _activeSectionIdx = idx;
-      if (idx == 2 && !_transcriptExpanded) {
+      if (needsExpand) {
         _transcriptExpanded = true;
       }
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!mounted || !_detailScrollController.hasClients) return;
       final key = switch (idx) {
         0 => _summarySectionKey,
         1 => _tasksSectionKey,
         _ => _transcriptSectionKey,
       };
-      final targetCtx = key.currentContext;
-      if (targetCtx == null) return;
-      Scrollable.ensureVisible(
-        targetCtx,
-        duration: MediaQuery.disableAnimationsOf(context)
-            ? Duration.zero
-            : const Duration(milliseconds: 240),
-        curve: Curves.easeOutCubic,
-        alignment: 0.04,
+      if (idx == 1 && _sectionHeight(_tasksSectionKey) <= 1) {
+        showDunesToast(context, '当前会议暂无任务建议');
+      }
+      final deltaY = _sectionRelativeTop(key);
+      if (deltaY == null) return;
+      final pos = _detailScrollController.position;
+      final targetOffset = (_detailScrollController.offset + deltaY - 12).clamp(
+        0.0,
+        pos.maxScrollExtent,
       );
+      final duration = MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 260);
+      _programmaticScrolling = true;
+      if (duration == Duration.zero) {
+        _detailScrollController.jumpTo(targetOffset);
+        _programmaticScrolling = false;
+      } else {
+        _detailScrollController
+            .animateTo(
+              targetOffset,
+              duration: duration,
+              curve: Curves.easeOutCubic,
+            )
+            .whenComplete(() {
+              _programmaticScrolling = false;
+            });
+      }
     });
   }
 
@@ -1817,319 +1941,487 @@ class _NativeMeetingDetailPageState extends State<NativeMeetingDetailPage> {
     }
     if (_error != null && d == null) return _buildErrorState();
     if (d == null) return _buildEmptyState();
-    final listView = ListView(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 100),
-      children: [
-        if (!summaryOnly) ...[
-          if (MeetingUploadCoordinator.instance.jobForMeeting(d.meetingId)
-              case final job?)
-            _buildUploadBanner(job),
-          _buildHero(d),
-          const SizedBox(height: 16),
-          if (d.audioPlayUrl.isNotEmpty ||
-              d.audioObjectKey.isNotEmpty) ...[
-            _buildAudioCard(),
-            const SizedBox(height: 16),
+    final listView = Scrollbar(
+      key: _scrollViewportKey,
+      controller: _detailScrollController,
+      thumbVisibility: isDesktopCommOnly,
+      child: SingleChildScrollView(
+        controller: _detailScrollController,
+        padding: EdgeInsets.fromLTRB(
+          16,
+          12,
+          16,
+          isDesktopCommOnly ? 40 : 100,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+          if (!summaryOnly) ...[
+            if (MeetingUploadCoordinator.instance.jobForMeeting(d.meetingId)
+                case final job?)
+              _buildUploadBanner(job),
+            _buildHero(d),
+            const SizedBox(height: 12),
+            if (d.audioPlayUrl.isNotEmpty ||
+                d.audioObjectKey.isNotEmpty) ...[
+              _buildAudioCard(),
+              const SizedBox(height: 12),
+            ],
+          ],
+          KeyedSubtree(
+            key: _summarySectionKey,
+            child: _buildSection(
+              title: '会议摘要',
+              icon: Icons.auto_awesome_outlined,
+              trailing: summaryOnly || readOnly
+                  ? (summaryOnly
+                        // AppBar 已提供「存入我的知识库」与下载，避免重复入口。
+                        ? null
+                        : _buildSummaryExportMenu(d))
+                  : _buildSummarySectionTrailing(d),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (_summaryDisplayMarkdown(
+                    d,
+                    includeMeta: summaryOnly,
+                  ).isNotEmpty)
+                    MeetingMinutesMarkdown(
+                      markdown: _summaryDisplayMarkdown(
+                        d,
+                        includeMeta: summaryOnly,
+                      ),
+                    )
+                  else
+                    Text(
+                      _summaryText(d),
+                      style: DunesTypography.sans(
+                        fontSize: 14,
+                        color: d.status.toUpperCase() == 'DRAFT'
+                            ? DunesColors.resolve(
+                                context,
+                                DunesColors.brandPurpleDeep,
+                              )
+                            : DunesColors.resolve(context, DunesColors.text2),
+                        height: 1.7,
+                        context: context,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          if (!summaryOnly &&
+              !readOnly &&
+              d.organizerUserId == widget.session.userId)
+            MeetingDirectionFollowup(
+              session: widget.session,
+              meetingId: d.meetingId,
+              summary: d.summary,
+            )
+          else if (!summaryOnly)
+            MeetingDirectionSummary(summary: d.summary),
+          // 任务建议与联动：组织者可见（非组织者拿到空数据，整块不渲染）
+          if (!summaryOnly && !readOnly)
+            KeyedSubtree(
+              key: _tasksSectionKey,
+              child: MeetingTaskSuggestionsSection(
+                session: widget.session,
+                meetingId: d.meetingId,
+                canLinkTasks: d.organizerUserId == widget.session.userId,
+                meeting: d,
+              ),
+            ),
+          if (!summaryOnly) ...[
+            const SizedBox(height: 14),
+            KeyedSubtree(
+              key: _transcriptSectionKey,
+              child: _buildTranscriptSection(d),
+            ),
+            const SizedBox(height: 18),
+            if (!readOnly && _isDraftWithAudio(d)) ...[
+              FilledButton.icon(
+                onPressed: _startingTranscription
+                    ? null
+                    : _startTranscriptionFromDraft,
+                icon: _startingTranscription
+                    ? SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: DunesColors.resolve(context, Colors.white),
+                        ),
+                      )
+                    : const Icon(Icons.play_arrow_rounded),
+                label: Text(
+                  _startingTranscription ? '启动中...' : '开始转写并生成纪要',
+                ),
+                style: FilledButton.styleFrom(
+                  backgroundColor: DunesColors.resolve(
+                    context,
+                    DunesColors.brandPurple,
+                    role: DunesColorRole.surface,
+                  ),
+                  foregroundColor: DunesColors.resolve(
+                    context,
+                    Colors.white,
+                  ),
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
+            if (!readOnly && _canRegenerate(d)) ...[
+              OutlinedButton.icon(
+                onPressed: _regenerating ? null : _regenerate,
+                icon: _regenerating
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh_rounded),
+                label: Text(_regenerating ? '处理中...' : _regenerateLabel(d)),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: DunesColors.resolve(
+                    context,
+                    DunesColors.brandPurpleDeep,
+                  ),
+                  side: BorderSide(
+                    color: DunesColors.resolve(
+                      context,
+                      DunesColors.brandPurpleLine,
+                      role: DunesColorRole.border,
+                    ),
+                  ),
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ),
+            ],
           ],
         ],
-        KeyedSubtree(
-          key: _summarySectionKey,
-          child: _buildSection(
-            title: '会议摘要',
-                icon: Icons.auto_awesome_outlined,
-                trailing: summaryOnly || readOnly
-                    ? (summaryOnly
-                          // AppBar 已提供「存入我的知识库」与下载，避免重复入口。
-                          ? null
-                          : _buildSummaryExportMenu(d))
-                    : _buildSummarySectionTrailing(d),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (_kbUploaded || _isKbUploadStale(d))
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Row(
-                          children: [
-                            Icon(
-                              _isKbUploadStale(d)
-                                  ? Icons.cloud_sync_outlined
-                                  : Icons.check_circle_outline,
-                              size: 14,
-                              color: _isKbUploadStale(d)
-                                  ? DunesColors.resolve(
-                                      context,
-                                      DunesColors.brandPurpleDeep,
-                                    )
-                                  : DunesColors.resolve(
-                                      context,
-                                      DunesColors.readReceipt,
-                                    ),
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              _isKbUploadStale(d)
-                                  ? '知识库内容可能已过期，请重新上传'
-                                  : '已同步至知识库',
-                              style: DunesTypography.sans(
-                                fontSize: 12,
-                                color: _isKbUploadStale(d)
-                                    ? DunesColors.resolve(
-                                        context,
-                                        DunesColors.brandPurpleDeep,
-                                      )
-                                    : DunesColors.resolve(
-                                        context,
-                                        DunesColors.readReceipt,
-                                      ),
-                                context: context,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    if (_summaryDisplayMarkdown(d).isNotEmpty)
-                      MeetingMinutesMarkdown(
-                        markdown: _summaryDisplayMarkdown(d),
-                      )
-                    else
-                      Text(
-                        _summaryText(d),
-                        style: DunesTypography.sans(
-                          fontSize: 14,
-                          color: d.status.toUpperCase() == 'DRAFT'
-                              ? DunesColors.resolve(
-                                  context,
-                                  DunesColors.brandPurpleDeep,
-                                )
-                              : DunesColors.resolve(context, DunesColors.text2),
-                          height: 1.7,
-                          context: context,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              ),
-              // 任务建议：组织者可见（非组织者拿到空数据，整块不渲染）
-              if (!summaryOnly && !readOnly)
-                KeyedSubtree(
-                  key: _tasksSectionKey,
-                  child: MeetingTaskSuggestionsSection(
-                    session: widget.session,
-                    meetingId: d.meetingId,
-                    canLinkTasks: d.organizerUserId == widget.session.userId,
-                  ),
-                ),
-              if (!summaryOnly) ...[
-                const SizedBox(height: 16),
-                KeyedSubtree(
-                  key: _transcriptSectionKey,
-                  child: _buildSection(
-                    title: '原始逐句转写',
-                  icon: Icons.article_outlined,
-                  trailing: d.transcriptSegments.isNotEmpty
-                      ? TextButton.icon(
-                          onPressed: () {
-                            setState(
-                              () => _transcriptExpanded = !_transcriptExpanded,
-                            );
-                          },
-                          icon: Icon(
-                            _transcriptExpanded
-                                ? Icons.keyboard_arrow_up_rounded
-                                : Icons.keyboard_arrow_down_rounded,
-                            size: 18,
-                          ),
-                          label: Text(_transcriptExpanded ? '收起' : '展开'),
-                        )
-                      : null,
-                  child: d.transcriptSegments.isEmpty
-                      ? Text(
-                          _transcriptEmptyText(d),
-                          style: DunesTypography.sans(
-                            fontSize: 13,
-                            color: DunesColors.resolve(
-                              context,
-                              DunesColors.text3,
-                            ),
-                            context: context,
-                          ),
-                        )
-                      : _transcriptExpanded
-                      ? Column(
-                          children:
-                              d.transcriptSegments
-                                  .take(_segmentVisibleCount)
-                                  .map<Widget>(
-                                    (seg) => Container(
-                                      width: double.infinity,
-                                      margin: const EdgeInsets.only(bottom: 8),
-                                      padding: const EdgeInsets.all(10),
-                                      decoration: BoxDecoration(
-                                        color: DunesColors.resolve(
-                                          context,
-                                          DunesColors.bgSoft,
-                                          role: DunesColorRole.surface,
-                                        ),
-                                        borderRadius: BorderRadius.circular(10),
-                                      ),
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            '${seg.speaker} · ${_formatMillis(seg.startMs)}',
-                                            style: DunesTypography.sans(
-                                              fontSize: 11,
-                                              color: DunesColors.resolve(
-                                                context,
-                                                DunesColors.text3,
-                                              ),
-                                              context: context,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 4),
-                                          Text(
-                                            seg.text,
-                                            style: DunesTypography.sans(
-                                              fontSize: 13,
-                                              color: DunesColors.resolve(
-                                                context,
-                                                DunesColors.text2,
-                                              ),
-                                              height: 1.45,
-                                              context: context,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  )
-                                  .toList()
-                                ..addAll(
-                                  _segmentVisibleCount <
-                                          d.transcriptSegments.length
-                                      ? <Widget>[
-                                          Padding(
-                                            padding: const EdgeInsets.only(
-                                              top: 4,
-                                            ),
-                                            child: OutlinedButton.icon(
-                                              onPressed: _loadMoreSegments,
-                                              icon: const Icon(
-                                                Icons.expand_more_rounded,
-                                              ),
-                                              label: Text(
-                                                '加载更多（$_segmentVisibleCount/${d.transcriptSegments.length}）',
-                                              ),
-                                            ),
-                                          ),
-                                        ]
-                                      : const <Widget>[],
-                                ),
-                        )
-                      : Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: DunesColors.resolve(
-                              context,
-                              DunesColors.bgSoft,
-                              role: DunesColorRole.surface,
-                            ),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            '共 ${d.transcriptSegments.length} 条逐句转写，点击右上角展开查看',
-                            style: DunesTypography.sans(
-                              fontSize: 13,
-                              color: DunesColors.resolve(
-                                context,
-                                DunesColors.text3,
-                              ),
-                              context: context,
-                            ),
-                          ),
-                        ),
-                ),
-                ),
-                const SizedBox(height: 20),
-                if (!readOnly && _isDraftWithAudio(d)) ...[
-                  FilledButton.icon(
-                    onPressed: _startingTranscription
-                        ? null
-                        : _startTranscriptionFromDraft,
-                    icon: _startingTranscription
-                        ? SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: DunesColors.resolve(context, Colors.white),
-                            ),
-                          )
-                        : const Icon(Icons.play_arrow_rounded),
-                    label: Text(
-                      _startingTranscription ? '启动中...' : '开始转写并生成纪要',
-                    ),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: DunesColors.resolve(
-                        context,
-                        DunesColors.brandPurple,
-                        role: DunesColorRole.surface,
-                      ),
-                      foregroundColor: DunesColors.resolve(
-                        context,
-                        Colors.white,
-                      ),
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                ],
-                if (!readOnly && _canRegenerate(d)) ...[
-                  OutlinedButton.icon(
-                    onPressed: _regenerating ? null : _regenerate,
-                    icon: _regenerating
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.refresh_rounded),
-                    label: Text(_regenerating ? '处理中...' : _regenerateLabel(d)),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: DunesColors.resolve(
-                        context,
-                        DunesColors.brandPurpleDeep,
-                      ),
-                      side: BorderSide(
-                        color: DunesColors.resolve(
-                          context,
-                          DunesColors.brandPurpleLine,
-                          role: DunesColorRole.border,
-                        ),
-                      ),
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ],
-          );
+        ),
+      ),
+    );
     if (summaryOnly) return listView;
     return Column(
       children: [
         _buildStickySectionBar(d, readOnly),
         Expanded(child: listView),
       ],
+    );
+  }
+
+  Widget _buildTranscriptSection(NativeMeetingDetail d) {
+    final hasAudio =
+        d.audioPlayUrl.isNotEmpty || d.audioObjectKey.isNotEmpty;
+    final query = _transcriptSearch.text.trim().toLowerCase();
+    final filtered = query.isEmpty
+        ? d.transcriptSegments
+        : d.transcriptSegments
+              .where(
+                (seg) =>
+                    seg.text.toLowerCase().contains(query) ||
+                    seg.speaker.toLowerCase().contains(query),
+              )
+              .toList(growable: false);
+    final visibleSegments = query.isEmpty
+        ? filtered.take(_segmentVisibleCount).toList(growable: false)
+        : filtered;
+
+    return _buildSection(
+      title: d.transcriptSegments.isEmpty
+          ? '原始逐句转写'
+          : '原始逐句转写 (${d.transcriptSegments.length})',
+      icon: Icons.article_outlined,
+      trailing: d.transcriptSegments.isNotEmpty
+          ? TextButton.icon(
+              onPressed: () {
+                setState(() => _transcriptExpanded = !_transcriptExpanded);
+              },
+              icon: Icon(
+                _transcriptExpanded
+                    ? Icons.keyboard_arrow_up_rounded
+                    : Icons.keyboard_arrow_down_rounded,
+                size: 18,
+              ),
+              label: Text(_transcriptExpanded ? '收起' : '展开'),
+            )
+          : null,
+      child: d.transcriptSegments.isEmpty
+          ? Text(
+              _transcriptEmptyText(d),
+              style: DunesTypography.sans(
+                fontSize: 13,
+                color: DunesColors.resolve(context, DunesColors.text3),
+                context: context,
+              ),
+            )
+          : !_transcriptExpanded
+          ? InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: () => setState(() => _transcriptExpanded = true),
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 11,
+                ),
+                decoration: BoxDecoration(
+                  color: DunesColors.resolve(
+                    context,
+                    DunesColors.bgSoft,
+                    role: DunesColorRole.surface,
+                  ),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '共 ${d.transcriptSegments.length} 条逐句转写，点击展开查看${hasAudio ? '（支持点击时间点跳播录音）' : ''}',
+                        style: DunesTypography.sans(
+                          fontSize: 12.5,
+                          color: DunesColors.resolve(
+                            context,
+                            DunesColors.text2,
+                          ),
+                          context: context,
+                        ),
+                      ),
+                    ),
+                    Icon(
+                      Icons.expand_more_rounded,
+                      size: 18,
+                      color: DunesColors.resolve(context, DunesColors.text3),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (d.transcriptSegments.length > 5) ...[
+                  SizedBox(
+                    height: 36,
+                    child: TextField(
+                      controller: _transcriptSearch,
+                      onChanged: (_) => setState(() {}),
+                      style: DunesTypography.sans(
+                        fontSize: 12.5,
+                        color: DunesColors.resolve(context, DunesColors.text),
+                        context: context,
+                      ),
+                      decoration: InputDecoration(
+                        hintText: '搜索发言人或原话…',
+                        hintStyle: DunesTypography.sans(
+                          fontSize: 12,
+                          color: DunesColors.resolve(
+                            context,
+                            DunesColors.text3,
+                          ),
+                          context: context,
+                        ),
+                        prefixIcon: Icon(
+                          Icons.search_rounded,
+                          size: 16,
+                          color: DunesColors.resolve(
+                            context,
+                            DunesColors.text3,
+                          ),
+                        ),
+                        suffixIcon: query.isEmpty
+                            ? null
+                            : IconButton(
+                                padding: EdgeInsets.zero,
+                                icon: const Icon(Icons.close_rounded, size: 15),
+                                onPressed: () {
+                                  _transcriptSearch.clear();
+                                  setState(() {});
+                                },
+                              ),
+                        filled: true,
+                        fillColor: DunesColors.resolve(
+                          context,
+                          DunesColors.bgSoft,
+                          role: DunesColorRole.surface,
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(vertical: 0),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(9),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                ],
+                if (visibleSegments.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Text(
+                      '未找到包含「${_transcriptSearch.text.trim()}」的转写内容',
+                      style: DunesTypography.sans(
+                        fontSize: 12.5,
+                        color: DunesColors.resolve(context, DunesColors.text3),
+                        context: context,
+                      ),
+                    ),
+                  )
+                else
+                  StreamBuilder<Duration>(
+                    stream: _player.positionStream,
+                    builder: (context, posSnap) {
+                      final posMs = (posSnap.data ?? Duration.zero)
+                          .inMilliseconds;
+                      final playingOrSeeked = posMs > 0 || _player.playing;
+                      return Column(
+                        children: [
+                          for (final seg in visibleSegments)
+                            _buildTranscriptSegmentRow(
+                              seg,
+                              hasAudio: hasAudio,
+                              isActive:
+                                  playingOrSeeked &&
+                                  posMs >= seg.startMs &&
+                                  (seg.endMs <= seg.startMs ||
+                                      posMs <= seg.endMs),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+                if (query.isEmpty &&
+                    _segmentVisibleCount < d.transcriptSegments.length)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: OutlinedButton.icon(
+                      onPressed: _loadMoreSegments,
+                      icon: const Icon(Icons.expand_more_rounded, size: 18),
+                      label: Text(
+                        '加载更多（$_segmentVisibleCount/${d.transcriptSegments.length}）',
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+    );
+  }
+
+  Widget _buildTranscriptSegmentRow(
+    NativeTranscriptSegment seg, {
+    required bool hasAudio,
+    required bool isActive,
+  }) {
+    final speaker = seg.speaker.trim().isEmpty ? '发言人' : seg.speaker.trim();
+    final speakerColor = _speakerColor(speaker);
+    final accent = DunesColors.resolve(context, DunesColors.brandPurple);
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.fromLTRB(11, 9, 11, 10),
+      decoration: BoxDecoration(
+        color: isActive
+            ? DunesColors.resolve(
+                context,
+                DunesColors.brandPurpleSoft,
+                role: DunesColorRole.surface,
+              )
+            : DunesColors.resolve(
+                context,
+                DunesColors.bgSoft,
+                role: DunesColorRole.surface,
+              ),
+        borderRadius: BorderRadius.circular(10),
+        border: isActive
+            ? Border.all(color: accent.withValues(alpha: 0.45))
+            : null,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: DunesColors.resolveNullable(
+                    context,
+                    speakerColor.withValues(alpha: 0.12),
+                    role: DunesColorRole.surface,
+                  ),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  speaker,
+                  style: DunesTypography.sans(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: speakerColor,
+                    context: context,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              InkWell(
+                borderRadius: BorderRadius.circular(6),
+                onTap: hasAudio ? () => unawaited(_seekAndPlay(seg.startMs)) : null,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 5,
+                    vertical: 2,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (hasAudio) ...[
+                        Icon(
+                          isActive
+                              ? Icons.volume_up_rounded
+                              : Icons.play_arrow_rounded,
+                          size: 13,
+                          color: isActive
+                              ? accent
+                              : DunesColors.resolve(context, DunesColors.text3),
+                        ),
+                        const SizedBox(width: 2),
+                      ],
+                      Text(
+                        _formatMillis(seg.startMs),
+                        style: DunesTypography.mono(
+                          fontSize: 11,
+                          color: isActive
+                              ? accent
+                              : DunesColors.resolve(context, DunesColors.text3),
+                          context: context,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          Text(
+            seg.text,
+            style: DunesTypography.sans(
+              fontSize: 13.5,
+              color: DunesColors.resolve(context, DunesColors.text2),
+              height: 1.55,
+              context: context,
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -2295,15 +2587,32 @@ class _NativeMeetingDetailPageState extends State<NativeMeetingDetailPage> {
   }
 
   Widget _buildHero(NativeMeetingDetail? d) {
+    final status = d?.status ?? '';
+    final upperStatus = status.toUpperCase();
+    final statusColor = _statusColor(status);
+    final isProcessing =
+        upperStatus == 'TRANSCRIBING' || upperStatus == 'GENERATING';
+    final showProgress =
+        isProcessing &&
+        (d?.asrProgress ?? 0) > 0 &&
+        (d?.asrProgress ?? 0) < 100;
+    final durationSecs = d?.audioDurationSeconds ?? 0;
+    final hasKb = d != null && (_kbUploaded || _isKbUploadStale(d));
+    final kbStale = d != null && _isKbUploadStale(d);
+    final kbColor = kbStale
+        ? DunesColors.resolve(context, DunesColors.brandPurpleDeep)
+        : DunesColors.resolve(context, DunesColors.readReceipt);
+    final muted = DunesColors.resolve(context, DunesColors.text3);
+
     return Container(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.fromLTRB(16, 15, 16, 14),
       decoration: BoxDecoration(
         color: DunesColors.resolve(
           context,
           Colors.white,
           role: DunesColorRole.surface,
         ),
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(
           color: DunesColors.resolve(
             context,
@@ -2318,97 +2627,150 @@ class _NativeMeetingDetailPageState extends State<NativeMeetingDetailPage> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  color: DunesColors.resolve(
-                    context,
-                    DunesColors.brandPurpleSoft,
-                    role: DunesColorRole.surface,
-                  ),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Icon(
-                  Icons.mic_rounded,
-                  color: DunesColors.resolve(context, DunesColors.brandPurple),
-                  size: 26,
-                ),
-              ),
-              const SizedBox(width: 12),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      d?.title.isNotEmpty == true ? d!.title : '未命名会议',
-                      style: DunesTypography.sans(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w600,
-                        color: DunesColors.resolve(context, DunesColors.text),
-                        context: context,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      d?.displayTime ?? '未设置时间',
-                      style: DunesTypography.sans(
-                        fontSize: 12,
-                        color: DunesColors.resolve(context, DunesColors.text3),
-                        context: context,
-                      ),
-                    ),
-                  ],
+                child: Text(
+                  d?.title.isNotEmpty == true ? d!.title : '未命名会议',
+                  style: DunesTypography.sans(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: DunesColors.resolve(context, DunesColors.text),
+                    height: 1.35,
+                    context: context,
+                  ),
                 ),
               ),
+              const SizedBox(width: 10),
               Container(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 5,
+                  horizontal: 9,
+                  vertical: 4,
                 ),
                 decoration: BoxDecoration(
-                  color: DunesColors.resolve(
+                  color: DunesColors.resolveNullable(
                     context,
-                    DunesColors.amberSoft,
+                    statusColor.withValues(alpha: 0.12),
                     role: DunesColorRole.surface,
                   ),
                   borderRadius: BorderRadius.circular(999),
                 ),
                 child: Text(
-                  _statusLabel(d?.status ?? ''),
+                  _statusLabel(status),
                   style: DunesTypography.sans(
                     fontSize: 11,
                     fontWeight: FontWeight.w600,
-                    color: DunesColors.resolve(context, DunesColors.amber),
+                    color: statusColor,
                     context: context,
                   ),
                 ),
               ),
             ],
           ),
-          if ((d?.asrProgress ?? 0) > 0) ...[
-            const SizedBox(height: 14),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(999),
-              child: LinearProgressIndicator(
-                value: (d!.asrProgress.clamp(0, 100)) / 100,
-                minHeight: 6,
-                backgroundColor: DunesColors.resolve(
-                  context,
-                  DunesColors.bgSoft,
-                  role: DunesColorRole.surface,
+          const SizedBox(height: 8),
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
+            runSpacing: 6,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.schedule_rounded, size: 13.5, color: muted),
+                  const SizedBox(width: 4),
+                  Text(
+                    d?.displayTime ?? '未设置时间',
+                    style: DunesTypography.sans(
+                      fontSize: 12,
+                      color: muted,
+                      context: context,
+                    ),
+                  ),
+                ],
+              ),
+              if (durationSecs > 0)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.graphic_eq_rounded, size: 13.5, color: muted),
+                    const SizedBox(width: 4),
+                    Text(
+                      _formatDuration(Duration(seconds: durationSecs)),
+                      style: DunesTypography.mono(
+                        fontSize: 11.5,
+                        color: muted,
+                        context: context,
+                      ),
+                    ),
+                  ],
                 ),
-                color: DunesColors.resolve(context, DunesColors.brandPurple),
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              '转写进度 ${d.asrProgress}%',
-              style: DunesTypography.sans(
-                fontSize: 11,
-                color: DunesColors.resolve(context, DunesColors.text3),
-                context: context,
-              ),
+              if (hasKb)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: DunesColors.resolveNullable(
+                      context,
+                      kbColor.withValues(alpha: 0.10),
+                      role: DunesColorRole.surface,
+                    ),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        kbStale
+                            ? Icons.cloud_sync_outlined
+                            : Icons.cloud_done_outlined,
+                        size: 12.5,
+                        color: kbColor,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        kbStale ? '知识库待更新' : '已同步知识库',
+                        style: DunesTypography.sans(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w500,
+                          color: kbColor,
+                          context: context,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+          if (showProgress) ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(999),
+                    child: LinearProgressIndicator(
+                      value: (d!.asrProgress.clamp(0, 100)) / 100,
+                      minHeight: 5,
+                      backgroundColor: DunesColors.resolve(
+                        context,
+                        DunesColors.bgSoft,
+                        role: DunesColorRole.surface,
+                      ),
+                      color: statusColor,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Text(
+                  '转写进度 ${d.asrProgress}%',
+                  style: DunesTypography.sans(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    color: statusColor,
+                    context: context,
+                  ),
+                ),
+              ],
             ),
           ],
         ],
@@ -2417,15 +2779,16 @@ class _NativeMeetingDetailPageState extends State<NativeMeetingDetailPage> {
   }
 
   Widget _buildAudioCard() {
+    final accent = DunesColors.resolve(context, DunesColors.brandPurple);
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
         color: DunesColors.resolve(
           context,
           Colors.white,
           role: DunesColorRole.surface,
         ),
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(
           color: DunesColors.resolve(
             context,
@@ -2451,100 +2814,98 @@ class _NativeMeetingDetailPageState extends State<NativeMeetingDetailPage> {
                   borderRadius: BorderRadius.circular(999),
                   onTap: _playAudio,
                   child: SizedBox(
-                    width: 52,
-                    height: 52,
+                    width: 38,
+                    height: 38,
                     child: Icon(
                       playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
                       color: DunesColors.resolve(context, Colors.white),
-                      size: 30,
+                      size: 22,
                     ),
                   ),
                 ),
               );
             },
           ),
-          const SizedBox(width: 14),
+          const SizedBox(width: 10),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '会议录音',
-                  style: DunesTypography.sans(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: DunesColors.resolve(context, DunesColors.text),
-                    context: context,
+            child: StreamBuilder<Duration?>(
+              stream: _player.durationStream,
+              builder: (context, snapshot) {
+                final detail = _detail;
+                final fallbackTotal = Duration(
+                  seconds: (detail?.audioDurationSeconds ?? 0).clamp(
+                    0,
+                    24 * 60 * 60,
                   ),
-                ),
-                const SizedBox(height: 4),
-                StreamBuilder<Duration?>(
-                  stream: _player.durationStream,
-                  builder: (context, snapshot) {
-                    final detail = _detail;
-                    final fallbackTotal = Duration(
-                      seconds: (detail?.audioDurationSeconds ?? 0).clamp(
-                        0,
-                        24 * 60 * 60,
-                      ),
+                );
+                final total =
+                    (snapshot.data ?? _player.duration ?? fallbackTotal);
+                final totalMs = total.inMilliseconds;
+                return StreamBuilder<Duration>(
+                  stream: _player.positionStream,
+                  builder: (context, posSnap) {
+                    final position = posSnap.data ?? Duration.zero;
+                    final posMs = position.inMilliseconds.clamp(
+                      0,
+                      totalMs > 0 ? totalMs : 0,
                     );
-                    final total =
-                        (snapshot.data ?? _player.duration ?? fallbackTotal);
-                    final totalMs = total.inMilliseconds;
-                    return StreamBuilder<Duration>(
-                      stream: _player.positionStream,
-                      builder: (context, posSnap) {
-                        final position = posSnap.data ?? Duration.zero;
-                        final posMs = position.inMilliseconds.clamp(
-                          0,
-                          totalMs > 0 ? totalMs : 0,
-                        );
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '${_formatDuration(position)} / ${_formatDuration(total)}',
-                              style: DunesTypography.sans(
-                                fontSize: 12,
-                                color: DunesColors.resolve(
-                                  context,
-                                  DunesColors.text3,
-                                ),
-                                context: context,
+                    return Row(
+                      children: [
+                        Expanded(
+                          child: SliderTheme(
+                            data: SliderTheme.of(context).copyWith(
+                              trackHeight: 3.5,
+                              activeTrackColor: accent,
+                              inactiveTrackColor: DunesColors.resolve(
+                                context,
+                                DunesColors.borderSoft,
+                                role: DunesColorRole.surface,
+                              ),
+                              thumbColor: accent,
+                              thumbShape: const RoundSliderThumbShape(
+                                enabledThumbRadius: 6,
+                              ),
+                              overlayShape: const RoundSliderOverlayShape(
+                                overlayRadius: 12,
                               ),
                             ),
-                            const SizedBox(height: 8),
-                            SliderTheme(
-                              data: SliderTheme.of(context).copyWith(
-                                trackHeight: 4,
-                                thumbShape: const RoundSliderThumbShape(
-                                  enabledThumbRadius: 7,
-                                ),
-                              ),
-                              child: Slider(
-                                value: posMs.toDouble(),
-                                min: 0,
-                                max: totalMs > 0 ? totalMs.toDouble() : 1,
-                                onChanged: totalMs > 0
-                                    ? (v) => _player.seek(
-                                        Duration(milliseconds: v.round()),
-                                      )
-                                    : null,
-                              ),
+                            child: Slider(
+                              value: posMs.toDouble(),
+                              min: 0,
+                              max: totalMs > 0 ? totalMs.toDouble() : 1,
+                              onChanged: totalMs > 0
+                                  ? (v) => _player.seek(
+                                      Duration(milliseconds: v.round()),
+                                    )
+                                  : null,
                             ),
-                          ],
-                        );
-                      },
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          '${_formatDuration(position)} / ${_formatDuration(total)}',
+                          style: DunesTypography.mono(
+                            fontSize: 11.5,
+                            color: DunesColors.resolve(
+                              context,
+                              DunesColors.text3,
+                            ),
+                            context: context,
+                          ),
+                        ),
+                      ],
                     );
                   },
-                ),
-              ],
+                );
+              },
             ),
           ),
+          const SizedBox(width: 4),
           IconButton(
+            visualDensity: VisualDensity.compact,
             onPressed: _downloadingAudio ? null : _downloadAudio,
-            icon: const Icon(Icons.download_rounded),
-            color: DunesColors.resolve(context, DunesColors.brandPurple),
+            icon: const Icon(Icons.download_rounded, size: 20),
+            color: accent,
             tooltip: '下载录音',
           ),
         ],

@@ -12,6 +12,7 @@ import '../chat/im_celebration.dart';
 import '../shell/dunes_toast.dart';
 import 'native_task_action_page.dart';
 import 'native_task_daily_report_page.dart';
+import '../weekly_report/native_weekly_report_page.dart';
 import 'native_task_detail_page.dart';
 import 'native_task_form.dart';
 import 'native_task_management_pane.dart';
@@ -1107,6 +1108,8 @@ class _NativeTaskHomePaneState extends State<NativeTaskHomePane> {
                               ),
                               const SizedBox(width: 12),
                               _dailyStatusChip(compact: true),
+                              const SizedBox(width: 8),
+                              _weeklyReportChip(compact: true),
                             ],
                             if (screenW < 720) ...[
                               const SizedBox(width: 6),
@@ -1127,6 +1130,8 @@ class _NativeTaskHomePaneState extends State<NativeTaskHomePane> {
                         if (!isWide) ...[
                           const SizedBox(height: 10),
                           _dailyStatusChip(compact: false),
+                          const SizedBox(height: 8),
+                          _weeklyReportChip(compact: false),
                         ],
                         if (_scope == 'goals') ...[
                           const SizedBox(height: 10),
@@ -1267,6 +1272,68 @@ class _NativeTaskHomePaneState extends State<NativeTaskHomePane> {
                 ),
               ),
             ],
+            const SizedBox(width: 4),
+            Icon(
+              Icons.chevron_right_rounded,
+              size: 16,
+              color: DunesColors.resolve(context, DunesColors.text3),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _weeklyReportChip({bool compact = false}) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final hairline = (1 / MediaQuery.devicePixelRatioOf(context)).clamp(
+      0.33,
+      0.6,
+    );
+    const accent = Color(0xFF3B10B9);
+    return _TaskInteractiveSurface(
+      borderRadius: BorderRadius.circular(compact ? 11 : 14),
+      hoverColor: accent.withValues(alpha: isDark ? 0.16 : 0.08),
+      baseColor: isDark ? const Color(0xFF1F1D2C) : Colors.white,
+      borderColor: isDark
+          ? Colors.white.withValues(alpha: 0.08)
+          : const Color(0xFFDED9F2),
+      hoverBorderColor: accent.withValues(alpha: 0.45),
+      borderWidth: hairline,
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (ctx) => NativeWeeklyReportPage(
+            session: widget.session,
+            onBack: () => Navigator.of(ctx).pop(),
+          ),
+        ),
+      ),
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: compact ? 12 : 14,
+          vertical: compact ? 8 : 11,
+        ),
+        child: Row(
+          mainAxisSize: compact ? MainAxisSize.min : MainAxisSize.max,
+          children: [
+            Icon(
+              Icons.account_tree_rounded,
+              size: compact ? 16 : 18,
+              color: DunesColors.resolve(context, accent),
+            ),
+            const SizedBox(width: 7),
+            if (compact)
+              const Text(
+                '双树周报',
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+              )
+            else
+              const Expanded(
+                child: Text(
+                  '打开双树周报',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
             const SizedBox(width: 4),
             Icon(
               Icons.chevron_right_rounded,

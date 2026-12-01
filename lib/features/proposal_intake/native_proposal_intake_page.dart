@@ -46,6 +46,7 @@ import 'proposal_intake_service.dart';
 import 'proposal_business_cost_access.dart';
 import 'proposal_intake_ui.dart';
 import 'proposal_meeting_minutes.dart';
+import 'proposal_horizontal_topology.dart';
 import 'proposal_list_card.dart';
 import 'proposal_sla_widgets.dart';
 import 'settlement_catalog.dart';
@@ -12661,16 +12662,33 @@ class _ProposalIntakeFormState extends State<ProposalIntakeForm> {
       _row.status != 'pending_president' && _row.status != 'done';
 
   Widget _withMeetingMinutesFooter(Widget child) {
-    if (_isPurchase) return child;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [child, const SizedBox(height: 12), _meetingMinutesBind()],
+      children: [
+        child,
+        if (_row.id > 0) ...[
+          const SizedBox(height: 12),
+          ProposalHorizontalTopologySection(
+            session: widget.session,
+            proposalId: _row.id,
+            proposalTitle: _row.title,
+            proposalStatus: _row.status,
+            proposalVersion: _row.version,
+            proposalType: _isPurchase ? 'purchase' : 'sales',
+            minutes: proposalMeetingMinutesOf(_form),
+          ),
+        ],
+        const SizedBox(height: 12),
+        _meetingMinutesBind(),
+      ],
     );
   }
 
   Widget _meetingMinutesBind() {
     return ProposalMeetingMinutesBind(
       session: widget.session,
+      proposalId: _row.id,
+      proposalKind: _isPurchase ? 'purchase' : 'sales',
       minutes: proposalMeetingMinutesOf(_form),
       canEdit: _canBindMeetingMinutes,
       onChanged: (next) {
@@ -26155,7 +26173,7 @@ class _ProposalIntakeFormState extends State<ProposalIntakeForm> {
           ? _textField(
               field.$2,
               key,
-              required: true,
+              required: key != 'financeRemark',
               maxLines: longText ? 12 : 3,
               minLines: longText ? 2 : 1,
               fullWidth: longText,

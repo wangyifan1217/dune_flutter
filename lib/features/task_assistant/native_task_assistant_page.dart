@@ -21,6 +21,7 @@ import '../desktop/windows_desktop_tray.dart';
 import '../shell/dunes_toast.dart';
 import '../tasks/native_task_action_page.dart';
 import '../tasks/native_task_daily_report_page.dart';
+import '../weekly_report/native_weekly_report_page.dart';
 import '../tasks/native_task_detail_page.dart';
 import '../tasks/task_api.dart';
 import '../tasks/task_first_use_guide.dart';
@@ -781,6 +782,19 @@ class _NativeTaskAssistantPageState extends State<NativeTaskAssistantPage> {
                     color: _dailyPending ? const Color(0xFFE11D48) : null,
                     showDot: _dailyPending,
                     onPressed: () => _openDailyReport(),
+                  ),
+                if (!_showTasks)
+                  _compactHeaderAction(
+                    icon: Icons.account_tree_rounded,
+                    tooltip: '双树周报',
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (ctx) => NativeWeeklyReportPage(
+                          session: widget.session,
+                          onBack: () => Navigator.of(ctx).pop(),
+                        ),
+                      ),
+                    ),
                   ),
                 if (!_showTasks)
                   _compactHeaderAction(

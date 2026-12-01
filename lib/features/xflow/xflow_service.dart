@@ -1306,7 +1306,7 @@ class XflowService {
     final canWithdraw =
         st == 'pending' &&
         uid > 0 &&
-        (detail.createdById == uid || initiator == uid) &&
+        detail.createdById == uid &&
         trail != null;
     return XflowDetailBundle(
       detail: detail,

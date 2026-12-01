@@ -8214,7 +8214,6 @@ const kProposalSalesFinanceFillFields = <(String, String)>[
   ('channelReceiveAccount', '渠道侧收款账户'),
   ('generalBusinessAccount', '结算账户一'),
   ('prepaidAccount', '结算账户二'),
-  ('financeRemark', '财务备注'),
 ];
 
 List<String> proposalIntakeContractFillIssues(

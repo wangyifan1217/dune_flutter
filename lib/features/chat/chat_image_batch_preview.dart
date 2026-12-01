@@ -13,7 +13,7 @@ class ChatImageDraft {
   ChatImageDraft({
     required Uint8List bytes,
     required this.fileName,
-    this.sendAsOriginal = false,
+    this.sendAsOriginal = true,
   }) : sourceBytes = Uint8List.fromList(bytes),
        sourceFileName = fileName,
        bytes = bytes;

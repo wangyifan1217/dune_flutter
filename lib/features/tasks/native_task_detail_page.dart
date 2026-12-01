@@ -20,6 +20,7 @@ import 'task_change_dialog.dart';
 import 'task_first_use_guide.dart';
 import 'task_helper_picker.dart';
 import 'task_link_section.dart';
+import 'task_proposal_bind_section.dart';
 import 'task_models.dart';
 import 'task_postpone_dialog.dart';
 import 'task_widgets.dart';
@@ -2033,6 +2034,14 @@ class _NativeTaskDetailViewState extends State<NativeTaskDetailView> {
                     TaskAttachmentTile(session: widget.session, attachment: a),
                 ],
                 if (d.changeHistory.isNotEmpty) _buildChangeHistory(d),
+                if (!d.task.isPending) ...[
+                  const SizedBox(height: 16),
+                  TaskProposalBindSection(
+                    session: widget.session,
+                    taskId: d.task.id,
+                    canEdit: _canEditLinks && !_busy,
+                  ),
+                ],
                 if (d.task.isMain && !d.task.isPending) ...[
                   const SizedBox(height: 18),
                   TaskLinkSection(

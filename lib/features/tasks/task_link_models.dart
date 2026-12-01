@@ -63,7 +63,7 @@ class TaskBindRun {
     if (status != 'running') return false;
     final at = updatedAt;
     if (at == null) return false;
-    return DateTime.now().difference(at.toLocal()).inMinutes < 3;
+    return DateTime.now().difference(at.toLocal()).inMinutes < 6;
   }
 
   static TaskBindRun? fromJson(dynamic json) {
@@ -148,6 +148,8 @@ class TaskLinkCandidates {
   final List<TaskLinkCandidateDoc> docs;
 }
 
+const kMeetingTaskDirections = <String>['市场向', '科技向', '经营向', '其他'];
+
 class MeetingTaskSuggestion {
   const MeetingTaskSuggestion({
     required this.id,
@@ -155,6 +157,7 @@ class MeetingTaskSuggestion {
     required this.suggestedTitle,
     this.suggestedDescription = '',
     this.decisionExcerpt = '',
+    this.direction = '',
   });
 
   final int id;
@@ -162,6 +165,43 @@ class MeetingTaskSuggestion {
   final String suggestedTitle;
   final String suggestedDescription;
   final String decisionExcerpt;
+  final String direction;
+
+  /// 优先使用后端 AI 给出的方向；历史建议缺少 direction 时按关键词兜底归类。
+  String get effectiveDirection {
+    switch (direction.trim()) {
+      case '市场向':
+      case '业务向':
+        return '市场向';
+      case '科技向':
+      case '研发向':
+      case '技术向':
+        return '科技向';
+      case '经营向':
+      case '运营向':
+      case '财务向':
+        return '经营向';
+      case '其他':
+        return '其他';
+    }
+    final text = '$suggestedTitle $suggestedDescription $decisionExcerpt';
+    if (RegExp(
+      r'接口|系统|HIS|DID|平台|开发|研发|架构|技术|智能体|AI|模型|知识库|代码|部署|复用|数据孤岛|沙丘|米鹿',
+    ).hasMatch(text)) {
+      return '科技向';
+    }
+    if (RegExp(
+      r'盈利|毛利|收入|成本|预算|财务|绩效|结算|回款|周转|经营|利润|税|报价|定价',
+    ).hasMatch(text)) {
+      return '经营向';
+    }
+    if (RegExp(
+      r'市场|渠道|客户|推广|商保|直赔|医院|营销|合作|签约|销售|投流|方案|商业化|业务|品牌|生态',
+    ).hasMatch(text)) {
+      return '市场向';
+    }
+    return '其他';
+  }
 
   factory MeetingTaskSuggestion.fromJson(Map<String, dynamic> json) {
     return MeetingTaskSuggestion(
@@ -170,6 +210,7 @@ class MeetingTaskSuggestion {
       suggestedTitle: '${json['suggestedTitle'] ?? ''}',
       suggestedDescription: '${json['suggestedDescription'] ?? ''}',
       decisionExcerpt: '${json['decisionExcerpt'] ?? ''}',
+      direction: '${json['direction'] ?? ''}'.trim(),
     );
   }
 }
@@ -205,11 +246,13 @@ class MeetingTaskBindData {
     this.suggestions = const [],
     this.syncedTasks = const [],
     this.bindRun,
+    this.canRegenerate = false,
   });
 
   final List<MeetingTaskSuggestion> suggestions;
   final List<MeetingSyncedTask> syncedTasks;
   final TaskBindRun? bindRun;
+  final bool canRegenerate;
 
   bool get isEmpty =>
       suggestions.isEmpty && syncedTasks.isEmpty && bindRun == null;

@@ -8,6 +8,8 @@ import '../../core/util/friendly_error.dart';
 import '../../core/widgets/dunes_motion_kit.dart';
 import '../../core/widgets/org_folder_bar.dart';
 import '../auth/auth_session.dart';
+import '../tasks/task_link_api.dart';
+import 'meeting_direction_summary.dart';
 import 'meeting_list_cache.dart';
 import 'meeting_upload_coordinator.dart';
 import 'meeting_upload_storage.dart';
@@ -15,6 +17,11 @@ import 'native_meeting_models.dart';
 import 'native_meeting_service.dart';
 
 import '../shell/dunes_toast.dart';
+
+enum _MeetingStatusFilter { all, needsFollowup, generated, processing }
+
+enum _MeetingCardMenuAction { retryUpload, delete }
+
 class NativeMeetingListPage extends StatefulWidget {
   const NativeMeetingListPage({
     super.key,
@@ -37,6 +44,8 @@ class _NativeMeetingListPageState extends State<NativeMeetingListPage> {
   late final NativeMeetingService _service = NativeMeetingService(
     session: widget.session,
   );
+  late final TaskLinkApi _taskLinkApi = TaskLinkApi(widget.session);
+  Map<int, MeetingFollowupBadge> _followupBadges = const {};
   final ScrollController _scrollController = ScrollController();
   final TextEditingController _search = TextEditingController();
   List<NativeMeetingSummary> _rows = const [];
@@ -50,6 +59,7 @@ class _NativeMeetingListPageState extends State<NativeMeetingListPage> {
   String? _error;
   List<OrgFolderItem> _folders = const [];
   OrgFolderFilter _folderFilter = const OrgFolderFilter.all();
+  _MeetingStatusFilter _statusFilter = _MeetingStatusFilter.all;
   bool _selecting = false;
   final Set<int> _selectedMeetingIds = <int>{};
   Timer? _scrollRestoreRetry;
@@ -84,6 +94,7 @@ class _NativeMeetingListPageState extends State<NativeMeetingListPage> {
         _scheduleScrollRestore();
         _scheduleLoadMoreIfShort();
         unawaited(_refreshFolders());
+        unawaited(_refreshFollowupBadges(cached.rows));
       } else {
         unawaited(_load(reset: true));
       }
@@ -270,6 +281,7 @@ class _NativeMeetingListPageState extends State<NativeMeetingListPage> {
       });
       _persistListSnapshot();
       _scheduleLoadMoreIfShort();
+      unawaited(_refreshFollowupBadges(rows));
     } catch (e) {
       if (!mounted) return;
       if (keyword != _search.text.trim()) return;
@@ -316,6 +328,7 @@ class _NativeMeetingListPageState extends State<NativeMeetingListPage> {
       });
       _persistListSnapshot();
       _scheduleLoadMoreIfShort();
+      unawaited(_refreshFollowupBadges(appended, merge: true));
     } catch (_) {
       // Keep silent on auto load more to avoid frequent interruptions.
     } finally {
@@ -487,10 +500,111 @@ class _NativeMeetingListPageState extends State<NativeMeetingListPage> {
     }
   }
 
-  List<int> get _selectableMeetingIds => _visibleRows
+  List<int> get _selectableMeetingIds => _filteredRows
       .where((e) => e.meetingId > 0)
       .map((e) => e.meetingId)
       .toList(growable: false);
+
+  bool _isRowProcessing(NativeMeetingSummary row) {
+    final uploadJob = MeetingUploadCoordinator.instance.jobForMeeting(
+      row.meetingId,
+    );
+    if (uploadJob != null &&
+        (uploadJob.phase == MeetingUploadPhase.uploading ||
+            uploadJob.phase == MeetingUploadPhase.attaching ||
+            (uploadJob.phase == MeetingUploadPhase.pending &&
+                row.meetingId > 0))) {
+      return true;
+    }
+    final s = row.status.toUpperCase();
+    return s == 'TRANSCRIBING' || s == 'GENERATING';
+  }
+
+  int get _processingCount =>
+      _visibleRows.where(_isRowProcessing).length;
+
+  Future<void> _refreshFollowupBadges(
+    List<NativeMeetingSummary> rows, {
+    bool merge = false,
+  }) async {
+    final ids = rows
+        .where(
+          (r) =>
+              r.meetingId > 0 &&
+              r.status.toUpperCase() == 'GENERATED' &&
+              (r.organizerUserId == null ||
+                  r.organizerUserId == widget.session.userId),
+        )
+        .map((r) => r.meetingId)
+        .toList(growable: false);
+    if (ids.isEmpty) return;
+    try {
+      final fetched = await _taskLinkApi.fetchMeetingsFollowupStatus(ids);
+      if (!mounted || fetched.isEmpty) return;
+      setState(() {
+        _followupBadges = merge
+            ? <int, MeetingFollowupBadge>{..._followupBadges, ...fetched}
+            : fetched;
+      });
+    } catch (_) {}
+  }
+
+  ({int pendingSuggestions, int unconfirmedDirs, int totalDirs, bool hasData})
+  _followupStateOf(NativeMeetingSummary row) {
+    final badge = _followupBadges[row.meetingId];
+    final dirCount = parseMeetingDirectionSummary(row.summary ?? '').length;
+    final pendingSuggestions = badge?.pendingSuggestions ?? 0;
+    final confirmed = badge?.confirmedDirections ?? 0;
+    final unconfirmedDirs = dirCount > 0
+        ? (dirCount - confirmed).clamp(0, dirCount)
+        : (badge?.pendingDirections ?? 0);
+    return (
+      pendingSuggestions: pendingSuggestions,
+      unconfirmedDirs: unconfirmedDirs,
+      totalDirs: dirCount,
+      hasData: badge != null || dirCount > 0,
+    );
+  }
+
+  bool _rowNeedsFollowup(NativeMeetingSummary row) {
+    if (row.meetingId <= 0 || row.status.toUpperCase() != 'GENERATED') {
+      return false;
+    }
+    final state = _followupStateOf(row);
+    return state.pendingSuggestions > 0 || state.unconfirmedDirs > 0;
+  }
+
+  List<NativeMeetingSummary> get _filteredRows {
+    final all = _visibleRows;
+    return switch (_statusFilter) {
+      _MeetingStatusFilter.all => all,
+      _MeetingStatusFilter.needsFollowup =>
+        all.where(_rowNeedsFollowup).toList(growable: false),
+      _MeetingStatusFilter.generated =>
+        all
+            .where(
+              (row) =>
+                  !_isRowProcessing(row) &&
+                  row.status.toUpperCase() == 'GENERATED',
+            )
+            .toList(growable: false),
+      _MeetingStatusFilter.processing =>
+        all.where(_isRowProcessing).toList(growable: false),
+    };
+  }
+
+  String _summaryPreview(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return '';
+    final cleaned = raw
+        .replaceAll(RegExp(r'^#{1,6}\s*', multiLine: true), '')
+        .replaceAll(RegExp(r'^\s*[-*+•]\s+', multiLine: true), '')
+        .replaceAll(RegExp(r'^\s*>\s*', multiLine: true), '')
+        .replaceAll(RegExp(r'[*_`~]+'), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (cleaned.length <= 140) return cleaned;
+    return '${cleaned.substring(0, 140)}…';
+  }
 
   Future<void> _toggleSelectAllMeetings() async {
     final current = _selectableMeetingIds;
@@ -596,56 +710,75 @@ class _NativeMeetingListPageState extends State<NativeMeetingListPage> {
   }
 
   Widget _buildSearchField() {
-    return TextField(
-      controller: _search,
-      onChanged: _onKeywordChanged,
-      decoration: InputDecoration(
-        hintText: '搜索会议标题、摘要、组织人…',
-        prefixIcon: const Icon(Icons.search_rounded, size: 20),
-        suffixIcon: _searching
-            ? const Padding(
-                padding: EdgeInsets.all(12),
-                child: SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-              )
-            : _search.text.isEmpty
-            ? null
-            : IconButton(
-                tooltip: '清除搜索',
-                icon: const Icon(Icons.close_rounded, size: 18),
-                onPressed: () {
-                  _search.clear();
-                  _onKeywordChanged('');
-                },
-              ),
-        filled: true,
-        fillColor: DunesColors.resolve(
-          context,
-          Colors.white,
-          role: DunesColorRole.surface,
+    final borderColor = DunesColors.resolve(
+      context,
+      DunesColors.borderSoft,
+      role: DunesColorRole.border,
+    );
+    final focusColor = DunesColors.resolve(
+      context,
+      DunesColors.brandPurple,
+      role: DunesColorRole.border,
+    );
+    return SizedBox(
+      height: 42,
+      child: TextField(
+        controller: _search,
+        onChanged: _onKeywordChanged,
+        style: DunesTypography.sans(
+          fontSize: 13.5,
+          color: DunesColors.resolve(context, DunesColors.text),
+          context: context,
         ),
-        contentPadding: const EdgeInsets.symmetric(vertical: 0),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
-          borderSide: BorderSide(
-            color: DunesColors.resolve(
-              context,
-              DunesColors.borderSoft,
-              role: DunesColorRole.border,
-            ),
+        decoration: InputDecoration(
+          hintText: '搜索会议标题、摘要、组织人…',
+          hintStyle: DunesTypography.sans(
+            fontSize: 13,
+            color: DunesColors.resolve(context, DunesColors.text3),
+            context: context,
           ),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
-          borderSide: BorderSide(
-            color: DunesColors.resolve(
-              context,
-              DunesColors.borderSoft,
-              role: DunesColorRole.border,
-            ),
+          prefixIcon: Icon(
+            Icons.search_rounded,
+            size: 19,
+            color: DunesColors.resolve(context, DunesColors.text3),
+          ),
+          suffixIcon: _searching
+              ? const Padding(
+                  padding: EdgeInsets.all(12),
+                  child: SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                )
+              : _search.text.isEmpty
+              ? null
+              : IconButton(
+                  tooltip: '清除搜索',
+                  icon: const Icon(Icons.close_rounded, size: 17),
+                  onPressed: () {
+                    _search.clear();
+                    _onKeywordChanged('');
+                  },
+                ),
+          filled: true,
+          fillColor: DunesColors.resolve(
+            context,
+            Colors.white,
+            role: DunesColorRole.surface,
+          ),
+          contentPadding: const EdgeInsets.symmetric(vertical: 0),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: borderColor),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: borderColor),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: focusColor, width: 1.2),
           ),
         ),
       ),
@@ -732,8 +865,8 @@ class _NativeMeetingListPageState extends State<NativeMeetingListPage> {
             ),
         ],
       ),
-      floatingActionButton: canCreate && !_selecting
-          ? FloatingActionButton.large(
+      floatingActionButton: canCreate && !_selecting && !isDesktopCommOnly
+          ? FloatingActionButton(
               onPressed: _onCreatePressed,
               backgroundColor: DunesColors.resolve(
                 context,
@@ -741,11 +874,8 @@ class _NativeMeetingListPageState extends State<NativeMeetingListPage> {
                 role: DunesColorRole.surface,
               ),
               foregroundColor: DunesColors.resolve(context, Colors.white),
-              child: Icon(
-                isDesktopCommOnly
-                    ? Icons.upload_file_rounded
-                    : Icons.mic_rounded,
-              ),
+              elevation: 3,
+              child: const Icon(Icons.mic_rounded),
             )
           : null,
       bottomNavigationBar: _selecting
@@ -762,25 +892,44 @@ class _NativeMeetingListPageState extends State<NativeMeetingListPage> {
           : null,
       body: RefreshIndicator(
         onRefresh: () => _load(reset: true, silent: true),
-        child: Scrollbar(
-          controller: _scrollController,
-          thumbVisibility: isDesktopCommOnly,
-          child: _buildBody(canCreate: canCreate),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final horizontalPad = constraints.maxWidth > 960
+                ? (constraints.maxWidth - 920) / 2
+                : 16.0;
+            return Scrollbar(
+              controller: _scrollController,
+              thumbVisibility: isDesktopCommOnly,
+              child: _buildBody(
+                canCreate: canCreate,
+                horizontalPad: horizontalPad,
+              ),
+            );
+          },
         ),
       ),
     );
   }
 
-  Widget _buildBody({required bool canCreate}) {
+  Widget _buildBody({
+    required bool canCreate,
+    required double horizontalPad,
+  }) {
     final searching = _search.text.trim().isNotEmpty;
+    final rows = _filteredRows;
     return ListView(
       controller: _scrollController,
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: EdgeInsets.fromLTRB(16, 8, 16, isDesktopCommOnly ? 148 : 100),
+      padding: EdgeInsets.fromLTRB(
+        horizontalPad,
+        12,
+        horizontalPad,
+        isDesktopCommOnly ? 48 : 96,
+      ),
       children: [
-        _buildHeroCard(),
-        const SizedBox(height: 16),
-        _buildSearchField(),
+        _buildOverviewHeader(canCreate: canCreate, searching: searching),
+        const SizedBox(height: 12),
+        _buildSearchAndFilterRow(),
         const SizedBox(height: 10),
         OrgFolderBar(
           folders: _folders,
@@ -814,34 +963,36 @@ class _NativeMeetingListPageState extends State<NativeMeetingListPage> {
             actionLabel: '重试',
             onAction: () => _load(reset: true),
           )
-        else if (_visibleRows.isEmpty)
+        else if (rows.isEmpty)
           _buildMessageCard(
-            icon: searching ? Icons.search_off_rounded : Icons.history_rounded,
-            title: searching ? '未找到匹配会议' : '暂无会议记录',
+            icon: searching || _statusFilter != _MeetingStatusFilter.all
+                ? Icons.search_off_rounded
+                : Icons.history_rounded,
+            title: searching
+                ? '未找到匹配会议'
+                : _statusFilter != _MeetingStatusFilter.all
+                ? '当前筛选下暂无会议'
+                : '暂无会议记录',
             message: searching
                 ? '换一个关键词试试，支持搜索会议标题和摘要。'
+                : _statusFilter != _MeetingStatusFilter.all
+                ? '切换为「全部」可查看所有会议记录。'
                 : (canCreate
                       ? (isDesktopCommOnly
-                            ? '点击下方按钮，上传录音并开始 AI 转写'
-                            : '点击下方麦克风按钮，上传录音并开始 AI 转写')
+                            ? '点击上方「上传录音」按钮，开始 AI 转写与纪要生成'
+                            : '点击下方麦克风按钮，开始录音并自动生成 AI 纪要')
                       : '暂无会议纪要，请在手机端录制或上传后查看'),
-            actionLabel: !searching && canCreate ? '新建会议' : null,
-            onAction: !searching && canCreate ? _onCreatePressed : null,
+            actionLabel: _statusFilter != _MeetingStatusFilter.all
+                ? '查看全部'
+                : (!searching && canCreate
+                      ? (isDesktopCommOnly ? '上传录音' : '新建会议')
+                      : null),
+            onAction: _statusFilter != _MeetingStatusFilter.all
+                ? () => setState(() => _statusFilter = _MeetingStatusFilter.all)
+                : (!searching && canCreate ? _onCreatePressed : null),
           )
         else ...[
-          Text(
-            searching
-                ? '搜索结果 · ${_visibleRows.length}${_totalCount > _visibleRows.length ? ' / $_totalCount' : ''} 场'
-                : '我的会议 · ${_totalCount > _visibleRows.length ? _totalCount : _visibleRows.length} 场',
-            style: DunesTypography.sans(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: DunesColors.resolve(context, DunesColors.text2),
-              context: context,
-            ),
-          ),
-          const SizedBox(height: 10),
-          ..._visibleRows.map(_buildMeetingCard),
+          ...rows.map(_buildMeetingCard),
           if (_loadingMore)
             const Padding(
               padding: EdgeInsets.only(top: 6, bottom: 8),
@@ -860,7 +1011,7 @@ class _NativeMeetingListPageState extends State<NativeMeetingListPage> {
                 child: Text(
                   isDesktopCommOnly ? '滚动加载更多' : '下滑加载更多',
                   style: DunesTypography.sans(
-                    fontSize: 11,
+                    fontSize: 11.5,
                     color: DunesColors.resolve(context, DunesColors.text3),
                     context: context,
                   ),
@@ -872,9 +1023,9 @@ class _NativeMeetingListPageState extends State<NativeMeetingListPage> {
               padding: const EdgeInsets.only(top: 8),
               child: Center(
                 child: Text(
-                  '没有更多会议记录了',
+                  '已加载全部会议记录',
                   style: DunesTypography.sans(
-                    fontSize: 11,
+                    fontSize: 11.5,
                     color: DunesColors.resolve(context, DunesColors.text3),
                     context: context,
                   ),
@@ -886,78 +1037,189 @@ class _NativeMeetingListPageState extends State<NativeMeetingListPage> {
     );
   }
 
-  Widget _buildHeroCard() {
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(18),
-        gradient: LinearGradient(
-          colors: [
-            DunesColors.resolve(
-              context,
-              Color(0xFF7B5CD8),
-              role: DunesColorRole.surface,
-            ),
-            DunesColors.resolve(
-              context,
-              Color(0xFF6A4FA0),
-              role: DunesColorRole.surface,
-            ),
-          ],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 52,
-            height: 52,
-            decoration: BoxDecoration(
-              color: DunesColors.resolveNullable(
-                context,
-                Colors.white.withValues(alpha: 0.16),
-                role: DunesColorRole.surface,
+  Widget _buildOverviewHeader({
+    required bool canCreate,
+    required bool searching,
+  }) {
+    final total = _totalCount > _visibleRows.length
+        ? _totalCount
+        : _visibleRows.length;
+    final processing = _processingCount;
+    final accent = DunesColors.resolve(context, DunesColors.brandPurple);
+    final amber = DunesColors.resolve(context, DunesColors.amber);
+
+    return Row(
+      children: [
+        Expanded(
+          child: Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              Text(
+                searching
+                    ? '搜索结果 · ${_filteredRows.length}${_totalCount > _visibleRows.length ? ' / $_totalCount' : ''} 场'
+                    : '我的会议 · $total 场',
+                style: DunesTypography.sans(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: DunesColors.resolve(context, DunesColors.text),
+                  context: context,
+                ),
               ),
-              shape: BoxShape.circle,
-            ),
-            child: Icon(
-              Icons.mic_rounded,
-              color: DunesColors.resolve(context, Colors.white),
-              size: 28,
+              if (processing > 0)
+                GestureDetector(
+                  onTap: () => setState(() {
+                    _statusFilter =
+                        _statusFilter == _MeetingStatusFilter.processing
+                        ? _MeetingStatusFilter.all
+                        : _MeetingStatusFilter.processing;
+                  }),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: DunesColors.resolveNullable(
+                        context,
+                        amber.withValues(alpha: 0.12),
+                        role: DunesColorRole.surface,
+                      ),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SizedBox(
+                          width: 10,
+                          height: 10,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 1.6,
+                            color: amber,
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          '处理中 $processing',
+                          style: DunesTypography.sans(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: amber,
+                            context: context,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        if (canCreate && isDesktopCommOnly)
+          FilledButton.icon(
+            onPressed: _onCreatePressed,
+            icon: const Icon(Icons.upload_file_rounded, size: 17),
+            label: const Text('上传录音'),
+            style: FilledButton.styleFrom(
+              backgroundColor: accent,
+              foregroundColor: DunesColors.resolve(context, Colors.white),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+              textStyle: DunesTypography.sans(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                context: context,
+              ),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
             ),
           ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'AI 会议纪要',
-                  style: DunesTypography.sans(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: DunesColors.resolve(context, Colors.white),
-                    context: context,
-                  ),
+      ],
+    );
+  }
+
+  Widget _buildSearchAndFilterRow() {
+    final pills = <(_MeetingStatusFilter, String)>[
+      (_MeetingStatusFilter.all, '全部'),
+      (_MeetingStatusFilter.needsFollowup, '待跟进'),
+      (_MeetingStatusFilter.generated, '已生成'),
+      (_MeetingStatusFilter.processing, '处理中'),
+    ];
+    final accent = DunesColors.resolve(context, DunesColors.brandPurple);
+    final accentSoft = DunesColors.resolve(
+      context,
+      DunesColors.brandPurpleSoft,
+      role: DunesColorRole.surface,
+    );
+    final surface = DunesColors.resolve(
+      context,
+      Colors.white,
+      role: DunesColorRole.surface,
+    );
+    final border = DunesColors.resolve(
+      context,
+      DunesColors.borderSoft,
+      role: DunesColorRole.border,
+    );
+    final muted = DunesColors.resolve(context, DunesColors.text2);
+
+    Widget filterPills() => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var i = 0; i < pills.length; i++) ...[
+          if (i > 0) const SizedBox(width: 6),
+          InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: () {
+              if (_statusFilter == pills[i].$1) return;
+              setState(() => _statusFilter = pills[i].$1);
+            },
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 160),
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+              decoration: BoxDecoration(
+                color: _statusFilter == pills[i].$1 ? accentSoft : surface,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: _statusFilter == pills[i].$1
+                      ? accent.withValues(alpha: 0.35)
+                      : border,
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  '录音转写 · 智能摘要 · 待办提取',
-                  style: DunesTypography.sans(
-                    fontSize: 12,
-                    color: DunesColors.resolve(
-                      context,
-                      Colors.white,
-                    ).withValues(alpha: 0.82),
-                    context: context,
-                  ),
+              ),
+              child: Text(
+                pills[i].$2,
+                style: DunesTypography.sans(
+                  fontSize: 12,
+                  fontWeight: _statusFilter == pills[i].$1
+                      ? FontWeight.w600
+                      : FontWeight.w500,
+                  color: _statusFilter == pills[i].$1 ? accent : muted,
+                  context: context,
                 ),
-              ],
+              ),
             ),
           ),
         ],
-      ),
+      ],
+    );
+
+    if (isDesktopCommOnly) {
+      return Row(
+        children: [
+          Expanded(child: _buildSearchField()),
+          const SizedBox(width: 10),
+          filterPills(),
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildSearchField(),
+        const SizedBox(height: 8),
+        filterPills(),
+      ],
     );
   }
 
@@ -1045,24 +1307,41 @@ class _NativeMeetingListPageState extends State<NativeMeetingListPage> {
     final uploadJob = MeetingUploadCoordinator.instance.jobForMeeting(
       row.meetingId,
     );
+    final upperStatus = row.status.toUpperCase();
+    final isProcessingStatus =
+        upperStatus == 'TRANSCRIBING' || upperStatus == 'GENERATING';
     final status = uploadJob != null
         ? _uploadStatusLabel(uploadJob)
-        : _statusLabel(row.status);
+        : (isProcessingStatus && row.asrProgress > 0 && row.asrProgress < 100
+              ? '${_statusLabel(row.status)} ${row.asrProgress}%'
+              : _statusLabel(row.status));
     final statusColor = uploadJob != null
         ? _uploadStatusColor(uploadJob)
         : _statusColor(row.status);
     final isLocalDraft = row.meetingId < 0;
     final enabled = row.meetingId != 0;
+    final selected = _selectedMeetingIds.contains(row.meetingId);
     final showUploadProgressBar =
         uploadJob != null &&
         uploadJob.phase == MeetingUploadPhase.uploading &&
         uploadJob.uploadProgressPercent < 100;
+    final showAsrProgressBar =
+        uploadJob == null &&
+        isProcessingStatus &&
+        row.asrProgress > 0 &&
+        row.asrProgress < 100;
     final deletingDisabled =
         !isLocalDraft &&
         uploadJob != null &&
         (uploadJob.phase == MeetingUploadPhase.pending ||
             uploadJob.phase == MeetingUploadPhase.uploading ||
             uploadJob.phase == MeetingUploadPhase.attaching);
+    final preview = _summaryPreview(row.summary);
+    final hasKb = row.kbDocumentId != null && row.kbDocumentId! > 0;
+    final followup = upperStatus == 'GENERATED' ? _followupStateOf(row) : null;
+    final accent = DunesColors.resolve(context, DunesColors.brandPurple);
+    final amber = DunesColors.resolve(context, DunesColors.amber);
+    final green = DunesColors.resolve(context, DunesColors.green);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
@@ -1075,6 +1354,11 @@ class _NativeMeetingListPageState extends State<NativeMeetingListPage> {
         borderRadius: BorderRadius.circular(14),
         child: InkWell(
           borderRadius: BorderRadius.circular(14),
+          hoverColor: DunesColors.resolveNullable(
+            context,
+            accent.withValues(alpha: 0.04),
+            role: DunesColorRole.surface,
+          ),
           onTap: enabled
               ? () {
                   if (isLocalDraft) {
@@ -1104,169 +1388,417 @@ class _NativeMeetingListPageState extends State<NativeMeetingListPage> {
                 })
               : null,
           child: Container(
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.fromLTRB(14, 13, 10, 13),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(14),
               border: Border.all(
-                color: DunesColors.resolve(
-                  context,
-                  DunesColors.borderSoft,
-                  role: DunesColorRole.border,
-                ),
+                color: selected
+                    ? accent
+                    : DunesColors.resolve(
+                        context,
+                        DunesColors.borderSoft,
+                        role: DunesColorRole.border,
+                      ),
+                width: selected ? 1.4 : 1.0,
               ),
             ),
-            child: Row(
-              children: [
-                if (_selecting) ...[
-                  Icon(
-                    _selectedMeetingIds.contains(row.meetingId)
-                        ? Icons.check_circle
-                        : Icons.circle_outlined,
-                    color: _selectedMeetingIds.contains(row.meetingId)
-                        ? DunesColors.resolve(context, DunesColors.brandPurple)
-                        : DunesColors.resolve(context, DunesColors.text3),
-                  ),
-                  const SizedBox(width: 10),
-                ],
-                Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    color: DunesColors.resolve(
-                      context,
-                      DunesColors.brandPurpleSoft,
-                      role: DunesColorRole.surface,
+            child: IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (_selecting) ...[
+                    Center(
+                      child: Icon(
+                        selected ? Icons.check_circle : Icons.circle_outlined,
+                        size: 21,
+                        color: selected
+                            ? accent
+                            : DunesColors.resolve(context, DunesColors.text3),
+                      ),
                     ),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Icon(
-                    Icons.graphic_eq_rounded,
-                    color: DunesColors.resolve(
-                      context,
-                      DunesColors.brandPurple,
+                    const SizedBox(width: 10),
+                  ] else ...[
+                    Container(
+                      width: 3.5,
+                      margin: const EdgeInsets.symmetric(vertical: 2),
+                      decoration: BoxDecoration(
+                        color: statusColor.withValues(alpha: 0.72),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
                     ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        row.title.isEmpty ? '未命名会议' : row.title,
-                        maxLines: isDesktopCommOnly ? 2 : 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: DunesTypography.sans(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                          color: DunesColors.resolve(context, DunesColors.text),
-                          context: context,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        row.displayTime,
-                        style: DunesTypography.sans(
-                          fontSize: 11,
-                          color: DunesColors.resolve(
-                            context,
-                            DunesColors.text3,
-                          ),
-                          context: context,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: OrgFolderBadge(
-                          label: orgFolderDisplayName(row.folderId, _folders),
-                        ),
-                      ),
-                      if (showUploadProgressBar) ...[
-                        const SizedBox(height: 8),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(999),
-                          child: LinearProgressIndicator(
-                            value: uploadJob.uploadProgressPercent / 100,
-                            minHeight: 4,
-                            backgroundColor: DunesColors.resolve(
-                              context,
-                              DunesColors.borderSoft,
-                              role: DunesColorRole.surface,
+                    const SizedBox(width: 12),
+                  ],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Padding(
+                                padding: const EdgeInsets.only(top: 1),
+                                child: Text(
+                                  row.title.isEmpty ? '未命名会议' : row.title,
+                                  maxLines: isDesktopCommOnly ? 2 : 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: DunesTypography.sans(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600,
+                                    color: DunesColors.resolve(
+                                      context,
+                                      DunesColors.text,
+                                    ),
+                                    height: 1.35,
+                                    context: context,
+                                  ),
+                                ),
+                              ),
                             ),
-                            valueColor: AlwaysStoppedAnimation<Color>(
-                              DunesColors.resolve(
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: DunesColors.resolveNullable(
+                                  context,
+                                  statusColor.withValues(alpha: 0.12),
+                                  role: DunesColorRole.surface,
+                                ),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                status,
+                                style: DunesTypography.sans(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: statusColor,
+                                  context: context,
+                                ),
+                              ),
+                            ),
+                            if (enabled)
+                              PopupMenuButton<_MeetingCardMenuAction>(
+                                tooltip: '更多操作',
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(
+                                  minWidth: 28,
+                                  minHeight: 28,
+                                ),
+                                icon: Icon(
+                                  Icons.more_horiz_rounded,
+                                  size: 19,
+                                  color: DunesColors.resolve(
+                                    context,
+                                    DunesColors.text3,
+                                  ),
+                                ),
+                                onSelected: (action) {
+                                  switch (action) {
+                                    case _MeetingCardMenuAction.retryUpload:
+                                      unawaited(
+                                        MeetingUploadCoordinator.instance.retry(
+                                          row.meetingId,
+                                        ),
+                                      );
+                                    case _MeetingCardMenuAction.delete:
+                                      unawaited(_deleteMeeting(row));
+                                  }
+                                },
+                                itemBuilder: (ctx) => [
+                                  if (isLocalDraft ||
+                                      uploadJob?.phase ==
+                                          MeetingUploadPhase.failed)
+                                    const PopupMenuItem(
+                                      value: _MeetingCardMenuAction.retryUpload,
+                                      child: Row(
+                                        children: [
+                                          Icon(Icons.refresh_rounded, size: 18),
+                                          SizedBox(width: 8),
+                                          Text('重试上传'),
+                                        ],
+                                      ),
+                                    ),
+                                  PopupMenuItem(
+                                    value: _MeetingCardMenuAction.delete,
+                                    enabled: !deletingDisabled,
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          Icons.delete_outline_rounded,
+                                          size: 18,
+                                          color: deletingDisabled
+                                              ? DunesColors.resolve(
+                                                  ctx,
+                                                  DunesColors.text3,
+                                                )
+                                              : DunesColors.resolve(
+                                                  ctx,
+                                                  DunesColors.coral,
+                                                ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Text(
+                                          deletingDisabled
+                                              ? '上传中暂不可删除'
+                                              : '删除',
+                                          style: TextStyle(
+                                            color: deletingDisabled
+                                                ? DunesColors.resolve(
+                                                    ctx,
+                                                    DunesColors.text3,
+                                                  )
+                                                : DunesColors.resolve(
+                                                    ctx,
+                                                    DunesColors.coral,
+                                                  ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                          ],
+                        ),
+                        if (preview.isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            preview,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: DunesTypography.sans(
+                              fontSize: 12.5,
+                              color: DunesColors.resolve(
                                 context,
-                                DunesColors.brandPurple,
+                                DunesColors.text2,
+                              ),
+                              height: 1.48,
+                              context: context,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 8),
+                        Wrap(
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: [
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.schedule_rounded,
+                                  size: 13,
+                                  color: DunesColors.resolve(
+                                    context,
+                                    DunesColors.text3,
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  row.displayTime,
+                                  style: DunesTypography.sans(
+                                    fontSize: 11.5,
+                                    color: DunesColors.resolve(
+                                      context,
+                                      DunesColors.text3,
+                                    ),
+                                    context: context,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            OrgFolderBadge(
+                              label: orgFolderDisplayName(
+                                row.folderId,
+                                _folders,
+                              ),
+                            ),
+                            if (hasKb)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: DunesColors.resolveNullable(
+                                    context,
+                                    DunesColors.resolve(
+                                      context,
+                                      DunesColors.readReceipt,
+                                    ).withValues(alpha: 0.10),
+                                    role: DunesColorRole.surface,
+                                  ),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.cloud_done_outlined,
+                                      size: 12,
+                                      color: DunesColors.resolve(
+                                        context,
+                                        DunesColors.readReceipt,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 3),
+                                    Text(
+                                      '知识库',
+                                      style: DunesTypography.sans(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w500,
+                                        color: DunesColors.resolve(
+                                          context,
+                                          DunesColors.readReceipt,
+                                        ),
+                                        context: context,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            if (followup != null &&
+                                followup.pendingSuggestions > 0)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: DunesColors.resolveNullable(
+                                    context,
+                                    accent.withValues(alpha: 0.11),
+                                    role: DunesColorRole.surface,
+                                  ),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.task_alt_outlined,
+                                      size: 11.5,
+                                      color: accent,
+                                    ),
+                                    const SizedBox(width: 3),
+                                    Text(
+                                      '待建任务 ${followup.pendingSuggestions}',
+                                      style: DunesTypography.sans(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: accent,
+                                        context: context,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            if (followup != null &&
+                                followup.unconfirmedDirs > 0)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: DunesColors.resolveNullable(
+                                    context,
+                                    amber.withValues(alpha: 0.12),
+                                    role: DunesColorRole.surface,
+                                  ),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.explore_outlined,
+                                      size: 11.5,
+                                      color: amber,
+                                    ),
+                                    const SizedBox(width: 3),
+                                    Text(
+                                      '待确认方向 ${followup.unconfirmedDirs}',
+                                      style: DunesTypography.sans(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: amber,
+                                        context: context,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            if (followup != null &&
+                                followup.hasData &&
+                                followup.pendingSuggestions == 0 &&
+                                followup.totalDirs > 0 &&
+                                followup.unconfirmedDirs == 0)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: DunesColors.resolveNullable(
+                                    context,
+                                    green.withValues(alpha: 0.10),
+                                    role: DunesColorRole.surface,
+                                  ),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.check_circle_outline_rounded,
+                                      size: 11.5,
+                                      color: green,
+                                    ),
+                                    const SizedBox(width: 3),
+                                    Text(
+                                      '已跟进',
+                                      style: DunesTypography.sans(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: green,
+                                        context: context,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                          ],
+                        ),
+                        if (showUploadProgressBar || showAsrProgressBar) ...[
+                          const SizedBox(height: 8),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(999),
+                            child: LinearProgressIndicator(
+                              value: showUploadProgressBar
+                                  ? uploadJob.uploadProgressPercent / 100
+                                  : row.asrProgress / 100,
+                              minHeight: 4,
+                              backgroundColor: DunesColors.resolve(
+                                context,
+                                DunesColors.borderSoft,
+                                role: DunesColorRole.surface,
+                              ),
+                              valueColor: AlwaysStoppedAnimation<Color>(
+                                statusColor,
                               ),
                             ),
                           ),
-                        ),
+                        ],
                       ],
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: DunesColors.resolveNullable(
-                          context,
-                          statusColor.withValues(alpha: 0.12),
-                          role: DunesColorRole.surface,
-                        ),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        status,
-                        style: DunesTypography.sans(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w600,
-                          color: statusColor,
-                          context: context,
-                        ),
-                      ),
                     ),
-                    if (uploadJob == null && row.asrProgress > 0) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        '${row.asrProgress}%',
-                        style: DunesTypography.sans(
-                          fontSize: 10,
-                          color: DunesColors.resolve(
-                            context,
-                            DunesColors.text3,
-                          ),
-                          context: context,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-                const SizedBox(width: 4),
-                IconButton(
-                  onPressed: enabled && !deletingDisabled
-                      ? () => _deleteMeeting(row)
-                      : null,
-                  icon: const Icon(Icons.delete_outline_rounded, size: 20),
-                  color: deletingDisabled
-                      ? DunesColors.resolve(context, DunesColors.border)
-                      : DunesColors.resolve(context, DunesColors.text3),
-                  tooltip: deletingDisabled ? '上传处理中，暂不可删除' : '删除',
-                ),
-                Icon(
-                  Icons.chevron_right_rounded,
-                  color: enabled
-                      ? DunesColors.resolve(context, DunesColors.text3)
-                      : DunesColors.resolve(context, DunesColors.border),
-                ),
-              ],
+                  ),
+                ],
+              ),
             ),
           ),
         ),

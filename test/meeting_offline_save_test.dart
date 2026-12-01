@@ -2,10 +2,27 @@ import 'dart:io';
 
 import 'package:dunes_app/features/meeting/meeting_upload_coordinator.dart';
 import 'package:dunes_app/features/meeting/meeting_upload_storage.dart';
+import 'package:dunes_app/features/meeting/native_meeting_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
 void main() {
+  test('上传确认丢失时根据服务端状态结束队列', () {
+    const job = MeetingUploadJob(meetingId: 12, userId: 7, localFilePath: 'recording.m4a', title: '会议', meetingDate: '2026-11-30', generate: true, createdAtMs: 1);
+    NativeMeetingDetail detail(String status, {String key = 'audio/12.m4a', int id = 12}) => NativeMeetingDetail(
+      meetingId: id, title: '会议', meetingDate: '2026-11-30', createdAt: '', updatedAt: '',
+      status: status, asrProgress: 100, audioDurationSeconds: 10, audioPlayUrl: '', audioObjectKey: key,
+      summary: '', actionItems: const [], transcriptSegments: const [],
+    );
+    expect(meetingUploadAccepted(job, detail('GENERATED')), isTrue);
+    expect(meetingUploadAccepted(job, detail('GENERATING')), isTrue);
+    expect(meetingUploadAccepted(job, detail('FAILED')), isTrue);
+    expect(meetingUploadAccepted(job, detail('DRAFT')), isFalse);
+    expect(meetingUploadAccepted(job, detail('GENERATED', key: '')), isFalse);
+    expect(meetingUploadAccepted(job, detail('GENERATED', id: 13)), isFalse);
+    const draft = MeetingUploadJob(meetingId: 12, userId: 7, localFilePath: 'recording.m4a', title: '会议', meetingDate: '2026-11-30', generate: false, createdAtMs: 1);
+    expect(meetingUploadAccepted(draft, detail('DRAFT')), isTrue);
+  });
   test('offline failures keep a local meeting draft', () {
     expect(
       meetingSaveFailureIsOffline(const SocketException('Failed host lookup')),

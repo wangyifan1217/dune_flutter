@@ -853,7 +853,6 @@ class _ChatImagePreviewPageState extends State<ChatImagePreviewPage> {
   bool _showingOriginal = false;
   bool _saving = false;
   bool _editing = false;
-  bool _consumedInitialBytes = false;
   Uint8List? _editedBytes;
   Uint8List? _metadataBytes;
   Future<(int width, int height)?>? _dimensionsFuture;
@@ -970,31 +969,20 @@ class _ChatImagePreviewPageState extends State<ChatImagePreviewPage> {
   }
 
   void _bindCurrentItem() {
-    _showingOriginal = false;
+    _showingOriginal = true;
     _saving = false;
     _editing = false;
     _editedBytes = null;
     _metadataBytes = null;
     _dimensionsFuture = null;
-    // 首次打开保持原有行为，先展示会话内预览图；查看原图由预览页内按钮触发。
-    final publicUrl = ConversationService.mediaPublicImageUrl(_payload);
+    final publicUrl = ConversationService.mediaOriginalPublicImageUrl(_payload);
     if (kIsWeb && publicUrl != null) {
       _webPublicUrl = publicUrl;
       _future = null;
       return;
     }
     _webPublicUrl = null;
-    final seed = widget.initialPreviewBytes;
-    if (!_consumedInitialBytes &&
-        seed != null &&
-        seed.isNotEmpty &&
-        _index == widget.initialIndex) {
-      _consumedInitialBytes = true;
-      _future = Future<Uint8List>.value(seed);
-      _prepareMetadata(seed);
-      return;
-    }
-    _future = _loadPreviewBytes();
+    _future = widget.service.loadFullImageBytes(_payload);
   }
 
   void _goTo(int index) {
@@ -1008,26 +996,6 @@ class _ChatImagePreviewPageState extends State<ChatImagePreviewPage> {
 
   void _goPrev() => _goTo(_index - 1);
   void _goNext() => _goTo(_index + 1);
-
-  Future<Uint8List> _loadPreviewBytes() async {
-    final previewPayload = ConversationService.previewMediaPayload(_payload);
-    final publicUrl = ConversationService.mediaPublicImageUrl(_payload);
-    if (publicUrl != null && publicUrl.isNotEmpty) {
-      try {
-        return await widget.service.downloadAttachmentBytes(
-          objectKey: publicUrl,
-          fileName: _fileName,
-        );
-      } catch (_) {
-        // 公网地址失效时回退到鉴权预览下载。
-      }
-    }
-    return widget.service.loadCachedChatMediaBytesWithFallback(
-      previewPayload: previewPayload,
-      // 预览页初次打开不能静默回退到原图；原图必须由用户点击按钮后加载。
-      originalPayload: null,
-    );
-  }
 
   void _viewOriginal() {
     if (_showingOriginal || !_chatImageHasSeparateOriginal(_payload)) {

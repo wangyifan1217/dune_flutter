@@ -515,18 +515,23 @@ class _IssueInvoiceDialogState extends State<_IssueInvoiceDialog> {
     }
     if (!mounted) return;
     setState(() => _saving = false);
-    final lines = _allocationLines(preview);
+    final allocatedBills = _mapList(preview['bills']);
+    final missingDates = allocatedBills
+        .where((bill) => bill['billDateMissing'] == true)
+        .length;
     final extra = _moneyText(preview['unallocatedAmount']);
     final registrationOnly = preview['registrationOnly'] == true;
     final detail = registrationOnly
         ? '本次只登记在沙丘，待办仍可继续办理。'
-        : '已按最新账单剩余依次填满：\n$lines'
+        : '按账单时间从早到晚冲抵，共 ${allocatedBills.length} 笔账单。'
+              '${missingDates == 0 ? '' : '\n其中 $missingDates 笔缺少账单日期，已排在有日期的账单之后，请核对。'}'
               '${extra == '0.00' ? '' : '\n超出剩余可开票 ¥$extra，不摊进账单。'}'
               '\n确认后通知资管并写入原单，这条待办保持未完成。';
     final ok = await _askIssueConfirm(
       context,
       '本次开票金额 ¥${_money(amount)}。$detail'
       '${_batch.isEmpty ? '\n本次仅登记金额，未添加发票附件。' : ''}',
+      allocationBills: registrationOnly ? null : allocatedBills,
     );
     if (ok != true || !mounted) return;
     setState(() => _saving = true);
@@ -1083,6 +1088,7 @@ Future<bool> _askIssueConfirm(
   String body, {
   String title = '确认本次开票',
   String okText = '确认开票',
+  List<Map<String, dynamic>>? allocationBills,
 }) async {
   final ok = await showDialog<bool>(
     context: context,
@@ -1110,6 +1116,28 @@ Future<bool> _askIssueConfirm(
                     context: ctx,
                   ),
                 ),
+                if (allocationBills != null && allocationBills.isNotEmpty)
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: ExpansionTile(
+                        tilePadding: EdgeInsets.zero,
+                        title: Text(
+                          '查看 ${allocationBills.length} 笔账单冲抵明细',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        children: [
+                          for (final item in allocationBills)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 3),
+                              child: Text(
+                                '${item['billNo'] ?? item['billId']} · 剩余 ¥${_moneyText(item['remainingInvoiceable'])} · 本次 ¥${_moneyText(item['allocateAmount'])}',
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
                 const SizedBox(height: 16),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.end,
@@ -1290,16 +1318,6 @@ class _IssueBtn extends StatelessWidget {
       ),
     );
   }
-}
-
-String _allocationLines(Map<String, dynamic> preview) {
-  final raw = preview['bills'];
-  if (raw is! List || raw.isEmpty) return '没有账单分到金额';
-  return [
-    for (final item in raw)
-      if (item is Map)
-        '${item['billNo'] ?? item['billId']} 剩余 ¥${_moneyText(item['remainingInvoiceable'])}，本次 ¥${_moneyText(item['allocateAmount'])}',
-  ].join('\n');
 }
 
 List<Map<String, dynamic>> _mapList(Object? raw) => [

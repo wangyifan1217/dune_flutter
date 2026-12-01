@@ -41,23 +41,6 @@ class XflowBillCascadeField extends StatelessWidget {
               fontSize: 12,
             ),
           ),
-        for (final row in selected)
-          _SelectedBillTile(
-            row: row,
-            remainingKind: _cfg.remainingKind,
-            billDirection: _cfg.billDirection,
-            readonly: readonly,
-            allowUnreconciled: _cfg.allowUnreconciled,
-            onRemove: readonly
-                ? null
-                : () {
-                    final id = xflowBillId(row);
-                    onChanged([
-                      for (final item in selected)
-                        if (xflowBillId(item) != id) item,
-                    ]);
-                  },
-          ),
         if (selected.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
@@ -67,6 +50,19 @@ class XflowBillCascadeField extends StatelessWidget {
               billDirection: _cfg.billDirection,
             ),
           ),
+        if (selected.length > 3 && _cfg.remainingKind == 'invoice')
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: Text(
+              '已关联 ${selected.length} 笔账单，查看明细',
+              style: const TextStyle(fontSize: 13),
+            ),
+            children: [
+              for (final row in selected) _selectedTile(row, selected),
+            ],
+          )
+        else
+          for (final row in selected) _selectedTile(row, selected),
         if (!readonly)
           XfAddRowButton(
             label: '+ 添加账单',
@@ -75,6 +71,26 @@ class XflowBillCascadeField extends StatelessWidget {
       ],
     );
   }
+
+  Widget _selectedTile(
+    Map<String, dynamic> row,
+    List<Map<String, dynamic>> selected,
+  ) => _SelectedBillTile(
+    row: row,
+    remainingKind: _cfg.remainingKind,
+    billDirection: _cfg.billDirection,
+    readonly: readonly,
+    allowUnreconciled: _cfg.allowUnreconciled,
+    onRemove: readonly
+        ? null
+        : () {
+            final id = xflowBillId(row);
+            onChanged([
+              for (final item in selected)
+                if (xflowBillId(item) != id) item,
+            ]);
+          },
+  );
 
   Future<void> _openPicker(
     BuildContext context,
@@ -1215,7 +1231,7 @@ class XflowBillAmountSummary extends StatelessWidget {
         children: [
           Expanded(
             child: Text(
-              label,
+              remainingKind == 'invoice' ? '$label · ${rows.length} 笔' : label,
               style: DunesTypography.sans(
                 fontSize: 12,
                 fontWeight: FontWeight.w600,

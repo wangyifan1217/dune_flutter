@@ -1578,6 +1578,8 @@ class XfDetBillCascadeList extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (rows.isNotEmpty && !rows.any((row) => row['_billRefreshState'] == 'unavailable'))
+          Padding(padding: const EdgeInsets.only(bottom: 10), child: XflowBillAmountSummary(rows: rows, remainingKind: remainingKind, billDirection: billDirection)),
         for (final row in rows)
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
@@ -1630,13 +1632,6 @@ class XfDetBillCascadeList extends StatelessWidget {
                 ),
               ],
             ),
-          ),
-        if (rows.isNotEmpty &&
-            !rows.any((row) => row['_billRefreshState'] == 'unavailable'))
-          XflowBillAmountSummary(
-            rows: rows,
-            remainingKind: remainingKind,
-            billDirection: billDirection,
           ),
       ],
     );

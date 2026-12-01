@@ -249,4 +249,8 @@ void main() {
     expect(lhMomText(-1.26, pp: true), '▼1.3pp');
     expect(lhMomText(-18.8, digits: 1), '▼18.8%');
   });
+  test('最低点靠近横轴时数值放到点上方', () {
+    expect(lhWeekValueLabelTop(pointY: 196, labelHeight: 12, plotBottom: 200, isMin: true), 175);
+    expect(lhWeekValueLabelTop(pointY: 150, labelHeight: 12, plotBottom: 200, isMin: true), 156);
+  });
 }

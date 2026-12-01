@@ -141,6 +141,13 @@ String lhMomText(double v, {bool pp = false, int? digits}) {
   return '$arrow${a.toStringAsFixed(d)}${pp ? 'pp' : '%'}';
 }
 
+/// 最低点的数值优先放下方；靠近横轴时放到点上方，避免压住日期。
+double lhWeekValueLabelTop({required double pointY, required double labelHeight, required double plotBottom, required bool isMin}) {
+  final below = pointY + 6;
+  if (isMin && below + labelHeight <= plotBottom) return below;
+  return pointY - 9 - labelHeight;
+}
+
 /// 画图用的一个点：当天第几分钟 + 数。
 class _Pt {
   const _Pt(this.minute, this.v, [this.at = '']);
@@ -2308,7 +2315,9 @@ class _WeekPainter extends CustomPainter {
             ..strokeWidth = 2,
         );
         final tp = _tp(textScale, _short(v), 10, (isMin ? mute : ink2).withAlpha(a(255)));
-        tp.paint(canvas, Offset(c.dx - tp.width / 2, isMin ? c.dy + 6 : c.dy - 9 - tp.height));
+        tp.paint(canvas, Offset(c.dx - tp.width / 2, lhWeekValueLabelTop(
+          pointY: c.dy, labelHeight: tp.height, plotBottom: base, isMin: isMin,
+        )));
       }
     }
 

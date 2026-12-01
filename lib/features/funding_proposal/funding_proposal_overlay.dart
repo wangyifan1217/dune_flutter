@@ -53,10 +53,18 @@ Future<void> showFundingProposalOverlay({
   }
 
   return Navigator.of(context).push<void>(
-    MaterialPageRoute<void>(
+    _FundingPageRoute(
       builder: (_) => Material(
         child: SafeArea(child: page()),
       ),
     ),
   );
+}
+
+/// 返回手势由表单处理，确保有未保存内容时先提示。
+class _FundingPageRoute extends MaterialPageRoute<void> {
+  _FundingPageRoute({required super.builder});
+
+  @override
+  bool get popGestureEnabled => false;
 }

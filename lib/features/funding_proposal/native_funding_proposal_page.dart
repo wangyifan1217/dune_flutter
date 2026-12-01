@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
@@ -985,6 +986,8 @@ class _FundingEditorState extends State<FundingProposalEditor> {
   bool _uploading = false;
   bool _progressOpen = true;
   bool _forwarding = false;
+  int? _backSwipePointer;
+  Offset? _backSwipeStart;
   int _estimateSeq = 0;
   final _bizKey = GlobalKey();
 
@@ -1407,7 +1410,33 @@ class _FundingEditorState extends State<FundingProposalEditor> {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Listener(
+      onPointerDown: (event) {
+        if (event.kind == PointerDeviceKind.touch &&
+            ProposalLayout.isCompact(MediaQuery.sizeOf(context).width) &&
+            event.localPosition.dx <= 32 && _backSwipePointer == null) {
+          _backSwipePointer = event.pointer;
+          _backSwipeStart = event.position;
+        }
+      },
+      onPointerCancel: (event) {
+        if (event.pointer == _backSwipePointer) {
+          _backSwipePointer = null;
+          _backSwipeStart = null;
+        }
+      },
+      onPointerUp: (event) {
+        if (event.pointer != _backSwipePointer) return;
+        final start = _backSwipeStart;
+        _backSwipePointer = null;
+        _backSwipeStart = null;
+        if (start == null) return;
+        final delta = event.position - start;
+        if (delta.dx >= 80 && delta.dx > delta.dy.abs() * 1.5) {
+          unawaited(_back());
+        }
+      },
+      child: GestureDetector(
       onTap: _dismissKeyboard,
       behavior: HitTestBehavior.translucent,
       child: Material(
@@ -1528,6 +1557,7 @@ class _FundingEditorState extends State<FundingProposalEditor> {
             );
           },
         ),
+      ),
       ),
     );
   }

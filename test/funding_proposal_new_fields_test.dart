@@ -8,6 +8,39 @@ import 'package:flutter_test/flutter_test.dart';
 import 'funding_proposal_carrier_test.dart' as fixture;
 
 void main() {
+  testWidgets('手机左边缘右滑返回，未保存时先提醒', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var backs = 0;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: FundingProposalEditor(
+      initial: fixture.row({'proposalType': 'factoring'}),
+      service: fixture.FakeService(),
+      intake: ProposalIntakeService(session: fixture.session),
+      options: const FundingOptions(),
+      people: const [],
+      ourEntities: const [],
+      counterparties: const [],
+      onBack: () => backs++,
+    ))));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('funding-field-financingAmount')), '100');
+    await tester.pump();
+    await tester.dragFrom(const Offset(8, 400), const Offset(140, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('还没保存'), findsOneWidget);
+    expect(backs, 0);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(backs, 0);
+    await tester.dragFrom(const Offset(8, 400), const Offset(140, 0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    expect(backs, 1);
+  });
+
   testWidgets('融资类型不可清空且保理信用贷可切换', (tester) async {
     tester.view.physicalSize = const Size(1400, 1800);
     tester.view.devicePixelRatio = 1;

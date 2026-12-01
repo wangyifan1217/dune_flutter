@@ -3561,6 +3561,7 @@ class _FundingEditorState extends State<FundingProposalEditor> {
     if (!_editable) return _readText(context, _opts.labelOf(list, value));
     return ProposalSelectField<String>(
       value: value.isEmpty ? null : value,
+      allowClear: key != 'proposalType' || !_v2,
       options: [
         for (final o in list)
           ProposalSelectOption(value: o.value, label: o.label),

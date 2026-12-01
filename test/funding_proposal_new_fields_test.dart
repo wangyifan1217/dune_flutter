@@ -2,11 +2,86 @@ import 'package:dunes_app/features/funding_proposal/funding_proposal_models.dart
 import 'package:dunes_app/features/funding_proposal/native_funding_proposal_page.dart';
 import 'package:dunes_app/features/proposal_intake/proposal_intake_service.dart';
 import 'package:dunes_app/features/proposal_intake/proposal_intake_models.dart';
+import 'package:dunes_app/features/proposal_intake/proposal_intake_select.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'funding_proposal_carrier_test.dart' as fixture;
 
 void main() {
+  testWidgets('融资类型不可清空且保理信用贷可切换', (tester) async {
+    tester.view.physicalSize = const Size(1400, 1800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: FundingProposalEditor(
+          initial: fixture.row({'proposalType': 'factoring'}),
+          service: fixture.FakeService(),
+          intake: ProposalIntakeService(session: fixture.session),
+          options: const FundingOptions(),
+          people: const [],
+          ourEntities: const [],
+          counterparties: const [],
+          onBack: () {},
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final select = tester.widget<ProposalSelectField<String>>(
+      find.byType(ProposalSelectField<String>).first,
+    );
+    expect(select.allowClear, isFalse);
+    expect(find.text('对应业务'), findsOneWidget);
+    await tester.tap(find.text('保理').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('信用贷').last);
+    await tester.pumpAndSettle();
+    expect(find.text('对应业务'), findsNothing);
+    expect(find.text('贷后要求'), findsWidgets);
+    expect(find.text('主体与业务'), findsNothing);
+    await tester.tap(find.text('信用贷').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保理').last);
+    await tester.pumpAndSettle();
+    expect(find.text('对应业务'), findsOneWidget);
+    expect(find.text('贷后要求'), findsNothing);
+  });
+
+  testWidgets('手机打开已保存的保理提案显示新版字段', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final proposal = fixture.row({
+      'proposalType': 'factoring',
+      'factoringRules': [
+        {'rowId': 'r1', 'type': '深担保理'},
+      ],
+    }, editable: false);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: FundingProposalEditor(
+          initial: proposal,
+          service: fixture.FakeService(),
+          intake: ProposalIntakeService(session: fixture.session),
+          options: const FundingOptions(),
+          people: const [],
+          ourEntities: const [],
+          counterparties: const [],
+          onBack: () {},
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('融资信息'), findsOneWidget);
+    expect(find.text('主体与业务'), findsNothing);
+    expect(find.text('直属主管'), findsOneWidget);
+    expect(find.text('总裁'), findsOneWidget);
+    await tester.ensureVisible(find.text('固定规则说明'));
+    expect(find.text('放款金额 ÷ 80% = 资产金额'), findsOneWidget);
+  });
+
   testWidgets('信用贷默认展开授信主体与贷后要求并可删除', (tester) async {
     tester.view.physicalSize = const Size(1400, 1800);
     tester.view.devicePixelRatio = 1;

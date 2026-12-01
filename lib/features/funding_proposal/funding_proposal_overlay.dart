@@ -53,6 +53,10 @@ Future<void> showFundingProposalOverlay({
   }
 
   return Navigator.of(context).push<void>(
-    MaterialPageRoute<void>(builder: (_) => page()),
+    MaterialPageRoute<void>(
+      builder: (_) => Material(
+        child: SafeArea(child: page()),
+      ),
+    ),
   );
 }

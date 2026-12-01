@@ -15779,9 +15779,17 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
 
   /// 近 7 天（旧 → 新，最后是今天）每天的 [metric]：日走势序列按日期对上；
   /// 整页那天用大数（可能含损益，和上面的大数对得上）；序列里没有的用之前见过的。
+  ///
+  /// 2026-12-01 · 每一天都带环比（vs 上月同日，口径见 lighthouse_day_compare.dart）：
+  ///   · 整页那天：用后端算好的 [committedDelta]（今天进行中也是同期对齐的），没有再自己算；
+  ///   · 其余完整日：日走势（含往前拉的历史）里找上月同日那天的数来比；
+  ///   · 今天不是整页那天时不算 —— 半天的数比上月整天没意义；
+  ///   · 找不到上月同日 / 对照是 0 → null，不拿前一天顶。
   List<LhIntradayDay> _intradayDays(
     String metric, {
     required double committedValue,
+    ({double pct, bool isUp})? committedDelta,
+    bool isRate = false,
   }) {
     final now = _nowCST();
     final today = DateTime(now.year, now.month, now.day);
@@ -15801,6 +15809,9 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     }
     // 一级 / 各个详情页各记各的，免得往前某天的数串到别的页面。
     final scope = _intradayScope;
+    String dayKey(DateTime d) => '${d.year.toString().padLeft(4, '0')}-'
+        '${d.month.toString().padLeft(2, '0')}-'
+        '${d.day.toString().padLeft(2, '0')}';
     final out = <LhIntradayDay>[];
     for (var k = -6; k <= 0; k++) {
       final key = _intradayDateKey(k);
@@ -15811,11 +15822,27 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       } else {
         v = _intradayDayMemo[memoKey];
       }
+      final date = today.add(Duration(days: k));
+      double? mom;
+      if (k == _periodOffset && committedDelta != null) {
+        mom = committedDelta.isUp ? committedDelta.pct.abs() : -committedDelta.pct.abs();
+      } else if (v != null && k != 0) {
+        final prevKey = dayKey(lighthouseSameDayPrevMonth(date));
+        final p = byDate[prevKey] ?? _intradayDayMemo['$scope|$metric|$prevKey'];
+        if (p != null && p.isFinite && v.isFinite) {
+          if (isRate) {
+            mom = v - p;
+          } else if (p.abs() > 1e-9) {
+            mom = (v - p) / p.abs() * 100;
+          }
+        }
+      }
       out.add(
         LhIntradayDay(
-          date: today.add(Duration(days: k)),
+          date: date,
           offset: k,
           value: v,
+          mom: mom,
         ),
       );
     }
@@ -15870,8 +15897,10 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
 
   List<LhIntradayDay> _monthlyHeroBuckets(
     String metric,
-    double committedValue,
-  ) {
+    double committedValue, {
+    ({double pct, bool isUp})? delta,
+    bool isRate = false,
+  }) {
     final entity = _currentDetailSummaryForTrend();
     final trend = entity == null ? null : _resolvedDetailTrend(entity);
     final keys = _detailKey != null
@@ -15897,12 +15926,26 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       }
     }
     final now = _nowCST();
+    // 2026-12-01 · 每个月都带环比（vs 上月）：整页那个月用后端算好的 [delta]
+    //（本月进行中是同期对齐的）；其余完整月拿上一个桶比。本月不是整页那月时不算。
+    double? momOf(int offset, double? v) {
+      if (offset == _periodOffset && delta != null) {
+        return delta.isUp ? delta.pct.abs() : -delta.pct.abs();
+      }
+      if (v == null || offset == 0) return null;
+      final p = offset - 1 == _periodOffset ? committedValue : values[offset - 1];
+      if (p == null || !p.isFinite || !v.isFinite) return null;
+      if (isRate) return v - p;
+      if (p.abs() <= 1e-9) return null;
+      return (v - p) / p.abs() * 100;
+    }
     return [
       for (var offset = endOffset - 6; offset <= endOffset; offset++)
         LhIntradayDay(
           date: DateTime(now.year, now.month + offset, 1),
           offset: offset,
           value: offset == _periodOffset ? committedValue : values[offset],
+          mom: momOf(offset, offset == _periodOffset ? committedValue : values[offset]),
         ),
     ];
   }
@@ -15915,7 +15958,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     required ({double pct, bool isUp})? delta,
     double? pnlAfter,
   }) {
-    final months = _monthlyHeroBuckets(metric, value);
+    final months = _monthlyHeroBuckets(metric, value, delta: delta, isRate: isRate);
     final scope = _detailKey == null ? 'l1:$_tab' : _detailRouteKey();
     final preview = _monthHeroPreview;
     final offset = preview != null &&
@@ -16144,7 +16187,12 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     required ({double pct, bool isUp})? fallbackDelta,
     required bool paged,
   }) {
-    final days = _intradayDays(mastheadKey, committedValue: value);
+    final days = _intradayDays(
+      mastheadKey,
+      committedValue: value,
+      committedDelta: fallbackDelta,
+      isRate: mastheadIsRate,
+    );
     final committed = _periodOffset;
     var selected = _intradayPreview ?? committed;
     if (!days.any((d) => d.offset == selected)) selected = committed;

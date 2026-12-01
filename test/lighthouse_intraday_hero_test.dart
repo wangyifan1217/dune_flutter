@@ -239,4 +239,14 @@ void main() {
     }
     expect(opened, 2);
   });
+
+  // 2026-12-01 · 近7天趋势图每一天都写环比（vs 上月同日）。
+  test('lhMomText 环比短写', () {
+    expect(lhMomText(12.34), '▲12%');
+    expect(lhMomText(-5.26), '▼5.3%');
+    expect(lhMomText(0), '▲0.0%');
+    expect(lhMomText(1234), '▲>999%');
+    expect(lhMomText(-1.26, pp: true), '▼1.3pp');
+    expect(lhMomText(-18.8, digits: 1), '▼18.8%');
+  });
 }

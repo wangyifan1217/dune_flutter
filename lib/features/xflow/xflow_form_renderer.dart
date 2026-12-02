@@ -18,6 +18,21 @@ typedef XflowFieldChanged = void Function(String key, dynamic value);
 typedef XflowFormAction = Future<void> Function(String actionKind);
 typedef XflowFieldOverride = Widget? Function(XflowField field);
 
+String xflowLaborContractEndDate(String startValue, String yearsValue) {
+  final start = DateTime.tryParse(startValue);
+  final years = int.tryParse(yearsValue);
+  if (start == null || years == null || years < 1 || years > 10) return '';
+  final lastDay = DateTime.utc(start.year + years, start.month + 1, 0).day;
+  final end = DateTime.utc(
+    start.year + years,
+    start.month,
+    start.day > lastDay ? lastDay : start.day,
+  ).subtract(const Duration(days: 1));
+  return '${end.year.toString().padLeft(4, '0')}-'
+      '${end.month.toString().padLeft(2, '0')}-'
+      '${end.day.toString().padLeft(2, '0')}';
+}
+
 class XflowFormRenderer extends StatefulWidget {
   const XflowFormRenderer({
     super.key,
@@ -338,7 +353,7 @@ class _XflowFormRendererState extends State<XflowFormRenderer> {
     final children = <XflowField>[];
     for (final key in field.children) {
       final child = widget.fields.where((f) => f.key == key).firstOrNull;
-      if (child != null) children.add(child);
+      if (child != null && _isVisible(child)) children.add(child);
     }
     if (children.isEmpty) return const SizedBox.shrink();
 
@@ -622,7 +637,9 @@ class _XflowFormRendererState extends State<XflowFormRenderer> {
     final meta = field.raw['meta'];
     if (meta is! Map) return false;
     if ('${meta['fillFromLinkedProposal'] ?? ''}'.trim().isEmpty) return false;
-    return linkedProposalProjectName(widget.values['linkedProposal']).isNotEmpty;
+    return linkedProposalProjectName(
+      widget.values['linkedProposal'],
+    ).isNotEmpty;
   }
 
   Widget _basicField(XflowField field, {bool inRow = false}) {
@@ -658,7 +675,11 @@ class _XflowFormRendererState extends State<XflowFormRenderer> {
     );
   }
 
-  Widget _dateField(XflowField field, {bool inRow = false, bool withTime = false}) {
+  Widget _dateField(
+    XflowField field, {
+    bool inRow = false,
+    bool withTime = false,
+  }) {
     final raw = widget.values[field.key]?.toString() ?? '';
     DateTime? date;
     if (raw.isNotEmpty) {
@@ -821,7 +842,8 @@ class _XflowFormRendererState extends State<XflowFormRenderer> {
     if (key.isEmpty) return '';
     final value = widget.values[key];
     if (value is Map) {
-      return '${value['name'] ?? value['label'] ?? value['title'] ?? ''}'.trim();
+      return '${value['name'] ?? value['label'] ?? value['title'] ?? ''}'
+          .trim();
     }
     final text = '${value ?? ''}'.trim();
     return text == 'null' ? '' : text;
@@ -1367,6 +1389,15 @@ class _XflowFormRendererState extends State<XflowFormRenderer> {
     int index,
   ) {
     void patch(Map<String, dynamic> updates) {
+      if (listField.key == 'laborContractParties' &&
+          (updates.containsKey('contractStartDate') ||
+              updates.containsKey('contractDurationYears'))) {
+        final row = {...groups[index], ...updates};
+        updates['contractEndDate'] = xflowLaborContractEndDate(
+          '${row['contractStartDate'] ?? ''}',
+          '${row['contractDurationYears'] ?? ''}',
+        );
+      }
       final next = [
         for (var i = 0; i < groups.length; i++)
           i == index
@@ -1378,6 +1409,20 @@ class _XflowFormRendererState extends State<XflowFormRenderer> {
     }
 
     final group = index < groups.length ? groups[index] : <String, dynamic>{};
+    if (_isUserField(col)) {
+      return _fieldWrap(
+        col,
+        _XflowUserPicker(
+          key: ValueKey('group-user-${listField.key}-$index-${col.key}'),
+          service: widget.service,
+          value: group[col.key],
+          placeholder: col.placeholder.isEmpty ? '搜索姓名/部门' : col.placeholder,
+          readonly: col.readonly,
+          roleCode: _userRoleFilter(col),
+          onChanged: (value) => patch({col.key: value}),
+        ),
+      );
+    }
     if (col.remoteSearch != null) {
       final cfg = col.remoteSearch!;
       final hint = col.placeholder.isEmpty ? '输入关键词搜索' : col.placeholder;
@@ -1405,9 +1450,12 @@ class _XflowFormRendererState extends State<XflowFormRenderer> {
         onChanged: (items) {
           final updates = <String, dynamic>{col.key: items};
           if (xflowIsInvoiceField(col)) {
-            final columnKeys = listField.columnsAsFields.map((item) => item.key).toSet();
+            final columnKeys = listField.columnsAsFields
+                .map((item) => item.key)
+                .toSet();
             for (final entry in xflowInvoiceFormFill(items).entries) {
-              if (columnKeys.contains(entry.key)) updates[entry.key] = entry.value;
+              if (columnKeys.contains(entry.key))
+                updates[entry.key] = entry.value;
             }
           }
           patch(updates);
@@ -1429,16 +1477,17 @@ class _XflowFormRendererState extends State<XflowFormRenderer> {
       );
     }
     if (col.type == 'date') {
+      final locked =
+          col.readonly ||
+          (listField.key == 'laborContractParties' &&
+              col.key == 'contractEndDate');
       return _fieldWrap(
         col,
         _dynamicDatePicker(
           key: ValueKey('group_${listField.key}_${index}_${col.key}'),
           value: group[col.key]?.toString() ?? '',
-          readonly: col.readonly,
-          decoration: _inputDecoration(
-            hint: col.placeholder,
-            readonly: col.readonly,
-          ),
+          readonly: locked,
+          decoration: _inputDecoration(hint: col.placeholder, readonly: locked),
           style: xfInputTextStyle(context: context),
           onChanged: (value) => patch({col.key: value}),
         ),
@@ -2547,10 +2596,14 @@ class _XflowUserPickerState extends State<_XflowUserPicker> {
     if (name.isEmpty) return;
     _debounce?.cancel();
     if (widget.multiple) {
-      final next = _selectedUsers().where((row) => row['userId'] != null).toList();
+      final next = _selectedUsers()
+          .where((row) => row['userId'] != null)
+          .toList();
       final payload = _userPayload(u);
       final id = '${payload['userId'] ?? ''}';
-      final exists = next.any((row) => '${row['userId'] ?? ''}' == id && id.isNotEmpty);
+      final exists = next.any(
+        (row) => '${row['userId'] ?? ''}' == id && id.isNotEmpty,
+      );
       if (!exists) next.add(payload);
       widget.onChanged(next);
       setState(() {
@@ -2981,16 +3034,24 @@ class _XflowProposalPickerState extends State<_XflowProposalPicker> {
     }
     final source = flattenApprovedDocSource(row, formData);
     if (widget.meta?['entityField'] != null) {
-      if (widget.service == null || widget.currentEntity.trim().isEmpty || widget.currentAmount.trim().isEmpty) {
-        if (mounted) showDunesToast(context, '请先填写报销主体和报销金额', kind: DunesToastKind.error);
+      if (widget.service == null ||
+          widget.currentEntity.trim().isEmpty ||
+          widget.currentAmount.trim().isEmpty) {
+        if (mounted)
+          showDunesToast(context, '请先填写报销主体和报销金额', kind: DunesToastKind.error);
         return;
       }
       try {
-        source.addAll(await widget.service!.previewReimbursementAdvance(
-          loanId: id, entity: widget.currentEntity.trim(), amount: widget.currentAmount.trim(),
-        ));
+        source.addAll(
+          await widget.service!.previewReimbursementAdvance(
+            loanId: id,
+            entity: widget.currentEntity.trim(),
+            amount: widget.currentAmount.trim(),
+          ),
+        );
       } catch (error) {
-        if (mounted) showDunesToast(context, '$error', kind: DunesToastKind.error);
+        if (mounted)
+          showDunesToast(context, '$error', kind: DunesToastKind.error);
         return;
       }
     }
@@ -3000,8 +3061,11 @@ class _XflowProposalPickerState extends State<_XflowProposalPicker> {
         pickedEntity.isNotEmpty &&
         current != pickedEntity) {
       if (!mounted) return;
-      showDunesToast(context, '这张借支属于$pickedEntity，只能冲抵$current的报销',
-          kind: DunesToastKind.error);
+      showDunesToast(
+        context,
+        '这张借支属于$pickedEntity，只能冲抵$current的报销',
+        kind: DunesToastKind.error,
+      );
       setState(() {
         _results = const [];
         _loading = false;
@@ -3604,7 +3668,8 @@ class _XflowRemoteSearchPickerState extends State<_XflowRemoteSearchPicker> {
             XfPickerSuggestionList(
               itemCount: _results.length + (_canUseTyped ? 1 : 0),
               labelOf: (i) {
-                if (i >= _results.length) return '使用「${_controller.text.trim()}」';
+                if (i >= _results.length)
+                  return '使用「${_controller.text.trim()}」';
                 return _cfg.labelOf(_results[i]);
               },
               onSelect: (i) {

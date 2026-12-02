@@ -4,6 +4,7 @@ import 'dart:ui';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -27,7 +28,6 @@ const _faint = Color(0xFFA7A1B6);
 const _line = Color(0xFFEBE7F3);
 const _soft = ImVisualTokens.iosGroupedBgLight;
 const _tint = Color(0xFFF6F4FA);
-const _selectedBg = ImVisualTokens.purpleSoft;
 const _hoverBg = Color(0xFFF0EDF7);
 const _disabled = Color(0xFFC9C4D6);
 const _errorRed = Color(0xFFEA4B4B);
@@ -151,12 +151,30 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
   bool _hasOlder = false;
   String? _error;
   String? _pendingQuestion;
+  String _pendingScope = qianjiAllScopes;
+  String _streamText = '';
+  String _streamProgress = '';
+  List<dynamic> _streamSources = const [];
   String? _failedQuestion;
   int _generation = 0;
   bool? _visible;
   bool _sessionRestored = false;
   final Map<String, bool> _groupExpanded = {};
   final _sidebarScroll = ScrollController();
+  final _historySearchController = TextEditingController();
+  String _historyQuery = '';
+  bool _historySearchOpen = false;
+  String _welcomeGroup = '';
+  bool _nearBottom = true;
+  bool _showScrollDown = false;
+  bool _slashMenuOpen = false;
+  String _slashQuery = '';
+  _QuotedSource? _quotedSource;
+  _QianjiBgJob? _bgTracker;
+
+  String get _bgKey => widget.chatService != null
+      ? 'svc_${identityHashCode(widget.chatService)}'
+      : _prefsPrefix;
 
   QianjiChatService? get _service =>
       widget.chatService ??
@@ -175,8 +193,84 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
         setState(() => _composerFocused = _focusNode.hasFocus);
       }
     });
+    _scroll.addListener(_onScrollChanged);
     _controller.addListener(_onDraftChanged);
+    _attachBgTracker();
     unawaited(_restoreSessionThenLoad());
+  }
+
+  void _attachBgTracker() {
+    final job = _QianjiBgJob.get(_bgKey);
+    if (job == null) return;
+    _bgTracker?.removeListener(_onBgJobChanged);
+    _bgTracker = job;
+    job.addListener(_onBgJobChanged);
+    _syncFromBgJob(job, initial: true);
+  }
+
+  void _onBgJobChanged() {
+    final job = _bgTracker;
+    if (!mounted || job == null) return;
+    _syncFromBgJob(job);
+  }
+
+  void _syncFromBgJob(_QianjiBgJob job, {bool initial = false}) {
+    if (!mounted) return;
+    if (job.running) {
+      setState(() {
+        _busy = true;
+        _error = null;
+        _failedQuestion = null;
+        if (job.chatId != null) _chatId = job.chatId;
+        _pendingQuestion = job.question;
+        _pendingScope = job.scope;
+        _streamText = job.streamText;
+        _streamProgress = job.streamProgress;
+        _streamSources = job.streamSources;
+      });
+      if (!initial) _scrollToBottom();
+      return;
+    }
+    if (job.completedTurn != null) {
+      final turn = job.completedTurn!;
+      final autoExport = job.shouldAutoExport;
+      final hadStream = job.streamText.isNotEmpty;
+      final cid = job.chatId;
+      _QianjiBgJob.clear(_bgKey, job);
+      _bgTracker?.removeListener(_onBgJobChanged);
+      _bgTracker = null;
+      final alreadyHas = _turns.any((t) => t is Map && t['id'] == turn['id']);
+      setState(() {
+        if (cid != null) _chatId = cid;
+        if (!alreadyHas) _turns = [..._turns, turn];
+        _pendingQuestion = null;
+        _freshReplyId = hadStream ? null : turn['id'];
+        _streamText = '';
+        _streamProgress = '';
+        _streamSources = const [];
+        _busy = false;
+      });
+      _scrollToBottom();
+      unawaited(_persistSession());
+      unawaited(_loadHistory());
+      if (autoExport) unawaited(_exportTurn(turn));
+      return;
+    }
+    if (job.failed) {
+      final q = job.question;
+      _QianjiBgJob.clear(_bgKey, job);
+      _bgTracker?.removeListener(_onBgJobChanged);
+      _bgTracker = null;
+      setState(() {
+        _pendingQuestion = null;
+        _failedQuestion = q;
+        _streamText = '';
+        _streamProgress = '';
+        _streamSources = const [];
+        _busy = false;
+      });
+      _scrollToBottom();
+    }
   }
 
   String get _prefsPrefix {
@@ -185,7 +279,29 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
     return 'qianji_chat_${uid}_$base';
   }
 
+  void _onScrollChanged() {
+    if (!_scroll.hasClients) return;
+    final pos = _scroll.positions.last;
+    final near = (pos.maxScrollExtent - pos.pixels) <= 84;
+    final showBtn = !near && _turns.isNotEmpty && pos.maxScrollExtent > 120;
+    if (near != _nearBottom || showBtn != _showScrollDown) {
+      setState(() {
+        _nearBottom = near;
+        _showScrollDown = showBtn;
+      });
+    }
+  }
+
   void _onDraftChanged() {
+    final raw = _controller.text;
+    final isSlash = raw.startsWith('/') && !raw.contains('\n') && raw.length <= 24;
+    final query = isSlash ? raw.substring(1).trim() : '';
+    if (isSlash != _slashMenuOpen || query != _slashQuery) {
+      setState(() {
+        _slashMenuOpen = isSlash;
+        _slashQuery = query;
+      });
+    }
     // Debounce-ish: persist draft without setState.
     unawaited(_persistSession());
   }
@@ -287,9 +403,10 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
     if (visible && wasVisible == false) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || _visible != true) return;
+        _attachBgTracker();
         unawaited(_loadHistory());
         final id = _chatId;
-        if (id != null && _turns.isEmpty) unawaited(_openChat(id));
+        if (id != null && _turns.isEmpty && !_busy) unawaited(_openChat(id));
       });
     }
   }
@@ -328,6 +445,9 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
     _busy = false;
     _error = null;
     _pendingQuestion = null;
+    _streamText = '';
+    _streamProgress = '';
+    _streamSources = const [];
     _failedQuestion = null;
     if (!sameAccount) _controller.clear();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -339,18 +459,29 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
 
   @override
   void dispose() {
+    // 不在页面销毁/切走时取消正在进行的流式回复，确保切其他页面再返回时异步继续生成或已显示完整答案。
+    _bgTracker?.removeListener(_onBgJobChanged);
     _sidebarAnim.dispose();
     _sidebarScroll.dispose();
+    _historySearchController.dispose();
     _controller.dispose();
     _focusNode.dispose();
+    _scroll.removeListener(_onScrollChanged);
     _scroll.dispose();
     super.dispose();
   }
 
-  void _scrollToBottom() {
+  void _scrollToBottom({bool force = false}) {
+    if (!force && !_nearBottom) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients) return;
       final position = _scroll.positions.last;
+      if (force && _showScrollDown) {
+        setState(() {
+          _nearBottom = true;
+          _showScrollDown = false;
+        });
+      }
       unawaited(
         position.animateTo(
           position.maxScrollExtent,
@@ -359,6 +490,51 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
         ),
       );
     });
+  }
+
+  void _stopGenerating() {
+    if (!_busy) return;
+    _generation++;
+    final job = _bgTracker;
+    if (job != null) {
+      job.cancel();
+      _QianjiBgJob.clear(_bgKey, job);
+      job.removeListener(_onBgJobChanged);
+      _bgTracker = null;
+    } else {
+      _service?.cancelActiveStream();
+    }
+    final question = _pendingQuestion;
+    final partial = _streamText.trim();
+    final scope = _streamSources.isNotEmpty
+        ? '会议纪要'
+        : _pendingScope;
+    setState(() {
+      _busy = false;
+      _pendingQuestion = null;
+      _streamText = '';
+      _streamProgress = '';
+      if (question != null && partial.isNotEmpty) {
+        _turns = [
+          ..._turns,
+          {
+            'id': -DateTime.now().millisecondsSinceEpoch,
+            'scope': scope,
+            'question': question,
+            'reply': '$partial\n\n（已停止生成）',
+            if (_streamSources.isNotEmpty)
+              'data': {'meetingSources': _streamSources},
+          },
+        ];
+      } else if (question != null && _controller.text.trim().isEmpty) {
+        _controller.value = TextEditingValue(
+          text: question,
+          selection: TextSelection.collapsed(offset: question.length),
+        );
+      }
+      _streamSources = const [];
+    });
+    showDunesToast(context, '已停止生成');
   }
 
   Future<void> _loadHistory({bool more = false}) async {
@@ -465,64 +641,53 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
     }
   }
 
+  void _quoteSource(_QuotedSource src) {
+    setState(() {
+      _quotedSource = src;
+      if (_scope != qianjiAllScopes && _scope != '会议纪要' && _scope != '知识库') {
+        _scope = src.isKB ? '知识库' : '会议纪要';
+      }
+    });
+    _focusNode.requestFocus();
+  }
+
   Future<void> _send([String? preset]) async {
     final service = _service;
-    final generation = _generation;
     final scope = _scope;
-    final question = (preset ?? _controller.text).trim();
-    if (service == null || question.isEmpty || _busy) return;
+    final rawQuestion = (preset ?? _controller.text).trim();
+    if (service == null || rawQuestion.isEmpty || _busy) return;
+    final quoted = preset == null ? _quotedSource : null;
+    final question = quoted == null
+        ? rawQuestion
+        : '${quoted.formatPrefix()}$rawQuestion';
     setState(() {
       _busy = true;
       _error = null;
       _failedQuestion = null;
       _pendingQuestion = question;
+      _pendingScope = scope;
+      _streamText = '';
+      _streamProgress = '';
+      _streamSources = const [];
+      _slashMenuOpen = false;
+      _slashQuery = '';
+      _quotedSource = null;
+      _nearBottom = true;
+      _showScrollDown = false;
       _controller.clear();
     });
-    Map? autoExportTurn;
-    _scrollToBottom();
-    try {
-      final id = _chatId ?? await service.create();
-      if (!mounted || generation != _generation) return;
-      if (_chatId == null) {
-        setState(() => _chatId = id);
-        unawaited(_persistSession());
-      }
-      final turn = await service.send(id, scope, question);
-      final lowerQuestion = question.toLowerCase();
-      if (turn['data'] != null &&
-          (lowerQuestion.contains('excel') ||
-              lowerQuestion.contains('导出') ||
-              lowerQuestion.contains('下载') ||
-              lowerQuestion.contains('生成表格') ||
-              lowerQuestion.contains('生成工作簿')) &&
-          '${turn['reply'] ?? ''}'.contains('可导出 Excel')) {
-        autoExportTurn = turn;
-      }
-      if (mounted && generation == _generation) {
-        setState(() {
-          _turns = [..._turns, turn];
-          _pendingQuestion = null;
-          _freshReplyId = turn['id'];
-        });
-        _scrollToBottom();
-      }
-      await _loadHistory();
-    } catch (_) {
-      if (mounted && generation == _generation) {
-        setState(() {
-          _pendingQuestion = null;
-          _failedQuestion = question;
-        });
-        _scrollToBottom();
-      }
-    } finally {
-      if (mounted && generation == _generation) {
-        setState(() => _busy = false);
-      }
-    }
-    if (autoExportTurn != null && mounted && generation == _generation) {
-      await _exportTurn(autoExportTurn);
-    }
+    _scrollToBottom(force: true);
+    final job = _QianjiBgJob.start(
+      key: _bgKey,
+      service: service,
+      initialChatId: _chatId,
+      scope: scope,
+      question: question,
+    );
+    _bgTracker?.removeListener(_onBgJobChanged);
+    _bgTracker = job;
+    job.addListener(_onBgJobChanged);
+    await job.future;
   }
 
   void _newChat() {
@@ -630,14 +795,25 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
   }
 
   /// 回答有没有帮助：后端记日志，用来整理问答评测集。
-  Future<void> _sendFeedback(int turnId, bool helpful) async {
+  Future<void> _sendFeedback(
+    int turnId,
+    bool helpful, {
+    String comment = '',
+  }) async {
     final service = _service;
     final chatId = _chatId;
     if (service == null || chatId == null) return;
     try {
-      await service.feedback(chatId, turnId, helpful);
+      await service.feedback(chatId, turnId, helpful, comment: comment);
       if (mounted) {
-        showDunesToast(context, helpful ? '谢谢反馈' : '已记录，我们会改进这类问题');
+        showDunesToast(
+          context,
+          comment.isNotEmpty
+              ? '已补充原因，感谢反馈'
+              : helpful
+              ? '谢谢反馈'
+              : '已记录，可补充具体原因',
+        );
       }
     } catch (_) {
       if (mounted) showDunesToast(context, '反馈没有发送成功，请稍后再试');
@@ -694,66 +870,66 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
                       ],
               ),
             ),
-          child: AnimatedBuilder(
-            animation: _sidebarCurve,
-            child: main,
-            builder: (context, main) {
-              final t = _sidebarCurve.value;
-              return Stack(
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (wide && t > 0)
-                        ClipRect(
-                          child: Align(
-                            alignment: Alignment.centerRight,
-                            widthFactor: t,
-                            child: Container(
-                              width: 272,
-                              decoration: BoxDecoration(
-                                border: Border(
-                                  right: BorderSide(
-                                    color: _c(_line, border: true),
+            child: AnimatedBuilder(
+              animation: _sidebarCurve,
+              child: main,
+              builder: (context, main) {
+                final t = _sidebarCurve.value;
+                return Stack(
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (wide && t > 0)
+                          ClipRect(
+                            child: Align(
+                              alignment: Alignment.centerRight,
+                              widthFactor: t,
+                              child: Container(
+                                width: 272,
+                                decoration: BoxDecoration(
+                                  border: Border(
+                                    right: BorderSide(
+                                      color: _c(_line, border: true),
+                                    ),
                                   ),
                                 ),
+                                child: sidebar,
                               ),
-                              child: sidebar,
                             ),
                           ),
+                        Expanded(child: main!),
+                      ],
+                    ),
+                    if (!wide && t > 0) ...[
+                      Positioned.fill(
+                        child: GestureDetector(
+                          onTap: () => setState(() => _setSidebar(false)),
+                          child: ColoredBox(
+                            color: Colors.black.withValues(alpha: 0.32 * t),
+                          ),
                         ),
-                      Expanded(child: main!),
+                      ),
+                      Positioned(
+                        top: 0,
+                        bottom: 0,
+                        left: -296 * (1 - t),
+                        width: 296,
+                        child: Material(
+                          elevation: 16 * t,
+                          shadowColor: const Color(0x66331E54),
+                          borderRadius: const BorderRadius.horizontal(
+                            right: Radius.circular(22),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: sidebar,
+                        ),
+                      ),
                     ],
-                  ),
-                  if (!wide && t > 0) ...[
-                    Positioned.fill(
-                      child: GestureDetector(
-                        onTap: () => setState(() => _setSidebar(false)),
-                        child: ColoredBox(
-                          color: Colors.black.withValues(alpha: 0.32 * t),
-                        ),
-                      ),
-                    ),
-                    Positioned(
-                      top: 0,
-                      bottom: 0,
-                      left: -296 * (1 - t),
-                      width: 296,
-                      child: Material(
-                        elevation: 16 * t,
-                        shadowColor: const Color(0x66331E54),
-                        borderRadius: const BorderRadius.horizontal(
-                          right: Radius.circular(22),
-                        ),
-                        clipBehavior: Clip.antiAlias,
-                        child: sidebar,
-                      ),
-                    ),
                   ],
-                ],
-              );
-            },
-          ),
+                );
+              },
+            ),
           ),
         );
       },
@@ -950,24 +1126,23 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
       builder: (context, constraints) {
         final isWide = constraints.maxWidth > 820;
         final contentMax = isWide ? 800.0 : constraints.maxWidth;
-        final bubbleMax = ((contentMax - 32) * 0.78).clamp(
-          180.0,
-          620.0,
-        );
+        final bubbleMax = ((contentMax - 32) * 0.78).clamp(180.0, 620.0);
         final olderOffset = _hasOlder ? 1 : 0;
         final tail = (_pendingQuestion != null || _failedQuestion != null)
             ? 1
             : 0;
-        return ListView.builder(
-          controller: _scroll,
-          padding: EdgeInsets.fromLTRB(
-            isWide ? 24 : 16,
-            10,
-            isWide ? 24 : 16,
-            20,
-          ),
-          itemCount: olderOffset + _turns.length + tail,
-          itemBuilder: (context, index) {
+        return Stack(
+          children: [
+            ListView.builder(
+              controller: _scroll,
+              padding: EdgeInsets.fromLTRB(
+                isWide ? 24 : 16,
+                10,
+                isWide ? 24 : 16,
+                20,
+              ),
+              itemCount: olderOffset + _turns.length + tail,
+              itemBuilder: (context, index) {
             Widget wrapCentered(Widget child) {
               if (!isWide) return child;
               return Center(
@@ -977,6 +1152,7 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
                 ),
               );
             }
+
             if (_hasOlder && index == 0) {
               return wrapCentered(
                 Center(
@@ -1051,6 +1227,9 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
                                   ),
                                 ),
                           data: turnData,
+                          exporting:
+                              turnId != null &&
+                              _exportingTurnIds.contains(turnId),
                           onExport:
                               exportable &&
                                   !_busy &&
@@ -1062,11 +1241,17 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
                               ? _followUpsFor(turn)
                               : const [],
                           onFollowUp: (q) => unawaited(_send(q)),
-                          onRevealed: _scrollToBottom,
+                          onQuoteSource: _quoteSource,
+                          onRevealed: () => _scrollToBottom(),
                           onFeedback: turnId == null
                               ? null
-                              : (helpful) =>
-                                    unawaited(_sendFeedback(turnId, helpful)),
+                              : (helpful, {String comment = ''}) => unawaited(
+                                  _sendFeedback(
+                                    turnId,
+                                    helpful,
+                                    comment: comment,
+                                  ),
+                                ),
                         ),
                       ),
                     ],
@@ -1079,40 +1264,129 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
               Padding(
                 padding: gap,
                 child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _Appear(
-                    key: const ValueKey('q-pending'),
-                    child: _QuestionBubble(
-                      text: failed ?? _pendingQuestion!,
-                      maxWidth: bubbleMax,
-                      failed: failed != null,
-                      onCopy: () => _copy(failed ?? _pendingQuestion!),
-                      onResend: _busy
-                          ? null
-                          : () => unawaited(_send(failed ?? _pendingQuestion!)),
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _Appear(
+                      key: const ValueKey('q-pending'),
+                      child: _QuestionBubble(
+                        text: failed ?? _pendingQuestion!,
+                        maxWidth: bubbleMax,
+                        failed: failed != null,
+                        onCopy: () => _copy(failed ?? _pendingQuestion!),
+                        onResend: _busy
+                            ? null
+                            : () =>
+                                  unawaited(_send(failed ?? _pendingQuestion!)),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 10),
-                  AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 220),
-                    layoutBuilder: (current, previous) => Stack(
-                      alignment: Alignment.topLeft,
-                      children: [...previous, ?current],
+                    const SizedBox(height: 10),
+                    if (_streamText.isNotEmpty)
+                      _ReplyCard(
+                        scope: _streamSources.isNotEmpty
+                            ? '会议纪要'
+                            : (_pendingScope == qianjiAllScopes
+                                  ? ''
+                                  : _pendingScope),
+                        reply: _streamText,
+                        maxWidth: isWide ? 760 : bubbleMax + 64,
+                        onCopy: () => _copy(_streamText),
+                        onOpenPage: null,
+                        onOpenMeeting: widget.session == null
+                            ? null
+                            : (meetingId) => unawaited(
+                                showNativeMeetingDetail(
+                                  context: context,
+                                  session: widget.session!,
+                                  meetingId: meetingId,
+                                ),
+                              ),
+                        data: {'meetingSources': _streamSources},
+                        onExport: null,
+                        followUps: const [],
+                        onFollowUp: (_) {},
+                      ),
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 220),
+                      layoutBuilder: (current, previous) => Stack(
+                        alignment: Alignment.topLeft,
+                        children: [...previous, ?current],
+                      ),
+                      child: failed != null
+                          ? _FailedHint(
+                              key: const ValueKey('failed'),
+                              onRetry: () => unawaited(_send(failed)),
+                              onEdit: _editFailed,
+                            )
+                          : _ThinkingCard(
+                              key: const ValueKey('thinking'),
+                              message: _streamProgress,
+                              startedAt: _bgTracker?.startedAt,
+                            ),
                     ),
-                    child: failed != null
-                        ? _FailedHint(
-                            key: const ValueKey('failed'),
-                            onRetry: () => unawaited(_send(failed)),
-                            onEdit: _editFailed,
-                          )
-                        : const _ThinkingCard(key: ValueKey('thinking')),
-                  ),
-                ],
-              ),
+                  ],
+                ),
               ),
             );
           },
+        ),
+            Positioned(
+              right: isWide ? 28 : 16,
+              bottom: 12,
+              child: AnimatedSlide(
+                duration: const Duration(milliseconds: 200),
+                curve: Curves.easeOutCubic,
+                offset: _showScrollDown ? Offset.zero : const Offset(0, 0.5),
+                child: AnimatedOpacity(
+                  duration: const Duration(milliseconds: 180),
+                  opacity: _showScrollDown ? 1 : 0,
+                  child: IgnorePointer(
+                    ignoring: !_showScrollDown,
+                    child: Material(
+                      color: ImVisualTokens.cardSurface(context),
+                      elevation: 6,
+                      shadowColor: ImVisualTokens.purple.withValues(alpha: 0.24),
+                      shape: StadiumBorder(
+                        side: BorderSide(
+                          color: ImVisualTokens.hairlineBorder(context),
+                          width: 0.8,
+                        ),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: () => _scrollToBottom(force: true),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 7,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.keyboard_arrow_down_rounded,
+                                size: 16,
+                                color: _c(_purple),
+                              ),
+                              const SizedBox(width: 3),
+                              Text(
+                                '回到底部',
+                                style: DunesTypography.sans(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: _c(_purple),
+                                  context: context,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         );
       },
     );
@@ -1227,15 +1501,43 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
     }
   }
 
+  static String _shortGroupTabLabel(String title) => switch (title) {
+    '业务看板' => '看板',
+    '工作概览' => '概览',
+    '业务查阅' => '查阅',
+    _ => title,
+  };
+
   Widget _buildWelcome() {
     final name = widget.session?.displayName?.trim() ?? '';
     final scoped = _scope != qianjiAllScopes;
     final suggestions = qianjiScopeSuggestions(_scope);
-    final boards = [
+    final availableGroups = [
       for (final group in widget.scopeGroups)
+        if (group.scopes.any((s) => s.onOpen != null)) group,
+    ];
+    final activeGroup = availableGroups.any((g) => g.title == _welcomeGroup)
+        ? _welcomeGroup
+        : '';
+    final allBoards = [
+      for (final group in availableGroups)
         for (final scope in group.scopes)
           if (scope.onOpen != null) scope.label,
     ];
+    final boards = [
+      for (final group in availableGroups)
+        if (activeGroup.isEmpty || group.title == activeGroup)
+          for (final scope in group.scopes)
+            if (scope.onOpen != null) scope.label,
+    ];
+    final quickPrompts = <String>[];
+    for (final board in allBoards) {
+      final first = qianjiScopeSuggestions(board).firstOrNull;
+      if (first != null && !quickPrompts.contains(first)) {
+        quickPrompts.add(first);
+      }
+      if (quickPrompts.length >= 4) break;
+    }
     return LayoutBuilder(
       builder: (context, constraints) {
         final columns = constraints.maxWidth >= 620 ? 3 : 2;
@@ -1243,12 +1545,82 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
         final cardWidth =
             ((constraints.maxWidth - 32 - gap * (columns - 1)) / columns)
                 .floorToDouble();
+        final openCurrentPage = _scopeActions[_scope];
         final Widget section = scoped && suggestions.isNotEmpty
             ? Column(
                 key: ValueKey('scope-$_scope'),
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _SectionLabel(text: '常用问题'),
+                  Row(
+                    children: [
+                      const Expanded(child: _SectionLabel(text: '常用问题')),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(999),
+                        onTap: () => _selectScope(qianjiAllScopes),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.arrow_back_rounded,
+                                size: 13,
+                                color: _c(_muted),
+                              ),
+                              const SizedBox(width: 3),
+                              Text(
+                                '全部板块',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: _c(_muted),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (openCurrentPage != null) ...[
+                        const SizedBox(width: 4),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(999),
+                          onTap: openCurrentPage,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: ImVisualTokens.accentSoftSurface(context),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.open_in_new_rounded,
+                                  size: 12,
+                                  color: _c(_purple),
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  '打开原页面',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: _c(_purple),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
                   const SizedBox(height: 10),
                   Wrap(
                     spacing: 8,
@@ -1266,13 +1638,96 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
                   ),
                 ],
               )
-            : boards.isEmpty
+            : allBoards.isEmpty
             ? const SizedBox.shrink(key: ValueKey('no-boards'))
             : Column(
                 key: const ValueKey('boards'),
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _SectionLabel(text: '可查询的板块 · 点选后给出常用问题'),
+                  if (quickPrompts.isNotEmpty) ...[
+                    const _SectionLabel(text: '快捷一问 · 点击直接查询'),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (var i = 0; i < quickPrompts.length; i++)
+                          _Appear(
+                            delay: 30 + i * 30,
+                            child: QianjiSuggestionChip(
+                              label: quickPrompts[i],
+                              onTap: () => unawaited(_send(quickPrompts[i])),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 18),
+                  ],
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: _SectionLabel(text: '按板块筛选 · 点选查看常用问题'),
+                      ),
+                    ],
+                  ),
+                  if (availableGroups.length > 1) ...[
+                    const SizedBox(height: 8),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (final tab in [
+                            ('', '全部 (${allBoards.length})'),
+                            for (final g in availableGroups)
+                              (g.title, _shortGroupTabLabel(g.title)),
+                          ]) ...[
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(999),
+                                onTap: () =>
+                                    setState(() => _welcomeGroup = tab.$1),
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 160),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 11,
+                                    vertical: 5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: activeGroup == tab.$1
+                                        ? ImVisualTokens.accent(context)
+                                        : ImVisualTokens.cardSurface(context),
+                                    borderRadius: BorderRadius.circular(999),
+                                    border: Border.all(
+                                      color: activeGroup == tab.$1
+                                          ? Colors.transparent
+                                          : ImVisualTokens.hairlineBorder(
+                                              context,
+                                            ),
+                                      width: 0.75,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    tab.$2,
+                                    style: DunesTypography.sans(
+                                      fontSize: 11.5,
+                                      fontWeight: activeGroup == tab.$1
+                                          ? FontWeight.w600
+                                          : FontWeight.w500,
+                                      color: activeGroup == tab.$1
+                                          ? Colors.white
+                                          : _c(_muted),
+                                      context: context,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 10),
                   Wrap(
                     spacing: gap,
@@ -1285,7 +1740,10 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
                             width: cardWidth,
                             child: _BoardTile(
                               label: boards[i],
-                              hint: qianjiScopeSuggestions(boards[i]).firstOrNull ??
+                              hint:
+                                  qianjiScopeSuggestions(
+                                    boards[i],
+                                  ).firstOrNull ??
                                   '直接提问',
                               onTap: () => _selectScope(boards[i]),
                             ),
@@ -1463,12 +1921,15 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
           ? Duration.zero
           : const Duration(milliseconds: 180),
       curve: Curves.easeOutCubic,
-      padding: EdgeInsets.fromLTRB(isWide ? 24 : 14, 4, isWide ? 24 : 14, bottom),
+      padding: EdgeInsets.fromLTRB(
+        isWide ? 24 : 14,
+        4,
+        isWide ? 24 : 14,
+        bottom,
+      ),
       child: Center(
         child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: isWide ? 800 : double.infinity,
-          ),
+          constraints: BoxConstraints(maxWidth: isWide ? 800 : double.infinity),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1484,6 +1945,22 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
                         child: _ErrorBanner(message: _error!),
                       ),
               ),
+              AnimatedSize(
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
+                alignment: Alignment.bottomCenter,
+                child: _slashMenuOpen
+                    ? _buildSlashScopeBar()
+                    : const SizedBox(width: double.infinity),
+              ),
+              AnimatedSize(
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
+                alignment: Alignment.bottomCenter,
+                child: _quotedSource != null
+                    ? _buildQuotedSourceBar(_quotedSource!)
+                    : const SizedBox(width: double.infinity),
+              ),
               _ComposerGlowShell(
                 busy: _busy,
                 focused: _composerFocused,
@@ -1493,6 +1970,163 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildQuotedSourceBar(_QuotedSource src) {
+    final accent = ImVisualTokens.accent(context);
+    final ink = _c(_ink);
+    final muted = _c(_muted);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(10, 7, 8, 7),
+        decoration: BoxDecoration(
+          color: ImVisualTokens.accentSoftSurface(context),
+          borderRadius: BorderRadius.circular(11),
+          border: Border.all(
+            color: accent.withValues(alpha: 0.28),
+            width: 0.8,
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              src.isKB ? Icons.menu_book_rounded : Icons.format_quote_rounded,
+              size: 14,
+              color: accent,
+            ),
+            const SizedBox(width: 7),
+            Expanded(
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(
+                      text: '引用追问：',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: accent,
+                      ),
+                    ),
+                    TextSpan(
+                      text: '《${src.title}》',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: ink,
+                      ),
+                    ),
+                    if (src.meta.isNotEmpty)
+                      TextSpan(
+                        text: '（${src.meta}）',
+                        style: TextStyle(fontSize: 11, color: muted),
+                      ),
+                  ],
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Tooltip(
+              message: '取消引用',
+              child: InkWell(
+                borderRadius: BorderRadius.circular(99),
+                onTap: () => setState(() => _quotedSource = null),
+                child: Padding(
+                  padding: const EdgeInsets.all(2),
+                  child: Icon(Icons.close_rounded, size: 15, color: muted),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSlashScopeBar() {
+    final q = _slashQuery.toLowerCase();
+    final options = <String>[
+      qianjiAllScopes,
+      for (final group in widget.scopeGroups)
+        for (final scope in group.scopes)
+          if (scope.onOpen != null) scope.label,
+    ].where((label) => q.isEmpty || label.toLowerCase().contains(q)).toList();
+    if (options.isEmpty) return const SizedBox(width: double.infinity);
+    final accent = ImVisualTokens.accent(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+        decoration: BoxDecoration(
+          color: ImVisualTokens.cardSurface(context),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: accent.withValues(alpha: 0.25),
+            width: 0.8,
+          ),
+          boxShadow: ImVisualTokens.softCardShadow(context),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.bolt_rounded, size: 13, color: accent),
+                const SizedBox(width: 4),
+                Text(
+                  '快捷切换范围',
+                  style: DunesTypography.sans(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: _c(_muted),
+                    context: context,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (var i = 0; i < options.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 6),
+                    _ScopeOption(
+                      label: options[i],
+                      selected: _scope == options[i],
+                      onTap: () {
+                        _controller.clear();
+                        setState(() {
+                          _slashMenuOpen = false;
+                          _slashQuery = '';
+                        });
+                        _selectScope(options[i]);
+                        _focusNode.requestFocus();
+                      },
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _insertComposerNewline() {
+    final value = _controller.value;
+    final sel = value.selection;
+    final start = sel.isValid ? sel.start : value.text.length;
+    final end = sel.isValid ? sel.end : value.text.length;
+    final next = value.text.replaceRange(start, end, '\n');
+    _controller.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(offset: start + 1),
     );
   }
 
@@ -1542,15 +2176,24 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
                   padding: const EdgeInsets.fromLTRB(8, 4, 2, 0),
                   child: CallbackShortcuts(
                     bindings: {
+                      const SingleActivator(
+                        LogicalKeyboardKey.enter,
+                        shift: true,
+                      ): _insertComposerNewline,
+                      const SingleActivator(
+                        LogicalKeyboardKey.numpadEnter,
+                        shift: true,
+                      ): _insertComposerNewline,
                       const SingleActivator(LogicalKeyboardKey.enter): () =>
                           unawaited(_send()),
-                      const SingleActivator(LogicalKeyboardKey.numpadEnter):
-                          () => unawaited(_send()),
+                      const SingleActivator(
+                        LogicalKeyboardKey.numpadEnter,
+                      ): () =>
+                          unawaited(_send()),
                     },
                     child: TextField(
                       controller: _controller,
                       focusNode: _focusNode,
-                      enabled: !_busy,
                       maxLength: 1000,
                       maxLines: 5,
                       minLines: 1,
@@ -1565,9 +2208,11 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
                         context: context,
                       ),
                       decoration: InputDecoration(
-                        hintText: scoped
-                            ? '在「$_scope」中查询…'
-                            : '问点什么，例如：张三的知识库有多少文档',
+                        hintText: _busy
+                            ? '正在查询，可先输入下一个问题…'
+                            : scoped
+                            ? '在「$_scope」中查询，输入 / 切换板块…'
+                            : '问点什么，例如：张三的知识库有多少文档（输入 / 切换板块）',
                         hintStyle: DunesTypography.sans(
                           fontSize: 13.5,
                           color: _c(_faint),
@@ -1600,7 +2245,7 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
                       Padding(
                         padding: const EdgeInsets.only(right: 10),
                         child: Text(
-                          'Enter 发送',
+                          'Enter 发送 · Shift+Enter 换行',
                           style: TextStyle(fontSize: 10.5, color: _c(_faint)),
                         ),
                       ),
@@ -1612,6 +2257,7 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
                           busy: _busy,
                           active: hasText,
                           onTap: _busy ? null : () => unawaited(_send()),
+                          onStop: _busy ? _stopGenerating : null,
                         );
                       },
                     ),
@@ -1668,10 +2314,13 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
   }
 
   List<Widget> _buildHistoryList() {
+    final q = _historyQuery.trim().toLowerCase();
     final widgets = <Widget>[];
     String? bucket;
     for (final raw in _history) {
       if (raw is! Map) continue;
+      final title = _historyTitle(raw);
+      if (q.isNotEmpty && !title.toLowerCase().contains(q)) continue;
       final id = (raw['id'] as num).toInt();
       final time = DateTime.tryParse('${raw['updatedAt']}')?.toLocal();
       final current = _historyBucket(time);
@@ -1679,13 +2328,15 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
         bucket = current;
         widgets.add(
           Padding(
-            padding: EdgeInsets.fromLTRB(0, widgets.isEmpty ? 0 : 8, 0, 4),
+            padding: EdgeInsets.fromLTRB(8, widgets.isEmpty ? 2 : 10, 8, 4),
             child: Text(
               current,
               style: TextStyle(
-                fontSize: 11,
-                height: 20 / 11,
-                color: _c(_muted),
+                fontSize: 10.5,
+                height: 1.2,
+                letterSpacing: 0.3,
+                fontWeight: FontWeight.w500,
+                color: _c(_faint),
               ),
             ),
           ),
@@ -1693,11 +2344,22 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
       }
       widgets.add(
         _HistoryTile(
-          title: _historyTitle(raw),
+          title: title,
           time: _historyTime(time),
           selected: _chatId == id,
           onTap: () => _openChat(id),
           onDelete: _busy ? null : () => unawaited(_deleteChat(id)),
+        ),
+      );
+    }
+    if (widgets.isEmpty && q.isNotEmpty) {
+      widgets.add(
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+          child: Text(
+            '未找到匹配的对话',
+            style: TextStyle(fontSize: 12, color: _c(_muted)),
+          ),
         ),
       );
     }
@@ -1713,20 +2375,39 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
 
   Widget _buildSidebar() {
     final muted = _c(_muted);
-    final sectionColor = muted;
+    final faint = _c(_faint);
+    final accent = ImVisualTokens.accent(context);
+    final accentSoft = ImVisualTokens.accentSoftSurface(context);
+    final hairline = _c(_line, border: true);
+    final showSearchBox =
+        _history.isNotEmpty &&
+        (_historySearchOpen ||
+            _historyQuery.isNotEmpty ||
+            _history.length >= 5);
+
     Widget scopeTile(
       String label,
       VoidCallback? action, {
       double indent = 0,
-      double height = 36,
+      double height = 34,
+      bool showJump = true,
+      String? badge,
     }) => _SideTile(
       label: label,
       icon: qianjiScopeIcons[label] ?? Icons.circle_outlined,
       selected: _scope == label,
       onTap: action == null ? null : () => _selectScope(label),
+      onOpenPage: showJump && action != null
+          ? () {
+              if (!_wide) setState(() => _setSidebar(false));
+              action();
+            }
+          : null,
       indent: indent,
       height: height,
+      badge: badge,
     );
+
     return Material(
       color: _c(_soft, surface: true),
       child: SafeArea(
@@ -1735,94 +2416,272 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
           controller: _sidebarScroll,
           padding: EdgeInsets.fromLTRB(
             12,
+            14,
             12,
-            12,
-            dunesAppBottomNavContentPadding(context, fallback: 16),
+            dunesAppBottomNavContentPadding(context, fallback: 20),
           ),
           children: [
-            SizedBox(
-              height: 40,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  const QianjiTaoMark(size: 24),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      '业务查询',
-                      style: TextStyle(
-                        fontSize: 16,
-                        height: 1.0,
-                        fontWeight: FontWeight.w600,
-                        color: _c(_ink),
-                      ),
-                    ),
-                  ),
-                  SizedBox(
-                    width: 24,
-                    height: 24,
-                    child: IconButton(
-                      tooltip: '收起板块',
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints.tightFor(
-                        width: 24,
-                        height: 24,
-                      ),
-                      icon: Icon(Icons.close_rounded, size: 18, color: muted),
-                      onPressed: () => setState(() => _setSidebar(false)),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-            _NewChatButton(enabled: !_busy, onTap: _newChat),
-            const SizedBox(height: 16),
+            // 顶部品牌与收起栏
             SizedBox(
               height: 36,
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
+                  const QianjiTaoMark(size: 26),
+                  const SizedBox(width: 9),
                   Expanded(
+                    child: Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            '业务查询',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: DunesTypography.sans(
+                              fontSize: 15.5,
+                              height: 1.0,
+                              fontWeight: FontWeight.w700,
+                              color: _c(_ink),
+                              context: context,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: accentSoft,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            '饕',
+                            style: TextStyle(
+                              fontSize: 10,
+                              height: 1.1,
+                              fontWeight: FontWeight.w700,
+                              color: accent,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Tooltip(
+                    message: '收起侧边栏',
                     child: InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () => setState(() => _setSidebar(false)),
+                      child: SizedBox(
+                        width: 28,
+                        height: 28,
+                        child: Icon(
+                          Icons.keyboard_double_arrow_left_rounded,
+                          size: 18,
+                          color: muted,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            _NewChatButton(enabled: !_busy, onTap: _newChat),
+            const SizedBox(height: 18),
+            // 历史对话标题栏
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: SizedBox(
+                height: 28,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(
+                      child: InkWell(
+                        onTap: () {
+                          setState(() => _historyExpanded = !_historyExpanded);
+                          unawaited(_persistSession());
+                        },
+                        borderRadius: BorderRadius.circular(6),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 2),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                '历史对话',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  letterSpacing: 0.2,
+                                  color: muted,
+                                ),
+                              ),
+                              if (_history.isNotEmpty) ...[
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 1.5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: ImVisualTokens.cardSurface(context),
+                                    borderRadius: BorderRadius.circular(999),
+                                    border: Border.all(
+                                      color: hairline,
+                                      width: 0.7,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    '${_history.length}${_historyHasMore ? '+' : ''}',
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w600,
+                                      color: muted,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (_history.isNotEmpty && _history.length < 5)
+                      Tooltip(
+                        message: showSearchBox ? '收起搜索' : '搜索历史对话',
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(6),
+                          onTap: () {
+                            setState(() {
+                              _historySearchOpen = !_historySearchOpen;
+                              if (!_historySearchOpen) {
+                                _historySearchController.clear();
+                                _historyQuery = '';
+                              } else {
+                                _historyExpanded = true;
+                              }
+                            });
+                          },
+                          child: SizedBox(
+                            width: 24,
+                            height: 24,
+                            child: Icon(
+                              Icons.search_rounded,
+                              size: 15,
+                              color: showSearchBox ? accent : muted,
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (_history.isNotEmpty) ...[
+                      const SizedBox(width: 2),
+                      Tooltip(
+                        message: '清空全部历史对话',
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(6),
+                          onTap: _busy || _historyLoading
+                              ? null
+                              : () => unawaited(_deleteAllChats()),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 3,
+                            ),
+                            child: Text(
+                              '清空',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: _busy || _historyLoading ? faint : muted,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(width: 2),
+                    InkWell(
                       onTap: () {
                         setState(() => _historyExpanded = !_historyExpanded);
                         unawaited(_persistSession());
                       },
                       borderRadius: BorderRadius.circular(6),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          Text(
-                            '历史对话',
-                            style: TextStyle(
-                              fontSize: 11,
-                              height: 16 / 11,
-                              fontWeight: FontWeight.w500,
-                              color: sectionColor,
-                            ),
+                      child: SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: AnimatedRotation(
+                          turns: _historyExpanded ? 0 : -0.5,
+                          duration: const Duration(milliseconds: 180),
+                          child: Icon(
+                            Icons.expand_less_rounded,
+                            size: 16,
+                            color: muted,
                           ),
-                          if (_history.isNotEmpty) ...[
-                            const SizedBox(width: 6),
-                            Text(
-                              '${_history.length}${_historyHasMore ? '+' : ''}',
-                              style: TextStyle(
-                                fontSize: 11,
-                                height: 20 / 11,
-                                color: muted,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (_historyExpanded) ...[
+              const SizedBox(height: 6),
+              if (_history.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 4, 8, 6),
+                  child: Text(
+                    _historyLoading ? '加载中…' : '暂无历史对话',
+                    style: TextStyle(fontSize: 12, color: faint),
+                  ),
+                )
+              else ...[
+                if (showSearchBox)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Container(
+                      height: 32,
+                      decoration: BoxDecoration(
+                        color: ImVisualTokens.cardSurface(context),
+                        borderRadius: BorderRadius.circular(9),
+                        border: Border.all(color: hairline, width: 0.8),
+                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 9),
+                      child: Row(
+                        children: [
+                          Icon(Icons.search_rounded, size: 14, color: faint),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: TextField(
+                              controller: _historySearchController,
+                              onChanged: (v) =>
+                                  setState(() => _historyQuery = v),
+                              style: TextStyle(fontSize: 12, color: _c(_ink)),
+                              decoration: InputDecoration(
+                                hintText: '搜索历史对话…',
+                                hintStyle: TextStyle(
+                                  fontSize: 11.5,
+                                  color: faint,
+                                ),
+                                isDense: true,
+                                border: InputBorder.none,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  vertical: 6,
+                                ),
                               ),
                             ),
-                          ],
-                          const Spacer(),
-                          if (_history.isEmpty)
-                            SizedBox(
-                              width: 24,
-                              height: 24,
+                          ),
+                          if (_historyQuery.isNotEmpty)
+                            GestureDetector(
+                              onTap: () {
+                                _historySearchController.clear();
+                                setState(() => _historyQuery = '');
+                              },
                               child: Icon(
-                                _historyExpanded
-                                    ? Icons.expand_less_rounded
-                                    : Icons.expand_more_rounded,
-                                size: 18,
+                                Icons.close_rounded,
+                                size: 14,
                                 color: muted,
                               ),
                             ),
@@ -1830,144 +2689,110 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
                       ),
                     ),
                   ),
-                  if (_history.isNotEmpty) ...[
-                    TextButton(
-                      style: TextButton.styleFrom(
-                        foregroundColor: muted,
-                        textStyle: const TextStyle(fontSize: 12, height: 1),
-                        minimumSize: const Size(0, 36),
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      onPressed: _busy || _historyLoading
-                          ? null
-                          : () => unawaited(_deleteAllChats()),
-                      child: const Text('清空'),
-                    ),
-                    const SizedBox(width: 8),
-                    InkWell(
-                      onTap: () {
-                        setState(() => _historyExpanded = !_historyExpanded);
-                        unawaited(_persistSession());
-                      },
-                      borderRadius: BorderRadius.circular(8),
-                      child: SizedBox(
-                        width: 24,
-                        height: 24,
-                        child: Icon(
-                          _historyExpanded
-                              ? Icons.expand_less_rounded
-                              : Icons.expand_more_rounded,
-                          size: 18,
-                          color: muted,
+                ..._buildHistoryList(),
+                if (_historyHasMore && _historyQuery.trim().isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4, left: 4),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(6),
+                        onTap: _historyLoading
+                            ? null
+                            : () => _loadHistory(more: true),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 4,
+                          ),
+                          child: Text(
+                            _historyLoading ? '加载中…' : '查看更多对话',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w500,
+                              color: accent,
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            if (_historyExpanded) ...[
-              const SizedBox(height: 4),
-              if (_history.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(0, 4, 0, 4),
-                  child: Text(
-                    _historyLoading ? '加载中…' : '暂无对话',
-                    style: TextStyle(
-                      fontSize: 12,
-                      height: 20 / 12,
-                      color: muted,
-                    ),
-                  ),
-                )
-              else ...[
-                ..._buildHistoryList(),
-                if (_historyHasMore)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton(
-                      style: TextButton.styleFrom(
-                        foregroundColor: _c(_purple),
-                        textStyle: const TextStyle(fontSize: 12),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      onPressed: _historyLoading
-                          ? null
-                          : () => _loadHistory(more: true),
-                      child: const Text('查看更多对话'),
                     ),
                   ),
               ],
             ],
-            const SizedBox(height: 12),
-            Divider(height: 1, thickness: 1, color: _c(_line, border: true)),
-            const SizedBox(height: 12),
-            Text(
-              '限定查询范围',
-              style: TextStyle(
-                fontSize: 11,
-                height: 16 / 11,
-                fontWeight: FontWeight.w500,
-                color: sectionColor,
+            const SizedBox(height: 14),
+            Divider(height: 1, thickness: 0.8, color: hairline),
+            const SizedBox(height: 14),
+            // 限定查询范围标题栏
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Row(
+                children: [
+                  Text(
+                    '限定查询范围',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 0.2,
+                      color: muted,
+                    ),
+                  ),
+                  const Spacer(),
+                  if (_scope != qianjiAllScopes)
+                    InkWell(
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: () => _selectScope(qianjiAllScopes),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: accentSoft,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '重置',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                            color: accent,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
-            const SizedBox(height: 6),
-            scopeTile(qianjiAllScopes, () {}),
+            const SizedBox(height: 8),
+            scopeTile(
+              qianjiAllScopes,
+              () {},
+              showJump: false,
+              height: 36,
+              badge: '智能',
+            ),
+            const SizedBox(height: 4),
             for (final group in widget.scopeGroups)
-              Theme(
-                data: Theme.of(
-                  context,
-                ).copyWith(dividerColor: Colors.transparent),
-                child: ExpansionTile(
-                  controlAffinity: ListTileControlAffinity.trailing,
-                  leading: SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: Center(
-                      child: Icon(
-                        _groupIcon(group.title),
-                        size: 16,
-                        color: muted,
-                      ),
+              _ScopeGroupSection(
+                title: group.title,
+                icon: _groupIcon(group.title),
+                count: group.scopes.length,
+                expanded: _groupExpanded[group.title] ?? false,
+                hasActiveChild: group.scopes.any((s) => s.label == _scope),
+                onToggle: () {
+                  final next = !(_groupExpanded[group.title] ?? false);
+                  setState(() => _groupExpanded[group.title] = next);
+                  unawaited(_persistSession());
+                },
+                children: [
+                  for (final scope in group.scopes)
+                    scopeTile(
+                      scope.label,
+                      scope.onOpen,
+                      indent: 0,
+                      height: 32,
                     ),
-                  ),
-                  title: Text(
-                    group.title,
-                    style: TextStyle(
-                      fontSize: 13,
-                      height: 1.0,
-                      fontWeight: FontWeight.w400,
-                      color: _c(_ink),
-                    ),
-                  ),
-                  initiallyExpanded: _groupExpanded[group.title] ?? false,
-                  onExpansionChanged: (open) {
-                    _groupExpanded[group.title] = open;
-                    unawaited(_persistSession());
-                  },
-                  dense: true,
-                  visualDensity: VisualDensity.compact,
-                  minTileHeight: 36,
-                  tilePadding: const EdgeInsets.symmetric(horizontal: 10),
-                  childrenPadding: EdgeInsets.zero,
-                  expandedAlignment: Alignment.centerLeft,
-                  expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-                  shape: const Border(),
-                  collapsedShape: const Border(),
-                  iconColor: muted,
-                  collapsedIconColor: muted,
-                  children: [
-                    for (final scope in group.scopes)
-                      scopeTile(
-                        scope.label,
-                        scope.onOpen,
-                        indent: 28,
-                        height: 32,
-                      ),
-                  ],
-                ),
+                ],
               ),
           ],
         ),
@@ -2132,10 +2957,7 @@ class QianjiTaoMark extends StatelessWidget {
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         color: ImVisualTokens.accentSoftSurface(context),
-        border: Border.all(
-          color: accent.withValues(alpha: 0.16),
-          width: 0.8,
-        ),
+        border: Border.all(color: accent.withValues(alpha: 0.16), width: 0.8),
       ),
       child: mark,
     );
@@ -2291,10 +3113,7 @@ class _HeroFeatureBadge extends StatelessWidget {
             ? accent.withValues(alpha: 0.16)
             : Colors.white.withValues(alpha: 0.85),
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(
-          color: accent.withValues(alpha: 0.22),
-          width: 0.65,
-        ),
+        border: Border.all(color: accent.withValues(alpha: 0.22), width: 0.65),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -2499,7 +3318,8 @@ class _QuestionBubbleState extends State<_QuestionBubble> {
     );
     final muted = DunesColors.resolve(context, _muted);
     final faint = DunesColors.resolve(context, _faint);
-    final showActions = !isDesktopCommOnly || _hovered || _copied || widget.failed;
+    final showActions =
+        !isDesktopCommOnly || _hovered || _copied || widget.failed;
 
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
@@ -2640,6 +3460,8 @@ class _ReplyCard extends StatefulWidget {
     required this.onExport,
     required this.followUps,
     required this.onFollowUp,
+    this.onQuoteSource,
+    this.exporting = false,
     this.reveal = false,
     this.onRevealed,
     this.onFeedback,
@@ -2649,7 +3471,7 @@ class _ReplyCard extends StatefulWidget {
   final String reply;
 
   /// 「有用 / 答错了」反馈；为空时不显示。
-  final ValueChanged<bool>? onFeedback;
+  final void Function(bool helpful, {String comment})? onFeedback;
 
   final double maxWidth;
   final VoidCallback onCopy;
@@ -2657,8 +3479,10 @@ class _ReplyCard extends StatefulWidget {
   final ValueChanged<int>? onOpenMeeting;
   final dynamic data;
   final VoidCallback? onExport;
+  final bool exporting;
   final List<String> followUps;
   final ValueChanged<String> onFollowUp;
+  final ValueChanged<_QuotedSource>? onQuoteSource;
 
   /// 新回复逐字展开；历史回复直接完整显示。
   final bool reveal;
@@ -2675,7 +3499,66 @@ class _ReplyCardState extends State<_ReplyCard>
   AnimationController? _anim;
   double _headShare = 1;
   bool _basisOpen = false;
+  bool _copied = false;
+  Timer? _copiedTimer;
   bool? _feedback;
+  bool _feedbackReasonOpen = false;
+  String? _feedbackReasonSent;
+  final Map<int, TapGestureRecognizer> _meetingRecognizers = {};
+
+  int? _meetingId(Object? value) {
+    final id = value is num ? value.toInt() : int.tryParse('$value');
+    return id != null && id > 0 ? id : null;
+  }
+
+  List<Map> _meetingSources() {
+    final data = widget.data;
+    if (data is! Map || data['meetingSources'] is! List) return const [];
+    return (data['meetingSources'] as List)
+        .whereType<Map>()
+        .where((source) => _meetingId(source['meetingId']) != null)
+        .toList();
+  }
+
+  List<Map> _kbSources() {
+    final data = widget.data;
+    if (data is! Map || data['kbSources'] is! List) return const [];
+    return (data['kbSources'] as List)
+        .whereType<Map>()
+        .where((source) => '${source['title'] ?? ''}'.trim().isNotEmpty)
+        .toList();
+  }
+
+  Map<String, int> _uniqueMeetingTitles(List<Map> sources) {
+    final titles = <String, int>{};
+    final ambiguous = <String>{};
+    for (final source in sources) {
+      final title = '${source['title'] ?? ''}'.trim();
+      final id = _meetingId(source['meetingId']);
+      if (title.isEmpty || id == null) continue;
+      if (titles.containsKey(title) && titles[title] != id) {
+        ambiguous.add(title);
+      }
+      titles[title] = id;
+    }
+    for (final title in ambiguous) {
+      titles.remove(title);
+    }
+    return titles;
+  }
+
+  TapGestureRecognizer _meetingRecognizer(int id) =>
+      _meetingRecognizers.putIfAbsent(
+        id,
+        () =>
+            TapGestureRecognizer()
+              ..onTap = () => widget.onOpenMeeting?.call(id),
+      );
+
+  VoidCallback? _meetingBulletTap(String text, Map<String, int> titles) {
+    final id = titles[text.split(' · ').first];
+    return id == null ? null : () => widget.onOpenMeeting?.call(id);
+  }
 
   /// 通用查询的口径（数据、时间、筛选、计算……），折叠显示。
   List<String> _basis() {
@@ -2693,10 +3576,31 @@ class _ReplyCardState extends State<_ReplyCard>
     return null;
   }
 
+  void _handleCopy() {
+    widget.onCopy();
+    _copiedTimer?.cancel();
+    setState(() => _copied = true);
+    _copiedTimer = Timer(const Duration(milliseconds: 1500), () {
+      if (mounted) setState(() => _copied = false);
+    });
+  }
+
   void _giveFeedback(bool helpful) {
     if (_feedback != null || widget.onFeedback == null) return;
-    setState(() => _feedback = helpful);
+    setState(() {
+      _feedback = helpful;
+      _feedbackReasonOpen = !helpful;
+    });
     widget.onFeedback!(helpful);
+  }
+
+  void _giveFeedbackReason(String reason) {
+    if (_feedbackReasonSent != null || widget.onFeedback == null) return;
+    setState(() {
+      _feedbackReasonSent = reason;
+      _feedbackReasonOpen = false;
+    });
+    widget.onFeedback!(false, comment: reason);
   }
 
   @override
@@ -2726,22 +3630,513 @@ class _ReplyCardState extends State<_ReplyCard>
     if (oldWidget.reply != widget.reply) _parse();
   }
 
+  Widget _buildFormattedHeadline(
+    BuildContext context, {
+    required String headline,
+    required TextStyle baseStyle,
+    required Color accent,
+    required Color muted,
+    required Color ink,
+    required Color tintSurface,
+    required Color borderColor,
+    required int visibleChars,
+    required Map<String, int> meetingTitles,
+  }) {
+    final normalized = headline
+        .replaceAll(
+          '部分资料暂时未能完成查询，上述结论仅覆盖已取得的证据。 部分资料未完成查询或分析。',
+          '部分资料暂时未能完成查询，上述结论仅覆盖已取得的证据。',
+        )
+        .replaceAll(
+          RegExp(r'(?<!\n)\s*部分资料未完成查询或分析。'),
+          '\n部分资料暂时未能完成查询，上述结论仅覆盖已取得的证据。',
+        );
+    final rawLines = normalized.split('\n');
+    final isEvidenceLayout = rawLines.any((l) {
+      final t = l.trim();
+      return t.startsWith('依据：') ||
+          t.startsWith('原文（') ||
+          t.startsWith('原文：') ||
+          t.startsWith('原文:') ||
+          t.startsWith('同一文档摘录：') ||
+          t.startsWith('同一文档摘录:');
+    });
+    if (!isEvidenceLayout) {
+      return Text.rich(
+        _highlight(normalized, baseStyle, accent, visibleChars, meetingTitles),
+      );
+    }
+
+    final items = <Widget>[];
+    var remaining = visibleChars;
+    final quoteOrphanRe = RegExp(r'^[^【\n]{0,12}】\s*');
+    final quoteHeaderRe = RegExp(r'^原文（([^）]+)）[：:]\s*(.*)$');
+    final mdHeadingRe = RegExp(r'(?:^|\s)#{1,6}\s+');
+
+    for (var i = 0; i < rawLines.length; i++) {
+      final line = rawLines[i].trim();
+      if (line.isEmpty) continue;
+      final lineVisible = remaining.clamp(0, line.length);
+      remaining = (remaining - line.length).clamp(0, 1 << 20);
+      if (lineVisible <= 0 &&
+          widget.reveal &&
+          _anim != null &&
+          !_anim!.isCompleted) {
+        continue;
+      }
+
+      final isBasis = line.startsWith('依据：') || line.startsWith('依据:');
+      final isQuote =
+          line.startsWith('原文（') ||
+          line.startsWith('原文：') ||
+          line.startsWith('原文:');
+      final isDocExcerpt =
+          line.startsWith('同一文档摘录：') || line.startsWith('同一文档摘录:');
+      final conclusionMatch = RegExp(
+        r'^([^\n：:]{2,16}(?:结论原文|原文摘录|内容摘录|会议结论))[：:]\s*(.+)$',
+      ).firstMatch(line);
+      final isNotice =
+          line.startsWith('对其余问题') ||
+          line.startsWith('部分资料') ||
+          line.startsWith('注：');
+
+      if (isDocExcerpt) {
+        final body = line
+            .replaceFirst(RegExp(r'^同一文档摘录[：:]\s*'), '')
+            .replaceAll(mdHeadingRe, ' ')
+            .replaceAll('**', '')
+            .trim();
+        items.add(
+          Padding(
+            padding: const EdgeInsets.only(top: 6, bottom: 6),
+            child: _CollapsibleExcerptCard(
+              rawBody: body,
+              accent: accent,
+              muted: muted,
+              ink: ink,
+              borderColor: borderColor,
+            ),
+          ),
+        );
+      } else if (conclusionMatch != null) {
+        final cardTitle = conclusionMatch.group(1)!.trim();
+        final body = conclusionMatch
+            .group(2)!
+            .replaceAll(mdHeadingRe, ' ')
+            .replaceAll('**', '')
+            .trim();
+        items.add(
+          Padding(
+            padding: const EdgeInsets.only(top: 6, bottom: 6),
+            child: _CollapsibleExcerptCard(
+              rawBody: body,
+              defaultTitle: cardTitle,
+              initialVisiblePoints: 4,
+              accent: accent,
+              muted: muted,
+              ink: ink,
+              borderColor: borderColor,
+            ),
+          ),
+        );
+      } else if (isBasis) {
+        final sourceText = line.replaceFirst(RegExp(r'^依据[：:]\s*'), '').trim();
+        // 如果下一行紧跟着同一来源的原文卡片，合并到卡片标题中，避免连续两行重复显示同一个标题。
+        String? nextQuoteSource;
+        for (var j = i + 1; j < rawLines.length; j++) {
+          final nextLine = rawLines[j].trim();
+          if (nextLine.isEmpty) continue;
+          final nextMatch = quoteHeaderRe.firstMatch(nextLine);
+          if (nextMatch != null) {
+            nextQuoteSource = nextMatch.group(1)?.trim();
+          }
+          break;
+        }
+        if (nextQuoteSource != null && nextQuoteSource == sourceText) {
+          continue;
+        }
+        items.add(
+          Padding(
+            padding: const EdgeInsets.only(top: 5, bottom: 2),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Icon(
+                    Icons.description_outlined,
+                    size: 13,
+                    color: muted,
+                  ),
+                ),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text.rich(
+                    _highlight(
+                      sourceText,
+                      TextStyle(fontSize: 12, height: 1.5, color: muted),
+                      accent,
+                      sourceText.length,
+                      meetingTitles,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      } else if (isQuote) {
+        String quoteHeader = '原文摘录';
+        String quoteBody = line;
+        final m = quoteHeaderRe.firstMatch(line);
+        if (m != null) {
+          quoteHeader = m.group(1)?.trim() ?? '原文摘录';
+          quoteBody = (m.group(2) ?? '').trim();
+        } else {
+          quoteBody = line.replaceFirst(RegExp(r'^原文[：:]\s*'), '').trim();
+        }
+        quoteBody = quoteBody
+            .replaceFirst(quoteOrphanRe, '')
+            .replaceAll(mdHeadingRe, ' ')
+            .replaceAll('**', '')
+            .trim();
+        String? tableCaption;
+        final capMatch = RegExp(r'^【([^】]+)】\s*(.*)$').firstMatch(quoteBody);
+        if (capMatch != null) {
+          tableCaption = capMatch.group(1)?.trim();
+          quoteBody = (capMatch.group(2) ?? '').trim();
+        }
+        final isTableRows =
+            (quoteBody.contains('｜') || quoteBody.contains(' | ')) &&
+            (quoteBody.contains('；') || quoteBody.contains(';'));
+        final tableRows = isTableRows
+            ? [
+                for (final r in quoteBody.split(RegExp(r'[；;]\s*')))
+                  if (r.trim().isNotEmpty) r.trim(),
+              ]
+            : const <String>[];
+        final headerDisplay = tableCaption != null && tableCaption.isNotEmpty
+            ? '$quoteHeader · $tableCaption'
+            : quoteHeader;
+
+        items.add(
+          Padding(
+            padding: const EdgeInsets.only(top: 6, bottom: 8),
+            child: Container(
+              width: double.infinity,
+              decoration: BoxDecoration(
+                color: ImVisualTokens.cardSurface(context),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: borderColor, width: 0.8),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Container(
+                      width: 3,
+                      color: accent.withValues(alpha: 0.65),
+                    ),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(11, 9, 12, 9),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.format_quote_rounded,
+                                  size: 13,
+                                  color: accent.withValues(alpha: 0.85),
+                                ),
+                                const SizedBox(width: 4),
+                                Expanded(
+                                  child: Text.rich(
+                                    _highlight(
+                                      headerDisplay,
+                                      TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: muted,
+                                      ),
+                                      accent,
+                                      headerDisplay.length,
+                                      meetingTitles,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            if (tableRows.length >= 2)
+                              Builder(
+                                builder: (_) {
+                                  final splitRows = [
+                                    for (final row in tableRows)
+                                      [
+                                        for (final cell in row.split(
+                                          RegExp(r'\s*[｜|]\s*'),
+                                        ))
+                                          cell.trim(),
+                                      ],
+                                  ];
+                                  final colCount = splitRows.first.length;
+                                  final uniformGrid =
+                                      colCount >= 2 &&
+                                      colCount <= 4 &&
+                                      splitRows.every(
+                                        (r) => r.length == colCount,
+                                      );
+                                  if (uniformGrid) {
+                                    return ClipRRect(
+                                      borderRadius: BorderRadius.circular(7),
+                                      child: Container(
+                                        decoration: BoxDecoration(
+                                          border: Border.all(
+                                            color: borderColor.withValues(
+                                              alpha: 0.7,
+                                            ),
+                                            width: 0.6,
+                                          ),
+                                          borderRadius: BorderRadius.circular(
+                                            7,
+                                          ),
+                                        ),
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.stretch,
+                                          children: [
+                                            for (
+                                              var r = 0;
+                                              r < splitRows.length;
+                                              r++
+                                            )
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      horizontal: 9,
+                                                      vertical: 6,
+                                                    ),
+                                                decoration: BoxDecoration(
+                                                  color: r == 0
+                                                      ? tintSurface
+                                                      : (r.isEven
+                                                            ? tintSurface
+                                                                  .withValues(
+                                                                    alpha: 0.45,
+                                                                  )
+                                                            : Colors
+                                                                  .transparent),
+                                                  border: r > 0
+                                                      ? Border(
+                                                          top: BorderSide(
+                                                            color: borderColor
+                                                                .withValues(
+                                                                  alpha: 0.65,
+                                                                ),
+                                                            width: 0.6,
+                                                          ),
+                                                        )
+                                                      : null,
+                                                ),
+                                                child: Row(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    for (
+                                                      var c = 0;
+                                                      c < colCount;
+                                                      c++
+                                                    )
+                                                      Expanded(
+                                                        flex: c == 0 ? 3 : 4,
+                                                        child: Padding(
+                                                          padding:
+                                                              EdgeInsets.only(
+                                                                right:
+                                                                    c <
+                                                                        colCount -
+                                                                            1
+                                                                    ? 8
+                                                                    : 0,
+                                                              ),
+                                                          child: Text(
+                                                            splitRows[r][c],
+                                                            style: TextStyle(
+                                                              fontSize: r == 0
+                                                                  ? 11.5
+                                                                  : 12.5,
+                                                              height: 1.4,
+                                                              fontWeight: r == 0
+                                                                  ? FontWeight
+                                                                        .w600
+                                                                  : FontWeight
+                                                                        .w400,
+                                                              color: r == 0
+                                                                  ? muted
+                                                                  : ink.withValues(
+                                                                      alpha:
+                                                                          0.9,
+                                                                    ),
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      ),
+                                                  ],
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                  return Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      for (
+                                        var r = 0;
+                                        r < tableRows.length;
+                                        r++
+                                      ) ...[
+                                        if (r > 0)
+                                          Divider(
+                                            height: 9,
+                                            thickness: 0.6,
+                                            color: borderColor.withValues(
+                                              alpha: 0.75,
+                                            ),
+                                          ),
+                                        Text(
+                                          tableRows[r]
+                                              .replaceAll(' | ', ' · ')
+                                              .replaceAll('｜', ' · '),
+                                          style: TextStyle(
+                                            fontSize: r == 0 ? 11.5 : 12.5,
+                                            height: 1.45,
+                                            fontWeight: r == 0
+                                                ? FontWeight.w600
+                                                : FontWeight.w400,
+                                            color: r == 0
+                                                ? muted
+                                                : ink.withValues(alpha: 0.88),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  );
+                                },
+                              )
+                            else
+                              Text(
+                                quoteBody,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  height: 1.58,
+                                  color: ink.withValues(alpha: 0.86),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      } else if (isNotice) {
+        items.add(
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              decoration: BoxDecoration(
+                color: tintSurface,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 1.5),
+                    child: Icon(
+                      Icons.info_outline_rounded,
+                      size: 13,
+                      color: muted,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      line,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        height: 1.5,
+                        color: muted,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      } else {
+        items.add(
+          Padding(
+            padding: EdgeInsets.only(top: items.isEmpty ? 0 : 10, bottom: 2),
+            child: Text.rich(
+              _highlight(
+                line,
+                baseStyle.copyWith(
+                  fontSize: 14,
+                  height: 1.62,
+                  fontWeight: FontWeight.w500,
+                ),
+                accent,
+                lineVisible,
+                meetingTitles,
+              ),
+            ),
+          ),
+        );
+      }
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: items,
+    );
+  }
+
   void _parse() {
     final lines = widget.reply.split('\n');
-    _headline = lines
-        .where((line) => !line.trimLeft().startsWith('•'))
-        .join('\n')
-        .trim();
+    _headline = _translateInlineEnums(
+      _sanitizeHtmlMarkup(
+        lines
+            .where((line) => !line.trimLeft().startsWith('•'))
+            .join('\n')
+            .trim(),
+      ),
+    );
     _bullets = [
       for (final line in lines)
         if (line.trimLeft().startsWith('•'))
-          line.trimLeft().substring(1).trim(),
+          _translateInlineEnums(line.trimLeft().substring(1).trim()),
     ];
   }
 
   List<Map<String, dynamic>> _dataRows() {
     if (widget.data is Map &&
-        (widget.data as Map).containsKey('meetingSources')) {
+        ((widget.data as Map).containsKey('meetingSources') ||
+            (widget.data as Map).containsKey('kbSources'))) {
       return const [];
     }
     final found = <Map<String, dynamic>>[];
@@ -2782,7 +4177,11 @@ class _ReplyCardState extends State<_ReplyCard>
 
   @override
   void dispose() {
+    _copiedTimer?.cancel();
     _anim?.dispose();
+    for (final recognizer in _meetingRecognizers.values) {
+      recognizer.dispose();
+    }
     super.dispose();
   }
 
@@ -2811,13 +4210,11 @@ class _ReplyCardState extends State<_ReplyCard>
     final headline = _headline;
     final bullets = _bullets;
     final rows = _dataRows();
-    final sources =
-        widget.data is Map && (widget.data as Map)['meetingSources'] is List
-        ? ((widget.data as Map)['meetingSources'] as List)
-              .whereType<Map>()
-              .where((source) => (source['meetingId'] as num?)?.toInt() != null)
-              .toList()
-        : <Map>[];
+    final sources = _meetingSources();
+    final kbSources = _kbSources();
+    final meetingTitles = widget.onOpenMeeting == null
+        ? <String, int>{}
+        : _uniqueMeetingTitles(sources);
     final basis = _basis();
     final chart = _chart();
     final headProgress = _headShare <= 0
@@ -2895,8 +4292,19 @@ class _ReplyCardState extends State<_ReplyCard>
                 ),
                 const SizedBox(height: 8),
                 if (headline.isNotEmpty)
-                  Text.rich(
-                    _highlight(headline, baseStyle, c(_purple), visibleChars),
+                  SelectionArea(
+                    child: _buildFormattedHeadline(
+                      context,
+                      headline: headline,
+                      baseStyle: baseStyle,
+                      accent: c(_purple),
+                      muted: c(_muted),
+                      ink: c(_ink),
+                      tintSurface: c(_tint, surface: true),
+                      borderColor: c(_line, border: true),
+                      visibleChars: visibleChars,
+                      meetingTitles: meetingTitles,
+                    ),
                   ),
                 if (bullets.isNotEmpty) ...[
                   const SizedBox(height: 10),
@@ -2919,7 +4327,13 @@ class _ReplyCardState extends State<_ReplyCard>
                             opacity: bulletProgress(i),
                             child: Transform.translate(
                               offset: Offset(0, 6 * (1 - bulletProgress(i))),
-                              child: _BulletRow(text: bullets[i]),
+                              child: _BulletRow(
+                                text: bullets[i],
+                                onTap: _meetingBulletTap(
+                                  bullets[i],
+                                  meetingTitles,
+                                ),
+                              ),
                             ),
                           ),
                         ],
@@ -2929,13 +4343,31 @@ class _ReplyCardState extends State<_ReplyCard>
                 ],
                 if (sources.isNotEmpty && widget.onOpenMeeting != null) ...[
                   const SizedBox(height: 12),
-                  Text(
-                    '相关会议',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: c(_muted),
-                    ),
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.library_books_outlined,
+                        size: 13,
+                        color: c(_muted),
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        '相关会议',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: c(_muted),
+                        ),
+                      ),
+                      Text(
+                        ' · ${sources.length} 份',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w500,
+                          color: c(_muted),
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 6),
                   Wrap(
@@ -2943,16 +4375,83 @@ class _ReplyCardState extends State<_ReplyCard>
                     runSpacing: 6,
                     children: [
                       for (final source in sources)
-                        ActionChip(
-                          avatar: Icon(
-                            Icons.description_outlined,
-                            size: 16,
-                            color: c(_purple),
+                        _MeetingSourceChip(
+                          title: '${source['title'] ?? '会议纪要'}',
+                          date:
+                              '${source['meetingDate'] ?? source['date'] ?? ''}'
+                                  .trim(),
+                          onTap: () => widget.onOpenMeeting!(
+                            _meetingId(source['meetingId'])!,
                           ),
-                          label: Text('${source['title'] ?? '会议纪要'}'),
-                          onPressed: () => widget.onOpenMeeting!(
-                            (source['meetingId'] as num).toInt(),
-                          ),
+                          onQuote: widget.onQuoteSource == null
+                              ? null
+                              : () => widget.onQuoteSource!(
+                                  _QuotedSource(
+                                    title: '${source['title'] ?? '会议纪要'}',
+                                    meta:
+                                        '${source['meetingDate'] ?? source['date'] ?? ''}'
+                                            .trim(),
+                                    isKB: false,
+                                  ),
+                                ),
+                        ),
+                    ],
+                  ),
+                ],
+                if (kbSources.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.menu_book_outlined,
+                        size: 13,
+                        color: c(_muted),
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        '相关知识库文档',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: c(_muted),
+                        ),
+                      ),
+                      Text(
+                        ' · ${kbSources.length} 份',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w500,
+                          color: c(_muted),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      for (final doc in kbSources)
+                        _MeetingSourceChip(
+                          title: '${doc['title'] ?? '知识库文档'}',
+                          date: '${doc['recordedBy'] ?? ''}'.trim().isNotEmpty
+                              ? '登记人：${doc['recordedBy']}'
+                              : '知识库',
+                          icon: Icons.menu_book_rounded,
+                          onTap: widget.onOpenPage,
+                          onQuote: widget.onQuoteSource == null
+                              ? null
+                              : () => widget.onQuoteSource!(
+                                  _QuotedSource(
+                                    title: '${doc['title'] ?? '知识库文档'}',
+                                    meta: '${doc['recordedBy'] ?? ''}'
+                                            .trim()
+                                            .isNotEmpty
+                                        ? '登记人：${doc['recordedBy']}'
+                                        : '',
+                                    isKB: true,
+                                  ),
+                                ),
                         ),
                     ],
                   ),
@@ -3025,11 +4524,21 @@ class _ReplyCardState extends State<_ReplyCard>
                     runSpacing: 4,
                     children: [
                       _MiniAction(
-                        icon: Icons.copy_rounded,
-                        label: '复制',
-                        onTap: widget.onCopy,
+                        icon: _copied
+                            ? Icons.check_rounded
+                            : Icons.copy_rounded,
+                        label: _copied ? '已复制' : '复制',
+                        highlight: _copied,
+                        onTap: _handleCopy,
                       ),
-                      if (widget.onExport != null)
+                      if (widget.exporting)
+                        _MiniAction(
+                          icon: Icons.table_view_rounded,
+                          label: '导出中…',
+                          loading: true,
+                          onTap: null,
+                        )
+                      else if (widget.onExport != null)
                         _MiniAction(
                           icon: Icons.table_view_rounded,
                           label: '生成 Excel',
@@ -3047,6 +4556,7 @@ class _ReplyCardState extends State<_ReplyCard>
                               ? Icons.thumb_up_alt_rounded
                               : Icons.thumb_up_alt_outlined,
                           label: _feedback == true ? '已反馈' : '有用',
+                          highlight: _feedback == true,
                           onTap: () => _giveFeedback(true),
                         ),
                       if (widget.onFeedback != null && _feedback != true)
@@ -3054,11 +4564,74 @@ class _ReplyCardState extends State<_ReplyCard>
                           icon: _feedback == false
                               ? Icons.thumb_down_alt_rounded
                               : Icons.thumb_down_alt_outlined,
-                          label: _feedback == false ? '已反馈' : '答错了',
+                          label: _feedbackReasonSent != null
+                              ? '已反馈 · $_feedbackReasonSent'
+                              : _feedback == false
+                              ? '已反馈'
+                              : '答错了',
+                          highlight: _feedback == false,
                           onTap: () => _giveFeedback(false),
                         ),
                     ],
                   ),
+                ),
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 200),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.topLeft,
+                  child: _feedbackReasonOpen
+                      ? Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                '问题出在：',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: c(_muted),
+                                ),
+                              ),
+                              for (final reason in const [
+                                '口径不对',
+                                '数据不准',
+                                '板块识别错',
+                                '回答不完整',
+                              ])
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(999),
+                                  onTap: () => _giveFeedbackReason(reason),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 9,
+                                      vertical: 3.5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: ImVisualTokens.accentSoftSurface(
+                                        context,
+                                      ),
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(
+                                        color: c(_purple).withValues(alpha: 0.25),
+                                        width: 0.7,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      reason,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w500,
+                                        color: c(_purple),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        )
+                      : const SizedBox(width: double.infinity),
                 ),
               ],
             ),
@@ -3100,20 +4673,35 @@ class _ReplyCardState extends State<_ReplyCard>
   }
 
   /// 未展开的字符用透明色占位，保证逐字展开时卡片高度不跳动。
-  static TextSpan _highlight(
+  TextSpan _highlight(
     String text,
     TextStyle base,
     Color accent,
     int visible,
+    Map<String, int> meetings,
   ) {
     final spans = <TextSpan>[];
-    void add(String part, int offset, {required bool metric}) {
-      final style = metric
+    void add(String part, int offset, {required bool metric, int? meetingId}) {
+      final style = meetingId != null
+          ? TextStyle(
+              color: accent,
+              fontWeight: FontWeight.w600,
+              decoration: TextDecoration.underline,
+            )
+          : metric
           ? TextStyle(color: accent, fontWeight: FontWeight.w700)
           : null;
       final shown = (visible - offset).clamp(0, part.length);
       if (shown > 0) {
-        spans.add(TextSpan(text: part.substring(0, shown), style: style));
+        spans.add(
+          TextSpan(
+            text: part.substring(0, shown),
+            style: style,
+            recognizer: meetingId != null && shown == part.length
+                ? _meetingRecognizer(meetingId)
+                : null,
+          ),
+        );
       }
       if (shown < part.length) {
         spans.add(
@@ -3128,11 +4716,22 @@ class _ReplyCardState extends State<_ReplyCard>
     }
 
     var start = 0;
-    for (final match in _metricPattern.allMatches(text)) {
+    final terms = meetings.keys.toList()
+      ..sort((a, b) => b.length.compareTo(a.length));
+    final pattern = terms.isEmpty
+        ? _metricPattern
+        : RegExp(
+            '${terms.map((t) => '《${RegExp.escape(t)}》').join('|')}|${_metricPattern.pattern}',
+          );
+    for (final match in pattern.allMatches(text)) {
       if (match.start > start) {
         add(text.substring(start, match.start), start, metric: false);
       }
-      add(match.group(0)!, match.start, metric: true);
+      final part = match.group(0)!;
+      final id = part.startsWith('《') && part.endsWith('》')
+          ? meetings[part.substring(1, part.length - 1)]
+          : null;
+      add(part, match.start, metric: id == null, meetingId: id);
       start = match.end;
     }
     if (start < text.length) {
@@ -3142,56 +4741,605 @@ class _ReplyCardState extends State<_ReplyCard>
   }
 }
 
-class _BulletRow extends StatelessWidget {
-  const _BulletRow({required this.text});
+final _htmlCaptionRe = RegExp(
+  r'<caption[^>]*>(.*?)</caption>',
+  caseSensitive: false,
+  dotAll: true,
+);
+final _htmlCellSepRe = RegExp(
+  r'</t[dh]>\s*<t[dh][^>]*>',
+  caseSensitive: false,
+  dotAll: true,
+);
+final _htmlRowSepRe = RegExp(
+  r'</tr>\s*<tr[^>]*>',
+  caseSensitive: false,
+  dotAll: true,
+);
+final _htmlBreakRe = RegExp(
+  r'<br\s*/?>|</p>\s*<p[^>]*>|</div>\s*<div[^>]*>',
+  caseSensitive: false,
+  dotAll: true,
+);
+final _htmlKnownTagRe = RegExp(
+  r'</?(?:table|thead|tbody|tfoot|tr|td|th|caption|p|div|span|br|ul|ol|li|b|strong|i|em|h[1-6]|section|article|blockquote|code|pre)\b[^>]*>',
+  caseSensitive: false,
+  dotAll: true,
+);
 
-  final String text;
+/// 将历史或知识库表格切片中残留的 HTML（如 `<table><tr><td><caption>`）转为可读纯文本。
+String _sanitizeHtmlMarkup(String raw) {
+  if (!raw.contains('<') || !raw.contains('>')) return raw;
+  var s = raw.replaceAllMapped(_htmlCaptionRe, (m) {
+    var cap = (m.group(1) ?? '').replaceAll(_htmlKnownTagRe, '').trim();
+    cap = cap
+        .replaceFirst(RegExp(r'^table\s+location:\s*', caseSensitive: false), '')
+        .trim();
+    final gt = cap.lastIndexOf('>');
+    if (gt >= 0) {
+      final tail = cap.substring(gt + 1).trim();
+      if (tail.isNotEmpty) cap = tail;
+    }
+    return cap.isEmpty ? '' : '【$cap】';
+  });
+  s = s
+      .replaceAll(_htmlCellSepRe, '｜')
+      .replaceAll(_htmlRowSepRe, '；')
+      .replaceAll(_htmlBreakRe, '；')
+      .replaceAll(_htmlKnownTagRe, '')
+      .replaceAll('&nbsp;', ' ')
+      .replaceAll('&amp;', '&')
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&quot;', '"')
+      .replaceAll('&#39;', "'")
+      .replaceAll(RegExp(r'；\s*；+'), '；')
+      .replaceAll(RegExp(r'[ \t]{2,}'), ' ');
+  return s;
+}
+
+const _inlineEnumZh = <String, String>{
+  'GENERATED': '已生成',
+  'GENERATING': '生成中',
+  'TRANSCRIBING': '转写中',
+  'PROCESSING': '处理中',
+  'RECORDING': '录制中',
+  'UPLOADED': '已上传',
+  'PUBLISHED': '已发布',
+  'ARCHIVED': '已归档',
+  'DRAFT': '草稿',
+  'SUBMITTED': '已提交',
+  'APPROVED': '已通过',
+  'REJECTED': '已驳回',
+  'PENDING_APPROVAL': '待审批',
+  'PENDING_REVIEW': '待审核',
+  'IN_REVIEW': '审核中',
+  'REVIEWING': '审核中',
+  'PENDING_ASSIGNMENT': '待接收',
+  'PENDING': '待处理',
+  'TODO': '待办',
+  'NOT_STARTED': '待办',
+  'IN_PROGRESS': '进行中',
+  'COMPLETED': '已完成',
+  'FINISHED': '已完成',
+  'OVERDUE': '已逾期',
+  'CANCELLED': '已取消',
+  'CANCELED': '已取消',
+  'WITHDRAWN': '已撤回',
+  'REVOKED': '已撤回',
+  'CLOSED': '已关闭',
+  'PAUSED': '已暂停',
+  'SUSPENDED': '已暂停',
+  'EXPIRED': '已过期',
+  'FAILED': '失败',
+  'REPLIED': '已回复',
+  'UNREPLIED': '未回复',
+  'SETTLED': '已结清',
+  'UNSETTLED': '未结清',
+  'PARTIAL_PAID': '部分结清',
+  'PARTIALLY_PAID': '部分结清',
+  'RECEIVABLE': '应收',
+  'PAYABLE': '应付',
+  'INFLOW': '流入',
+  'OUTFLOW': '流出',
+  'URGENT': '紧急',
+};
+
+final _inlineEnumRe = RegExp(
+  r'\b(' + _inlineEnumZh.keys.join('|') + r')\b',
+);
+
+/// 将回复正文/历史记录里残留的大写英文状态枚举（如 `GENERATED`、`IN_PROGRESS`）转为中文。
+String _translateInlineEnums(String raw) {
+  if (!raw.contains(RegExp(r'[A-Z]{4,}'))) return raw;
+  return raw.replaceAllMapped(
+    _inlineEnumRe,
+    (m) => _inlineEnumZh[m.group(1)] ?? m.group(0)!,
+  );
+}
+
+/// 可折叠的结构化文档摘录卡片：自动拆分长段纯文本为易扫读的条目，默认展示前 3 条要点。
+class _CollapsibleExcerptCard extends StatefulWidget {
+  const _CollapsibleExcerptCard({
+    required this.rawBody,
+    required this.accent,
+    required this.muted,
+    required this.ink,
+    required this.borderColor,
+    this.defaultTitle = '同一文档摘录',
+    this.initialVisiblePoints = 3,
+  });
+
+  final String rawBody;
+  final Color accent;
+  final Color muted;
+  final Color ink;
+  final Color borderColor;
+  final String defaultTitle;
+  final int initialVisiblePoints;
+
+  @override
+  State<_CollapsibleExcerptCard> createState() =>
+      _CollapsibleExcerptCardState();
+}
+
+class _CollapsibleExcerptCardState extends State<_CollapsibleExcerptCard> {
+  bool _expanded = false;
+
+  static ({String title, List<String> points}) _segment(
+    String raw,
+    String defaultTitle,
+  ) {
+    var body = raw.trim();
+    var title = defaultTitle;
+    final topicMatch = RegExp(
+      r'^(议题[一二三四五六七八九十\d]+[：:][^\n。；，]{2,20})',
+    ).firstMatch(body);
+    if (topicMatch != null) {
+      title = '$defaultTitle · ${topicMatch.group(1)!.trim()}';
+    }
+    // 在“下一步分工/后续安排/说明：”等常见段落转折前补换行，提升扫读清晰度。
+    body = body.replaceAllMapped(
+      RegExp(r'(?<!\n)(下一步(?:分工|安排|计划)|后续(?:安排|分工)|说明[：:])'),
+      (m) => '\n${m.group(0)}',
+    );
+    // 优先按真实换行拆段，若已被压成一整行再按中文句号分句。
+    final rawLines = body
+        .split('\n')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    final points = <String>[];
+    for (final line in rawLines) {
+      if (line.length <= 72) {
+        points.add(line);
+        continue;
+      }
+      final sentences = line.split(RegExp(r'(?<=。)'));
+      for (final s in sentences) {
+        final t = s.trim();
+        if (t.isNotEmpty) points.add(t);
+      }
+    }
+    return (title: title, points: points.isEmpty ? [body] : points);
+  }
 
   @override
   Widget build(BuildContext context) {
-    final parts = text.split(' · ');
-    final title = parts.first;
-    final metric = parts.length >= 3 ? parts.last : '';
-    final detail = parts.length >= 3
-        ? parts.sublist(1, parts.length - 1).join(' · ')
-        : parts.skip(1).join(' · ');
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      child: Row(
+    final parsed = _segment(widget.rawBody, widget.defaultTitle);
+    final points = parsed.points;
+    final limit = widget.initialVisiblePoints;
+    final collapsible = points.length > limit || widget.rawBody.length > 220;
+    final visiblePoints = (!collapsible || _expanded)
+        ? points
+        : points.take(limit).toList();
+
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: ImVisualTokens.cardSurface(context),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: widget.borderColor, width: 0.8),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 9, 10, 6),
+            child: Row(
               children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    height: 1.4,
-                    color: DunesColors.resolve(context, _ink),
+                Icon(
+                  Icons.article_outlined,
+                  size: 13.5,
+                  color: widget.accent.withValues(alpha: 0.85),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    parsed.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: widget.muted,
+                    ),
                   ),
                 ),
-                if (detail.isNotEmpty)
-                  Text(
-                    detail,
-                    style: TextStyle(
-                      fontSize: 11,
-                      height: 1.4,
-                      color: DunesColors.resolve(context, _muted),
+                if (collapsible)
+                  InkWell(
+                    borderRadius: BorderRadius.circular(6),
+                    onTap: () => setState(() => _expanded = !_expanded),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            _expanded ? '收起' : '展开全部',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: widget.accent,
+                            ),
+                          ),
+                          Icon(
+                            _expanded
+                                ? Icons.expand_less_rounded
+                                : Icons.expand_more_rounded,
+                            size: 14,
+                            color: widget.accent,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
               ],
             ),
           ),
-          if (metric.isNotEmpty) ...[
-            const SizedBox(width: 10),
-            Text(
-              metric,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: DunesColors.resolve(context, _purple),
+          Divider(
+            height: 1,
+            thickness: 0.6,
+            color: widget.borderColor.withValues(alpha: 0.8),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (var i = 0; i < visiblePoints.length; i++) ...[
+                  if (i > 0) const SizedBox(height: 5),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 7, right: 7),
+                        child: Container(
+                          width: 4,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: widget.accent.withValues(alpha: 0.55),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: Text(
+                          visiblePoints[i],
+                          maxLines: _expanded ? null : 3,
+                          overflow: _expanded
+                              ? TextOverflow.visible
+                              : TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            height: 1.55,
+                            color: widget.ink.withValues(alpha: 0.86),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+                if (collapsible && !_expanded && points.length > limit)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6, left: 11),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(6),
+                      onTap: () => setState(() => _expanded = true),
+                      child: Text(
+                        '还有 ${points.length - limit} 条内容，点击展开…',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w500,
+                          color: widget.accent,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+String _cleanDisplaySnippet(String raw) {
+  var s = _sanitizeHtmlMarkup(raw)
+      .replaceAll(RegExp(r'\r\n|\r|\n'), ' ')
+      .replaceAll(RegExp(r'#{1,6}\s*'), '')
+      .replaceAll(RegExp(r'\*\*|__|`'), '')
+      .replaceAll(RegExp(r'\s*---+\s*'), ' ')
+      .replaceAll(RegExp(r'(?:^|\s)>\s*'), ' ')
+      .replaceAll(RegExp(r'\s{2,}'), ' ')
+      .trim();
+  if (s.length > 140) {
+    s = '${s.substring(0, 140)}…';
+  }
+  return s;
+}
+
+class _BulletRow extends StatelessWidget {
+  const _BulletRow({required this.text, this.onTap});
+
+  final String text;
+  final VoidCallback? onTap;
+
+  static bool _isCompactMetric(String value) {
+    final s = value.trim();
+    if (s.isEmpty || s.length > 22) return false;
+    if (s.contains('摘要') ||
+        s.contains('会议类型') ||
+        s.contains('#') ||
+        s.contains('**') ||
+        s.contains('---')) {
+      return false;
+    }
+    return true;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final parts = [
+      for (final p in text.split(' · '))
+        if (_cleanDisplaySnippet(p).isNotEmpty) _cleanDisplaySnippet(p),
+    ];
+    final title = parts.isEmpty ? _cleanDisplaySnippet(text) : parts.first;
+    final hasTrailingMetric = parts.length >= 3 && _isCompactMetric(parts.last);
+    final metric = hasTrailingMetric ? parts.last : '';
+    final detailParts = hasTrailingMetric
+        ? parts.sublist(1, parts.length - 1)
+        : parts.skip(1).toList();
+    final detail = detailParts.join(' · ');
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      height: 1.4,
+                      color: DunesColors.resolve(
+                        context,
+                        onTap == null ? _ink : _purple,
+                      ),
+                    ),
+                  ),
+                  if (detail.isNotEmpty) ...[
+                    const SizedBox(height: 2.5),
+                    Text(
+                      detail,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        height: 1.45,
+                        color: DunesColors.resolve(context, _muted),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (metric.isNotEmpty) ...[
+              const SizedBox(width: 10),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 148),
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: Text(
+                    metric,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.right,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: DunesColors.resolve(context, _purple),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+            if (onTap != null)
+              Padding(
+                padding: const EdgeInsets.only(left: 4, top: 1),
+                child: Icon(
+                  Icons.chevron_right_rounded,
+                  size: 18,
+                  color: DunesColors.resolve(context, _muted),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _QuotedSource {
+  const _QuotedSource({
+    required this.title,
+    required this.meta,
+    required this.isKB,
+  });
+
+  final String title;
+  final String meta;
+  final bool isKB;
+
+  String formatPrefix() {
+    final kind = isKB ? '知识库文档' : '会议';
+    final suffix = meta.isNotEmpty ? '（$meta）' : '';
+    return '基于$kind《$title》$suffix：';
+  }
+}
+
+/// 定制会议/知识库来源胶囊：支持点击打开原页，也支持一键「引用」带入输入框追问。
+class _MeetingSourceChip extends StatelessWidget {
+  const _MeetingSourceChip({
+    required this.title,
+    required this.onTap,
+    this.onQuote,
+    this.date = '',
+    this.icon = Icons.description_outlined,
+  });
+
+  final String title;
+  final String date;
+  final IconData icon;
+  final VoidCallback? onTap;
+  final VoidCallback? onQuote;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = ImVisualTokens.accent(context);
+    final ink = DunesColors.resolve(context, _ink);
+    final muted = DunesColors.resolve(context, _muted);
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 330),
+      decoration: BoxDecoration(
+        color: ImVisualTokens.cardSurface(context),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: accent.withValues(alpha: 0.22),
+          width: 0.8,
+        ),
+        boxShadow: ImVisualTokens.softCardShadow(context),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: InkWell(
+              onTap: onTap,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 24,
+                      height: 24,
+                      decoration: BoxDecoration(
+                        color: ImVisualTokens.accentSoftSurface(context),
+                        borderRadius: BorderRadius.circular(7),
+                      ),
+                      alignment: Alignment.center,
+                      child: Icon(icon, size: 13.5, color: accent),
+                    ),
+                    const SizedBox(width: 7),
+                    Flexible(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: DunesTypography.sans(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: ink,
+                              context: context,
+                            ),
+                          ),
+                          if (date.isNotEmpty)
+                            Text(
+                              date,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 10, color: muted),
+                            ),
+                        ],
+                      ),
+                    ),
+                    if (onTap != null) ...[
+                      const SizedBox(width: 4),
+                      Icon(
+                        Icons.arrow_outward_rounded,
+                        size: 13,
+                        color: muted.withValues(alpha: 0.8),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (onQuote != null) ...[
+            Container(
+              width: 0.8,
+              height: 20,
+              color: accent.withValues(alpha: 0.16),
+            ),
+            Tooltip(
+              message: '引用此资料追问',
+              child: InkWell(
+                onTap: onQuote,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 9,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.format_quote_rounded,
+                        size: 13.5,
+                        color: accent,
+                      ),
+                      const SizedBox(width: 3),
+                      Text(
+                        '引用',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: accent,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ],
@@ -3201,8 +5349,8 @@ class _BulletRow extends StatelessWidget {
   }
 }
 
-/// 按月趋势的简易折线图：x 轴是月份，每个指标（或每个分组）一条线。
-class _TrendChart extends StatelessWidget {
+/// 按月趋势的可交互折线图：支持点击图例显隐线条 + 悬停/滑动查看精确值与环比。
+class _TrendChart extends StatefulWidget {
   const _TrendChart({
     required this.chart,
     required this.rows,
@@ -3226,23 +5374,36 @@ class _TrendChart extends StatelessWidget {
     Color(0xFF13A8A8),
   ];
 
+  @override
+  State<_TrendChart> createState() => _TrendChartState();
+}
+
+class _TrendChartState extends State<_TrendChart> {
+  final Set<String> _hidden = {};
+  int? _activeIndex;
+
   static double? _num(dynamic v) => v is num ? v.toDouble() : null;
 
   /// 线名 → 按 x 顺序的值（缺的为 null）。
   ({List<String> xs, Map<String, List<double?>> lines}) _series() {
-    final xKey = '${chart['x'] ?? '月份'}';
+    final xKey = '${widget.chart['x'] ?? '月份'}';
     final series = [
-      for (final s in (chart['series'] as List? ?? const [])) '$s',
+      for (final s in (widget.chart['series'] as List? ?? const [])) '$s',
     ];
-    final group = chart['group'] == null ? null : '${chart['group']}';
+    final group = widget.chart['group'] == null
+        ? null
+        : '${widget.chart['group']}';
     final xs = <String>[];
-    for (final row in rows) {
+    for (final row in widget.rows) {
       final x = '${row[xKey] ?? ''}';
       if (x.isNotEmpty && !xs.contains(x)) xs.add(x);
     }
     final lines = <String, List<double?>>{};
     void put(String name, String x, double? v) {
-      if (!lines.containsKey(name) && lines.length >= _palette.length) return;
+      if (!lines.containsKey(name) &&
+          lines.length >= _TrendChart._palette.length) {
+        return;
+      }
       final list = lines.putIfAbsent(
         name,
         () => List<double?>.filled(xs.length, null),
@@ -3251,7 +5412,7 @@ class _TrendChart extends StatelessWidget {
       if (i >= 0) list[i] = v;
     }
 
-    for (final row in rows) {
+    for (final row in widget.rows) {
       final x = '${row[xKey] ?? ''}';
       if (group != null && series.isNotEmpty) {
         put('${row[group] ?? ''}', x, _num(row[series.first]));
@@ -3264,56 +5425,191 @@ class _TrendChart extends StatelessWidget {
     return (xs: xs, lines: lines);
   }
 
+  void _toggleSeries(String name, List<String> allNames) {
+    setState(() {
+      if (_hidden.contains(name)) {
+        _hidden.remove(name);
+      } else if (allNames.length - _hidden.length > 1) {
+        _hidden.add(name);
+      }
+    });
+  }
+
+  void _updateHover(double dx, double width, int count) {
+    if (count < 2 || width <= 40) return;
+    const approxLeft = 36.0;
+    const rightPad = 8.0;
+    final plotW = (width - approxLeft - rightPad).clamp(1.0, double.infinity);
+    final ratio = ((dx - approxLeft) / plotW).clamp(0.0, 1.0);
+    final idx = (ratio * (count - 1)).round().clamp(0, count - 1);
+    if (idx != _activeIndex) setState(() => _activeIndex = idx);
+  }
+
+  String _momText(List<double?> values, int idx) {
+    if (idx <= 0) return '';
+    final cur = values[idx];
+    final prev = values[idx - 1];
+    if (cur == null || prev == null || prev == 0) return '';
+    final pct = ((cur - prev) / prev.abs()) * 100;
+    final sign = pct >= 0 ? '+' : '';
+    return ' ($sign${pct.toStringAsFixed(1)}%)';
+  }
+
   @override
   Widget build(BuildContext context) {
     final data = _series();
     if (data.xs.length < 2 || data.lines.isEmpty) {
       return const SizedBox.shrink();
     }
-    final names = data.lines.keys.toList();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Wrap(
-          spacing: 12,
-          runSpacing: 4,
-          children: [
-            for (var i = 0; i < names.length; i++)
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      color: _palette[i % _palette.length],
-                      shape: BoxShape.circle,
+    final allNames = data.lines.keys.toList();
+    final visibleNames = [
+      for (final n in allNames)
+        if (!_hidden.contains(n)) n,
+    ];
+    final active = _activeIndex != null && _activeIndex! < data.xs.length
+        ? _activeIndex
+        : null;
+    final dark = ImVisualTokens.isDark(context);
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: ImVisualTokens.cardSurface(context),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: widget.grid, width: 0.75),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              for (var i = 0; i < allNames.length; i++)
+                InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: () => _toggleSeries(allNames[i], allNames),
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 160),
+                    opacity: _hidden.contains(allNames[i]) ? 0.38 : 1.0,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 2,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color:
+                                  _TrendChart._palette[i %
+                                      _TrendChart._palette.length],
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            allNames[i],
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: widget.muted,
+                              decoration: _hidden.contains(allNames[i])
+                                  ? TextDecoration.lineThrough
+                                  : null,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                  const SizedBox(width: 4),
-                  Text(names[i], style: TextStyle(fontSize: 11, color: muted)),
+                ),
+            ],
+          ),
+          if (active != null) ...[
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+              decoration: BoxDecoration(
+                color: dark
+                    ? Colors.white.withValues(alpha: 0.07)
+                    : const Color(0xFFF5F1FD),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Wrap(
+                spacing: 10,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    data.xs[active],
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: widget.ink,
+                    ),
+                  ),
+                  for (final n in visibleNames)
+                    if (data.lines[n]![active] != null)
+                      Text(
+                        '$n: ${_TrendPainter._fmt(data.lines[n]![active]!)}${_momText(data.lines[n]!, active)}',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: _TrendChart._palette[allNames.indexOf(n) %
+                              _TrendChart._palette.length],
+                        ),
+                      ),
                 ],
               ),
+            ),
           ],
-        ),
-        const SizedBox(height: 8),
-        SizedBox(
-          height: 150,
-          width: double.infinity,
-          child: CustomPaint(
-            painter: _TrendPainter(
-              xs: data.xs,
-              lines: [for (final n in names) data.lines[n]!],
-              colors: [
-                for (var i = 0; i < names.length; i++)
-                  _palette[i % _palette.length],
-              ],
-              muted: muted,
-              grid: grid,
+          const SizedBox(height: 8),
+          LayoutBuilder(
+            builder: (context, constraints) => MouseRegion(
+              onHover: (e) => _updateHover(
+                e.localPosition.dx,
+                constraints.maxWidth,
+                data.xs.length,
+              ),
+              onExit: (_) => setState(() => _activeIndex = null),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapDown: (d) => _updateHover(
+                  d.localPosition.dx,
+                  constraints.maxWidth,
+                  data.xs.length,
+                ),
+                onHorizontalDragUpdate: (d) => _updateHover(
+                  d.localPosition.dx,
+                  constraints.maxWidth,
+                  data.xs.length,
+                ),
+                child: SizedBox(
+                  height: 156,
+                  width: double.infinity,
+                  child: CustomPaint(
+                    painter: _TrendPainter(
+                      xs: data.xs,
+                      lines: [for (final n in visibleNames) data.lines[n]!],
+                      colors: [
+                        for (final n in visibleNames)
+                          _TrendChart._palette[allNames.indexOf(n) %
+                              _TrendChart._palette.length],
+                      ],
+                      muted: widget.muted,
+                      grid: widget.grid,
+                      activeIndex: active,
+                    ),
+                  ),
+                ),
+              ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -3325,6 +5621,7 @@ class _TrendPainter extends CustomPainter {
     required this.colors,
     required this.muted,
     required this.grid,
+    this.activeIndex,
   });
 
   final List<String> xs;
@@ -3332,6 +5629,7 @@ class _TrendPainter extends CustomPainter {
   final List<Color> colors;
   final Color muted;
   final Color grid;
+  final int? activeIndex;
 
   static String _fmt(double v) {
     final a = v.abs();
@@ -3363,7 +5661,8 @@ class _TrendPainter extends CustomPainter {
     final double high = hi == low ? low + 1 : hi;
     final hiLabel = _text(_fmt(high));
     final loLabel = _text(_fmt(low));
-    final left = (hiLabel.width > loLabel.width ? hiLabel.width : loLabel.width) + 6;
+    final left =
+        (hiLabel.width > loLabel.width ? hiLabel.width : loLabel.width) + 6;
     const bottom = 18.0;
     const top = 6.0;
     final plotW = size.width - left - 8;
@@ -3388,10 +5687,14 @@ class _TrendPainter extends CustomPainter {
             ? '${int.parse(raw.substring(5))}月'
             : raw,
       );
-      label.paint(
-        canvas,
-        Offset(xAt(i) - label.width / 2, top + plotH + 4),
-      );
+      label.paint(canvas, Offset(xAt(i) - label.width / 2, top + plotH + 4));
+    }
+    if (activeIndex != null && activeIndex! < xs.length) {
+      final cx = xAt(activeIndex!);
+      final guide = Paint()
+        ..color = muted.withValues(alpha: 0.35)
+        ..strokeWidth = 1;
+      canvas.drawLine(Offset(cx, top), Offset(cx, top + plotH), guide);
     }
     for (var l = 0; l < lines.length; l++) {
       final paint = Paint()
@@ -3414,7 +5717,16 @@ class _TrendPainter extends CustomPainter {
           path.moveTo(p.dx, p.dy);
           started = true;
         }
-        canvas.drawCircle(p, 2.5, dot);
+        if (activeIndex == i) {
+          canvas.drawCircle(
+            p,
+            5,
+            Paint()..color = colors[l].withValues(alpha: 0.22),
+          );
+          canvas.drawCircle(p, 3.2, dot);
+        } else {
+          canvas.drawCircle(p, 2.4, dot);
+        }
       }
       canvas.drawPath(path, paint);
     }
@@ -3422,7 +5734,10 @@ class _TrendPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _TrendPainter old) =>
-      old.xs != xs || old.lines != lines || old.muted != muted;
+      old.xs != xs ||
+      old.lines != lines ||
+      old.muted != muted ||
+      old.activeIndex != activeIndex;
 }
 
 class _MiniAction extends StatelessWidget {
@@ -3430,15 +5745,21 @@ class _MiniAction extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.onTap,
+    this.highlight = false,
+    this.loading = false,
   });
 
   final IconData icon;
   final String label;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
+  final bool highlight;
+  final bool loading;
 
   @override
   Widget build(BuildContext context) {
-    final color = DunesColors.resolve(context, _muted);
+    final color = highlight
+        ? DunesColors.resolve(context, _purple)
+        : DunesColors.resolve(context, _muted);
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(8),
@@ -3447,9 +5768,26 @@ class _MiniAction extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 12, color: color),
+            if (loading)
+              SizedBox(
+                width: 11,
+                height: 11,
+                child: CircularProgressIndicator(
+                  strokeWidth: 1.5,
+                  color: DunesColors.resolve(context, _purple),
+                ),
+              )
+            else
+              Icon(icon, size: 12, color: color),
             const SizedBox(width: 4),
-            Text(label, style: TextStyle(fontSize: 11, color: color)),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: highlight ? FontWeight.w600 : FontWeight.w400,
+                color: color,
+              ),
+            ),
           ],
         ),
       ),
@@ -3458,7 +5796,10 @@ class _MiniAction extends StatelessWidget {
 }
 
 class _ThinkingCard extends StatefulWidget {
-  const _ThinkingCard({super.key});
+  const _ThinkingCard({super.key, this.message = '', this.startedAt});
+
+  final String message;
+  final DateTime? startedAt;
 
   @override
   State<_ThinkingCard> createState() => _ThinkingCardState();
@@ -3470,110 +5811,221 @@ class _ThinkingCardState extends State<_ThinkingCard>
     vsync: this,
     duration: const Duration(milliseconds: 1100),
   )..repeat();
+  late final DateTime _origin = widget.startedAt ?? DateTime.now();
+  Timer? _elapsedTimer;
+  int _elapsedSec = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _elapsedSec = DateTime.now().difference(_origin).inSeconds.clamp(0, 9999);
+    _elapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      final next = DateTime.now().difference(_origin).inSeconds.clamp(0, 9999);
+      if (next != _elapsedSec) {
+        setState(() => _elapsedSec = next);
+      }
+    });
+  }
 
   @override
   void dispose() {
+    _elapsedTimer?.cancel();
     _controller.dispose();
     super.dispose();
   }
 
+  String _longWaitHint() {
+    if (_elapsedSec >= 20) {
+      return '当前数据量较大、跨源检索耗时较长，正在全力处理中；您也可以先切换其他页面，完成后会自动保留答案。';
+    }
+    if (_elapsedSec >= 8) {
+      return '当前涉及的数据量较大，正在深度检索与核对，请耐心等候…';
+    }
+    return '';
+  }
+
   @override
   Widget build(BuildContext context) {
-    final dot = DunesColors.resolve(context, _purple);
+    final dot = ImVisualTokens.accent(context);
+    final muted = DunesColors.resolve(context, _muted);
+    final faint = DunesColors.resolve(context, _faint);
     final isDark = ImVisualTokens.isDark(context);
     final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final waitHint = _longWaitHint();
     return Align(
       alignment: Alignment.centerLeft,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(2, 4, 4, 4),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const QianjiTaoMark(size: 22),
-                const SizedBox(width: 10),
-                for (var i = 0; i < 3; i++)
-                  AnimatedBuilder(
-                    animation: _controller,
-                    builder: (context, _) {
-                      final t = (_controller.value + i * 0.18) % 1.0;
-                      final bounce = (t < 0.5 ? t : 1 - t) * 2;
-                      return Transform.translate(
-                        offset: Offset(
-                          0,
-                          reduceMotion
-                              ? 0
-                              : -3 * Curves.easeOut.transform(bounce),
-                        ),
-                        child: Container(
-                          width: 6,
-                          height: 6,
-                          margin: EdgeInsets.only(right: i < 2 ? 4 : 8),
-                          decoration: BoxDecoration(
-                            color: dot.withValues(alpha: 0.35 + bounce * 0.65),
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                DunesShimmerText(
-                  '正在识别问题并查询…',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w500,
-                    color: DunesColors.resolve(context, _muted),
-                  ),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+            decoration: BoxDecoration(
+              color: ImVisualTokens.cardSurface(context),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: dot.withValues(alpha: isDark ? 0.24 : 0.16),
+                width: 0.8,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: dot.withValues(alpha: isDark ? 0.12 : 0.06),
+                  blurRadius: 12,
+                  offset: const Offset(0, 3),
                 ),
               ],
             ),
-            if (!reduceMotion) ...[
-              const SizedBox(height: 8),
-              Padding(
-                padding: const EdgeInsets.only(left: 32),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(99),
-                  child: SizedBox(
-                    width: 132,
-                    height: 3,
-                    child: AnimatedBuilder(
-                      animation: _controller,
-                      builder: (_, __) {
-                        final slide = _controller.value * 2.0 - 0.5;
-                        return DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: isDark
-                                ? Colors.white.withValues(alpha: 0.08)
-                                : const Color(0xFFEDE8F8),
-                          ),
-                          child: FractionallySizedBox(
-                            alignment: Alignment(slide.clamp(-1.0, 1.0), 0),
-                            widthFactor: 0.42,
-                            child: DecoratedBox(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const QianjiTaoMark(size: 22),
+                    const SizedBox(width: 9),
+                    for (var i = 0; i < 3; i++)
+                      AnimatedBuilder(
+                        animation: _controller,
+                        builder: (context, _) {
+                          final t = (_controller.value + i * 0.18) % 1.0;
+                          final bounce = (t < 0.5 ? t : 1 - t) * 2;
+                          return Transform.translate(
+                            offset: Offset(
+                              0,
+                              reduceMotion
+                                  ? 0
+                                  : -2.5 * Curves.easeOut.transform(bounce),
+                            ),
+                            child: Container(
+                              width: 5.5,
+                              height: 5.5,
+                              margin: EdgeInsets.only(right: i < 2 ? 3.5 : 8),
                               decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(99),
-                                gradient: const LinearGradient(
-                                  colors: [
-                                    Color(0x007B5CD8),
-                                    DunesColors.brandPurple,
-                                    Color(0xFFB69BFF),
-                                    Color(0x00B69BFF),
-                                  ],
+                                color: dot.withValues(
+                                  alpha: 0.32 + bounce * 0.68,
+                                ),
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    Flexible(
+                      child: DunesShimmerText(
+                        widget.message.isEmpty
+                            ? '正在识别问题并查询…'
+                            : '${widget.message}…',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w500,
+                          color: DunesColors.resolve(context, _ink),
+                        ),
+                      ),
+                    ),
+                    if (_elapsedSec >= 3) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: ImVisualTokens.accentSoftSurface(context),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '${_elapsedSec}s',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                            color: dot,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                if (!reduceMotion) ...[
+                  const SizedBox(height: 8),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(99),
+                    child: SizedBox(
+                      width: double.infinity,
+                      height: 3,
+                      child: AnimatedBuilder(
+                        animation: _controller,
+                        builder: (_, _) {
+                          final slide = _controller.value * 2.0 - 0.5;
+                          return DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? Colors.white.withValues(alpha: 0.08)
+                                  : const Color(0xFFEDE8F8),
+                            ),
+                            child: FractionallySizedBox(
+                              alignment: Alignment(slide.clamp(-1.0, 1.0), 0),
+                              widthFactor: 0.38,
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(99),
+                                  gradient: const LinearGradient(
+                                    colors: [
+                                      Color(0x007B5CD8),
+                                      DunesColors.brandPurple,
+                                      Color(0xFFB69BFF),
+                                      Color(0x00B69BFF),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                        );
-                      },
+                          );
+                        },
+                      ),
                     ),
                   ),
+                ],
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.topLeft,
+                  child: waitHint.isEmpty
+                      ? const SizedBox.shrink()
+                      : Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.only(top: 1.5),
+                                child: Icon(
+                                  _elapsedSec >= 20
+                                      ? Icons.hourglass_bottom_rounded
+                                      : Icons.info_outline_rounded,
+                                  size: 13,
+                                  color: _elapsedSec >= 20 ? dot : faint,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  waitHint,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    height: 1.45,
+                                    color: muted,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                 ),
-              ),
-            ],
-          ],
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -3730,17 +6182,20 @@ class _SendButton extends StatelessWidget {
     required this.busy,
     required this.active,
     required this.onTap,
+    this.onStop,
   });
 
   final bool busy;
   final bool active;
   final VoidCallback? onTap;
+  final VoidCallback? onStop;
 
   @override
   Widget build(BuildContext context) {
     final accent = ImVisualTokens.accent(context);
+    final canStop = busy && onStop != null;
     return Tooltip(
-      message: '发送',
+      message: canStop ? '停止生成' : '发送',
       child: AnimatedScale(
         scale: active || busy ? 1 : 0.92,
         duration: const Duration(milliseconds: 200),
@@ -3750,7 +6205,7 @@ class _SendButton extends StatelessWidget {
           shape: const CircleBorder(),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
-            onTap: onTap,
+            onTap: canStop ? onStop : onTap,
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 180),
               width: 34,
@@ -3760,14 +6215,16 @@ class _SendButton extends StatelessWidget {
                 gradient: active && !busy
                     ? ImVisualTokens.primaryGradient(context)
                     : null,
-                color: active && !busy
+                color: canStop
+                    ? accent.withValues(alpha: 0.92)
+                    : active && !busy
                     ? null
                     : DunesColors.resolve(
                         context,
                         _disabled,
                         role: DunesColorRole.surface,
                       ),
-                boxShadow: active && !busy
+                boxShadow: (active && !busy) || canStop
                     ? [
                         BoxShadow(
                           color: accent.withValues(alpha: 0.34),
@@ -3778,7 +6235,13 @@ class _SendButton extends StatelessWidget {
                     : const [],
               ),
               alignment: Alignment.center,
-              child: busy
+              child: canStop
+                  ? const Icon(
+                      Icons.stop_rounded,
+                      size: 17,
+                      color: Colors.white,
+                    )
+                  : busy
                   ? const SizedBox(
                       width: 16,
                       height: 16,
@@ -3810,50 +6273,52 @@ class _NewChatButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final accent = ImVisualTokens.accentText(context);
-    final borderColor = ImVisualTokens.accent(context);
-    final fill = ImVisualTokens.accentSoftSurface(context);
+    final accent = ImVisualTokens.accent(context);
     return ImTapScale(
       onTap: enabled ? onTap : null,
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(11),
       pressedScale: 0.97,
-      child: Container(
-        height: 40,
-        width: double.infinity,
-        decoration: BoxDecoration(
-          color: enabled ? fill : fill.withValues(alpha: 0.55),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: borderColor.withValues(alpha: enabled ? 0.32 : 0.14),
-            width: 0.8,
+      child: Opacity(
+        opacity: enabled ? 1.0 : 0.55,
+        child: Container(
+          height: 38,
+          width: double.infinity,
+          decoration: BoxDecoration(
+            gradient: ImVisualTokens.primaryGradient(context),
+            borderRadius: BorderRadius.circular(11),
+            boxShadow: enabled
+                ? [
+                    BoxShadow(
+                      color: accent.withValues(alpha: 0.24),
+                      blurRadius: 10,
+                      offset: const Offset(0, 3),
+                    ),
+                  ]
+                : const [],
           ),
-        ),
-        child: Center(
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              SizedBox(
-                width: 24,
-                height: 24,
-                child: Icon(
-                  Icons.add_comment_outlined,
+          child: Center(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                const Icon(
+                  Icons.add_rounded,
                   size: 18,
-                  color: accent,
+                  color: Colors.white,
                 ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                '新建对话',
-                style: DunesTypography.sans(
-                  fontSize: 14,
-                  height: 20 / 14,
-                  fontWeight: FontWeight.w600,
-                  color: accent,
-                  context: context,
+                const SizedBox(width: 6),
+                Text(
+                  '新建对话',
+                  style: DunesTypography.sans(
+                    fontSize: 13.5,
+                    height: 1.0,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white,
+                    context: context,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -3924,7 +6389,9 @@ class _ScopeOption extends StatelessWidget {
             Icon(
               qianjiScopeIcons[label] ?? Icons.apps_rounded,
               size: 14,
-              color: selected ? Colors.white : DunesColors.resolve(context, _muted),
+              color: selected
+                  ? Colors.white
+                  : DunesColors.resolve(context, _muted),
             ),
             const SizedBox(width: 5),
             Text(
@@ -3943,28 +6410,190 @@ class _ScopeOption extends StatelessWidget {
   }
 }
 
-/// 侧栏单行：默认高 36；选中浅底 + 2px 左条，圆角 6。
-class _SideTile extends StatelessWidget {
+/// 侧栏分组折叠区：带数量角标、折叠态选中红/紫点提示与左侧细导引线。
+class _ScopeGroupSection extends StatefulWidget {
+  const _ScopeGroupSection({
+    required this.title,
+    required this.icon,
+    required this.count,
+    required this.expanded,
+    required this.hasActiveChild,
+    required this.onToggle,
+    required this.children,
+  });
+
+  final String title;
+  final IconData icon;
+  final int count;
+  final bool expanded;
+  final bool hasActiveChild;
+  final VoidCallback onToggle;
+  final List<Widget> children;
+
+  @override
+  State<_ScopeGroupSection> createState() => _ScopeGroupSectionState();
+}
+
+class _ScopeGroupSectionState extends State<_ScopeGroupSection> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = ImVisualTokens.accent(context);
+    final muted = DunesColors.resolve(context, _muted);
+    final faint = DunesColors.resolve(context, _faint);
+    final ink = DunesColors.resolve(context, _ink);
+    final hoverBg = DunesColors.resolve(
+      context,
+      _hoverBg,
+      role: DunesColorRole.surface,
+    );
+    final hairline = DunesColors.resolve(
+      context,
+      _line,
+      role: DunesColorRole.border,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 1.5),
+          child: MouseRegion(
+            onEnter: (_) => setState(() => _hover = true),
+            onExit: (_) => setState(() => _hover = false),
+            child: InkWell(
+              onTap: widget.onToggle,
+              borderRadius: BorderRadius.circular(8),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 140),
+                height: 34,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: _hover ? hoverBg : Colors.transparent,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      widget.icon,
+                      size: 15,
+                      color: widget.hasActiveChild && !widget.expanded
+                          ? accent
+                          : muted,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        widget.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: widget.hasActiveChild
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                          color: widget.hasActiveChild && !widget.expanded
+                              ? accent
+                              : ink,
+                        ),
+                      ),
+                    ),
+                    if (widget.hasActiveChild && !widget.expanded) ...[
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          color: accent,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                    Text(
+                      '${widget.count}',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w500,
+                        color: faint,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    AnimatedRotation(
+                      turns: widget.expanded ? 0.5 : 0,
+                      duration: const Duration(milliseconds: 180),
+                      child: Icon(
+                        Icons.expand_more_rounded,
+                        size: 16,
+                        color: muted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        AnimatedCrossFade(
+          firstChild: const SizedBox.shrink(),
+          secondChild: Padding(
+            padding: const EdgeInsets.only(left: 17, top: 2, bottom: 4),
+            child: Container(
+              decoration: BoxDecoration(
+                border: Border(
+                  left: BorderSide(color: hairline, width: 1),
+                ),
+              ),
+              padding: const EdgeInsets.only(left: 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: widget.children,
+              ),
+            ),
+          ),
+          crossFadeState: widget.expanded
+              ? CrossFadeState.showSecond
+              : CrossFadeState.showFirst,
+          duration: const Duration(milliseconds: 180),
+        ),
+      ],
+    );
+  }
+}
+
+/// 侧栏单行：选中态采用内嵌胶囊指示条 + 柔和浅底，行尾悬停显示直达原页面入口。
+class _SideTile extends StatefulWidget {
   const _SideTile({
     required this.label,
     required this.icon,
     required this.selected,
     required this.onTap,
+    this.onOpenPage,
     this.indent = 0,
-    this.height = 36,
+    this.height = 34,
+    this.badge,
   });
 
   final String label;
   final IconData icon;
   final bool selected;
   final VoidCallback? onTap;
+  final VoidCallback? onOpenPage;
   final double indent;
   final double height;
+  final String? badge;
+
+  @override
+  State<_SideTile> createState() => _SideTileState();
+}
+
+class _SideTileState extends State<_SideTile> {
+  bool _hover = false;
 
   @override
   Widget build(BuildContext context) {
-    final enabled = onTap != null;
-    final accent = DunesColors.resolve(context, _purple);
+    final enabled = widget.onTap != null;
+    final selected = widget.selected;
+    final accent = ImVisualTokens.accent(context);
     final muted = DunesColors.resolve(context, _muted);
     final labelColor = selected
         ? accent
@@ -3973,66 +6602,111 @@ class _SideTile extends StatelessWidget {
             enabled ? _ink : _muted.withValues(alpha: 0.6),
           );
     final bg = selected
-        ? DunesColors.resolve(
-            context,
-            _selectedBg,
-            role: DunesColorRole.surface,
-          )
+        ? ImVisualTokens.accentSoftSurface(context)
+        : _hover
+        ? DunesColors.resolve(context, _hoverBg, role: DunesColorRole.surface)
         : Colors.transparent;
+    final showJump =
+        widget.onOpenPage != null && (!isDesktopCommOnly || _hover || selected);
     return Padding(
-      padding: EdgeInsets.only(left: indent),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(6),
-          hoverColor: DunesColors.resolve(
-            context,
-            _hoverBg,
-            role: DunesColorRole.surface,
-          ),
-          child: Ink(
-            height: height,
-            decoration: BoxDecoration(
-              color: bg,
-              borderRadius: BorderRadius.circular(6),
-              border: Border(
-                left: BorderSide(
-                  color: selected ? accent : Colors.transparent,
-                  width: 2,
+      padding: EdgeInsets.only(left: widget.indent, top: 1, bottom: 1),
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: widget.onTap,
+            borderRadius: BorderRadius.circular(8),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 140),
+              height: widget.height,
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: selected
+                      ? accent.withValues(alpha: 0.22)
+                      : Colors.transparent,
+                  width: 0.8,
                 ),
               ),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.only(left: 8, right: 10),
+              padding: const EdgeInsets.only(left: 6, right: 6),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: Icon(
-                      icon,
-                      size: 16,
-                      color: selected
-                          ? accent
-                          : muted.withValues(alpha: enabled ? 1 : 0.5),
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 160),
+                    width: 3,
+                    height: selected ? 14 : 0,
+                    margin: const EdgeInsets.only(right: 6),
+                    decoration: BoxDecoration(
+                      color: selected ? accent : Colors.transparent,
+                      borderRadius: BorderRadius.circular(99),
                     ),
+                  ),
+                  Icon(
+                    widget.icon,
+                    size: 15,
+                    color: selected
+                        ? accent
+                        : muted.withValues(alpha: enabled ? 0.9 : 0.45),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      label,
+                      widget.label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 13,
-                        height: 1.0,
-                        fontWeight: FontWeight.w400,
+                        fontSize: 12.5,
+                        height: 1.1,
+                        fontWeight: selected
+                            ? FontWeight.w600
+                            : FontWeight.w400,
                         color: labelColor,
                       ),
                     ),
                   ),
+                  if (widget.badge != null)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 1.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: selected
+                            ? accent.withValues(alpha: 0.14)
+                            : ImVisualTokens.cardSurface(context),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        widget.badge!,
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: selected ? accent : muted,
+                        ),
+                      ),
+                    ),
+                  if (showJump)
+                    Tooltip(
+                      message: '打开${widget.label}原页面',
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(6),
+                        onTap: widget.onOpenPage,
+                        child: Padding(
+                          padding: const EdgeInsets.all(4),
+                          child: Icon(
+                            Icons.open_in_new_rounded,
+                            size: 13,
+                            color: selected
+                                ? accent.withValues(alpha: 0.85)
+                                : muted.withValues(alpha: 0.72),
+                          ),
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -4067,25 +6741,21 @@ class _HistoryTileState extends State<_HistoryTile> {
 
   @override
   Widget build(BuildContext context) {
-    final accent = DunesColors.resolve(context, _purple);
+    final accent = ImVisualTokens.accent(context);
     final muted = DunesColors.resolve(context, _muted);
     final faint = DunesColors.resolve(context, _faint);
+    final coral = DunesColors.resolve(context, _errorRed);
     final selected = widget.selected;
     final showDelete =
-        widget.onDelete != null && (!isDesktopCommOnly || _hover || selected);
-    final showTime =
-        widget.time.isNotEmpty && (!isDesktopCommOnly || !showDelete);
+        widget.onDelete != null && (!isDesktopCommOnly ? selected : _hover);
+    final showTime = widget.time.isNotEmpty && !showDelete;
     final bg = selected
-        ? DunesColors.resolve(
-            context,
-            _selectedBg,
-            role: DunesColorRole.surface,
-          )
+        ? ImVisualTokens.accentSoftSurface(context)
         : _hover
         ? DunesColors.resolve(context, _hoverBg, role: DunesColorRole.surface)
         : Colors.transparent;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 1),
+      padding: const EdgeInsets.symmetric(vertical: 1.5),
       child: MouseRegion(
         onEnter: (_) => setState(() => _hover = true),
         onExit: (_) => setState(() => _hover = false),
@@ -4095,80 +6765,87 @@ class _HistoryTileState extends State<_HistoryTile> {
             onTap: widget.onTap,
             onLongPress: isDesktopCommOnly ? null : widget.onDelete,
             borderRadius: BorderRadius.circular(8),
-            child: Ink(
-              height: 44,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 140),
+              height: 36,
               decoration: BoxDecoration(
                 color: bg,
                 borderRadius: BorderRadius.circular(8),
-                border: Border(
-                  left: BorderSide(
-                    color: selected ? accent : Colors.transparent,
-                    width: 3,
-                  ),
+                border: Border.all(
+                  color: selected
+                      ? accent.withValues(alpha: 0.22)
+                      : Colors.transparent,
+                  width: 0.8,
                 ),
               ),
-              child: Padding(
-                padding: const EdgeInsets.only(left: 9, right: 8),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
+              padding: const EdgeInsets.only(left: 6, right: 6),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 160),
+                    width: 3,
+                    height: selected ? 14 : 0,
+                    margin: const EdgeInsets.only(right: 6),
+                    decoration: BoxDecoration(
+                      color: selected ? accent : Colors.transparent,
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                  ),
+                  Icon(
+                    selected
+                        ? Icons.chat_bubble_rounded
+                        : Icons.chat_bubble_outline_rounded,
+                    size: 14,
+                    color: selected ? accent : muted,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      widget.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        height: 1.15,
+                        fontWeight: selected
+                            ? FontWeight.w600
+                            : FontWeight.w400,
+                        color: selected
+                            ? accent
+                            : DunesColors.resolve(context, _ink),
+                      ),
+                    ),
+                  ),
+                  if (showTime) ...[
+                    const SizedBox(width: 6),
+                    Text(
+                      widget.time,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        height: 1.0,
+                        color: faint,
+                      ),
+                    ),
+                  ],
+                  if (showDelete)
                     SizedBox(
                       width: 24,
                       height: 24,
-                      child: Icon(
-                        Icons.chat_bubble_outline_rounded,
-                        size: 20,
-                        color: selected ? accent : muted,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        widget.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 14,
-                          height: 1.0,
-                          fontWeight: selected
-                              ? FontWeight.w600
-                              : FontWeight.w500,
-                          color: selected
-                              ? accent
-                              : DunesColors.resolve(context, _ink),
-                        ),
-                      ),
-                    ),
-                    if (showTime) ...[
-                      const SizedBox(width: 6),
-                      Text(
-                        widget.time,
-                        style: TextStyle(
-                          fontSize: 11,
-                          height: 1.0,
-                          color: faint,
-                        ),
-                      ),
-                    ],
-                    if (showDelete)
-                      SizedBox(
-                        width: 24,
-                        height: 24,
-                        child: Tooltip(
-                          message: '删除对话',
-                          child: InkResponse(
-                            onTap: widget.onDelete,
-                            radius: 16,
-                            child: Icon(
-                              Icons.delete_outline_rounded,
-                              size: 18,
-                              color: _hover ? muted : faint,
-                            ),
+                      child: Tooltip(
+                        message: '删除对话',
+                        child: InkWell(
+                          onTap: widget.onDelete,
+                          borderRadius: BorderRadius.circular(6),
+                          child: Icon(
+                            Icons.delete_outline_rounded,
+                            size: 15,
+                            color: _hover ? coral : faint,
                           ),
                         ),
                       ),
-                  ],
-                ),
+                    ),
+                ],
               ),
             ),
           ),
@@ -4445,10 +7122,7 @@ class _HeroAmbientMarkState extends State<_HeroAmbientMark>
                   ),
                 ),
               ),
-              Transform.scale(
-                scale: 1.0 + t * 0.025,
-                child: child,
-              ),
+              Transform.scale(scale: 1.0 + t * 0.025, child: child),
             ],
           ),
         );
@@ -4475,7 +7149,7 @@ class _ComposerGlowShell extends StatefulWidget {
 }
 
 class _ComposerGlowShellState extends State<_ComposerGlowShell>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   AnimationController? _ctrl;
 
   @override
@@ -4499,13 +7173,13 @@ class _ComposerGlowShellState extends State<_ComposerGlowShell>
       vsync: this,
       duration: const Duration(milliseconds: 2200),
     );
-    _ctrl!.repeat();
+    if (!_ctrl!.isAnimating) {
+      _ctrl!.repeat();
+    }
   }
 
   void _stop() {
     _ctrl?.stop();
-    _ctrl?.dispose();
-    _ctrl = null;
   }
 
   @override
@@ -4784,5 +7458,110 @@ class _ChatSkeletonState extends State<_ChatSkeleton>
         ],
       ),
     );
+  }
+}
+
+/// 饕后台异步回复任务：独立于页面组件生命周期运行，
+/// 切换其他页面后再返回时自动无缝续接流式进度或直接展示已完成答案。
+class _QianjiBgJob extends ChangeNotifier {
+  _QianjiBgJob({
+    required this.service,
+    required this.scope,
+    required this.question,
+    int? initialChatId,
+  }) : chatId = initialChatId;
+
+  static final Map<String, _QianjiBgJob> _registry = {};
+
+  static _QianjiBgJob? get(String key) => _registry[key];
+
+  static void clear(String key, _QianjiBgJob job) {
+    if (_registry[key] == job) {
+      _registry.remove(key);
+    }
+  }
+
+  static _QianjiBgJob start({
+    required String key,
+    required QianjiChatService service,
+    required int? initialChatId,
+    required String scope,
+    required String question,
+  }) {
+    final job = _QianjiBgJob(
+      service: service,
+      initialChatId: initialChatId,
+      scope: scope,
+      question: question,
+    );
+    _registry[key] = job;
+    job.future = job._run();
+    return job;
+  }
+
+  final QianjiChatService service;
+  final String scope;
+  final String question;
+  final DateTime startedAt = DateTime.now();
+  int? chatId;
+  bool running = true;
+  bool cancelled = false;
+  bool failed = false;
+  bool shouldAutoExport = false;
+  String streamText = '';
+  String streamProgress = '';
+  List<dynamic> streamSources = const [];
+  Map<String, dynamic>? completedTurn;
+  late final Future<void> future;
+
+  void cancel() {
+    cancelled = true;
+    running = false;
+    service.cancelActiveStream();
+  }
+
+  Future<void> _run() async {
+    try {
+      final id = chatId ?? await service.create();
+      if (cancelled) return;
+      if (chatId == null) {
+        chatId = id;
+        notifyListeners();
+      }
+      final turn = await service.sendStreaming(
+        id,
+        scope,
+        question,
+        onProgress: (message) {
+          if (cancelled) return;
+          streamProgress = message;
+          notifyListeners();
+        },
+        onDelta: (text, sources) {
+          if (cancelled) return;
+          streamText += text;
+          streamSources = sources;
+          notifyListeners();
+        },
+      );
+      if (cancelled) return;
+      final lowerQuestion = question.toLowerCase();
+      shouldAutoExport =
+          turn['data'] != null &&
+          (lowerQuestion.contains('excel') ||
+              lowerQuestion.contains('导出') ||
+              lowerQuestion.contains('下载') ||
+              lowerQuestion.contains('生成表格') ||
+              lowerQuestion.contains('生成工作簿')) &&
+          '${turn['reply'] ?? ''}'.contains('可导出 Excel');
+      completedTurn = turn;
+      running = false;
+      notifyListeners();
+    } catch (_) {
+      if (cancelled) return;
+      failed = true;
+      running = false;
+      notifyListeners();
+    }
   }
 }

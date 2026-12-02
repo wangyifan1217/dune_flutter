@@ -4,8 +4,18 @@ import 'package:http/http.dart' as http;
 import '../auth/auth_session.dart';
 
 class QianjiChatService {
-  QianjiChatService(this.session);
+  QianjiChatService(this.session, {http.Client Function()? clientFactory})
+    : _clientFactory = clientFactory ?? http.Client.new;
   final AuthSession session;
+  final http.Client Function() _clientFactory;
+  http.Client? _activeStreamClient;
+
+  /// 中止当前正在进行的流式查询请求。
+  void cancelActiveStream() {
+    final client = _activeStreamClient;
+    _activeStreamClient = null;
+    client?.close();
+  }
   Uri _uri(String path) => Uri.parse(
     '${session.apiBase.replaceAll(RegExp(r'/+$'), '')}/qianji/chat$path',
   );
@@ -61,6 +71,91 @@ class QianjiChatService {
     await _request('POST', '/$id/turns', {'scope': scope, 'question': question})
         as Map,
   );
+
+  /// Uses server-sent events when supported; older servers can still return
+  /// the normal JSON response on the same request.
+  Future<Map<String, dynamic>> sendStreaming(
+    int id,
+    String scope,
+    String question, {
+    required void Function(String) onProgress,
+    required void Function(String, List<dynamic>) onDelta,
+  }) async {
+    final client = _clientFactory();
+    _activeStreamClient = client;
+    try {
+      final request = http.Request('POST', _uri('/$id/turns'))
+        ..headers.addAll({..._headers, 'Accept': 'text/event-stream'})
+        ..body = jsonEncode({'scope': scope, 'question': question});
+      final response = await client
+          .send(request)
+          .timeout(const Duration(seconds: 100));
+      if (response.statusCode >= 400) {
+        throw Exception(
+          response.statusCode == 403 ? '当前没有饕的访问权限' : '服务暂不可用，请稍后重试',
+        );
+      }
+      if (!(response.headers['content-type'] ?? '').contains(
+        'text/event-stream',
+      )) {
+        final text = await response.stream
+            .transform(utf8.decoder)
+            .join()
+            .timeout(const Duration(seconds: 100));
+        final envelope = jsonDecode(text);
+        final data = envelope is Map && envelope.containsKey('data')
+            ? envelope['data']
+            : envelope;
+        return Map<String, dynamic>.from(data as Map);
+      }
+      String event = '';
+      final dataLines = <String>[];
+      Map<String, dynamic>? result;
+      await for (final line
+          in response.stream
+              .transform(utf8.decoder)
+              .transform(const LineSplitter())
+              .timeout(const Duration(seconds: 100))) {
+        if (line.isEmpty) {
+          if (dataLines.isNotEmpty) {
+            final data = jsonDecode(dataLines.join('\n'));
+            if (event == 'progress' && data is Map) {
+              onProgress('${data['message'] ?? ''}');
+            }
+            if (event == 'delta' && data is Map) {
+              onDelta(
+                '${data['text'] ?? ''}',
+                data['meetingSources'] is List
+                    ? data['meetingSources'] as List
+                    : const [],
+              );
+            }
+            if (event == 'done' && data is Map) {
+              result = Map<String, dynamic>.from(data);
+            }
+            if (event == 'error') {
+              throw Exception(
+                data is Map ? '${data['message'] ?? '处理失败'}' : '处理失败',
+              );
+            }
+          }
+          event = '';
+          dataLines.clear();
+        } else if (line.startsWith('event:')) {
+          event = line.substring(6).trim();
+        } else if (line.startsWith('data:')) {
+          dataLines.add(line.substring(5).trimLeft());
+        }
+      }
+      if (result == null) throw Exception('连接中断，未收到完整结果');
+      return result;
+    } finally {
+      if (_activeStreamClient == client) {
+        _activeStreamClient = null;
+      }
+      client.close();
+    }
+  }
 
   /// 回答有没有帮助（后端记日志）。
   Future<void> feedback(

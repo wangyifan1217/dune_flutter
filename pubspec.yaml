@@ -2,7 +2,7 @@ name: dunes_app
 description: "æ²ä¸ Â· ç»ä¸å®¡æ¹ App â åºäº index.html åå 100% è¿åç Flutter å£³"
 publish_to: 'none'
 
-version: 2.1.7+217
+version: 2.1.8+218
 
 environment:
   sdk: ^3.11.0
@@ -108,6 +108,8 @@ flutter:
     - assets/images/ai_tab_avatar.png
     - assets/images/ai_tab_avatar_icon.png
     - assets/images/ai_avatar_pc_hd.png
+    - assets/images/xiaotao_base.png
+    - assets/images/xiaotao_parts.png
     - assets/images/ai_avatar_open.png
     - assets/images/ai_avatar_wink.png
     - assets/images/ai_avatar_blink.gif

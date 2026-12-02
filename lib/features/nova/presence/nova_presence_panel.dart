@@ -5,7 +5,7 @@ import 'package:flutter_markdown/flutter_markdown.dart';
 
 import '../../auth/auth_session.dart';
 import '../nova_background_coordinator.dart';
-import '../nova_icon.dart';
+import 'nova_sand_avatar.dart';
 import 'nova_presence_model.dart';
 
 class NovaPresenceTurn {
@@ -140,51 +140,55 @@ class _NovaPresencePanelState extends State<NovaPresencePanel> {
                     onPanUpdate: widget.onDragUpdate,
                     onPanEnd: widget.onDragEnd,
                     child: Padding(
-                  padding: const EdgeInsets.fromLTRB(22, 18, 12, 16),
-                  child: Row(
-                    children: [
-                      const NovaPresenceAvatar(size: 42),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '小饕',
-                              style: TextStyle(
-                                color: ink,
-                                fontSize: 17,
-                                fontWeight: FontWeight.w700,
-                              ),
+                      padding: const EdgeInsets.fromLTRB(22, 18, 12, 16),
+                      child: Row(
+                        children: [
+                          const NovaPresenceAvatar(size: 42),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '小饕',
+                                  style: TextStyle(
+                                    color: ink,
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  '在你身边 · ${widget.pageName}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(color: muted, fontSize: 11),
+                                ),
+                              ],
                             ),
-                            const SizedBox(height: 3),
-                            Text(
-                              '在你身边 · ${widget.pageName}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(color: muted, fontSize: 11),
+                          ),
+                          IconButton(
+                            tooltip: '打开完整对话',
+                            onPressed: widget.sending
+                                ? null
+                                : () => widget.onExpand(widget.conversationId),
+                            icon: Icon(
+                              Icons.open_in_full_rounded,
+                              size: 17,
+                              color: muted,
                             ),
-                          ],
-                        ),
+                          ),
+                          IconButton(
+                            tooltip: '收起小饕',
+                            onPressed: widget.onClose,
+                            icon: Icon(
+                              Icons.close_rounded,
+                              size: 20,
+                              color: muted,
+                            ),
+                          ),
+                        ],
                       ),
-                      IconButton(
-                        tooltip: '打开完整对话',
-                        onPressed: widget.sending
-                            ? null
-                            : () => widget.onExpand(widget.conversationId),
-                        icon: Icon(
-                          Icons.open_in_full_rounded,
-                          size: 17,
-                          color: muted,
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: '收起小饕',
-                        onPressed: widget.onClose,
-                        icon: Icon(Icons.close_rounded, size: 20, color: muted),
-                      ),
-                    ],
-                  ),
                     ),
                   ),
                 ),
@@ -479,36 +483,20 @@ class _NovaPresencePanelState extends State<NovaPresencePanel> {
 }
 
 class NovaPresenceAvatar extends StatelessWidget {
-  const NovaPresenceAvatar({super.key, this.size = 48});
+  const NovaPresenceAvatar({super.key, this.size = 48, this.sending = false});
   final double size;
+  final bool sending;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: NovaBackgroundCoordinator.instance,
     builder: (context, _) {
-      final thinking = NovaBackgroundCoordinator.instance.isThinking;
+      final thinking = sending || NovaBackgroundCoordinator.instance.isThinking;
       final unread = NovaBackgroundCoordinator.instance.hasUnreadReply;
-      return Container(
+      return SizedBox(
         width: size,
         height: size,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          gradient: const LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFFF6F0FF), Color(0xFFEAE7F7), Color(0xFFE8F0FF)],
-          ),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.85)),
-        ),
-        child: ClipOval(
-          child: NovaAnimated3DAvatar(
-            width: size,
-            height: size,
-            thinking: thinking,
-            happy: unread && !thinking,
-            fit: BoxFit.cover,
-          ),
-        ),
+        child: NovaSandAvatar(size: size, thinking: thinking, unread: unread),
       );
     },
   );

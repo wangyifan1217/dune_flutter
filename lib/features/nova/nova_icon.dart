@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:dunes_app/core/theme/dunes_theme.dart';
+import 'presence/nova_sand_avatar.dart';
 
 /// 云枢品牌图标，对齐 WebView `data-nova-icon` / `nova-icon-img`。
 abstract final class NovaIcon {
@@ -43,23 +44,17 @@ class NovaPersonAvatarImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (animate) {
-      return NovaAnimated3DAvatar(
-        width: width,
-        height: height,
-        thinking: thinking,
-        happy: wink,
-        fit: fit,
-      );
-    }
-    return Image.asset(
-      wink ? NovaPersonAvatar.winkAsset : NovaPersonAvatar.openAsset,
+    return SizedBox(
       width: width,
       height: height,
-      fit: fit,
-      filterQuality: FilterQuality.medium,
-      isAntiAlias: true,
-      gaplessPlayback: true,
+      child: Center(
+        child: NovaSandAvatar(
+          size: math.min(width ?? 48, height ?? 48),
+          thinking: thinking,
+          unread: wink,
+          animate: animate,
+        ),
+      ),
     );
   }
 }

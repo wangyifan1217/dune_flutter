@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -129,6 +130,7 @@ class ProposalHorizontalTopologySection extends StatefulWidget {
     required this.proposalVersion,
     required this.proposalType,
     required this.minutes,
+    this.onOpenChange,
   });
 
   final AuthSession session;
@@ -138,6 +140,7 @@ class ProposalHorizontalTopologySection extends StatefulWidget {
   final int proposalVersion;
   final String proposalType;
   final List<ProposalMeetingMinute> minutes;
+  final VoidCallback? onOpenChange;
 
   @override
   State<ProposalHorizontalTopologySection> createState() =>
@@ -174,6 +177,8 @@ class _ProposalHorizontalTopologySectionState
     ).replace(queryParameters: {'kind': widget.proposalType});
   }
 
+  final _topologyScroll = ScrollController();
+
   @override
   void initState() {
     super.initState();
@@ -182,6 +187,53 @@ class _ProposalHorizontalTopologySectionState
     } else {
       _loading = false;
     }
+  }
+
+  @override
+  void dispose() {
+    _topologyScroll.dispose();
+    super.dispose();
+  }
+
+  void _scrollTopologyBy(double delta) {
+    if (!_topologyScroll.hasClients) return;
+    final pos = _topologyScroll.position;
+    final target = (pos.pixels + delta).clamp(0.0, pos.maxScrollExtent);
+    unawaited(
+      _topologyScroll.animateTo(
+        target,
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+      ),
+    );
+  }
+
+  Widget _topologyScrollArrow({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onTap,
+  }) {
+    final accent = ImVisualTokens.accent(context);
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: ImVisualTokens.cardSurface(context).withValues(alpha: 0.94),
+        shape: CircleBorder(
+          side: BorderSide(color: accent.withValues(alpha: 0.28), width: 0.9),
+        ),
+        elevation: 4,
+        shadowColor: accent.withValues(alpha: 0.22),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox(
+            width: 30,
+            height: 30,
+            child: Icon(icon, size: 20, color: accent),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -804,6 +856,47 @@ class _ProposalHorizontalTopologySectionState
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (_changes.isNotEmpty && widget.onOpenChange != null) ...[
+                    ImTapScale(
+                      onTap: widget.onOpenChange,
+                      borderRadius: BorderRadius.circular(999),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 11,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _goldFill,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: _gold.withValues(alpha: 0.35),
+                            width: 0.85,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.compare_arrows_rounded,
+                              size: 14,
+                              color: _gold,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              '变更明细 (${_changes.length})',
+                              style: DunesTypography.sans(
+                                context: context,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: _gold,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
                   ImTapScale(
                     onTap: _generating ? null : _generateAiSchedule,
                     borderRadius: BorderRadius.circular(999),
@@ -893,26 +986,106 @@ class _ProposalHorizontalTopologySectionState
               ),
             )
           else
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _originNode(context, border),
-                  if (_milestones.isEmpty) ...[
-                    _arrow(),
-                    _emptyScheduleNode(context, border),
-                  ] else
-                    for (final m in _milestones) ...[
-                      _arrow(),
-                      _milestoneNode(context, m, border),
-                    ],
-                  if (_changes.isNotEmpty) ...[
-                    _arrow(),
-                    _changesNode(context, border),
-                  ],
-                ],
-              ),
+            Stack(
+              alignment: Alignment.center,
+              children: [
+                Listener(
+                  onPointerSignal: (event) {
+                    if (event is PointerScrollEvent &&
+                        _topologyScroll.hasClients) {
+                      final pos = _topologyScroll.position;
+                      if (pos.maxScrollExtent <= 0) return;
+                      final delta = event.scrollDelta.dx.abs() > 0.1
+                          ? event.scrollDelta.dx
+                          : event.scrollDelta.dy;
+                      final next = (pos.pixels + delta).clamp(
+                        0.0,
+                        pos.maxScrollExtent,
+                      );
+                      if (next != pos.pixels) {
+                        _topologyScroll.jumpTo(next);
+                      }
+                    }
+                  },
+                  child: ScrollConfiguration(
+                    behavior: ScrollConfiguration.of(context).copyWith(
+                      dragDevices: const {
+                        PointerDeviceKind.touch,
+                        PointerDeviceKind.mouse,
+                        PointerDeviceKind.trackpad,
+                        PointerDeviceKind.stylus,
+                      },
+                    ),
+                    child: Scrollbar(
+                      controller: _topologyScroll,
+                      thumbVisibility: true,
+                      interactive: true,
+                      thickness: 5,
+                      radius: const Radius.circular(999),
+                      child: SingleChildScrollView(
+                        controller: _topologyScroll,
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _originNode(context, border),
+                            if (_milestones.isEmpty) ...[
+                              _arrow(),
+                              _emptyScheduleNode(context, border),
+                            ] else
+                              for (final m in _milestones) ...[
+                                _arrow(),
+                                _milestoneNode(context, m, border),
+                              ],
+                            if (_changes.isNotEmpty) ...[
+                              _arrow(),
+                              _changesNode(context, border),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                AnimatedBuilder(
+                  animation: _topologyScroll,
+                  builder: (context, _) {
+                    final hasClients = _topologyScroll.hasClients;
+                    final canLeft =
+                        hasClients && _topologyScroll.position.pixels > 8;
+                    final canRight =
+                        hasClients &&
+                        _topologyScroll.position.maxScrollExtent > 8 &&
+                        _topologyScroll.position.pixels <
+                            _topologyScroll.position.maxScrollExtent - 8;
+                    if (!canLeft && !canRight) return const SizedBox.shrink();
+                    return Positioned.fill(
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          if (canLeft)
+                            _topologyScrollArrow(
+                              icon: Icons.chevron_left_rounded,
+                              tooltip: '向左滚动',
+                              onTap: () => _scrollTopologyBy(-280),
+                            )
+                          else
+                            const SizedBox.shrink(),
+                          if (canRight)
+                            _topologyScrollArrow(
+                              icon: Icons.chevron_right_rounded,
+                              tooltip: '向右滚动',
+                              onTap: () => _scrollTopologyBy(280),
+                            )
+                          else
+                            const SizedBox.shrink(),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ],
             ),
           if (!_loading && _linkedTasks.isNotEmpty) ...[
             const SizedBox(height: 14),

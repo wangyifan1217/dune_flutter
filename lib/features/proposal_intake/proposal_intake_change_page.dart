@@ -595,6 +595,13 @@ class _ProposalChangeHostState extends State<_ProposalChangeHost> {
       padding: const EdgeInsets.fromLTRB(18, 14, 18, 28),
       children: [
         _headline(change),
+        const SizedBox(height: 12),
+        ProposalChangeProgressStepper(
+          status: change.status,
+          sections: change.sections,
+          affectedSections: change.affectedSections,
+          reason: change.reason,
+        ),
         if (_buildReviewerBanner(change) case final banner?) ...[
           const SizedBox(height: 12),
           banner,
@@ -2542,6 +2549,868 @@ class _ReasonDialogState extends State<_ReasonDialog> {
           child: Text(widget.action),
         ),
       ],
+    );
+  }
+}
+
+/// 提案变更 4 阶段可视化流程进度条：
+/// 发起变更 → 板块复核（显示各板块审核人/状态） → 最终确认 → 变更生效。
+class ProposalChangeProgressStepper extends StatelessWidget {
+  const ProposalChangeProgressStepper({
+    super.key,
+    required this.status,
+    this.sections = const [],
+    this.affectedSections = const [],
+    this.reason = '',
+    this.compact = false,
+  });
+
+  final String status;
+  final List<ProposalIntakeChangeSection> sections;
+  final List<String> affectedSections;
+  final String reason;
+  final bool compact;
+
+  int get _activeStep => switch (status) {
+    'draft' || 'returned' => 0,
+    'reviewing' => 1,
+    'awaiting_submit' || 'pending_president' => 2,
+    'approved' => 3,
+    _ => 0,
+  };
+
+  bool get _isReturned => status == 'returned';
+  bool get _isCancelled => status == 'cancelled';
+  bool get _isApproved => status == 'approved';
+
+  String _stageHint() {
+    if (_isCancelled) return '本次变更申请已撤销，原提案内容未变动。';
+    if (_isApproved) return '本次变更已完成终审并正式生效。';
+    if (_isReturned) return '变更已被驳回，等待申请人修改后重新提交复核（当前仍执行旧版本）。';
+    if (status == 'draft') return '变更处于草稿阶段，申请人提交后将流转至对应板块复核。';
+    if (status == 'awaiting_submit') return '所有涉及板块已复核通过，待发起人通知最终人确认。';
+    if (status == 'pending_president') return '各板块已复核通过，等待最终人确认生效（生效前仍执行旧版本）。';
+    if (status == 'reviewing') {
+      final pendingNames = [
+        for (final s in sections)
+          if (s.pending)
+            s.reviewerName.trim().isNotEmpty
+                ? '${s.label}（${s.reviewerName.trim()}）'
+                : s.label,
+      ];
+      if (pendingNames.isNotEmpty) {
+        return '正在等待 ${pendingNames.join('、')} 复核；变更生效前仍执行旧版本。';
+      }
+      if (affectedSections.isNotEmpty) {
+        final names = affectedSections
+            .map(proposalIntakeChangeSectionLabel)
+            .join('、');
+        return '正在进行板块复核（涉及：$names）；生效前仍执行旧版本。';
+      }
+      return '正在进行板块复核；变更生效前仍执行旧版本。';
+    }
+    return '变更进行中 · ${proposalIntakeChangeStatusLabel(status)}。';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final green = DunesColors.resolve(context, DunesColors.green);
+    final purple = DunesColors.resolve(context, DunesColors.brandPurple);
+    final amber = DunesColors.resolve(context, DunesColors.amber);
+    final coral = DunesColors.resolve(context, DunesColors.coral);
+    final ink = DunesColors.resolve(context, DunesColors.text);
+    final muted = DunesColors.resolve(context, DunesColors.text3);
+    final border = DunesColors.resolve(
+      context,
+      DunesColors.borderSoft,
+      role: DunesColorRole.border,
+    );
+    final surface = DunesColors.resolve(
+      context,
+      Colors.white,
+      role: DunesColorRole.surface,
+    );
+
+    final approvedSections = sections.where((s) => s.approved).length;
+    final totalSections = sections.isNotEmpty
+        ? sections.length
+        : affectedSections.length;
+    final reviewSub = totalSections > 0
+        ? (sections.isNotEmpty
+              ? '$approvedSections/$totalSections 已过'
+              : '共 $totalSections 板块')
+        : '板块确认';
+
+    final steps = [
+      (
+        title: '发起变更',
+        sub: _isReturned
+            ? '已驳回'
+            : status == 'draft'
+            ? '编辑中'
+            : '已提交',
+      ),
+      (title: '板块复核', sub: reviewSub),
+      (
+        title: '最终确认',
+        sub: status == 'awaiting_submit'
+            ? '待通知'
+            : status == 'pending_president'
+            ? '待审批'
+            : _isApproved
+            ? '已通过'
+            : '待进入',
+      ),
+      (
+        title: '变更生效',
+        sub: _isApproved
+            ? '已生效'
+            : _isCancelled
+            ? '已撤销'
+            : '未生效',
+      ),
+    ];
+
+    final activeIdx = _activeStep;
+    final activeColor = _isCancelled
+        ? muted
+        : _isReturned
+        ? coral
+        : _isApproved
+        ? green
+        : purple;
+
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.all(compact ? 12 : 14),
+      decoration: BoxDecoration(
+        color: surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: _isReturned
+              ? coral.withValues(alpha: 0.35)
+              : _isApproved
+              ? green.withValues(alpha: 0.32)
+              : border,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.timeline_rounded, size: 15, color: activeColor),
+              const SizedBox(width: 6),
+              Text(
+                '变更流程进度',
+                style: DunesTypography.sans(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: ink,
+                  context: context,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: activeColor.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  proposalIntakeChangeStatusLabel(status),
+                  style: DunesTypography.sans(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: activeColor,
+                    context: context,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          SizedBox(height: compact ? 10 : 12),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (var i = 0; i < steps.length; i++) ...[
+                Expanded(
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: i == 0
+                                ? const SizedBox.shrink()
+                                : Container(
+                                    height: 2,
+                                    color: (!_isCancelled && i <= activeIdx)
+                                        ? green.withValues(alpha: 0.7)
+                                        : border,
+                                  ),
+                          ),
+                          _stepDot(
+                            index: i,
+                            activeIdx: activeIdx,
+                            green: green,
+                            activeColor: activeColor,
+                            border: border,
+                            muted: muted,
+                          ),
+                          Expanded(
+                            child: i == steps.length - 1
+                                ? const SizedBox.shrink()
+                                : Container(
+                                    height: 2,
+                                    color: (!_isCancelled && i < activeIdx)
+                                        ? green.withValues(alpha: 0.7)
+                                        : border,
+                                  ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        steps[i].title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: DunesTypography.sans(
+                          fontSize: 11.5,
+                          fontWeight: i == activeIdx || _isApproved
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          color: i == activeIdx
+                              ? activeColor
+                              : (!_isCancelled && i < activeIdx)
+                              ? ink
+                              : muted,
+                          context: context,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        steps[i].sub,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: DunesTypography.sans(
+                          fontSize: 10.5,
+                          color: i == activeIdx ? activeColor : muted,
+                          context: context,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+          if (sections.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final sec in sections)
+                  _sectionProgressChip(
+                    context: context,
+                    sec: sec,
+                    green: green,
+                    amber: amber,
+                    coral: coral,
+                    muted: muted,
+                  ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 8),
+          Text(
+            _stageHint(),
+            style: DunesTypography.sans(
+              fontSize: 11.5,
+              height: 1.45,
+              color: DunesColors.resolve(context, DunesColors.text2),
+              context: context,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _stepDot({
+    required int index,
+    required int activeIdx,
+    required Color green,
+    required Color activeColor,
+    required Color border,
+    required Color muted,
+  }) {
+    final done = !_isCancelled && (index < activeIdx || _isApproved);
+    final current = !_isCancelled && !_isApproved && index == activeIdx;
+    if (done) {
+      return Container(
+        width: 22,
+        height: 22,
+        decoration: BoxDecoration(color: green, shape: BoxShape.circle),
+        alignment: Alignment.center,
+        child: const Icon(Icons.check_rounded, size: 14, color: Colors.white),
+      );
+    }
+    if (current) {
+      return Container(
+        width: 22,
+        height: 22,
+        decoration: BoxDecoration(
+          color: activeColor.withValues(alpha: 0.14),
+          shape: BoxShape.circle,
+          border: Border.all(color: activeColor, width: 2),
+        ),
+        alignment: Alignment.center,
+        child: Icon(
+          _isReturned ? Icons.priority_high_rounded : Icons.circle,
+          size: _isReturned ? 13 : 8,
+          color: activeColor,
+        ),
+      );
+    }
+    return Container(
+      width: 22,
+      height: 22,
+      decoration: BoxDecoration(
+        color: border.withValues(alpha: 0.4),
+        shape: BoxShape.circle,
+        border: Border.all(color: border, width: 1.2),
+      ),
+      alignment: Alignment.center,
+      child: Text(
+        '${index + 1}',
+        style: TextStyle(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w600,
+          color: muted,
+        ),
+      ),
+    );
+  }
+
+  Widget _sectionProgressChip({
+    required BuildContext context,
+    required ProposalIntakeChangeSection sec,
+    required Color green,
+    required Color amber,
+    required Color coral,
+    required Color muted,
+  }) {
+    final (Color fg, IconData icon, String stateText) = sec.approved
+        ? (green, Icons.check_circle_rounded, '已通过')
+        : sec.rejected
+        ? (coral, Icons.cancel_rounded, '已驳回')
+        : sec.pending
+        ? (amber, Icons.schedule_rounded, '待复核')
+        : (muted, Icons.radio_button_unchecked_rounded, '待进入');
+    final who = sec.reviewerName.trim();
+    final text = who.isEmpty
+        ? '${sec.label} · $stateText'
+        : '${sec.label}($who) · $stateText';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+      decoration: BoxDecoration(
+        color: fg.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: fg.withValues(alpha: 0.25), width: 0.7),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 12.5, color: fg),
+          const SizedBox(width: 4),
+          Text(
+            text,
+            style: DunesTypography.sans(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: fg,
+              context: context,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 嵌入在「提案详情页」顶部的变更进度与一键审核卡片：
+/// 不必再跳进变更详情页，直接在提案详情页即可看清完整流程进度并点击通过/驳回/通知最终人。
+class ProposalInlineChangeCard extends StatefulWidget {
+  const ProposalInlineChangeCard({
+    super.key,
+    required this.summary,
+    required this.service,
+    required this.onOpenDetail,
+    required this.onChangeUpdated,
+    this.onError,
+  });
+
+  final ProposalIntakeChangeSummary summary;
+  final ProposalIntakeService service;
+  final VoidCallback onOpenDetail;
+  final Future<void> Function() onChangeUpdated;
+  final ValueChanged<String>? onError;
+
+  @override
+  State<ProposalInlineChangeCard> createState() =>
+      _ProposalInlineChangeCardState();
+}
+
+class _ProposalInlineChangeCardState extends State<ProposalInlineChangeCard> {
+  ProposalIntakeChange? _detail;
+  bool _loading = false;
+  bool _busy = false;
+  int _loadedId = 0;
+  int _loadedVersion = 0;
+  String _loadedStatus = '';
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadDetail());
+  }
+
+  @override
+  void didUpdateWidget(covariant ProposalInlineChangeCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final s = widget.summary;
+    if (s.id != _loadedId ||
+        s.version != _loadedVersion ||
+        s.status != _loadedStatus) {
+      unawaited(_loadDetail());
+    }
+  }
+
+  Future<void> _loadDetail() async {
+    final s = widget.summary;
+    if (s.id <= 0 || _loading) return;
+    setState(() => _loading = true);
+    try {
+      final full = await widget.service.fetchChange(s.id);
+      if (!mounted) return;
+      setState(() {
+        _detail = full;
+        _loadedId = s.id;
+        _loadedVersion = s.version;
+        _loadedStatus = s.status;
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<bool> _confirm(String title, String body) async {
+    final res = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Text(body),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('确认'),
+          ),
+        ],
+      ),
+    );
+    return res == true;
+  }
+
+  Future<void> _runAction(
+    Future<ProposalIntakeChange> Function() task,
+    String successToast,
+  ) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final updated = await task();
+      if (!mounted) return;
+      setState(() {
+        _detail = updated;
+        _loadedId = updated.id;
+        _loadedVersion = updated.version;
+        _loadedStatus = updated.status;
+      });
+      showProposalCenterToast(context, successToast);
+      await widget.onChangeUpdated();
+    } catch (error) {
+      final msg = friendlyErrorText(error);
+      if (widget.onError != null) {
+        widget.onError!(msg);
+      } else if (mounted) {
+        showProposalCenterToast(context, msg);
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _handleDecide(bool approved) async {
+    final change = _detail;
+    final id = change?.id ?? widget.summary.id;
+    final ver = change?.version ?? widget.summary.version;
+    var comment = '';
+    if (!approved) {
+      final text = await showProposalRejectDialog(
+        context: context,
+        title: '驳回提案变更',
+        hint: '请填写驳回意见',
+      );
+      if (text == null || text.trim().isEmpty) return;
+      comment = text.trim();
+    } else {
+      final ok = await _confirm('确认通过变更', '通过后新内容将立即生效，并自动保留旧版本快照。');
+      if (!ok) return;
+    }
+    await _runAction(
+      () => widget.service.decideChange(
+        changeId: id,
+        version: ver,
+        approved: approved,
+        comment: comment,
+      ),
+      approved ? '提案变更已通过并生效' : '已驳回，申请人可修改后重新提交',
+    );
+  }
+
+  Future<void> _handleReviewSection(String sectionKey, bool approved) async {
+    final label = proposalIntakeChangeSectionLabel(sectionKey);
+    final change = _detail;
+    final id = change?.id ?? widget.summary.id;
+    final ver = change?.version ?? widget.summary.version;
+    var comment = '';
+    if (!approved) {
+      final text = await showProposalRejectDialog(
+        context: context,
+        title: '驳回$label',
+        hint: '请填写驳回意见',
+      );
+      if (text == null || text.trim().isEmpty) return;
+      comment = text.trim();
+    } else {
+      final ok = await _confirm('确认通过$label复核', '确认「$label」本次变更内容无误并通过？');
+      if (!ok) return;
+    }
+    await _runAction(
+      () => widget.service.reviewChange(
+        changeId: id,
+        version: ver,
+        section: sectionKey,
+        approved: approved,
+        comment: comment,
+      ),
+      approved ? '$label复核已通过' : '已驳回申请人',
+    );
+  }
+
+  Future<void> _handleReviewFinanceAll(bool approved) async {
+    final change = _detail;
+    if (change == null || change.pendingFinanceItems.isEmpty) {
+      widget.onOpenDetail();
+      return;
+    }
+    var comment = '';
+    if (!approved) {
+      final text = await showProposalRejectDialog(
+        context: context,
+        title: '驳回财务变更内容',
+        hint: '请填写驳回意见',
+      );
+      if (text == null || text.trim().isEmpty) return;
+      comment = text.trim();
+    } else {
+      final ok = await _confirm(
+        '确认通过全部财务字段',
+        '将一次性通过本次 ${change.pendingFinanceItems.length} 项待审财务改动；如需逐条勾选请点「查看改动明细」。',
+      );
+      if (!ok) return;
+    }
+    await _runAction(
+      () => widget.service.reviewChange(
+        changeId: change.id,
+        version: change.version,
+        section: 'financeItems',
+        approved: approved,
+        comment: comment,
+        itemKeys: change.pendingFinanceItems,
+      ),
+      approved ? '已通过全部财务改动项' : '已驳回申请人',
+    );
+  }
+
+  Future<void> _handleNotifyFinal() async {
+    final change = _detail;
+    final id = change?.id ?? widget.summary.id;
+    final ver = change?.version ?? widget.summary.version;
+    final ok = await _confirm('通知最终人', '将向最终审批人发送确认通知？');
+    if (!ok) return;
+    await _runAction(
+      () => widget.service.notifyFinalChange(id, ver),
+      '已通知最终人',
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.summary;
+    final detail = _detail;
+    final status = detail?.status ?? s.status;
+    final action = detail?.myAction ?? s.myAction;
+    final reason = (detail?.reason ?? s.reason).trim();
+    final diffCount = detail == null
+        ? 0
+        : proposalIntakeOrganizeDiff(detail).totalCardCount;
+    final purple = DunesColors.resolve(context, DunesColors.brandPurple);
+    final coral = DunesColors.resolve(context, DunesColors.coral);
+    final amber = DunesColors.resolve(context, DunesColors.amber);
+    final ink = DunesColors.resolve(context, DunesColors.text);
+    final muted = DunesColors.resolve(context, DunesColors.text2);
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(10),
+    );
+
+    final reviewSection = proposalIntakeChangeReviewSection(action);
+    final canApproveFinanceModule =
+        reviewSection == 'finance' &&
+        (detail == null || detail.pendingFinanceItems.isEmpty);
+    final canApproveSimpleSection =
+        reviewSection == 'market' ||
+        reviewSection == 'technology' ||
+        canApproveFinanceModule;
+    final canApproveFinanceItems =
+        action == 'change_review_finance' &&
+        detail != null &&
+        detail.pendingFinanceItems.isNotEmpty;
+    final canPresidentDecide = action == 'change_president_confirm';
+    final canNotifyFinal = action == 'change_notify_final';
+    final hasDirectAction =
+        canPresidentDecide ||
+        canApproveSimpleSection ||
+        canApproveFinanceItems ||
+        canNotifyFinal;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Container(
+        decoration: BoxDecoration(
+          color: DunesColors.resolve(
+            context,
+            const Color(0xFFFAF8FF),
+            role: DunesColorRole.surface,
+          ),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: (hasDirectAction ? purple : amber).withValues(alpha: 0.34),
+            width: 1,
+          ),
+        ),
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: (hasDirectAction ? purple : amber).withValues(
+                      alpha: 0.14,
+                    ),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        hasDirectAction
+                            ? Icons.fact_check_rounded
+                            : Icons.compare_arrows_rounded,
+                        size: 13,
+                        color: hasDirectAction ? purple : amber,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        hasDirectAction ? '待你审核变更' : '提案变更进行中',
+                        style: DunesTypography.sans(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: hasDirectAction ? purple : amber,
+                          context: context,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (reason.isNotEmpty) ...[
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      reason,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: DunesTypography.sans(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: ink,
+                        context: context,
+                      ),
+                    ),
+                  ),
+                ] else
+                  const Spacer(),
+                const SizedBox(width: 6),
+                if (_busy)
+                  const Padding(
+                    padding: EdgeInsets.only(right: 6),
+                    child: SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  ),
+                TextButton(
+                  onPressed: widget.onOpenDetail,
+                  style: TextButton.styleFrom(
+                    foregroundColor: purple,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        diffCount > 0 ? '查看改动明细 ($diffCount项)' : '查看变更详情',
+                        style: DunesTypography.sans(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: purple,
+                          context: context,
+                        ),
+                      ),
+                      Icon(Icons.chevron_right_rounded, size: 16, color: purple),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            ProposalChangeProgressStepper(
+              status: status,
+              sections: detail?.sections ?? const [],
+              affectedSections: detail?.affectedSections ?? s.affectedSections,
+              reason: reason,
+              compact: true,
+            ),
+            if (hasDirectAction) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (canPresidentDecide) ...[
+                    FilledButton.icon(
+                      onPressed: _busy ? null : () => _handleDecide(true),
+                      icon: const Icon(Icons.check_rounded, size: 16),
+                      label: const Text('确认通过变更'),
+                      style: FilledButton.styleFrom(shape: shape),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _busy ? null : () => _handleDecide(false),
+                      icon: const Icon(Icons.close_rounded, size: 16),
+                      label: const Text('驳回'),
+                      style: OutlinedButton.styleFrom(
+                        shape: shape,
+                        foregroundColor: coral,
+                      ),
+                    ),
+                  ] else if (canApproveSimpleSection) ...[
+                    FilledButton.icon(
+                      onPressed: _busy
+                          ? null
+                          : () => _handleReviewSection(reviewSection, true),
+                      icon: const Icon(Icons.check_rounded, size: 16),
+                      label: Text(
+                        '通过${proposalIntakeChangeSectionLabel(reviewSection)}复核',
+                      ),
+                      style: FilledButton.styleFrom(shape: shape),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _busy
+                          ? null
+                          : () => _handleReviewSection(reviewSection, false),
+                      icon: const Icon(Icons.close_rounded, size: 16),
+                      label: const Text('驳回'),
+                      style: OutlinedButton.styleFrom(
+                        shape: shape,
+                        foregroundColor: coral,
+                      ),
+                    ),
+                  ] else if (canApproveFinanceItems) ...[
+                    FilledButton.icon(
+                      onPressed: _busy
+                          ? null
+                          : () => _handleReviewFinanceAll(true),
+                      icon: const Icon(Icons.done_all_rounded, size: 16),
+                      label: Text(
+                        '全部通过财务项 (${detail.pendingFinanceItems.length})',
+                      ),
+                      style: FilledButton.styleFrom(shape: shape),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _busy
+                          ? null
+                          : () => _handleReviewFinanceAll(false),
+                      icon: const Icon(Icons.close_rounded, size: 16),
+                      label: const Text('驳回'),
+                      style: OutlinedButton.styleFrom(
+                        shape: shape,
+                        foregroundColor: coral,
+                      ),
+                    ),
+                  ] else if (canNotifyFinal) ...[
+                    FilledButton.icon(
+                      onPressed: _busy ? null : _handleNotifyFinal,
+                      icon: const Icon(
+                        Icons.notifications_active_outlined,
+                        size: 16,
+                      ),
+                      label: const Text('通知最终人'),
+                      style: FilledButton.styleFrom(shape: shape),
+                    ),
+                  ],
+                  Text(
+                    '可直接在此审核，也可点右上角核对逐字段差异',
+                    style: DunesTypography.sans(
+                      fontSize: 11,
+                      color: muted,
+                      context: context,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }

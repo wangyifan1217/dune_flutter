@@ -2210,37 +2210,15 @@ class NovaC4MessageRow extends StatelessWidget {
   }
 
   Widget _buildAiAvatar(BuildContext context) {
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 300),
+    return Container(
       width: 38,
       height: 38,
       margin: const EdgeInsets.only(right: 8),
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        border: Border.all(
-          color: DunesColors.resolve(
-            context,
-            thinking ? DunesColors.brandPurpleLine : Colors.white,
-            role: DunesColorRole.border,
-          ),
-          width: thinking ? 2.0 : 1.5,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: DunesColors.brandPurple.withValues(
-              alpha: thinking ? 0.34 : 0.14,
-            ),
-            blurRadius: thinking ? 12 : 6,
-            spreadRadius: thinking ? 1 : 0,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: ClipOval(
-        child: NovaPersonAvatarImage(
-          width: 38,
-          height: 38,
-        ),
+      child: NovaPersonAvatarImage(
+        width: 38,
+        height: 38,
+        animate: true,
+        thinking: thinking,
       ),
     );
   }

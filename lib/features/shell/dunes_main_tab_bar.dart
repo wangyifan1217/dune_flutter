@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../nova/presence/nova_presence_host.dart';
 import '../nova/nova_background_coordinator.dart';
-import '../nova/nova_icon.dart';
+import '../nova/presence/nova_sand_avatar.dart';
 
 import '../../core/navigation/navigation_controller.dart';
 import '../../core/platform/desktop_features.dart';
@@ -472,12 +472,10 @@ class _DunesMainTabBarState extends State<DunesMainTabBar> {
                                 child: ExcludeSemantics(
                                   child: Center(
                                     child: ClipOval(
-                                      child: NovaAnimated3DAvatar(
-                                        width: 48,
-                                        height: 48,
+                                      child: NovaSandAvatar(
+                                        size: 48,
                                         thinking: thinking,
-                                        happy: unread && !thinking,
-                                        fit: BoxFit.cover,
+                                        unread: unread && !thinking,
                                       ),
                                     ),
                                   ),
@@ -625,9 +623,7 @@ class _DunesMainTabBarState extends State<DunesMainTabBar> {
   }
 
   Widget _novaRailButton() {
-    return Tooltip(
-      message: '打开小饕',
-      child: GestureDetector(
+    return GestureDetector(
         onSecondaryTapDown: (details) {
           showNovaPresenceFloatMenu(context, details.globalPosition);
         },
@@ -678,12 +674,10 @@ class _DunesMainTabBarState extends State<DunesMainTabBar> {
                                   alignment: Alignment.center,
                                   children: [
                                     ClipOval(
-                                      child: NovaAnimated3DAvatar(
-                                        width: 36,
-                                        height: 36,
+                                      child: NovaSandAvatar(
+                                        size: 36,
                                         thinking: thinking,
-                                        happy: unread && !thinking,
-                                        fit: BoxFit.cover,
+                                        unread: unread && !thinking,
                                       ),
                                     ),
                                     if (thinking && !reduceMotion)
@@ -724,20 +718,10 @@ class _DunesMainTabBarState extends State<DunesMainTabBar> {
                     );
                   },
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  '小饕',
-                  style: DunesTypography.sans(
-                    fontSize: 10,
-                    color: DunesColors.resolve(context, DunesColors.text3),
-                    context: context,
-                  ),
-                ),
               ],
             ),
           ),
         ),
-      ),
     );
   }
 

@@ -1301,7 +1301,7 @@ class _NovaPresenceHostState extends State<NovaPresenceHost>
             child: Stack(
               clipBehavior: Clip.none,
               children: [
-                const NovaPresenceAvatar(),
+                NovaPresenceAvatar(sending: _sending),
                 if (pending)
                   Positioned(
                     right: 0,

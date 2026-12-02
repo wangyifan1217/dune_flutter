@@ -1830,6 +1830,79 @@ class _NativeNovaPageState extends State<NativeNovaPage>
     unawaited(_submitInput());
   }
 
+  /// 首屏快捷卡片联动：资料类入口先确保已选知识库/会议纪要来源，避免空挂载裸发导致识别跑偏。
+  Future<void> _handleWelcomeAction(
+    NovaWelcomeAction action,
+    String prompt,
+  ) async {
+    if (!_novaReady || _isGenerating || _sending) return;
+    HapticFeedback.selectionClick();
+    switch (action) {
+      case NovaWelcomeAction.tasks:
+        await _handlePersonalCapability(NovaPersonalCapability.tasks, prompt);
+        return;
+      case NovaWelcomeAction.lighthouse:
+        await _handlePersonalCapability(
+          NovaPersonalCapability.lighthouse,
+          prompt,
+        );
+        return;
+      case NovaWelcomeAction.kbSearch:
+        final hasKb = _analysisSources.any((s) => !s.isMeeting);
+        if (!hasKb) {
+          FocusScope.of(context).unfocus();
+          final source = await showNovaKbSourcePicker(
+            context,
+            kbService: _kbService,
+            meetingService: _meetingService,
+            onOpenLibrary: widget.onOpenKb,
+          );
+          if (!mounted || source == null) return;
+          await _enterScopedConversation(source);
+        }
+        if (!mounted) return;
+        _inputController.value = TextEditingValue(
+          text: prompt,
+          selection: TextSelection.collapsed(offset: prompt.length),
+        );
+        _inputFocusNode.requestFocus();
+        return;
+      case NovaWelcomeAction.kbSummarize:
+        final hasKb = _analysisSources.any((s) => !s.isMeeting);
+        if (!hasKb) {
+          FocusScope.of(context).unfocus();
+          final source = await showNovaKbSourcePicker(
+            context,
+            kbService: _kbService,
+            meetingService: _meetingService,
+            onOpenLibrary: widget.onOpenKb,
+          );
+          if (!mounted || source == null) return;
+          await _enterScopedConversation(source);
+        }
+        if (!mounted) return;
+        _inputController.text = prompt;
+        await _submitInput();
+        return;
+      case NovaWelcomeAction.meetingMinutes:
+        final hasMeeting = _analysisSources.any((s) => s.isMeeting);
+        if (!hasMeeting) {
+          FocusScope.of(context).unfocus();
+          final source = await showNovaMeetingSourcePicker(
+            context,
+            meetingService: _meetingService,
+            onOpenLibrary: widget.onOpenMeeting,
+          );
+          if (!mounted || source == null) return;
+          await _enterScopedConversation(source);
+        }
+        if (!mounted) return;
+        _inputController.text = prompt;
+        await _submitInput();
+        return;
+    }
+  }
+
   /// 任务和灯塔入口。查询由后端决定，结果写入当前小饕会话。
   /// [capability] 为 null 表示未选定板块：服务端先判断走灯塔、任务还是普通对话。
   Future<void> _handlePersonalCapability(
@@ -4871,6 +4944,9 @@ class _NativeNovaPageState extends State<NativeNovaPage>
           onSelectPrompt: _handlePromptCardTapped,
           onSelectCapability: (capability, prompt) {
             unawaited(_handlePersonalCapability(capability, prompt));
+          },
+          onSelectAction: (action, prompt) {
+            unawaited(_handleWelcomeAction(action, prompt));
           },
           onSubmitFeedback: (kind, content) =>
               _service.submitFeedback(kind: kind, content: content),

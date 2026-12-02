@@ -10110,8 +10110,7 @@ class _ProposalIntakeFormState extends State<ProposalIntakeForm> {
                                           _review['reviewRejected'] == true)
                                         _rejectBanner(),
                                       if (_row.change != null &&
-                                          widget.changeEdit == null &&
-                                          !_taskAction.startsWith('change_'))
+                                          widget.changeEdit == null)
                                         _changeBanner(),
                                       if (_stage == 'awaiting_submit')
                                         _awaitingSubmitBanner(),
@@ -11893,54 +11892,34 @@ class _ProposalIntakeFormState extends State<ProposalIntakeForm> {
     );
   }
 
+  Future<void> _reloadDetailAfterChange() async {
+    if (!mounted || _dirty || _row.id <= 0) return;
+    try {
+      final fresh = await widget.service.fetchDetail(
+        _row.id,
+        chatConversationId: widget.chatConversationId,
+        chatMessageId: widget.chatMessageId,
+      );
+      if (!mounted) return;
+      setState(() {
+        _row = fresh;
+        _serverForm = proposalIntakeCloneForm(fresh.form);
+      });
+      widget.onChanged(fresh);
+    } catch (error) {
+      widget.onError(friendlyErrorText(error));
+    }
+  }
+
   Widget _changeBanner() {
     final change = _row.change;
     if (change == null) return const SizedBox.shrink();
-    final label = proposalIntakeChangeStatusLabel(change.status);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Material(
-        color: DunesColors.resolve(
-          context,
-          ProposalPalette.amberSoft,
-          role: DunesColorRole.surface,
-        ),
-        borderRadius: BorderRadius.circular(10),
-        child: InkWell(
-          onTap: () => unawaited(_openChange()),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '提案变更进行中 · $label。生效的仍是旧版本。',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: DunesColors.resolve(
-                        context,
-                        ProposalPalette.amber,
-                      ),
-                    ),
-                  ),
-                ),
-                Text(
-                  '查看',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: DunesColors.resolve(
-                      context,
-                      ProposalPalette.purpleDeep,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+    return ProposalInlineChangeCard(
+      summary: change,
+      service: widget.service,
+      onOpenDetail: () => unawaited(_openChange()),
+      onChangeUpdated: _reloadDetailAfterChange,
+      onError: widget.onError,
     );
   }
 
@@ -12688,6 +12667,7 @@ class _ProposalIntakeFormState extends State<ProposalIntakeForm> {
             proposalVersion: _row.version,
             proposalType: _isPurchase ? 'purchase' : 'sales',
             minutes: proposalMeetingMinutesOf(_form),
+            onOpenChange: () => unawaited(_openChange()),
           ),
         ],
         const SizedBox(height: 12),

@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 
 import '../../core/theme/dunes_theme.dart';
 import '../auth/auth_session.dart';
@@ -435,6 +437,62 @@ class _MeetingTaskSuggestionsSectionState
         proposalId: draft.proposalId,
         proposalKind: draft.proposalKind,
       );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _syncSuggestionToProposal(MeetingTaskSuggestion sug) async {
+    if (_busy) return;
+    var target = _defaultLinkedProposal;
+    if (target == null) {
+      target = await showTaskProposalPickerDialog(
+        context,
+        session: widget.session,
+      );
+      if (target == null || !mounted) return;
+    }
+
+    setState(() => _busy = true);
+    try {
+      final base = widget.session.apiBase.replaceAll(RegExp(r'/+$'), '');
+      final uri = Uri.parse(
+        '$base/qianji/proposals/${target.id}/topology/checkins',
+      ).replace(queryParameters: {'kind': target.kind});
+      final detail = sug.suggestedDescription.trim().isNotEmpty
+          ? sug.suggestedDescription.trim()
+          : sug.decisionExcerpt.trim();
+      final content = detail.isEmpty
+          ? sug.suggestedTitle.trim()
+          : '${sug.suggestedTitle.trim()}：$detail';
+      final resp = await http.post(
+        uri,
+        headers: {
+          'Authorization': 'Bearer ${widget.session.token}',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({
+          'stageTitle': '会议纪要同步',
+          'checkinType': 'meeting_sync',
+          'content': content,
+          'meetingId': widget.meetingId,
+          'progressPct': 0,
+        }),
+      );
+      if (resp.statusCode >= 400) {
+        throw Exception('同步到提案失败');
+      }
+      try {
+        await _api.dismissSuggestion(widget.meetingId, sug.id);
+      } catch (_) {}
+      if (!mounted) return;
+      showDunesCenterToast(
+        context,
+        '已同步到提案「${target.title}」（未创建任务）',
+      );
+      await _load();
+    } catch (e) {
+      if (mounted) showDunesCenterToast(context, '$e');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -1417,6 +1475,28 @@ class _MeetingTaskSuggestionsSectionState
                                 : () => _createFromSuggestion(sug),
                             icon: const Icon(Icons.add_task_rounded, size: 15),
                             label: const Text('创建任务'),
+                          ),
+                          const SizedBox(width: 8),
+                          OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: accent,
+                              side: BorderSide(
+                                color: accent.withValues(alpha: 0.4),
+                              ),
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 6,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                            ),
+                            onPressed: _busy
+                                ? null
+                                : () => _syncSuggestionToProposal(sug),
+                            icon: const Icon(Icons.hub_outlined, size: 14),
+                            label: const Text('同步到提案'),
                           ),
                           const Spacer(),
                           TextButton(

@@ -72,6 +72,7 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
   String _departmentType = 'business';
   List<WeeklyReportItemModel> _draftItems = [];
   final Set<int> _collapsedIndices = <int>{};
+  final Set<int> _manualAttrIndices = <int>{};
 
   @override
   void initState() {
@@ -165,10 +166,10 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
         setState(() {
           _myBundle = bundle;
           _pendingReviews = pending;
-          _sectorCtrl.text = (report?.sector ?? '').trim().isNotEmpty
-              ? report!.sector
-              : (bundle.defaultSector.isNotEmpty
-                    ? bundle.defaultSector
+          _sectorCtrl.text = bundle.defaultSector.isNotEmpty
+              ? bundle.defaultSector
+              : ((report?.sector ?? '').trim().isNotEmpty
+                    ? report!.sector
                     : bundle.candidates
                           .map((c) => c.marketSector.trim())
                           .firstWhere((s) => s.isNotEmpty, orElse: () => ''));
@@ -177,9 +178,9 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
           _highlightsCtrl.text = report?.highlights ?? '';
           _risksCtrl.text = report?.risks ?? '';
           _nextPlanCtrl.text = report?.nextPlan ?? '';
-          _draftItems = report != null && report.items.isNotEmpty
+          _draftItems = report != null
               ? List<WeeklyReportItemModel>.from(report.items)
-              : List<WeeklyReportItemModel>.from(bundle.candidates);
+              : <WeeklyReportItemModel>[];
           _collapsedIndices
             ..clear()
             ..addAll([
@@ -248,6 +249,24 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
     } catch (e) {
       if (mounted) {
         showDunesToast(context, friendlyErrorText(e, fallback: '保存失败'));
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _withdraw() async {
+    final reportId = _myBundle?.report?.id ?? 0;
+    if (_saving || reportId <= 0) return;
+    setState(() => _saving = true);
+    try {
+      await _api.withdrawReport(reportId);
+      if (!mounted) return;
+      showDunesToast(context, '已撤回为草稿，可继续修改');
+      await _load();
+    } catch (e) {
+      if (mounted) {
+        showDunesToast(context, friendlyErrorText(e, fallback: '撤回失败'));
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -610,9 +629,18 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
     final accentText = ImVisualTokens.accentText(context);
     final border = ImVisualTokens.hairlineBorder(context);
     final status = _myBundle?.report?.status ?? 'draft';
+    final returnedStep = status == 'returned'
+        ? (_myBundle?.report?.chainSteps ?? const <WeeklyReportChainStepModel>[])
+              .cast<WeeklyReportChainStepModel?>()
+              .lastWhere(
+                (s) => s?.action == 'returned',
+                orElse: () => null,
+              )
+        : null;
+    final coral = DunesColors.resolve(context, DunesColors.coral);
     final (statusLabel, statusColor) = switch (status) {
       'approved' => ('已复核通过', DunesColors.resolve(context, DunesColors.green)),
-      'returned' => ('已退回修改', DunesColors.resolve(context, DunesColors.coral)),
+      'returned' => ('已退回修改', coral),
       'submitted' || 'escalated' || 'sector_reviewed' => (
         '已提交 · 审批中',
         accentText,
@@ -640,6 +668,63 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (status == 'returned') ...[
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: coral.withValues(alpha: 0.10),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: coral.withValues(alpha: 0.35),
+                              width: 0.8,
+                            ),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(
+                                Icons.warning_amber_rounded,
+                                size: 18,
+                                color: coral,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '周报已被退回，请修改后重新提交',
+                                      style: DunesTypography.sans(
+                                        context: context,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: coral,
+                                      ),
+                                    ),
+                                    if (returnedStep != null &&
+                                        returnedStep.comment.trim().isNotEmpty) ...[
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        '退回意见：${returnedStep.comment.trim()}',
+                                        style: DunesTypography.sans(
+                                          context: context,
+                                          fontSize: 12.5,
+                                          height: 1.45,
+                                          color: DunesColors.resolve(
+                                            context,
+                                            DunesColors.text,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                       _card(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -703,9 +788,24 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                       LayoutBuilder(
                         builder: (context, constraints) {
                           final wide = constraints.maxWidth >= 520;
+                          final lockedByDept =
+                              (_myBundle?.defaultSector ?? '').trim().isNotEmpty;
                           final sectorField = TextField(
                             controller: _sectorCtrl,
-                            decoration: _inputDecoration('所属板块（由关联任务/提案自动带出）'),
+                            readOnly: lockedByDept,
+                            decoration: _inputDecoration(
+                              lockedByDept
+                                  ? '所属板块（已按组织部门锁定）'
+                                  : '所属板块（由组织部门自动带出）',
+                            ).copyWith(
+                              prefixIcon: lockedByDept
+                                  ? Icon(
+                                      Icons.lock_outline_rounded,
+                                      size: 16,
+                                      color: accentText,
+                                    )
+                                  : null,
+                            ),
                           );
                           final dark = ImVisualTokens.isDark(context);
                           final slotBg = dark
@@ -892,8 +992,70 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                   ),
                 ),
                 const SizedBox(height: 10),
-                for (var i = 0; i < _draftItems.length; i++)
-                  _buildDraftItemCard(_draftItems[i], i, tree, border),
+                if (_draftItems.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: _card(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 20),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.playlist_add_check_rounded,
+                              size: 32,
+                              color: accentText,
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              '本周尚未添加自评任务或提案',
+                              style: DunesTypography.sans(
+                                context: context,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                                color: DunesColors.resolve(
+                                  context,
+                                  DunesColors.text,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              '点击下方按钮从你负责/协作的任务或提案中按需勾选',
+                              style: DunesTypography.sans(
+                                context: context,
+                                fontSize: 12,
+                                color: DunesColors.resolve(
+                                  context,
+                                  DunesColors.text3,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            FilledButton.icon(
+                              onPressed: () {
+                                HapticFeedback.selectionClick();
+                                unawaited(_openCandidatePickerSheet());
+                              },
+                              style: FilledButton.styleFrom(
+                                backgroundColor: accent,
+                                shape: const StadiumBorder(),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 18,
+                                  vertical: 10,
+                                ),
+                              ),
+                              icon: const Icon(Icons.add_rounded, size: 16),
+                              label: const Text('选择任务 / 提案'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  for (var i = 0; i < _draftItems.length; i++)
+                    _buildDraftItemCard(_draftItems[i], i, tree, border),
                 const SizedBox(height: 6),
                 _card(
                   child: Column(
@@ -983,6 +1145,33 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                         ),
                       ),
                     ),
+                    if (status == 'submitted' ||
+                        status == 'escalated' ||
+                        status == 'sector_reviewed') ...[
+                      OutlinedButton.icon(
+                        onPressed: _saving ? null : _withdraw,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: DunesColors.resolve(
+                            context,
+                            DunesColors.amber,
+                          ),
+                          side: BorderSide(
+                            color: DunesColors.resolve(
+                              context,
+                              DunesColors.amber,
+                            ).withValues(alpha: 0.45),
+                          ),
+                          shape: const StadiumBorder(),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
+                        ),
+                        icon: const Icon(Icons.undo_rounded, size: 15),
+                        label: const Text('撤回修改'),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
                     OutlinedButton(
                       onPressed: _saving ? null : () => _save(submit: false),
                       style: OutlinedButton.styleFrom(
@@ -1053,6 +1242,7 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
         : (c.proposalId != null ? 'p:${c.proposalId}' : 'i:$idx');
 
     var query = '';
+    var typeFilter = 'all'; // all | task | proposal
     var searching = false;
     Timer? debounce;
 
@@ -1085,11 +1275,16 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
             final q = query.trim().toLowerCase();
             final filtered = <int>[
               for (var i = 0; i < available.length; i++)
-                if (q.isEmpty ||
-                    available[i].taskTitle.toLowerCase().contains(q) ||
-                    available[i].marketSector.toLowerCase().contains(q) ||
-                    available[i].marketTagL1.toLowerCase().contains(q) ||
-                    available[i].techProductL1.toLowerCase().contains(q))
+                if ((typeFilter == 'all' ||
+                        (typeFilter == 'proposal' &&
+                            available[i].taskId == null &&
+                            available[i].proposalId != null) ||
+                        (typeFilter == 'task' && available[i].taskId != null)) &&
+                    (q.isEmpty ||
+                        available[i].taskTitle.toLowerCase().contains(q) ||
+                        available[i].marketSector.toLowerCase().contains(q) ||
+                        available[i].marketTagL1.toLowerCase().contains(q) ||
+                        available[i].techProductL1.toLowerCase().contains(q)))
                   i,
             ];
             return SafeArea(
@@ -1167,6 +1362,59 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                           () => unawaited(triggerRemoteSearch(v)),
                         );
                       },
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        for (final (code, label) in const [
+                          ('all', '全部'),
+                          ('task', '仅任务'),
+                          ('proposal', '仅提案'),
+                        ]) ...[
+                          if (code != 'all') const SizedBox(width: 6),
+                          ImTapScale(
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              setSheetState(() => typeFilter = code);
+                            },
+                            borderRadius: BorderRadius.circular(999),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 11,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: typeFilter == code
+                                    ? ImVisualTokens.accentSoftSurface(ctx)
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: typeFilter == code
+                                      ? accent.withValues(alpha: 0.45)
+                                      : border,
+                                  width: 0.75,
+                                ),
+                              ),
+                              child: Text(
+                                label,
+                                style: DunesTypography.sans(
+                                  context: ctx,
+                                  fontSize: 11.5,
+                                  fontWeight: typeFilter == code
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                  color: typeFilter == code
+                                      ? accentText
+                                      : DunesColors.resolve(
+                                          ctx,
+                                          DunesColors.text2,
+                                        ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                     const SizedBox(height: 10),
                     if (filtered.isEmpty)
@@ -1287,6 +1535,63 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                                                 ),
                                               ),
                                               const SizedBox(width: 6),
+                                              if (c.sourceRole.isNotEmpty) ...[
+                                                Container(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        horizontal: 5,
+                                                        vertical: 1,
+                                                      ),
+                                                  decoration: BoxDecoration(
+                                                    color:
+                                                        c.sourceRole == 'owner'
+                                                        ? DunesColors.resolve(
+                                                            ctx,
+                                                            DunesColors.green,
+                                                          ).withValues(
+                                                            alpha: 0.12,
+                                                          )
+                                                        : Colors.black
+                                                              .withValues(
+                                                                alpha: dark
+                                                                    ? 0.2
+                                                                    : 0.05,
+                                                              ),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          5,
+                                                        ),
+                                                  ),
+                                                  child: Text(
+                                                    switch (c.sourceRole) {
+                                                      'owner' => '我负责',
+                                                      'co_owner' => '我协作',
+                                                      'participant' => '我参与',
+                                                      'proposal_checkin' =>
+                                                        '提案推进',
+                                                      _ => c.sourceRole,
+                                                    },
+                                                    style: DunesTypography.sans(
+                                                      context: ctx,
+                                                      fontSize: 10,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                      color:
+                                                          c.sourceRole ==
+                                                              'owner'
+                                                          ? DunesColors.resolve(
+                                                              ctx,
+                                                              DunesColors.green,
+                                                            )
+                                                          : DunesColors.resolve(
+                                                              ctx,
+                                                              DunesColors.text2,
+                                                            ),
+                                                    ),
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 6),
+                                              ],
                                               Expanded(
                                                 child: Text(
                                                   c.taskTitle.isEmpty
@@ -1383,6 +1688,7 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                                       WeeklyReportItemModel(
                                         taskId: c.taskId,
                                         proposalId: c.proposalId,
+                                        proposalKind: c.proposalKind,
                                         marketSector: c.marketSector,
                                         marketTagL1: c.marketTagL1,
                                         marketChannel: c.marketChannel,
@@ -1640,6 +1946,104 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                   color: DunesColors.resolve(context, DunesColors.text2),
                 ),
               ),
+            ],
+            if (!isCollapsed && !isLinked) ...[
+              const SizedBox(height: 8),
+              ImTapScale(
+                onTap: () => setState(() {
+                  if (_manualAttrIndices.contains(index)) {
+                    _manualAttrIndices.remove(index);
+                  } else {
+                    _manualAttrIndices.add(index);
+                  }
+                }),
+                borderRadius: BorderRadius.circular(999),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: _manualAttrIndices.contains(index)
+                        ? ImVisualTokens.accentSoftSurface(context)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: border, width: 0.7),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.account_tree_outlined,
+                        size: 13,
+                        color: accentText,
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        _manualAttrIndices.contains(index)
+                            ? '收起双树归属'
+                            : '补充双树归属（选填）',
+                        style: DunesTypography.sans(
+                          context: context,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: accentText,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (_manualAttrIndices.contains(index)) ...[
+                const SizedBox(height: 8),
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final wide = constraints.maxWidth >= 520;
+                    const gap = 8.0;
+                    final w = wide
+                        ? (constraints.maxWidth - gap) / 2
+                        : constraints.maxWidth;
+                    return Wrap(
+                      spacing: gap,
+                      runSpacing: gap,
+                      children: [
+                        SizedBox(
+                          width: w,
+                          child: TextFormField(
+                            initialValue: item.marketTagL1,
+                            decoration: _inputDecoration('市场标签一（产品/项目）'),
+                            onChanged: (v) => item.marketTagL1 = v,
+                          ),
+                        ),
+                        SizedBox(
+                          width: w,
+                          child: TextFormField(
+                            initialValue: item.marketChannel,
+                            decoration: _inputDecoration('渠道（选填）'),
+                            onChanged: (v) => item.marketChannel = v,
+                          ),
+                        ),
+                        SizedBox(
+                          width: w,
+                          child: TextFormField(
+                            initialValue: item.techProductL1,
+                            decoration: _inputDecoration('科技产品（一级）'),
+                            onChanged: (v) => item.techProductL1 = v,
+                          ),
+                        ),
+                        SizedBox(
+                          width: w,
+                          child: TextFormField(
+                            initialValue: item.techCapabilityL2,
+                            decoration: _inputDecoration('二级能力（选填）'),
+                            onChanged: (v) => item.techCapabilityL2 = v,
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ],
             ],
             if (!isCollapsed) ...[
               const SizedBox(height: 12),

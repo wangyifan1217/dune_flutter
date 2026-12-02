@@ -21,7 +21,9 @@ class QianjiChatService {
     final uri = _uri(path);
     // A contextual query may recheck the previous result, parse an intent and
     // call a board's detail endpoint before responding.
-    const timeout = Duration(seconds: 45);
+    final timeout = Duration(
+      seconds: method == 'POST' && path.endsWith('/turns') ? 100 : 45,
+    );
     final response = switch (method) {
       'GET' => await http.get(uri, headers: _headers).timeout(timeout),
       'DELETE' => await http.delete(uri, headers: _headers).timeout(timeout),

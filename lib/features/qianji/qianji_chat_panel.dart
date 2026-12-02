@@ -14,6 +14,7 @@ import '../auth/auth_session.dart';
 import '../chat/file_download.dart' as file_dl;
 import '../chat/im_ui_kit.dart';
 import '../shell/dunes_main_tab_bar.dart';
+import '../meeting/native_meeting_detail_page.dart';
 import '../shell/dunes_toast.dart';
 import 'qianji_chat_service.dart';
 
@@ -1040,6 +1041,15 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
                           maxWidth: isWide ? 760 : bubbleMax + 64,
                           onCopy: () => _copy(reply),
                           onOpenPage: _scopeActions[scope],
+                          onOpenMeeting: widget.session == null
+                              ? null
+                              : (meetingId) => unawaited(
+                                  showNativeMeetingDetail(
+                                    context: context,
+                                    session: widget.session!,
+                                    meetingId: meetingId,
+                                  ),
+                                ),
                           data: turnData,
                           onExport:
                               exportable &&
@@ -1126,6 +1136,7 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
   }
 
   bool _hasExportRows(dynamic value) {
+    if (value is Map && value.containsKey('meetingSources')) return false;
     if (value is List) {
       return value.any((item) => item is Map && item.isNotEmpty);
     }
@@ -2624,6 +2635,7 @@ class _ReplyCard extends StatefulWidget {
     required this.maxWidth,
     required this.onCopy,
     required this.onOpenPage,
+    required this.onOpenMeeting,
     required this.data,
     required this.onExport,
     required this.followUps,
@@ -2642,6 +2654,7 @@ class _ReplyCard extends StatefulWidget {
   final double maxWidth;
   final VoidCallback onCopy;
   final VoidCallback? onOpenPage;
+  final ValueChanged<int>? onOpenMeeting;
   final dynamic data;
   final VoidCallback? onExport;
   final List<String> followUps;
@@ -2727,6 +2740,10 @@ class _ReplyCardState extends State<_ReplyCard>
   }
 
   List<Map<String, dynamic>> _dataRows() {
+    if (widget.data is Map &&
+        (widget.data as Map).containsKey('meetingSources')) {
+      return const [];
+    }
     final found = <Map<String, dynamic>>[];
     void visit(dynamic value) {
       if (value is List) {
@@ -2794,6 +2811,13 @@ class _ReplyCardState extends State<_ReplyCard>
     final headline = _headline;
     final bullets = _bullets;
     final rows = _dataRows();
+    final sources =
+        widget.data is Map && (widget.data as Map)['meetingSources'] is List
+        ? ((widget.data as Map)['meetingSources'] as List)
+              .whereType<Map>()
+              .where((source) => (source['meetingId'] as num?)?.toInt() != null)
+              .toList()
+        : <Map>[];
     final basis = _basis();
     final chart = _chart();
     final headProgress = _headShare <= 0
@@ -2901,6 +2925,36 @@ class _ReplyCardState extends State<_ReplyCard>
                         ],
                       ],
                     ),
+                  ),
+                ],
+                if (sources.isNotEmpty && widget.onOpenMeeting != null) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    '相关会议',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: c(_muted),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      for (final source in sources)
+                        ActionChip(
+                          avatar: Icon(
+                            Icons.description_outlined,
+                            size: 16,
+                            color: c(_purple),
+                          ),
+                          label: Text('${source['title'] ?? '会议纪要'}'),
+                          onPressed: () => widget.onOpenMeeting!(
+                            (source['meetingId'] as num).toInt(),
+                          ),
+                        ),
+                    ],
                   ),
                 ],
                 if (chart != null && rows.length >= 2) ...[

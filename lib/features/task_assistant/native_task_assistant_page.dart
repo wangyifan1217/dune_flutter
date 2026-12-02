@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/cupertino.dart' show CupertinoPageRoute;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
@@ -788,7 +789,7 @@ class _NativeTaskAssistantPageState extends State<NativeTaskAssistantPage> {
                     icon: Icons.account_tree_rounded,
                     tooltip: '双树周报',
                     onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
+                      CupertinoPageRoute<void>(
                         builder: (ctx) => NativeWeeklyReportPage(
                           session: widget.session,
                           onBack: () => Navigator.of(ctx).pop(),

@@ -55,6 +55,8 @@ class WeeklyReportItemModel {
     this.id = 0,
     this.taskId,
     this.proposalId,
+    this.proposalKind = '',
+    this.sourceRole = '',
     this.marketSector = '',
     this.marketTagL1 = '',
     this.marketChannel = '',
@@ -73,6 +75,8 @@ class WeeklyReportItemModel {
   int id;
   int? taskId;
   int? proposalId;
+  String proposalKind;
+  String sourceRole;
   String marketSector;
   String marketTagL1;
   String marketChannel;
@@ -92,6 +96,8 @@ class WeeklyReportItemModel {
       id: (json['id'] as num?)?.toInt() ?? 0,
       taskId: (json['taskId'] as num?)?.toInt(),
       proposalId: (json['proposalId'] as num?)?.toInt(),
+      proposalKind: '${json['proposalKind'] ?? ''}',
+      sourceRole: '${json['sourceRole'] ?? ''}',
       marketSector: '${json['marketSector'] ?? ''}',
       marketTagL1: '${json['marketTagL1'] ?? ''}',
       marketChannel: '${json['marketChannel'] ?? ''}',
@@ -111,6 +117,7 @@ class WeeklyReportItemModel {
   Map<String, dynamic> toJson() => {
     if (taskId != null) 'taskId': taskId,
     if (proposalId != null) 'proposalId': proposalId,
+    if (proposalKind.isNotEmpty) 'proposalKind': proposalKind,
     'marketSector': marketSector,
     'marketTagL1': marketTagL1,
     'marketChannel': marketChannel,
@@ -125,6 +132,35 @@ class WeeklyReportItemModel {
     if (receivableAmount != null) 'receivableAmount': receivableAmount,
     'isHighlighted': isHighlighted,
   };
+}
+
+class WeeklyReportChainStepModel {
+  const WeeklyReportChainStepModel({
+    required this.id,
+    required this.actorUserId,
+    required this.actorRole,
+    required this.action,
+    required this.comment,
+    required this.createdAt,
+  });
+
+  final int id;
+  final int actorUserId;
+  final String actorRole;
+  final String action;
+  final String comment;
+  final String createdAt;
+
+  factory WeeklyReportChainStepModel.fromJson(Map<String, dynamic> json) {
+    return WeeklyReportChainStepModel(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      actorUserId: (json['actorUserId'] as num?)?.toInt() ?? 0,
+      actorRole: '${json['actorRole'] ?? ''}',
+      action: '${json['action'] ?? ''}',
+      comment: '${json['comment'] ?? ''}',
+      createdAt: '${json['createdAt'] ?? ''}',
+    );
+  }
 }
 
 class WeeklyReportModel {
@@ -143,6 +179,7 @@ class WeeklyReportModel {
     required this.risks,
     required this.nextPlan,
     required this.items,
+    this.chainSteps = const [],
   });
 
   final int id;
@@ -159,6 +196,7 @@ class WeeklyReportModel {
   final String risks;
   final String nextPlan;
   final List<WeeklyReportItemModel> items;
+  final List<WeeklyReportChainStepModel> chainSteps;
 
   factory WeeklyReportModel.fromJson(Map<String, dynamic> json) {
     return WeeklyReportModel(
@@ -182,6 +220,14 @@ class WeeklyReportModel {
                 WeeklyReportItemModel.fromJson(Map<String, dynamic>.from(e)),
           )
           .toList(),
+      chainSteps: (json['chainSteps'] as List? ?? const [])
+          .whereType<Map>()
+          .map(
+            (e) => WeeklyReportChainStepModel.fromJson(
+              Map<String, dynamic>.from(e),
+            ),
+          )
+          .toList(growable: false),
     );
   }
 }

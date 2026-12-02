@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/cupertino.dart' show CupertinoPageRoute;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -1301,7 +1302,7 @@ class _NativeTaskHomePaneState extends State<NativeTaskHomePane> {
       hoverBorderColor: accent.withValues(alpha: 0.45),
       borderWidth: hairline,
       onTap: () => Navigator.of(context).push(
-        MaterialPageRoute<void>(
+        CupertinoPageRoute<void>(
           builder: (ctx) => NativeWeeklyReportPage(
             session: widget.session,
             onBack: () => Navigator.of(ctx).pop(),

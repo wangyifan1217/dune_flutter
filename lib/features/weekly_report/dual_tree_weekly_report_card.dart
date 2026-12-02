@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/cupertino.dart' show CupertinoPageRoute;
 import 'package:flutter/material.dart';
 
 import '../../core/platform/desktop_features.dart';
@@ -1229,7 +1230,7 @@ class DualTreeWeeklyReportShareTile extends StatelessWidget {
     final sector = '${payload?['sector'] ?? ''}';
     final initialDate = DateTime.tryParse(startRaw);
     Navigator.of(context, rootNavigator: true).push(
-      MaterialPageRoute<void>(
+      CupertinoPageRoute<void>(
         builder: (ctx) => NativeWeeklyReportPage(
           session: s,
           initialTab: 1,

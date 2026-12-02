@@ -174,6 +174,15 @@ class WeeklyReportApi {
         .toList(growable: false);
   }
 
+  Future<void> withdrawReport(int reportId) async {
+    final resp = await http.post(
+      _uri('weekly-reports/$reportId/withdraw'),
+      headers: _headers,
+      body: '{}',
+    );
+    _unwrap(resp);
+  }
+
   Future<void> escalateReport(
     int reportId, {
     required String action, // escalated | approved | returned

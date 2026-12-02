@@ -1,5 +1,6 @@
 import 'dart:ui';
 
+import 'package:flutter/cupertino.dart' show CupertinoPageRoute;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -13,6 +14,8 @@ import '../meeting/native_meeting_models.dart';
 import '../meeting/native_meeting_service.dart';
 import '../tasks/task_api.dart';
 import '../weekly_report/native_weekly_report_page.dart';
+import '../weekly_report/weekly_report_api.dart';
+import '../weekly_report/weekly_report_models.dart';
 import 'mine_home.dart';
 
 /// 苹果风 Bento 精致卡片：通透纯净白底 + 0.5px 极细发丝描边 + 轻柔投影（无 BackdropFilter 顶部灰条瑕疵）。
@@ -567,6 +570,8 @@ class MineHubOverviewSection extends StatefulWidget {
 
 class _MineHubOverviewSectionState extends State<MineHubOverviewSection> {
   int _openTaskCount = 0;
+  int _weeklyPendingCount = 0;
+  bool _weeklyReturned = false;
   List<NativeMeetingSummary> _recentMeetings = const [];
   List<NativeKbDocument> _recentKbDocs = const [];
   bool _loadingFeed = true;
@@ -576,6 +581,7 @@ class _MineHubOverviewSectionState extends State<MineHubOverviewSection> {
   void initState() {
     super.initState();
     _loadLiveData();
+    _loadWeeklyBadge();
   }
 
   @override
@@ -584,7 +590,31 @@ class _MineHubOverviewSectionState extends State<MineHubOverviewSection> {
     if (oldWidget.refreshToken != widget.refreshToken ||
         oldWidget.session.userId != widget.session.userId) {
       _loadLiveData();
+      _loadWeeklyBadge();
     }
+  }
+
+  Future<void> _loadWeeklyBadge() async {
+    try {
+      final api = WeeklyReportApi(widget.session);
+      final now = DateTime.now();
+      final dateStr =
+          '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+      final pendingFuture = api
+          .fetchPendingReviews()
+          .catchError((_) => const <WeeklyReportModel>[]);
+      final myFuture = api
+          .fetchMy(periodType: 'week', date: dateStr)
+          .then<WeeklyMyBundle?>((v) => v)
+          .catchError((_) => null);
+      final pending = await pendingFuture;
+      final my = await myFuture;
+      if (!mounted) return;
+      setState(() {
+        _weeklyPendingCount = pending.length;
+        _weeklyReturned = my?.report?.status == 'returned';
+      });
+    } catch (_) {}
   }
 
   Future<void> _loadLiveData() async {
@@ -707,15 +737,21 @@ class _MineHubOverviewSectionState extends State<MineHubOverviewSection> {
         icon: Icons.assignment_turned_in_rounded,
         label: '周报汇报',
         color: const Color(0xFF6743D3),
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (ctx) => NativeWeeklyReportPage(
-              session: widget.session,
-              initialTab: 0,
-              onBack: () => Navigator.of(ctx).pop(),
+        badgeText: _weeklyPendingCount > 0
+            ? '$_weeklyPendingCount'
+            : (_weeklyReturned ? '!' : null),
+        onTap: () async {
+          await Navigator.of(context).push(
+            CupertinoPageRoute<void>(
+              builder: (ctx) => NativeWeeklyReportPage(
+                session: widget.session,
+                initialTab: _weeklyPendingCount > 0 && !_weeklyReturned ? 2 : 0,
+                onBack: () => Navigator.of(ctx).pop(),
+              ),
             ),
-          ),
-        ),
+          );
+          if (mounted) _loadWeeklyBadge();
+        },
       ),
       if (widget.onOpenWorkbench != null)
         _QuickEntry(
@@ -1302,12 +1338,14 @@ class _QuickEntry {
     required this.label,
     required this.color,
     required this.onTap,
+    this.badgeText,
   });
 
   final IconData icon;
   final String label;
   final Color color;
   final VoidCallback onTap;
+  final String? badgeText;
 }
 
 class _CompactQuickButton extends StatefulWidget {
@@ -1401,27 +1439,82 @@ class _CompactQuickButtonState extends State<_CompactQuickButton> {
                         context: context,
                       ),
                     ),
+                    if (item.badgeText != null) ...[
+                      const SizedBox(width: 5),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5.5,
+                          vertical: 1.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFE53935),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          item.badgeText!,
+                          style: const TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                            height: 1.1,
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 )
               : Column(
                   mainAxisSize: MainAxisSize.min,
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Container(
-                      width: 32,
-                      height: 32,
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [
-                            Color.lerp(item.color, Colors.white, 0.22)!,
-                            item.color,
-                          ],
+                    Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Container(
+                          width: 32,
+                          height: 32,
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [
+                                Color.lerp(item.color, Colors.white, 0.22)!,
+                                item.color,
+                              ],
+                            ),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Icon(item.icon, size: 17, color: Colors.white),
                         ),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Icon(item.icon, size: 17, color: Colors.white),
+                        if (item.badgeText != null)
+                          Positioned(
+                            top: -5,
+                            right: -7,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                                vertical: 1.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFE53935),
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: Colors.white,
+                                  width: 1.2,
+                                ),
+                              ),
+                              child: Text(
+                                item.badgeText!,
+                                style: const TextStyle(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                  height: 1.1,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                     const SizedBox(height: 6),
                     FittedBox(

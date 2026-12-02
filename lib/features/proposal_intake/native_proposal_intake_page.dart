@@ -6861,6 +6861,18 @@ class _ProposalIntakeFormState extends State<ProposalIntakeForm> {
               const SizedBox(height: 8),
               _meetingMinutesBind(),
             ],
+            if (_row.id > 0) ...[
+              const SizedBox(height: 12),
+              ProposalHorizontalTopologySection(
+                session: widget.session,
+                proposalId: _row.id,
+                proposalTitle: _row.title,
+                proposalStatus: _row.status,
+                proposalVersion: _row.version,
+                proposalType: _isPurchase ? 'purchase' : 'sales',
+                minutes: proposalMeetingMinutesOf(_form),
+              ),
+            ],
           ],
         ),
       ),

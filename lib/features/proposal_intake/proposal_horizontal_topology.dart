@@ -2,12 +2,16 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
+import '../../core/platform/desktop_features.dart';
 import '../../core/theme/dunes_theme.dart';
 import '../../core/util/friendly_error.dart';
 import '../auth/auth_session.dart';
+import '../chat/im_ui_kit.dart';
 import '../shell/dunes_toast.dart';
+import '../tasks/native_task_detail_page.dart';
 import 'proposal_intake_change_models.dart';
 import 'proposal_intake_change_page.dart';
 import 'proposal_intake_service.dart';
@@ -56,6 +60,7 @@ class _TopologyCheckin {
     required this.checkinType,
     required this.content,
     required this.createdAt,
+    this.progressPct,
   });
 
   final int id;
@@ -65,6 +70,7 @@ class _TopologyCheckin {
   final String checkinType;
   final String content;
   final String createdAt;
+  final int? progressPct;
 
   factory _TopologyCheckin.fromJson(Map<String, dynamic> j) => _TopologyCheckin(
     id: (j['id'] as num?)?.toInt() ?? 0,
@@ -74,7 +80,40 @@ class _TopologyCheckin {
     checkinType: '${j['checkinType'] ?? 'progress'}',
     content: '${j['content'] ?? ''}',
     createdAt: '${j['createdAt'] ?? ''}',
+    progressPct: (j['progressPct'] as num?)?.toInt(),
   );
+}
+
+class _TopologyLinkedTask {
+  const _TopologyLinkedTask({
+    required this.taskId,
+    required this.title,
+    required this.status,
+    required this.progressPct,
+    required this.ownerUserId,
+    required this.ownerName,
+    required this.dueAt,
+  });
+
+  final int taskId;
+  final String title;
+  final String status;
+  final int progressPct;
+  final int ownerUserId;
+  final String ownerName;
+  final String dueAt;
+
+  factory _TopologyLinkedTask.fromJson(Map<String, dynamic> j) {
+    return _TopologyLinkedTask(
+      taskId: (j['taskId'] as num?)?.toInt() ?? 0,
+      title: '${j['title'] ?? ''}',
+      status: '${j['status'] ?? 'todo'}',
+      progressPct: (j['progressPct'] as num?)?.toInt() ?? 0,
+      ownerUserId: (j['ownerUserId'] as num?)?.toInt() ?? 0,
+      ownerName: '${j['ownerName'] ?? ''}',
+      dueAt: '${j['dueAt'] ?? ''}',
+    );
+  }
 }
 
 /// 提案内容横向拓扑图（需求 4、5、6）：
@@ -116,8 +155,11 @@ class _ProposalHorizontalTopologySectionState
 
   bool _loading = true;
   bool _generating = false;
+  bool _showAllCheckins = false;
+  bool _showAllLinkedTasks = false;
   List<_TopologyMilestone> _milestones = const [];
   List<_TopologyCheckin> _checkins = const [];
+  List<_TopologyLinkedTask> _linkedTasks = const [];
   List<ProposalIntakeChange> _changes = const [];
 
   Map<String, String> get _headers => {
@@ -150,6 +192,87 @@ class _ProposalHorizontalTopologySectionState
     }
   }
 
+  Uri _linkedTasksUri() {
+    final base = widget.session.apiBase.replaceAll(RegExp(r'/+$'), '');
+    return Uri.parse(
+      '$base/qianji/proposals/${widget.proposalId}/linked-tasks',
+    ).replace(queryParameters: {'kind': widget.proposalType});
+  }
+
+  Future<List<_TopologyLinkedTask>> _fetchLinkedTasks() async {
+    try {
+      final resp = await http.get(_linkedTasksUri(), headers: _headers);
+      if (resp.statusCode >= 400) return const [];
+      final body = jsonDecode(utf8.decode(resp.bodyBytes));
+      final items = body is Map && body['data'] is Map
+          ? (body['data']['items'] as List? ?? const [])
+          : const [];
+      return items
+          .whereType<Map>()
+          .map((e) => _TopologyLinkedTask.fromJson(Map<String, dynamic>.from(e)))
+          .where((t) => t.taskId > 0)
+          .toList(growable: false);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> _openTaskDetail(int taskId) async {
+    if (taskId <= 0) return;
+    if (isDesktopCommOnly || MediaQuery.sizeOf(context).width >= 760) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) {
+          final size = MediaQuery.sizeOf(ctx);
+          return Dialog(
+            insetPadding: const EdgeInsets.symmetric(
+              horizontal: 36,
+              vertical: 24,
+            ),
+            backgroundColor: Colors.transparent,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: 880,
+                maxHeight: size.height * 0.9,
+                minWidth: 520,
+                minHeight: 420,
+              ),
+              child: Material(
+                color: DunesColors.resolve(
+                  ctx,
+                  DunesColors.bgApp,
+                  role: DunesColorRole.surface,
+                ),
+                borderRadius: BorderRadius.circular(20),
+                clipBehavior: Clip.antiAlias,
+                child: NativeTaskDetailView(
+                  session: widget.session,
+                  taskId: taskId,
+                  onBack: () => Navigator.of(ctx).pop(),
+                ),
+              ),
+            ),
+          );
+        },
+      );
+    } else {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (ctx) => Scaffold(
+            body: SafeArea(
+              child: NativeTaskDetailView(
+                session: widget.session,
+                taskId: taskId,
+                onBack: () => Navigator.of(ctx).pop(),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    if (mounted) unawaited(_load());
+  }
+
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
@@ -168,9 +291,11 @@ class _ProposalHorizontalTopologySectionState
                     items: <ProposalIntakeChange>[],
                   ),
                 ),
+        _fetchLinkedTasks(),
       ]);
       final resp = results[0] as http.Response;
       final changes = results[1] as ProposalIntakeChangeList;
+      final tasks = results[2] as List<_TopologyLinkedTask>;
       final body = jsonDecode(utf8.decode(resp.bodyBytes));
       final data = body is Map && body['data'] is Map
           ? Map<String, dynamic>.from(body['data'] as Map)
@@ -185,6 +310,7 @@ class _ProposalHorizontalTopologySectionState
             .whereType<Map>()
             .map((e) => _TopologyCheckin.fromJson(Map<String, dynamic>.from(e)))
             .toList(growable: false);
+        _linkedTasks = tasks;
         _changes = changes.items;
         _loading = false;
       });
@@ -238,68 +364,322 @@ class _ProposalHorizontalTopologySectionState
     }
   }
 
-  Future<void> _openCheckinDialog() async {
+  InputDecoration _checkinInputDeco(BuildContext ctx, String label, {String? hint}) {
+    final dark = ImVisualTokens.isDark(ctx);
+    final accent = ImVisualTokens.accent(ctx);
+    final border = ImVisualTokens.hairlineBorder(ctx);
+    final fill = dark
+        ? Colors.white.withValues(alpha: 0.05)
+        : const Color(0xFFF6F4FB);
+    final baseBorder = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: BorderSide(color: border, width: 0.8),
+    );
+    return InputDecoration(
+      labelText: label,
+      hintText: hint,
+      isDense: true,
+      filled: true,
+      fillColor: fill,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+      border: baseBorder,
+      enabledBorder: baseBorder,
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide(color: accent, width: 1.3),
+      ),
+    );
+  }
+
+  Future<void> _openCheckinDialog({
+    String? initialStage,
+    String? initialType,
+    int? initialProgress,
+  }) async {
+    final stageOptions = <String>{
+      if ((initialStage ?? '').trim().isNotEmpty) initialStage!.trim(),
+      for (final m in _milestones)
+        if (m.stageTitle.trim().isNotEmpty) m.stageTitle.trim(),
+      '方案迭代',
+    }.toList();
     final stageCtrl = TextEditingController(
-      text: _milestones.isNotEmpty ? _milestones.first.stageTitle : '方案迭代',
+      text: (initialStage ?? '').trim().isNotEmpty
+          ? initialStage!.trim()
+          : stageOptions.first,
     );
     final contentCtrl = TextEditingController();
-    String checkinType = 'progress';
+    String checkinType = (initialType ?? '').trim().isNotEmpty
+        ? initialType!.trim()
+        : 'progress';
+    bool trackProgress = true;
+    int progressPct = (initialProgress ?? 50).clamp(0, 100);
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) => AlertDialog(
-          title: const Text('提案过程打卡'),
-          content: SizedBox(
-            width: 440,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: stageCtrl,
-                  decoration: const InputDecoration(
-                    labelText: '所属阶段',
-                    border: OutlineInputBorder(),
-                    isDense: true,
+        builder: (ctx, setDlg) {
+          final dark = ImVisualTokens.isDark(ctx);
+          final accent = ImVisualTokens.accent(ctx);
+          final accentText = ImVisualTokens.accentText(ctx);
+          final border = ImVisualTokens.hairlineBorder(ctx);
+          final slotBg = dark
+              ? Colors.white.withValues(alpha: 0.06)
+              : const Color(0xFFE7E2F3);
+
+          Widget typePill(String code, String label) {
+            final active = checkinType == code;
+            return Expanded(
+              child: ImTapScale(
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  setDlg(() => checkinType = code);
+                },
+                borderRadius: BorderRadius.circular(9),
+                pressedScale: 0.96,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 140),
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  decoration: BoxDecoration(
+                    color: active
+                        ? ImVisualTokens.cardSurface(ctx)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(9),
+                    boxShadow: active
+                        ? ImVisualTokens.softCardShadow(ctx)
+                        : null,
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    label,
+                    style: DunesTypography.sans(
+                      context: ctx,
+                      fontSize: 12,
+                      fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                      color: active
+                          ? accentText
+                          : DunesColors.resolve(ctx, DunesColors.text2),
+                    ),
                   ),
                 ),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  initialValue: checkinType,
-                  decoration: const InputDecoration(
-                    labelText: '记录类型',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                  items: const [
-                    DropdownMenuItem(value: 'progress', child: Text('过程打卡 / 进展')),
-                    DropdownMenuItem(value: 'meeting_sync', child: Text('会议讨论同步')),
-                    DropdownMenuItem(value: 'revision_needed', child: Text('识别需修正项')),
+              ),
+            );
+          }
+
+          return Dialog(
+            backgroundColor: ImVisualTokens.cardSurface(ctx),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 460),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 30,
+                          height: 30,
+                          decoration: BoxDecoration(
+                            color: ImVisualTokens.accentSoftSurface(ctx),
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          alignment: Alignment.center,
+                          child: Icon(
+                            Icons.fact_check_outlined,
+                            size: 17,
+                            color: accentText,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            '提案过程打卡',
+                            style: DunesTypography.sans(
+                              context: ctx,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: DunesColors.resolve(ctx, DunesColors.text),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    if (stageOptions.length > 1) ...[
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final st in stageOptions)
+                            ImTapScale(
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                setDlg(() => stageCtrl.text = st);
+                              },
+                              borderRadius: BorderRadius.circular(999),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 4.5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: stageCtrl.text.trim() == st
+                                      ? ImVisualTokens.accentSoftSurface(ctx)
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(
+                                    color: stageCtrl.text.trim() == st
+                                        ? accent.withValues(alpha: 0.45)
+                                        : border,
+                                  ),
+                                ),
+                                child: Text(
+                                  st,
+                                  style: DunesTypography.sans(
+                                    context: ctx,
+                                    fontSize: 11.5,
+                                    fontWeight: stageCtrl.text.trim() == st
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                    color: stageCtrl.text.trim() == st
+                                        ? accentText
+                                        : DunesColors.resolve(
+                                            ctx,
+                                            DunesColors.text2,
+                                          ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    TextField(
+                      controller: stageCtrl,
+                      decoration: _checkinInputDeco(ctx, '所属阶段'),
+                    ),
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(3),
+                      decoration: BoxDecoration(
+                        color: slotBg,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        children: [
+                          typePill('progress', '过程进展'),
+                          typePill('meeting_sync', '会议同步'),
+                          typePill('revision_needed', '需修正项'),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: contentCtrl,
+                      minLines: 3,
+                      maxLines: 6,
+                      decoration: _checkinInputDeco(
+                        ctx,
+                        '打卡内容（留存可追溯记录）',
+                        hint: '记录当前阶段推进结论、会议决议或需要修正的点…',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        ImTapScale(
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            setDlg(() => trackProgress = !trackProgress);
+                          },
+                          borderRadius: BorderRadius.circular(999),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: trackProgress
+                                  ? ImVisualTokens.accentSoftSurface(ctx)
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: trackProgress
+                                    ? accent.withValues(alpha: 0.45)
+                                    : border,
+                              ),
+                            ),
+                            child: Text(
+                              trackProgress
+                                  ? '推进进度 $progressPct%'
+                                  : '+ 附带进度%',
+                              style: DunesTypography.mono(
+                                context: ctx,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: trackProgress
+                                    ? accentText
+                                    : DunesColors.resolve(
+                                        ctx,
+                                        DunesColors.text2,
+                                      ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (trackProgress)
+                          Expanded(
+                            child: SliderTheme(
+                              data: SliderTheme.of(ctx).copyWith(
+                                activeTrackColor: accent,
+                                thumbColor: accent,
+                                inactiveTrackColor: border,
+                              ),
+                              child: Slider(
+                                value: progressPct.toDouble(),
+                                min: 0,
+                                max: 100,
+                                divisions: 20,
+                                onChanged: (v) =>
+                                    setDlg(() => progressPct = v.round()),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(ctx, false),
+                          child: const Text('取消'),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                          onPressed: () => Navigator.pop(ctx, true),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: accent,
+                            shape: const StadiumBorder(),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 20,
+                              vertical: 10,
+                            ),
+                          ),
+                          child: const Text('提交打卡'),
+                        ),
+                      ],
+                    ),
                   ],
-                  onChanged: (v) => setDlg(() => checkinType = v ?? 'progress'),
                 ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: contentCtrl,
-                  maxLines: 3,
-                  decoration: const InputDecoration(
-                    labelText: '打卡内容（留存可追溯记录）',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-              ],
+              ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('提交打卡'),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
     if (ok != true || contentCtrl.text.trim().isEmpty) return;
@@ -311,6 +691,7 @@ class _ProposalHorizontalTopologySectionState
           'stageTitle': stageCtrl.text.trim(),
           'checkinType': checkinType,
           'content': contentCtrl.text.trim(),
+          if (trackProgress) 'progressPct': progressPct,
         }),
       );
       if (resp.statusCode >= 400) throw Exception('打卡失败');
@@ -344,75 +725,172 @@ class _ProposalHorizontalTopologySectionState
     return raw;
   }
 
+  (String, Color) _checkinTypeMeta(BuildContext context, String type) {
+    final accentText = ImVisualTokens.accentText(context);
+    return switch (type) {
+      'revision_needed' => ('需修正项', _gold),
+      'meeting_sync' => ('会议同步', const Color(0xFF2563EB)),
+      _ => ('过程进展', accentText),
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     if (widget.proposalId <= 0) return const SizedBox.shrink();
-    final border = DunesColors.resolve(
-      context,
-      const Color(0xFFDED9F2),
-      role: DunesColorRole.border,
-    );
-    final surface = DunesColors.resolve(
-      context,
-      const Color(0xFFFAF9FF),
-      role: DunesColorRole.surface,
-    );
+    final dark = ImVisualTokens.isDark(context);
+    final accent = ImVisualTokens.accent(context);
+    final accentText = ImVisualTokens.accentText(context);
+    final border = ImVisualTokens.hairlineBorder(context);
+    final visibleCheckins = _showAllCheckins
+        ? _checkins
+        : _checkins.take(3).toList(growable: false);
 
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(
-        color: surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: border),
+        color: ImVisualTokens.cardSurface(context),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: border, width: 0.75),
+        boxShadow: ImVisualTokens.softCardShadow(context),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              const Icon(Icons.hub_outlined, size: 18, color: _purple),
-              const SizedBox(width: 7),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '提案内容横向拓扑图 & 迭代追溯',
-                      style: DunesTypography.sans(
-                        context: context,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w800,
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 3.5,
+                    height: 15,
+                    decoration: BoxDecoration(
+                      gradient: ImVisualTokens.primaryGradient(context),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '提案内容横向拓扑图 & 迭代追溯',
+                        style: DunesTypography.sans(
+                          context: context,
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w700,
+                          color: DunesColors.resolve(context, DunesColors.text),
+                        ),
+                      ),
+                      Text(
+                        'v${widget.proposalVersion} · 会议 ${widget.minutes.length} 场 · 任务 ${_linkedTasks.length} 项 · 变更 ${_changes.length} 轮 · 打卡 ${_checkins.length} 条',
+                        style: DunesTypography.sans(
+                          context: context,
+                          fontSize: 11,
+                          color: DunesColors.resolve(
+                            context,
+                            DunesColors.text3,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ImTapScale(
+                    onTap: _generating ? null : _generateAiSchedule,
+                    borderRadius: BorderRadius.circular(999),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 11,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: ImVisualTokens.accentSoftSurface(context),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: accent.withValues(alpha: 0.25),
+                          width: 0.7,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.auto_awesome_rounded,
+                            size: 14,
+                            color: accentText,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            _generating ? '生成中...' : 'AI 时间分布',
+                            style: DunesTypography.sans(
+                              context: context,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: accentText,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    Text(
-                      'v${widget.proposalVersion} · 关联会议 ${widget.minutes.length} 场 · 变更轮次 ${_changes.length} 轮 · 打卡 ${_checkins.length} 条',
-                      style: DunesTypography.sans(
-                        context: context,
-                        fontSize: 11,
-                        color: DunesColors.resolve(context, DunesColors.text3),
+                  ),
+                  const SizedBox(width: 8),
+                  ImTapScale(
+                    onTap: _openCheckinDialog,
+                    borderRadius: BorderRadius.circular(999),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        gradient: ImVisualTokens.primaryGradient(context),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.fact_check_outlined,
+                            size: 14,
+                            color: Colors.white,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            '过程打卡',
+                            style: DunesTypography.sans(
+                              context: context,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  ],
-                ),
-              ),
-              OutlinedButton.icon(
-                onPressed: _generating ? null : _generateAiSchedule,
-                icon: const Icon(Icons.auto_awesome_rounded, size: 15),
-                label: Text(_generating ? '生成中...' : 'AI 时间分布'),
-              ),
-              const SizedBox(width: 8),
-              FilledButton.icon(
-                onPressed: _openCheckinDialog,
-                icon: const Icon(Icons.fact_check_outlined, size: 15),
-                label: const Text('过程打卡'),
+                  ),
+                ],
               ),
             ],
           ),
           const SizedBox(height: 12),
           if (_loading)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 20),
-              child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 20),
+              child: Center(
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: accent,
+                ),
+              ),
             )
           else
             SingleChildScrollView(
@@ -436,55 +914,474 @@ class _ProposalHorizontalTopologySectionState
                 ],
               ),
             ),
+          if (!_loading && _linkedTasks.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Divider(height: 1, thickness: 0.7, color: border),
+            const SizedBox(height: 10),
+            _buildLinkedTasksSection(context, border),
+          ],
           if (_checkins.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Divider(height: 1, color: border),
+            const SizedBox(height: 14),
+            Divider(height: 1, thickness: 0.7, color: border),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Text(
+                  '过程打卡与修改留痕 (${_checkins.length})',
+                  style: DunesTypography.sans(
+                    context: context,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: DunesColors.resolve(context, DunesColors.text2),
+                  ),
+                ),
+                const Spacer(),
+                if (_checkins.length > 3)
+                  ImTapScale(
+                    onTap: () =>
+                        setState(() => _showAllCheckins = !_showAllCheckins),
+                    borderRadius: BorderRadius.circular(999),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      child: Text(
+                        _showAllCheckins ? '收起' : '查看全部 ${_checkins.length} 条',
+                        style: DunesTypography.sans(
+                          context: context,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: accentText,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
             const SizedBox(height: 8),
+            for (var i = 0; i < visibleCheckins.length; i++) ...[
+              Builder(
+                builder: (context) {
+                  final c = visibleCheckins[i];
+                  final (typeLabel, typeColor) = _checkinTypeMeta(
+                    context,
+                    c.checkinType,
+                  );
+                  return Container(
+                    margin: EdgeInsets.only(
+                      bottom: i == visibleCheckins.length - 1 ? 0 : 8,
+                    ),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: dark
+                          ? Colors.white.withValues(alpha: 0.04)
+                          : const Color(0xFFF6F4FB),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: border, width: 0.6),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: typeColor.withValues(alpha: 0.13),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                typeLabel,
+                                style: DunesTypography.sans(
+                                  context: context,
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: typeColor,
+                                ),
+                              ),
+                            ),
+                            if (c.stageTitle.trim().isNotEmpty)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: ImVisualTokens.accentSoftSurface(
+                                    context,
+                                  ),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  c.stageTitle.trim(),
+                                  style: DunesTypography.sans(
+                                    context: context,
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: accentText,
+                                  ),
+                                ),
+                              ),
+                            if (c.progressPct != null)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: _teal.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  '进度 ${c.progressPct}%',
+                                  style: DunesTypography.mono(
+                                    context: context,
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: _teal,
+                                  ),
+                                ),
+                              ),
+                            Text(
+                              c.userName.isEmpty
+                                  ? '成员#${c.userId}'
+                                  : c.userName,
+                              style: DunesTypography.sans(
+                                context: context,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: DunesColors.resolve(
+                                  context,
+                                  DunesColors.text,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              _shortTime(c.createdAt),
+                              style: DunesTypography.mono(
+                                context: context,
+                                fontSize: 10.5,
+                                color: DunesColors.resolve(
+                                  context,
+                                  DunesColors.text3,
+                                ),
+                              ),
+                            ),
+                            ImTapScale(
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                unawaited(
+                                  _openCheckinDialog(
+                                    initialStage: c.stageTitle,
+                                    initialType: c.checkinType,
+                                    initialProgress: c.progressPct ?? 50,
+                                  ),
+                                );
+                              },
+                              borderRadius: BorderRadius.circular(999),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: ImVisualTokens.accentSoftSurface(
+                                    context,
+                                  ),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.trending_up_rounded,
+                                      size: 11,
+                                      color: accentText,
+                                    ),
+                                    const SizedBox(width: 3),
+                                    Text(
+                                      '更新进度',
+                                      style: DunesTypography.sans(
+                                        context: context,
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w600,
+                                        color: accentText,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          c.content,
+                          style: DunesTypography.sans(
+                            context: context,
+                            fontSize: 12.5,
+                            height: 1.45,
+                            color: DunesColors.resolve(
+                              context,
+                              DunesColors.text,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLinkedTasksSection(BuildContext context, Color border) {
+    final dark = ImVisualTokens.isDark(context);
+    final accent = ImVisualTokens.accent(context);
+    final accentText = ImVisualTokens.accentText(context);
+    final visible = _showAllLinkedTasks
+        ? _linkedTasks
+        : _linkedTasks.take(4).toList(growable: false);
+    final avgPct = _linkedTasks.isEmpty
+        ? 0
+        : (_linkedTasks.fold<int>(0, (s, t) => s + t.progressPct) /
+                  _linkedTasks.length)
+              .round();
+
+    (String, Color) taskStatusMeta(String s, int pct) {
+      if (pct >= 100 || s == 'done') return ('已完成', _teal);
+      return switch (s) {
+        'in_progress' || 'doing' => ('进行中', accentText),
+        'pending_review' || 'pending_confirm' => ('待确认', _gold),
+        'rejected' => ('已驳回', DunesColors.resolve(context, DunesColors.coral)),
+        _ => ('待开始', DunesColors.resolve(context, DunesColors.text3)),
+      };
+    }
+
+    Widget taskCard(_TopologyLinkedTask t) {
+      final (stLabel, stColor) = taskStatusMeta(t.status, t.progressPct);
+      final pct = t.progressPct.clamp(0, 100);
+      final ownerLabel = t.ownerName.trim().isNotEmpty
+          ? t.ownerName.trim()
+          : (t.ownerUserId > 0 ? '成员#${t.ownerUserId}' : '未指派');
+      final dueLabel = t.dueAt.length >= 10 ? t.dueAt.substring(5, 10) : '';
+
+      return ImTapScale(
+        onTap: () {
+          HapticFeedback.selectionClick();
+          unawaited(_openTaskDetail(t.taskId));
+        },
+        borderRadius: BorderRadius.circular(13),
+        pressedScale: 0.98,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          decoration: BoxDecoration(
+            color: dark
+                ? Colors.white.withValues(alpha: 0.04)
+                : const Color(0xFFF6F4FB),
+            borderRadius: BorderRadius.circular(13),
+            border: Border.all(color: border, width: 0.65),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      t.title.trim().isEmpty ? '任务 #${t.taskId}' : t.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: DunesTypography.sans(
+                        context: context,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: DunesColors.resolve(context, DunesColors.text),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: stColor.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      stLabel,
+                      style: DunesTypography.sans(
+                        context: context,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: stColor,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Icon(
+                    Icons.person_outline_rounded,
+                    size: 13,
+                    color: DunesColors.resolve(context, DunesColors.text3),
+                  ),
+                  const SizedBox(width: 3),
+                  Text(
+                    ownerLabel,
+                    style: DunesTypography.sans(
+                      context: context,
+                      fontSize: 11,
+                      color: DunesColors.resolve(context, DunesColors.text2),
+                    ),
+                  ),
+                  if (dueLabel.isNotEmpty) ...[
+                    const SizedBox(width: 8),
+                    Icon(
+                      Icons.schedule_rounded,
+                      size: 12,
+                      color: DunesColors.resolve(context, DunesColors.text3),
+                    ),
+                    const SizedBox(width: 3),
+                    Text(
+                      dueLabel,
+                      style: DunesTypography.mono(
+                        context: context,
+                        fontSize: 10.5,
+                        color: DunesColors.resolve(context, DunesColors.text3),
+                      ),
+                    ),
+                  ],
+                  const Spacer(),
+                  SizedBox(
+                    width: 64,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: LinearProgressIndicator(
+                        value: pct / 100.0,
+                        minHeight: 5,
+                        backgroundColor: border,
+                        valueColor: AlwaysStoppedAnimation<Color>(
+                          pct >= 100 ? _teal : accent,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    '$pct%',
+                    style: DunesTypography.mono(
+                      context: context,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: pct >= 100 ? _teal : accentText,
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 15,
+                    color: DunesColors.resolve(context, DunesColors.text3),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
             Text(
-              '过程打卡与修改留痕（最近 ${_checkins.length > 5 ? 5 : _checkins.length} 条）',
+              '关联落地任务 (${_linkedTasks.length})',
               style: DunesTypography.sans(
                 context: context,
-                fontSize: 11.5,
+                fontSize: 12,
                 fontWeight: FontWeight.w700,
                 color: DunesColors.resolve(context, DunesColors.text2),
               ),
             ),
-            const SizedBox(height: 6),
-            for (final c in _checkins.take(5))
-              Padding(
-                padding: const EdgeInsets.only(bottom: 5),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      margin: const EdgeInsets.only(top: 5),
-                      width: 6,
-                      height: 6,
-                      decoration: BoxDecoration(
-                        color: c.checkinType == 'revision_needed'
-                            ? _gold
-                            : _purple,
-                        shape: BoxShape.circle,
-                      ),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                color: ImVisualTokens.accentSoftSurface(context),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                '均进度 $avgPct%',
+                style: DunesTypography.mono(
+                  context: context,
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
+                  color: accentText,
+                ),
+              ),
+            ),
+            const Spacer(),
+            if (_linkedTasks.length > 4)
+              ImTapScale(
+                onTap: () =>
+                    setState(() => _showAllLinkedTasks = !_showAllLinkedTasks),
+                borderRadius: BorderRadius.circular(999),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  child: Text(
+                    _showAllLinkedTasks
+                        ? '收起'
+                        : '查看全部 ${_linkedTasks.length} 项',
+                    style: DunesTypography.sans(
+                      context: context,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: accentText,
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        '${_shortTime(c.createdAt)} · ${c.userName.isEmpty ? '成员#${c.userId}' : c.userName}'
-                        '${c.stageTitle.isNotEmpty ? ' [${c.stageTitle}]' : ''}：${c.content}',
-                        style: DunesTypography.sans(
-                          context: context,
-                          fontSize: 11.5,
-                          color: DunesColors.resolve(context, DunesColors.text),
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
           ],
-        ],
-      ),
+        ),
+        const SizedBox(height: 8),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final isWide = constraints.maxWidth >= 680;
+            const gap = 10.0;
+            final itemWidth = isWide
+                ? ((constraints.maxWidth - gap) / 2).floorToDouble()
+                : constraints.maxWidth;
+            return Wrap(
+              spacing: gap,
+              runSpacing: gap,
+              children: [
+                for (final t in visible)
+                  SizedBox(width: itemWidth, child: taskCard(t)),
+              ],
+            );
+          },
+        ),
+      ],
     );
   }
 
@@ -494,20 +1391,27 @@ class _ProposalHorizontalTopologySectionState
   );
 
   Widget _originNode(BuildContext context, Color border) {
+    final accentText = ImVisualTokens.accentText(context);
     return Container(
       width: 196,
-      padding: const EdgeInsets.all(11),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: DunesColors.resolve(context, _purpleFill, role: DunesColorRole.surface),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: _purple.withValues(alpha: 0.35)),
+        color: ImVisualTokens.accentSoftSurface(context),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: ImVisualTokens.accent(context).withValues(alpha: 0.28),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             '提案起点 · 初级版本',
-            style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: _purple),
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              color: accentText,
+            ),
           ),
           const SizedBox(height: 5),
           Text(
@@ -516,8 +1420,9 @@ class _ProposalHorizontalTopologySectionState
             overflow: TextOverflow.ellipsis,
             style: DunesTypography.sans(
               context: context,
-              fontSize: 12.5,
-              fontWeight: FontWeight.w800,
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: DunesColors.resolve(context, DunesColors.text),
             ),
           ),
           const SizedBox(height: 6),
@@ -525,7 +1430,7 @@ class _ProposalHorizontalTopologySectionState
             '版本 v${widget.proposalVersion} · 会议 ${widget.minutes.length} 场',
             style: DunesTypography.sans(
               context: context,
-              fontSize: 10.5,
+              fontSize: 11,
               color: DunesColors.resolve(context, DunesColors.text2),
             ),
           ),
@@ -535,20 +1440,28 @@ class _ProposalHorizontalTopologySectionState
   }
 
   Widget _emptyScheduleNode(BuildContext context, Color border) {
+    final dark = ImVisualTokens.isDark(context);
     return Container(
-      width: 220,
+      width: 224,
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: DunesColors.resolve(context, Colors.white, role: DunesColorRole.surface),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: border),
+        color: dark
+            ? Colors.white.withValues(alpha: 0.04)
+            : const Color(0xFFF6F4FB),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: border, width: 0.75),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             '尚未生成时间分布',
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+            style: DunesTypography.sans(
+              context: context,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w700,
+              color: DunesColors.resolve(context, DunesColors.text),
+            ),
           ),
           const SizedBox(height: 4),
           Text(
@@ -556,6 +1469,7 @@ class _ProposalHorizontalTopologySectionState
             style: DunesTypography.sans(
               context: context,
               fontSize: 11,
+              height: 1.4,
               color: DunesColors.resolve(context, DunesColors.text3),
             ),
           ),
@@ -569,16 +1483,22 @@ class _ProposalHorizontalTopologySectionState
     _TopologyMilestone m,
     Color border,
   ) {
+    final dark = ImVisualTokens.isDark(context);
     final stColor = _statusColor(m.status);
     final stFill = _statusFill(m.status);
     return Container(
-      width: 210,
-      padding: const EdgeInsets.all(11),
+      width: 214,
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: DunesColors.resolve(context, Colors.white, role: DunesColorRole.surface),
-        borderRadius: BorderRadius.circular(12),
+        color: dark
+            ? Colors.white.withValues(alpha: 0.04)
+            : const Color(0xFFF6F4FB),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: m.status == 'in_progress' ? _purple.withValues(alpha: 0.5) : border,
+          color: m.status == 'in_progress'
+              ? _purple.withValues(alpha: 0.45)
+              : border,
+          width: m.status == 'in_progress' ? 1.1 : 0.75,
         ),
       ),
       child: Column(
@@ -593,24 +1513,32 @@ class _ProposalHorizontalTopologySectionState
                   overflow: TextOverflow.ellipsis,
                   style: DunesTypography.sans(
                     context: context,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
               ),
-              InkWell(
+              const SizedBox(width: 6),
+              ImTapScale(
                 borderRadius: BorderRadius.circular(99),
                 onTap: () => _cycleMilestoneStatus(m),
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2.5,
+                  ),
                   decoration: BoxDecoration(
-                    color: DunesColors.resolve(context, stFill, role: DunesColorRole.surface),
+                    color: DunesColors.resolve(
+                      context,
+                      stFill,
+                      role: DunesColorRole.surface,
+                    ),
                     borderRadius: BorderRadius.circular(99),
                   ),
                   child: Text(
                     _statusLabel(m.status),
                     style: TextStyle(
-                      fontSize: 10,
+                      fontSize: 10.5,
                       fontWeight: FontWeight.w700,
                       color: stColor,
                     ),
@@ -620,16 +1548,28 @@ class _ProposalHorizontalTopologySectionState
             ],
           ),
           if (m.plannedStart.isNotEmpty || m.plannedEnd.isNotEmpty) ...[
-            const SizedBox(height: 5),
-            Text(
-              '📅 ${m.plannedStart} – ${m.plannedEnd} · ${m.ownerHint}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: DunesTypography.sans(
-                context: context,
-                fontSize: 10.5,
-                color: DunesColors.resolve(context, DunesColors.text3),
-              ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Icon(
+                  Icons.calendar_today_rounded,
+                  size: 11,
+                  color: DunesColors.resolve(context, DunesColors.text3),
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(
+                    '${m.plannedStart} – ${m.plannedEnd} · ${m.ownerHint}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: DunesTypography.sans(
+                      context: context,
+                      fontSize: 10.5,
+                      color: DunesColors.resolve(context, DunesColors.text3),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ],
           if (m.deliverable.isNotEmpty) ...[
@@ -641,6 +1581,7 @@ class _ProposalHorizontalTopologySectionState
               style: DunesTypography.sans(
                 context: context,
                 fontSize: 11,
+                height: 1.35,
                 color: DunesColors.resolve(context, DunesColors.text2),
               ),
             ),

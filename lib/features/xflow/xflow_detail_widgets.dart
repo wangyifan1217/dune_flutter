@@ -1667,7 +1667,18 @@ class XfDetRepeatableGroups extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (var i = 0; i < rows.length; i++)
-          _groupCard(context, cols, rows[i], '${field.itemTitle}${i + 1}'),
+          _groupCard(
+            context,
+            [
+              for (final col in cols)
+                // 条件列被隐藏时提交会清掉值，详情不再显示一行「—」。
+                if ('${col.raw['visibleWhen'] ?? ''}'.trim().isEmpty ||
+                    xflowValueFilled(rows[i][col.key]))
+                  col,
+            ],
+            rows[i],
+            '${field.itemTitle}${i + 1}',
+          ),
       ],
     );
   }

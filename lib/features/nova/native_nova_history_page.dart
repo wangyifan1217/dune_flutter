@@ -36,6 +36,7 @@ class _NativeNovaHistoryPageState extends State<NativeNovaHistoryPage> {
   bool _loadingMore = false;
   bool _hasMore = false;
   bool _searchOpen = false;
+  DateTime? _searchCollapsedOutsideAt;
   String? _error;
   String _oldestAt = '';
   List<NovaHistoryTurn> _all = const <NovaHistoryTurn>[];
@@ -110,9 +111,18 @@ class _NativeNovaHistoryPageState extends State<NativeNovaHistoryPage> {
   }
 
   void _toggleSearch() {
+    final closedAt = _searchCollapsedOutsideAt;
+    if (!_searchOpen &&
+        closedAt != null &&
+        DateTime.now().difference(closedAt) <
+            const Duration(milliseconds: 250)) {
+      _searchCollapsedOutsideAt = null;
+      return;
+    }
     setState(() {
       _searchOpen = !_searchOpen;
       if (!_searchOpen) {
+        FocusManager.instance.primaryFocus?.unfocus();
         _searchController.clear();
         _applyFilter('');
       }
@@ -250,10 +260,19 @@ class _NativeNovaHistoryPageState extends State<NativeNovaHistoryPage> {
               searchOpen: _searchOpen,
             ),
             if (_searchOpen)
-              NovaC11SearchBar(
-                controller: _searchController,
-                onChanged: (v) => setState(() => _applyFilter(v)),
-                onClear: _clearSearch,
+              TapRegion(
+                onTapOutside: (_) {
+                  FocusManager.instance.primaryFocus?.unfocus();
+                  if (_searchOpen && _searchController.text.trim().isEmpty) {
+                    _searchCollapsedOutsideAt = DateTime.now();
+                    setState(() => _searchOpen = false);
+                  }
+                },
+                child: NovaC11SearchBar(
+                  controller: _searchController,
+                  onChanged: (v) => setState(() => _applyFilter(v)),
+                  onClear: _clearSearch,
+                ),
               ),
             Expanded(child: _buildBody()),
           ],

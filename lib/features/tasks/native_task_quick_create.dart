@@ -6,7 +6,6 @@ import '../../core/theme/dunes_theme.dart';
 import '../auth/auth_session.dart';
 import '../shell/dunes_toast.dart';
 import 'task_api.dart';
-import 'task_create_confirm.dart';
 import 'task_first_use_guide.dart';
 import 'task_models.dart';
 import 'task_widgets.dart';
@@ -93,6 +92,7 @@ class _QuickCreateSheetState extends State<_QuickCreateSheet> {
     super.initState();
     final now = DateTime.now();
     _startAt = DateTime(now.year, now.month, now.day);
+    _dueAt = _startAt!.add(const Duration(days: 7));
     if (!widget.asGroup) {
       unawaited(_loadGroups());
     }
@@ -165,15 +165,6 @@ class _QuickCreateSheetState extends State<_QuickCreateSheet> {
       setState(() => _dateError = dateErr);
       return;
     }
-    final kind = widget.asGroup ? '主目标' : '子目标';
-    final ok = await confirmCreateTask(
-      context,
-      title: title,
-      startAt: _startAt,
-      dueAt: _dueAt,
-      kind: kind,
-    );
-    if (!ok || !mounted) return;
     setState(() => _saving = true);
     try {
       final body = buildTaskQuickCreateBody(
@@ -249,8 +240,8 @@ class _QuickCreateSheetState extends State<_QuickCreateSheet> {
             const SizedBox(height: 4),
             Text(
               widget.asGroup
-                  ? '只需名称和周期。负责人就是创建人，分类默认「业务 · 销售」，保存后可以再完善。'
-                  : '给自己记一条要做的子目标。',
+                  ? '只需名称和周期（默认 7 天）。负责人默认创建人，分类按岗位自动匹配，保存后可随时完善。'
+                  : '给自己记一条要做的子目标（默认 7 天周期，可随时调整）。',
               style: TextStyle(
                 fontSize: 12,
                 color: DunesColors.resolve(context, DunesColors.text3),

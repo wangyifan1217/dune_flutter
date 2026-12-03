@@ -15,6 +15,7 @@ import '../auth/auth_session.dart';
 import '../chat/file_download.dart' as file_dl;
 import '../chat/im_ui_kit.dart';
 import '../shell/dunes_main_tab_bar.dart';
+import '../kb/kb_document_preview_modal.dart';
 import '../meeting/native_meeting_detail_page.dart';
 import '../shell/dunes_toast.dart';
 import 'qianji_chat_service.dart';
@@ -143,7 +144,7 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
   List<dynamic> _history = [];
   bool _historyHasMore = false;
   bool _historyLoading = false;
-  bool _historyExpanded = false;
+  bool _historyExpanded = true;
   List<dynamic> _turns = [];
   int? _chatId;
   bool _busy = false;
@@ -162,6 +163,7 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
   final Map<String, bool> _groupExpanded = {};
   final _sidebarScroll = ScrollController();
   final _historySearchController = TextEditingController();
+  final _historySearchFocus = FocusNode();
   String _historyQuery = '';
   bool _historySearchOpen = false;
   String _welcomeGroup = '';
@@ -171,14 +173,19 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
   String _slashQuery = '';
   _QuotedSource? _quotedSource;
   _QianjiBgJob? _bgTracker;
+  QianjiChatService? _ownedService;
+  Timer? _draftPersistTimer;
 
   String get _bgKey => widget.chatService != null
       ? 'svc_${identityHashCode(widget.chatService)}'
       : _prefsPrefix;
 
-  QianjiChatService? get _service =>
-      widget.chatService ??
-      (widget.session == null ? null : QianjiChatService(widget.session!));
+  QianjiChatService? get _service {
+    if (widget.chatService != null) return widget.chatService;
+    final s = widget.session;
+    if (s == null) return null;
+    return _ownedService ??= QianjiChatService(s);
+  }
 
   Map<String, VoidCallback?> get _scopeActions => {
     for (final group in widget.scopeGroups)
@@ -302,8 +309,10 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
         _slashQuery = query;
       });
     }
-    // Debounce-ish: persist draft without setState.
-    unawaited(_persistSession());
+    _draftPersistTimer?.cancel();
+    _draftPersistTimer = Timer(const Duration(milliseconds: 400), () {
+      if (mounted) unawaited(_persistSession());
+    });
   }
 
   Future<void> _restoreSessionThenLoad() async {
@@ -435,6 +444,14 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
         oldWidget.session?.userId == widget.session?.userId &&
         oldWidget.session?.apiBase == widget.session?.apiBase;
     final previousId = sameAccount ? _chatId : null;
+    _ownedService = null;
+    if (!sameAccount) {
+      _bgTracker?.removeListener(_onBgJobChanged);
+      _bgTracker = null;
+      _quotedSource = null;
+      _slashMenuOpen = false;
+      _slashQuery = '';
+    }
     _generation++;
     _history = [];
     _historyHasMore = false;
@@ -460,10 +477,12 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
   @override
   void dispose() {
     // 不在页面销毁/切走时取消正在进行的流式回复，确保切其他页面再返回时异步继续生成或已显示完整答案。
+    _draftPersistTimer?.cancel();
     _bgTracker?.removeListener(_onBgJobChanged);
     _sidebarAnim.dispose();
     _sidebarScroll.dispose();
     _historySearchController.dispose();
+    _historySearchFocus.dispose();
     _controller.dispose();
     _focusNode.dispose();
     _scroll.removeListener(_onScrollChanged);
@@ -584,6 +603,9 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
       _busy = true;
       _error = null;
       _failedQuestion = null;
+      _quotedSource = null;
+      _slashMenuOpen = false;
+      _slashQuery = '';
       if (!_wide) _setSidebar(false);
       _chatId = null;
       _turns = [];
@@ -617,7 +639,8 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
     final id = _chatId;
     final generation = _generation;
     if (service == null || id == null || _turns.isEmpty || _busy) return;
-    final before = (_turns.first['id'] as num).toInt();
+    final before = (_turns.first['id'] as num?)?.toInt() ?? 0;
+    if (before <= 0) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -700,6 +723,9 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
       _failedQuestion = null;
       _freshReplyId = null;
       _scope = qianjiAllScopes;
+      _quotedSource = null;
+      _slashMenuOpen = false;
+      _slashQuery = '';
       _view++;
       if (!_wide) _setSidebar(false);
       _controller.clear();
@@ -1242,8 +1268,32 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
                               : const [],
                           onFollowUp: (q) => unawaited(_send(q)),
                           onQuoteSource: _quoteSource,
+                          onOpenKbDoc: widget.session == null
+                              ? null
+                              : (doc) => unawaited(
+                                  showKbDocumentPreviewModal(
+                                    context,
+                                    session: widget.session!,
+                                    docId: '${doc['docId'] ?? ''}',
+                                    title: '${doc['title'] ?? '知识库文档'}',
+                                    recordedBy: '${doc['recordedBy'] ?? ''}',
+                                    onQuote: () => _quoteSource(
+                                      _QuotedSource(
+                                        title: '${doc['title'] ?? '知识库文档'}',
+                                        meta: '${doc['recordedBy'] ?? ''}'
+                                                .trim()
+                                                .isNotEmpty
+                                            ? '登记人：${doc['recordedBy']}'
+                                            : '',
+                                        isKB: true,
+                                      ),
+                                    ),
+                                    onOpenFullPage: _scopeActions['知识库'] ??
+                                        _scopeActions[scope],
+                                  ),
+                                ),
                           onRevealed: () => _scrollToBottom(),
-                          onFeedback: turnId == null
+                          onFeedback: turnId == null || turnId <= 0
                               ? null
                               : (helpful, {String comment = ''}) => unawaited(
                                   _sendFeedback(
@@ -1305,24 +1355,25 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
                         followUps: const [],
                         onFollowUp: (_) {},
                       ),
-                    AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 220),
-                      layoutBuilder: (current, previous) => Stack(
-                        alignment: Alignment.topLeft,
-                        children: [...previous, ?current],
+                    if (failed != null || _streamText.isEmpty)
+                      AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 220),
+                        layoutBuilder: (current, previous) => Stack(
+                          alignment: Alignment.topLeft,
+                          children: [...previous, ?current],
+                        ),
+                        child: failed != null
+                            ? _FailedHint(
+                                key: const ValueKey('failed'),
+                                onRetry: () => unawaited(_send(failed)),
+                                onEdit: _editFailed,
+                              )
+                            : _ThinkingCard(
+                                key: const ValueKey('thinking'),
+                                message: _streamProgress,
+                                startedAt: _bgTracker?.startedAt,
+                              ),
                       ),
-                      child: failed != null
-                          ? _FailedHint(
-                              key: const ValueKey('failed'),
-                              onRetry: () => unawaited(_send(failed)),
-                              onEdit: _editFailed,
-                            )
-                          : _ThinkingCard(
-                              key: const ValueKey('thinking'),
-                              message: _streamProgress,
-                              startedAt: _bgTracker?.startedAt,
-                            ),
-                    ),
                   ],
                 ),
               ),
@@ -1942,7 +1993,10 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
                     ? const SizedBox(width: double.infinity)
                     : Padding(
                         padding: const EdgeInsets.only(bottom: 8),
-                        child: _ErrorBanner(message: _error!),
+                        child: _ErrorBanner(
+                          message: _error!,
+                          onDismiss: () => setState(() => _error = null),
+                        ),
                       ),
               ),
               AnimatedSize(
@@ -2184,12 +2238,16 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
                         LogicalKeyboardKey.numpadEnter,
                         shift: true,
                       ): _insertComposerNewline,
-                      const SingleActivator(LogicalKeyboardKey.enter): () =>
-                          unawaited(_send()),
+                      const SingleActivator(LogicalKeyboardKey.enter): () {
+                        if (!_controller.value.composing.isCollapsed) return;
+                        unawaited(_send());
+                      },
                       const SingleActivator(
                         LogicalKeyboardKey.numpadEnter,
-                      ): () =>
-                          unawaited(_send()),
+                      ): () {
+                        if (!_controller.value.composing.isCollapsed) return;
+                        unawaited(_send());
+                      },
                     },
                     child: TextField(
                       controller: _controller,
@@ -2237,7 +2295,10 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
                       scope: _scope,
                       onTap: _openScopePicker,
                       onClear: scoped
-                          ? () => setState(() => _scope = qianjiAllScopes)
+                          ? () {
+                              setState(() => _scope = qianjiAllScopes);
+                              unawaited(_persistSession());
+                            }
                           : null,
                     ),
                     const Spacer(),
@@ -2551,28 +2612,32 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
                       ),
                     ),
                     if (_history.isNotEmpty && _history.length < 5)
-                      Tooltip(
-                        message: showSearchBox ? '收起搜索' : '搜索历史对话',
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(6),
-                          onTap: () {
-                            setState(() {
-                              _historySearchOpen = !_historySearchOpen;
-                              if (!_historySearchOpen) {
-                                _historySearchController.clear();
-                                _historyQuery = '';
-                              } else {
-                                _historyExpanded = true;
-                              }
-                            });
-                          },
-                          child: SizedBox(
-                            width: 24,
-                            height: 24,
-                            child: Icon(
-                              Icons.search_rounded,
-                              size: 15,
-                              color: showSearchBox ? accent : muted,
+                      TapRegion(
+                        groupId: 'qianji_history_search',
+                        child: Tooltip(
+                          message: showSearchBox ? '收起搜索' : '搜索历史对话',
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(6),
+                            onTap: () {
+                              setState(() {
+                                _historySearchOpen = !_historySearchOpen;
+                                if (!_historySearchOpen) {
+                                  FocusManager.instance.primaryFocus?.unfocus();
+                                  _historySearchController.clear();
+                                  _historyQuery = '';
+                                } else {
+                                  _historyExpanded = true;
+                                }
+                              });
+                            },
+                            child: SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: Icon(
+                                Icons.search_rounded,
+                                size: 15,
+                                color: showSearchBox ? accent : muted,
+                              ),
                             ),
                           ),
                         ),
@@ -2639,53 +2704,65 @@ class _QianjiChatPanelState extends State<QianjiChatPanel>
                 )
               else ...[
                 if (showSearchBox)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Container(
-                      height: 32,
-                      decoration: BoxDecoration(
-                        color: ImVisualTokens.cardSurface(context),
-                        borderRadius: BorderRadius.circular(9),
-                        border: Border.all(color: hairline, width: 0.8),
-                      ),
-                      padding: const EdgeInsets.symmetric(horizontal: 9),
-                      child: Row(
-                        children: [
-                          Icon(Icons.search_rounded, size: 14, color: faint),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: TextField(
-                              controller: _historySearchController,
-                              onChanged: (v) =>
-                                  setState(() => _historyQuery = v),
-                              style: TextStyle(fontSize: 12, color: _c(_ink)),
-                              decoration: InputDecoration(
-                                hintText: '搜索历史对话…',
-                                hintStyle: TextStyle(
-                                  fontSize: 11.5,
-                                  color: faint,
-                                ),
-                                isDense: true,
-                                border: InputBorder.none,
-                                contentPadding: const EdgeInsets.symmetric(
-                                  vertical: 6,
+                  TapRegion(
+                    groupId: 'qianji_history_search',
+                    onTapOutside: (_) {
+                      if (_historySearchFocus.hasFocus) {
+                        _historySearchFocus.unfocus();
+                      }
+                      if (_historySearchOpen && _historyQuery.trim().isEmpty) {
+                        setState(() => _historySearchOpen = false);
+                      }
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Container(
+                        height: 32,
+                        decoration: BoxDecoration(
+                          color: ImVisualTokens.cardSurface(context),
+                          borderRadius: BorderRadius.circular(9),
+                          border: Border.all(color: hairline, width: 0.8),
+                        ),
+                        padding: const EdgeInsets.symmetric(horizontal: 9),
+                        child: Row(
+                          children: [
+                            Icon(Icons.search_rounded, size: 14, color: faint),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: TextField(
+                                controller: _historySearchController,
+                                focusNode: _historySearchFocus,
+                                onChanged: (v) =>
+                                    setState(() => _historyQuery = v),
+                                style: TextStyle(fontSize: 12, color: _c(_ink)),
+                                decoration: InputDecoration(
+                                  hintText: '搜索历史对话…',
+                                  hintStyle: TextStyle(
+                                    fontSize: 11.5,
+                                    color: faint,
+                                  ),
+                                  isDense: true,
+                                  border: InputBorder.none,
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    vertical: 6,
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                          if (_historyQuery.isNotEmpty)
-                            GestureDetector(
-                              onTap: () {
-                                _historySearchController.clear();
-                                setState(() => _historyQuery = '');
-                              },
-                              child: Icon(
-                                Icons.close_rounded,
-                                size: 14,
-                                color: muted,
+                            if (_historyQuery.isNotEmpty)
+                              GestureDetector(
+                                onTap: () {
+                                  _historySearchController.clear();
+                                  setState(() => _historyQuery = '');
+                                },
+                                child: Icon(
+                                  Icons.close_rounded,
+                                  size: 14,
+                                  color: muted,
+                                ),
                               ),
-                            ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -3375,13 +3452,15 @@ class _QuestionBubbleState extends State<_QuestionBubble> {
                         borderRadius: radius,
                       )
                     : null,
-                child: Text(
-                  widget.text,
-                  style: DunesTypography.sans(
-                    fontSize: 14.5,
-                    height: 1.5,
-                    color: Colors.white,
-                    context: context,
+                child: SelectionArea(
+                  child: Text(
+                    widget.text,
+                    style: DunesTypography.sans(
+                      fontSize: 14.5,
+                      height: 1.5,
+                      color: Colors.white,
+                      context: context,
+                    ),
                   ),
                 ),
               ),
@@ -3461,6 +3540,7 @@ class _ReplyCard extends StatefulWidget {
     required this.followUps,
     required this.onFollowUp,
     this.onQuoteSource,
+    this.onOpenKbDoc,
     this.exporting = false,
     this.reveal = false,
     this.onRevealed,
@@ -3483,6 +3563,7 @@ class _ReplyCard extends StatefulWidget {
   final List<String> followUps;
   final ValueChanged<String> onFollowUp;
   final ValueChanged<_QuotedSource>? onQuoteSource;
+  final ValueChanged<Map>? onOpenKbDoc;
 
   /// 新回复逐字展开；历史回复直接完整显示。
   final bool reveal;
@@ -4308,36 +4389,38 @@ class _ReplyCardState extends State<_ReplyCard>
                   ),
                 if (bullets.isNotEmpty) ...[
                   const SizedBox(height: 10),
-                  Container(
-                    decoration: BoxDecoration(
-                      color: c(_tint, surface: true),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Column(
-                      children: [
-                        for (var i = 0; i < bullets.length; i++) ...[
-                          if (i > 0)
-                            Divider(
-                              height: 1,
-                              indent: 12,
-                              endIndent: 12,
-                              color: c(_line, border: true),
-                            ),
-                          Opacity(
-                            opacity: bulletProgress(i),
-                            child: Transform.translate(
-                              offset: Offset(0, 6 * (1 - bulletProgress(i))),
-                              child: _BulletRow(
-                                text: bullets[i],
-                                onTap: _meetingBulletTap(
-                                  bullets[i],
-                                  meetingTitles,
+                  SelectionArea(
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: c(_tint, surface: true),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Column(
+                        children: [
+                          for (var i = 0; i < bullets.length; i++) ...[
+                            if (i > 0)
+                              Divider(
+                                height: 1,
+                                indent: 12,
+                                endIndent: 12,
+                                color: c(_line, border: true),
+                              ),
+                            Opacity(
+                              opacity: bulletProgress(i),
+                              child: Transform.translate(
+                                offset: Offset(0, 6 * (1 - bulletProgress(i))),
+                                child: _BulletRow(
+                                  text: bullets[i],
+                                  onTap: _meetingBulletTap(
+                                    bullets[i],
+                                    meetingTitles,
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
                   ),
                 ],
@@ -4438,7 +4521,9 @@ class _ReplyCardState extends State<_ReplyCard>
                               ? '登记人：${doc['recordedBy']}'
                               : '知识库',
                           icon: Icons.menu_book_rounded,
-                          onTap: widget.onOpenPage,
+                          onTap: widget.onOpenKbDoc != null
+                              ? () => widget.onOpenKbDoc!(doc)
+                              : widget.onOpenPage,
                           onQuote: widget.onQuoteSource == null
                               ? null
                               : () => widget.onQuoteSource!(
@@ -5244,9 +5329,11 @@ class _MeetingSourceChip extends StatelessWidget {
         boxShadow: ImVisualTokens.softCardShadow(context),
       ),
       clipBehavior: Clip.antiAlias,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
+      child: Material(
+        type: MaterialType.transparency,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
           Flexible(
             child: InkWell(
               onTap: onTap,
@@ -5344,6 +5431,7 @@ class _MeetingSourceChip extends StatelessWidget {
             ),
           ],
         ],
+        ),
       ),
     );
   }
@@ -6075,9 +6163,10 @@ class _FailedHint extends StatelessWidget {
 }
 
 class _ErrorBanner extends StatelessWidget {
-  const _ErrorBanner({required this.message});
+  const _ErrorBanner({required this.message, this.onDismiss});
 
   final String message;
+  final VoidCallback? onDismiss;
 
   @override
   Widget build(BuildContext context) {
@@ -6098,6 +6187,17 @@ class _ErrorBanner extends StatelessWidget {
               style: TextStyle(fontSize: 12, height: 1.4, color: coral),
             ),
           ),
+          if (onDismiss != null) ...[
+            const SizedBox(width: 6),
+            InkWell(
+              onTap: onDismiss,
+              borderRadius: BorderRadius.circular(999),
+              child: Padding(
+                padding: const EdgeInsets.all(4),
+                child: Icon(Icons.close_rounded, size: 15, color: coral),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -7184,7 +7284,8 @@ class _ComposerGlowShellState extends State<_ComposerGlowShell>
 
   @override
   void dispose() {
-    _stop();
+    _ctrl?.dispose();
+    _ctrl = null;
     super.dispose();
   }
 

@@ -43,6 +43,7 @@ import '../shell/dunes_toast.dart';
 import '../../core/widgets/cached_network_image.dart';
 import '../workbench/native_avatar_sheet.dart';
 import 'qianji_admin_api.dart';
+import 'workbench_performance_center_page.dart';
 import 'qianji_req_pool_pane.dart';
 
 const _themePurple = Color(0xFF7045B2);
@@ -104,6 +105,7 @@ enum _WorkbenchView {
   purchaseProposalIntake,
   fundingProposal,
   travelImport,
+  performanceCenter,
   kpiPerformance,
   hrPerformance,
   hrPerformanceLibrary,
@@ -156,6 +158,7 @@ class _NativeQianjiAdminShellState extends State<NativeQianjiAdminShell> {
     _WorkbenchView.purchaseProposalIntake: '采购提案',
     _WorkbenchView.fundingProposal: '资金提案',
     _WorkbenchView.travelImport: '差旅导入',
+    _WorkbenchView.performanceCenter: '绩效中心',
     _WorkbenchView.kpiPerformance: '月度绩效考评',
     _WorkbenchView.hrPerformance: hrPerformanceTitle,
     _WorkbenchView.hrPerformanceLibrary: '考核配置',
@@ -618,11 +621,6 @@ class _NativeQianjiAdminShellState extends State<NativeQianjiAdminShell> {
 
   void _openTaskSummary() => _open(_WorkbenchView.hrbp);
 
-  void _openHrConfig({required bool templates}) {
-    _hrConfigTemplates = templates;
-    _open(_WorkbenchView.hrPerformanceLibrary);
-  }
-
   void _openMergedChoices({
     required String title,
     required List<_WorkbenchTile> choices,
@@ -1006,6 +1004,17 @@ class _NativeQianjiAdminShellState extends State<NativeQianjiAdminShell> {
           session: _session,
           onChromeChanged: _onTaskChrome,
         );
+      case _WorkbenchView.performanceCenter:
+        return WorkbenchPerformanceCenterPage(
+          key: const ValueKey<String>('workbench-performance-center'),
+          session: _session,
+          showKpi: _canSeeKpiPerformance == true,
+          showHr: _hrPerformanceAccess.allowed,
+          showHrConfig: _hrPerformanceAccess.hr,
+          hrPendingCount: _hrPerformanceAccess.pendingCount,
+          onChromeChanged: _onTaskChrome,
+          onCloseConfig: () => _goPage(0),
+        );
       case _WorkbenchView.hrPerformance:
         return NativeHrPerformancePage(
           key: const ValueKey<String>('workbench-hr-performance'),
@@ -1181,54 +1190,24 @@ class _NativeQianjiAdminShellState extends State<NativeQianjiAdminShell> {
           onTap: () =>
               _openMergedChoices(title: '选择通告类型', choices: noticeChoices),
         ),
-      if (!_session.isExternalUser && _canSeeKpiPerformance == true)
+      if (!_session.isExternalUser &&
+          (_canSeeKpiPerformance == true ||
+              _hrPerformanceAccess.allowed ||
+              _hrPerformanceAccess.hr))
         _WorkbenchTile(
-          title: '月度绩效考评',
-          subtitle: '导入量表 · 发布结果 · 导出',
-          icon: Icons.insights_outlined,
-          color: DunesColors.resolve(context, const Color(0xFF0F766E)),
-          enabled: true,
-          onTap: () => _open(_WorkbenchView.kpiPerformance),
-        ),
-      if (!_session.isExternalUser && _hrPerformanceAccess.allowed)
-        _WorkbenchTile(
-          title: hrPerformanceTitle,
-          subtitle: _hrPerformanceAccess.pendingCount > 0
-              ? '进度与证据 · ${_hrPerformanceAccess.pendingCount} 项待办'
-              : '考核进度 · 任务证据',
-          icon: Icons.fact_check_outlined,
+          title: '绩效中心',
+          subtitle: [
+            if (_canSeeKpiPerformance == true) '业务绩效',
+            if (_hrPerformanceAccess.allowed) '绩效考核',
+            if (_hrPerformanceAccess.hr) '考核配置',
+            if (_hrPerformanceAccess.allowed &&
+                _hrPerformanceAccess.pendingCount > 0)
+              '${_hrPerformanceAccess.pendingCount} 项待办',
+          ].join(' · '),
+          icon: Icons.workspace_premium_rounded,
           color: DunesColors.resolve(context, _themePurple),
           enabled: true,
-          onTap: () => _open(_WorkbenchView.hrPerformance),
-        ),
-      if (!_session.isExternalUser && _hrPerformanceAccess.hr)
-        _WorkbenchTile(
-          title: '考核配置',
-          subtitle: '指标库 · 考核模板',
-          icon: Icons.tune_outlined,
-          color: DunesColors.resolve(context, _themePurple),
-          enabled: true,
-          onTap: () => _openMergedChoices(
-            title: '考核配置',
-            choices: [
-              _WorkbenchTile(
-                title: '指标库',
-                subtitle: '维护考核维度和评分标准',
-                icon: Icons.tune_outlined,
-                color: DunesColors.resolve(context, _themePurple),
-                enabled: true,
-                onTap: () => _openHrConfig(templates: false),
-              ),
-              _WorkbenchTile(
-                title: '考核模板',
-                subtitle: '按岗位组装最终考核表',
-                icon: Icons.assignment_outlined,
-                color: DunesColors.resolve(context, _themePurple),
-                enabled: true,
-                onTap: () => _openHrConfig(templates: true),
-              ),
-            ],
-          ),
+          onTap: () => _open(_WorkbenchView.performanceCenter),
         ),
       if (!_session.isExternalUser && _canSeePayrollReports == true)
         _WorkbenchTile(

@@ -70,6 +70,10 @@ class WeeklyReportItemModel {
     this.growthNote = '',
     this.receivableAmount,
     this.isHighlighted = false,
+    this.latestEvalLevel = '',
+    this.latestEvalComment = '',
+    this.reviewComment = '',
+    this.reportStatus = '',
   });
 
   int id;
@@ -90,6 +94,10 @@ class WeeklyReportItemModel {
   String growthNote;
   double? receivableAmount;
   bool isHighlighted;
+  String latestEvalLevel;
+  String latestEvalComment;
+  String reviewComment;
+  String reportStatus;
 
   factory WeeklyReportItemModel.fromJson(Map<String, dynamic> json) {
     return WeeklyReportItemModel(
@@ -111,6 +119,10 @@ class WeeklyReportItemModel {
       growthNote: '${json['growthNote'] ?? ''}',
       receivableAmount: (json['receivableAmount'] as num?)?.toDouble(),
       isHighlighted: json['isHighlighted'] == true,
+      latestEvalLevel: '${json['latestEvalLevel'] ?? ''}',
+      latestEvalComment: '${json['latestEvalComment'] ?? ''}',
+      reviewComment: '${json['reviewComment'] ?? ''}',
+      reportStatus: '${json['reportStatus'] ?? ''}',
     );
   }
 

@@ -326,7 +326,7 @@ class _NativeTaskDailyReportPageState extends State<NativeTaskDailyReportPage>
         _viewUserId = viewUserId;
         _viewUserName = viewUserName;
       }
-      _showCalendar = false;
+      _showCalendar = loadCalendar;
       _comment.clear();
     });
     if (loadCalendar) {
@@ -603,7 +603,16 @@ class _NativeTaskDailyReportPageState extends State<NativeTaskDailyReportPage>
                   children: [
                     InkWell(
                       borderRadius: BorderRadius.circular(8),
-                      onTap: widget.onBack,
+                      onTap: () {
+                        if (_showCalendar || _showHistory) {
+                          setState(() {
+                            _showCalendar = false;
+                            _showHistory = false;
+                          });
+                          return;
+                        }
+                        widget.onBack();
+                      },
                       child: Padding(
                         padding: EdgeInsets.symmetric(
                           horizontal: 4,
@@ -1056,8 +1065,9 @@ class _NativeTaskDailyReportPageState extends State<NativeTaskDailyReportPage>
             unawaited(
               _changeDate(
                 parsed,
-                viewUserId: _viewUserId,
-                viewUserName: _viewUserName,
+                setViewer: true,
+                viewUserId: null,
+                viewUserName: '',
               ),
             );
           },
@@ -1506,7 +1516,10 @@ class _NativeTaskDailyReportPageState extends State<NativeTaskDailyReportPage>
             activeColor: accent,
             onChanged: readOnly
                 ? null
-                : (v) => setState(() => line.progress = v),
+                : (v) {
+                    setState(() => line.progress = v);
+                    _queueDraftSave();
+                  },
           ),
           Text(
             '今日完成 *',

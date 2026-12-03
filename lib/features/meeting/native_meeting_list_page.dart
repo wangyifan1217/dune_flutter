@@ -725,6 +725,7 @@ class _NativeMeetingListPageState extends State<NativeMeetingListPage> {
       child: TextField(
         controller: _search,
         onChanged: _onKeywordChanged,
+        onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
         style: DunesTypography.sans(
           fontSize: 13.5,
           color: DunesColors.resolve(context, DunesColors.text),

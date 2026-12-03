@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import '../../core/platform/desktop_features.dart';
 import '../../core/theme/dunes_theme.dart';
 import '../auth/auth_session.dart';
+import '../funding_proposal/funding_proposal_overlay.dart';
+import '../proposal_intake/proposal_intake_overlay.dart';
 import '../robots/robot_markdown.dart';
 import '../tasks/native_task_detail_page.dart';
 import 'native_weekly_report_page.dart';
@@ -198,12 +200,6 @@ class _DualTreeWeeklyReportCardState extends State<DualTreeWeeklyReportCard> {
         .toList(growable: false);
   }
 
-  String _fmtMoney(double v) {
-    if (v <= 0) return '—';
-    if (v == v.roundToDouble()) return '¥${v.toStringAsFixed(0)}万';
-    return '¥${v.toStringAsFixed(1)}万';
-  }
-
   String _growthLabel(String g) => switch (g) {
     'high' => '强成长',
     'low' => '底座支撑',
@@ -239,9 +235,9 @@ class _DualTreeWeeklyReportCardState extends State<DualTreeWeeklyReportCard> {
         ? lines[1].trim()
         : '${widget.payload?['startDate'] ?? ''} – ${widget.payload?['endDate'] ?? ''}';
 
-    final recv =
-        (data?['receivableTotal'] as num?)?.toDouble() ??
-        (widget.payload?['receivableTotal'] as num?)?.toDouble() ??
+    final submittedCount =
+        (data?['submittedCount'] as num?)?.toInt() ??
+        (widget.payload?['submittedCount'] as num?)?.toInt() ??
         0;
     final hl =
         (data?['highlighted'] as num?)?.toInt() ??
@@ -389,9 +385,9 @@ class _DualTreeWeeklyReportCardState extends State<DualTreeWeeklyReportCard> {
                       children: [
                         Expanded(
                           child: _heroKpi(
-                            '归集应收',
-                            _fmtMoney(recv),
-                            '已归集口径',
+                            '已交周报',
+                            '$submittedCount 份',
+                            '共 $total 项推进',
                             const Color(0xFF9CF2DF),
                           ),
                         ),
@@ -466,7 +462,7 @@ class _DualTreeWeeklyReportCardState extends State<DualTreeWeeklyReportCard> {
                     children: [
                       _hdrCell('市场标签一', flex: 22),
                       _hdrCell('科技产品', flex: 24, leftBorder: border),
-                      _hdrCell('经营成果 · 成长 · 应收 · 时效', flex: 54, leftBorder: border),
+                      _hdrCell('经营成果 · 成长 · 时效', flex: 54, leftBorder: border),
                     ],
                   ),
                 ),
@@ -633,7 +629,7 @@ class _DualTreeWeeklyReportCardState extends State<DualTreeWeeklyReportCard> {
                 context,
                 eyebrow: '${group.marketTagL1} · 全部科技分支',
                 title:
-                    '${_fmtMoney(group.receivableTotal)} · 共 ${group.branches.fold<int>(0, (s, b) => s + b.items.length)} 项任务',
+                    '均进度 ${group.avgProgress}% · 共 ${group.branches.fold<int>(0, (s, b) => s + b.items.length)} 项任务',
                 items: [for (final b in group.branches) ...b.items],
               ),
               child: Container(
@@ -670,17 +666,6 @@ class _DualTreeWeeklyReportCardState extends State<DualTreeWeeklyReportCard> {
                         color: DunesColors.resolve(context, _ink3),
                       ),
                     ),
-                    if (group.receivableTotal > 0) ...[
-                      const SizedBox(height: 5),
-                      Text(
-                        _fmtMoney(group.receivableTotal),
-                        style: const TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w800,
-                          color: _teal,
-                        ),
-                      ),
-                    ],
                     if (group.channels.isNotEmpty) ...[
                       const SizedBox(height: 4),
                       Text(
@@ -732,7 +717,7 @@ class _DualTreeWeeklyReportCardState extends State<DualTreeWeeklyReportCard> {
         context,
         eyebrow: '${group.marketTagL1} ⇄ ${b.techProductL1}'
             '${b.techCapabilityL2.isNotEmpty ? '（${b.techCapabilityL2}）' : ''}',
-        title: '${_fmtMoney(b.receivableTotal)} · 进度 ${b.avgProgress}% · ${b.items.length} 项任务',
+        title: '进度 ${b.avgProgress}% · ${b.items.length} 项任务',
         items: b.items,
       ),
       child: Container(
@@ -838,16 +823,6 @@ class _DualTreeWeeklyReportCardState extends State<DualTreeWeeklyReportCard> {
                               color: DunesColors.resolve(context, _ink3),
                             ),
                           ),
-                          const Spacer(),
-                          if (b.receivableTotal > 0)
-                            Text(
-                              _fmtMoney(b.receivableTotal),
-                              style: const TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w800,
-                                color: _teal,
-                              ),
-                            ),
                         ],
                       ),
                       if (b.startDate.isNotEmpty || b.endDate.isNotEmpty || b.dueLabel.isNotEmpty) ...[
@@ -1019,6 +994,10 @@ class _DualTreeWeeklyReportCardState extends State<DualTreeWeeklyReportCard> {
                         itemBuilder: (ctx, i) {
                           final it = items[i];
                           final taskId = (it['taskId'] as num?)?.toInt() ?? 0;
+                          final proposalId =
+                              (it['proposalId'] as num?)?.toInt() ?? 0;
+                          final proposalKind =
+                              '${it['proposalKind'] ?? ''}'.trim();
                           final pct = (it['selfEvalProgress'] as num?)?.toInt() ?? 0;
                           final st = '${it['startDate'] ?? ''}';
                           final ed = '${it['endDate'] ?? ''}';
@@ -1027,7 +1006,18 @@ class _DualTreeWeeklyReportCardState extends State<DualTreeWeeklyReportCard> {
                           final (dInk, dBg) = _dueStyle(dueStatus);
                           final progColor = pct >= 100 ? _teal : _purple;
                           final outcome = '${it['businessOutcome'] ?? ''}'.trim();
-                          final canOpen = taskId > 0 && widget.session != null;
+                          final evalLevel =
+                              '${it['latestEvalLevel'] ?? ''}'.trim();
+                          final evalComment =
+                              '${it['latestEvalComment'] ?? ''}'.trim();
+                          final reviewComment =
+                              '${it['reviewComment'] ?? ''}'.trim();
+                          final reportStatus =
+                              '${it['reportStatus'] ?? ''}'.trim();
+                          final canOpenTask =
+                              taskId > 0 && widget.session != null;
+                          final canOpenProposal =
+                              proposalId > 0 && widget.session != null;
                           return Material(
                             color: DunesColors.resolve(
                               ctx,
@@ -1037,9 +1027,15 @@ class _DualTreeWeeklyReportCardState extends State<DualTreeWeeklyReportCard> {
                             borderRadius: BorderRadius.circular(14),
                             child: InkWell(
                               borderRadius: BorderRadius.circular(14),
-                              onTap: canOpen
+                              onTap: canOpenTask
                                   ? () => _openTaskDetail(ctx, taskId)
-                                  : null,
+                                  : (canOpenProposal
+                                        ? () => _openProposalDetail(
+                                            ctx,
+                                            proposalId,
+                                            proposalKind: proposalKind,
+                                          )
+                                        : null),
                               child: Container(
                                 padding: const EdgeInsets.all(12),
                                 decoration: BoxDecoration(
@@ -1053,6 +1049,28 @@ class _DualTreeWeeklyReportCardState extends State<DualTreeWeeklyReportCard> {
                                   children: [
                                     Row(
                                       children: [
+                                        if (reportStatus == 'submitted') ...[
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 5,
+                                              vertical: 1.5,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFFFCF3E2),
+                                              borderRadius:
+                                                  BorderRadius.circular(4),
+                                            ),
+                                            child: const Text(
+                                              '待复核',
+                                              style: TextStyle(
+                                                fontSize: 9.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: Color(0xFFDE8800),
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 6),
+                                        ],
                                         Expanded(
                                           child: Text(
                                             '${it['taskTitle'] ?? '未命名任务'}',
@@ -1063,7 +1081,26 @@ class _DualTreeWeeklyReportCardState extends State<DualTreeWeeklyReportCard> {
                                             ),
                                           ),
                                         ),
-                                        if (canOpen)
+                                        if (canOpenProposal)
+                                          GestureDetector(
+                                            onTap: () => _openProposalDetail(
+                                              ctx,
+                                              proposalId,
+                                              proposalKind: proposalKind,
+                                            ),
+                                            child: const Padding(
+                                              padding: EdgeInsets.only(right: 8),
+                                              child: Text(
+                                                '查看提案 ›',
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: _teal,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        if (canOpenTask)
                                           const Text(
                                             '进度与评价 ›',
                                             style: TextStyle(
@@ -1081,6 +1118,55 @@ class _DualTreeWeeklyReportCardState extends State<DualTreeWeeklyReportCard> {
                                         style: TextStyle(
                                           fontSize: 11.5,
                                           color: DunesColors.resolve(ctx, _ink2),
+                                        ),
+                                      ),
+                                    ],
+                                    if (evalComment.isNotEmpty ||
+                                        reviewComment.isNotEmpty) ...[
+                                      const SizedBox(height: 6),
+                                      Container(
+                                        width: double.infinity,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 5,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFF3F0FA),
+                                          borderRadius: BorderRadius.circular(8),
+                                        ),
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            if (evalComment.isNotEmpty)
+                                              Text(
+                                                evalLevel.isNotEmpty
+                                                    ? '任务评价（$evalLevel）：$evalComment'
+                                                    : '任务评论：$evalComment',
+                                                maxLines: 2,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  color: DunesColors.resolve(
+                                                    ctx,
+                                                    _ink2,
+                                                  ),
+                                                ),
+                                              ),
+                                            if (reviewComment.isNotEmpty)
+                                              Text(
+                                                '复核评语：$reviewComment',
+                                                maxLines: 2,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  color: DunesColors.resolve(
+                                                    ctx,
+                                                    _ink2,
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
                                         ),
                                       ),
                                     ],
@@ -1155,6 +1241,28 @@ class _DualTreeWeeklyReportCardState extends State<DualTreeWeeklyReportCard> {
           ),
         ),
       ),
+    );
+  }
+
+  Future<void> _openProposalDetail(
+    BuildContext ctx,
+    int proposalId, {
+    String proposalKind = '',
+  }) async {
+    final s = widget.session;
+    if (s == null || proposalId <= 0) return;
+    if (proposalKind.trim().toLowerCase() == 'funding') {
+      await showFundingProposalOverlay(
+        context: ctx,
+        session: s,
+        proposalId: proposalId,
+      );
+      return;
+    }
+    await showProposalIntakeOverlay(
+      context: ctx,
+      session: s,
+      proposalId: proposalId,
     );
   }
 
@@ -1253,7 +1361,6 @@ class DualTreeWeeklyReportShareTile extends StatelessWidget {
     final period = lines.length > 1 && !lines[1].startsWith('#')
         ? lines[1].trim()
         : '查看双树周报';
-    final recv = (payload?['receivableTotal'] as num?)?.toDouble() ?? 0;
     final hl = (payload?['highlighted'] as num?)?.toInt() ?? 0;
     final overdue = (payload?['overdueCount'] as num?)?.toInt() ?? 0;
 
@@ -1392,12 +1499,6 @@ class DualTreeWeeklyReportShareTile extends StatelessWidget {
                       spacing: 6,
                       runSpacing: 4,
                       children: [
-                        if (recv > 0)
-                          _miniTag(
-                            '应收 ¥${recv.toStringAsFixed(0)}万',
-                            const Color(0xFF0B7A6E),
-                            const Color(0xFFE7F7F4),
-                          ),
                         if (hl > 0)
                           _miniTag(
                             '★ 高亮 $hl 项',

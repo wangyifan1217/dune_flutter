@@ -51,6 +51,7 @@ class NativeWorkProfilePerfPage extends StatefulWidget {
     super.key,
     required this.session,
     required this.onBack,
+    this.embedded = false,
     this.score,
     this.initialMonth,
     this.now,
@@ -64,6 +65,7 @@ class NativeWorkProfilePerfPage extends StatefulWidget {
 
   final AuthSession session;
   final VoidCallback onBack;
+  final bool embedded;
   final WorkProfileKpiScore? score;
   final DateTime? initialMonth;
   final DateTime? now;
@@ -319,28 +321,73 @@ class _NativeWorkProfilePerfPageState extends State<NativeWorkProfilePerfPage> {
         role: DunesColorRole.surface,
       ),
       child: SafeArea(
+        top: !widget.embedded,
         bottom: false,
         child: Column(
           children: [
-            _Header(
-              onBack: widget.onBack,
-              onAppeal: hasScore ? () => unawaited(_openAppeal()) : null,
-              appealed: _appeals.any((a) => a.isOpen),
-            ),
+            if (!widget.embedded)
+              _Header(
+                onBack: widget.onBack,
+                onAppeal: hasScore ? () => unawaited(_openAppeal()) : null,
+                appealed: _appeals.any((a) => a.isOpen),
+              ),
             Expanded(
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
                 children: [
-                  WorkProfileMonthBar(
-                    label: formatKpiMonthLabel(_month),
-                    canPrev: canPrev,
-                    canNext: canNext,
-                    onPrev: () => _shiftMonth(-1),
-                    onNext: () => _shiftMonth(1),
-                    onPick: _pickMonth,
-                    monthKey: const Key('work-profile-perf-month'),
-                    prevKey: const Key('work-profile-perf-month-prev'),
-                    nextKey: const Key('work-profile-perf-month-next'),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: WorkProfileMonthBar(
+                          label: formatKpiMonthLabel(_month),
+                          canPrev: canPrev,
+                          canNext: canNext,
+                          onPrev: () => _shiftMonth(-1),
+                          onNext: () => _shiftMonth(1),
+                          onPick: _pickMonth,
+                          monthKey: const Key('work-profile-perf-month'),
+                          prevKey: const Key('work-profile-perf-month-prev'),
+                          nextKey: const Key('work-profile-perf-month-next'),
+                        ),
+                      ),
+                      if (widget.embedded && hasScore) ...[
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          onPressed: () => unawaited(_openAppeal()),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: DunesColors.resolve(
+                              context,
+                              _perfAccent,
+                            ),
+                            side: BorderSide(
+                              color: DunesColors.resolve(
+                                context,
+                                _perfAccent,
+                              ).withValues(alpha: 0.35),
+                            ),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
+                            visualDensity: VisualDensity.compact,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          icon: const Icon(
+                            Icons.rate_review_outlined,
+                            size: 14,
+                          ),
+                          label: Text(
+                            _appeals.any((a) => a.isOpen) ? '查看申诉' : '申诉',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                   const SizedBox(height: 12),
                   if (_loading)

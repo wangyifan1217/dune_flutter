@@ -356,47 +356,53 @@ class _TaskLinkSectionState extends State<TaskLinkSection> {
 
   Future<void> _editDescription() async {
     final ctrl = TextEditingController(text: widget.task.description);
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('任务描述'),
-        content: SizedBox(
-          width: 420,
-          child: TextField(
-            controller: ctrl,
-            maxLines: 5,
-            autofocus: true,
-            decoration: InputDecoration(
-              hintText: '写清楚任务内容与目标，AI 会自动关联相关会议纪要',
-              filled: true,
-              fillColor: DunesColors.resolve(
-                ctx,
-                const Color(0xFFF5F6F8),
-                role: DunesColorRole.surface,
-              ),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-                borderSide: BorderSide.none,
+    bool? ok;
+    String text = '';
+    try {
+      ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Text('任务描述'),
+          content: SizedBox(
+            width: 420,
+            child: TextField(
+              controller: ctrl,
+              maxLines: 5,
+              autofocus: true,
+              decoration: InputDecoration(
+                hintText: '写清楚任务内容与目标，AI 会自动关联相关会议纪要',
+                filled: true,
+                fillColor: DunesColors.resolve(
+                  ctx,
+                  const Color(0xFFF5F6F8),
+                  role: DunesColorRole.surface,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide.none,
+                ),
               ),
             ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: _purple),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('保存'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: _purple),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('保存'),
-          ),
-        ],
-      ),
-    );
+      );
+      text = ctrl.text.trim();
+    } finally {
+      ctrl.dispose();
+    }
     if (ok != true || !mounted) return;
-    final text = ctrl.text.trim();
     if (text.isEmpty || text == widget.task.description.trim()) return;
     setState(() => _busy = true);
     try {

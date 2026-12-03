@@ -245,152 +245,214 @@ class _TaskProposalBindSectionState extends State<TaskProposalBindSection> {
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: border),
       ),
-      child: Row(
-        children: [
-          Container(
-            width: 30,
-            height: 30,
-            decoration: BoxDecoration(
-              color: DunesColors.resolve(
-                context,
-                _proposalId == null ? _purpleFill : kFill,
-                role: DunesColorRole.surface,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isNarrow = constraints.maxWidth < 460;
+          final headerRow = Row(
+            children: [
+              Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  color: DunesColors.resolve(
+                    context,
+                    _proposalId == null ? _purpleFill : kFill,
+                    role: DunesColorRole.surface,
+                  ),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(
+                  Icons.description_outlined,
+                  size: 16,
+                  color: _proposalId == null ? _purple : kInk,
+                ),
               ),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Icon(
-              Icons.description_outlined,
-              size: 16,
-              color: _proposalId == null ? _purple : kInk,
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: _loading
-                ? Text(
-                    '正在读取关联提案…',
-                    style: DunesTypography.sans(
-                      context: context,
-                      fontSize: 12,
-                      color: DunesColors.resolve(context, DunesColors.text3),
-                    ),
-                  )
-                : _proposalId == null
-                ? Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '关联提案（销售 / 采购 / 资金）',
+              const SizedBox(width: 10),
+              Expanded(
+                child: _loading
+                    ? Text(
+                        '正在读取关联提案…',
                         style: DunesTypography.sans(
                           context: context,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
+                          fontSize: 12,
+                          color: DunesColors.resolve(context, DunesColors.text3),
                         ),
-                      ),
-                      Text(
-                        '暂未绑定提案（绑定后可在对应提案详情中直接跟踪此任务进度）',
-                        style: DunesTypography.sans(
-                          context: context,
-                          fontSize: 11,
-                          color: DunesColors.resolve(
-                            context,
-                            DunesColors.text3,
-                          ),
-                        ),
-                      ),
-                    ],
-                  )
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
+                      )
+                    : _proposalId == null
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 1,
+                          Text(
+                            '关联提案（销售 / 采购 / 资金）',
+                            style: DunesTypography.sans(
+                              context: context,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
                             ),
-                            decoration: BoxDecoration(
+                          ),
+                          Text(
+                            '暂未绑定提案（绑定后可在对应提案详情中直接跟踪此任务进度）',
+                            style: DunesTypography.sans(
+                              context: context,
+                              fontSize: 11,
                               color: DunesColors.resolve(
                                 context,
-                                kFill,
-                                role: DunesColorRole.surface,
-                              ),
-                              borderRadius: BorderRadius.circular(5),
-                            ),
-                            child: Text(
-                              kLabel,
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w800,
-                                color: kInk,
+                                DunesColors.text3,
                               ),
                             ),
                           ),
-                          const SizedBox(width: 6),
+                        ],
+                      )
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 1,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: DunesColors.resolve(
+                                    context,
+                                    kFill,
+                                    role: DunesColorRole.surface,
+                                  ),
+                                  borderRadius: BorderRadius.circular(5),
+                                ),
+                                child: Text(
+                                  kLabel,
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800,
+                                    color: kInk,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                '#$_proposalId',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: kInk,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 3),
                           Text(
-                            '#$_proposalId',
-                            style: TextStyle(
-                              fontSize: 10.5,
+                            _proposalTitle.isNotEmpty
+                                ? _proposalTitle
+                                : '$kLabel #$_proposalId',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: DunesTypography.sans(
+                              context: context,
+                              fontSize: 13,
                               fontWeight: FontWeight.w700,
-                              color: kInk,
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 3),
-                      Text(
-                        _proposalTitle.isNotEmpty
-                            ? _proposalTitle
-                            : '$kLabel #$_proposalId',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: DunesTypography.sans(
-                          context: context,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
+              ),
+              if (!isNarrow) ...[
+                if (!_loading && _proposalId != null)
+                  TextButton(
+                    onPressed: () {
+                      if (_proposalKind == 'funding') {
+                        unawaited(
+                          showFundingProposalOverlay(
+                            context: context,
+                            session: widget.session,
+                            proposalId: _proposalId!,
+                          ),
+                        );
+                      } else {
+                        unawaited(
+                          showProposalIntakeChange(
+                            context: context,
+                            session: widget.session,
+                            proposalId: _proposalId!,
+                          ),
+                        );
+                      }
+                    },
+                    child: Text(_proposalKind == 'funding' ? '查看提案' : '提案变更'),
+                  ),
+                if (!_loading && widget.canEdit) ...[
+                  if (_proposalId != null)
+                    IconButton(
+                      tooltip: '解除绑定',
+                      onPressed: _saving ? null : _unbind,
+                      icon: const Icon(Icons.link_off_rounded, size: 17),
+                    ),
+                  OutlinedButton.icon(
+                    onPressed: _saving ? null : _pickAndBind,
+                    icon: const Icon(Icons.add_link_rounded, size: 15),
+                    label: Text(_proposalId == null ? '绑定提案' : '更换'),
+                  ),
+                ],
+              ],
+            ],
+          );
+          if (!isNarrow) return headerRow;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              headerRow,
+              if (!_loading && (_proposalId != null || widget.canEdit)) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.end,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (_proposalId != null)
+                      TextButton(
+                        onPressed: () {
+                          if (_proposalKind == 'funding') {
+                            unawaited(
+                              showFundingProposalOverlay(
+                                context: context,
+                                session: widget.session,
+                                proposalId: _proposalId!,
+                              ),
+                            );
+                          } else {
+                            unawaited(
+                              showProposalIntakeChange(
+                                context: context,
+                                session: widget.session,
+                                proposalId: _proposalId!,
+                              ),
+                            );
+                          }
+                        },
+                        child: Text(
+                          _proposalKind == 'funding' ? '查看提案' : '提案变更',
                         ),
                       ),
-                    ],
-                  ),
-          ),
-          if (!_loading && _proposalId != null)
-            TextButton(
-              onPressed: () {
-                if (_proposalKind == 'funding') {
-                  unawaited(
-                    showFundingProposalOverlay(
-                      context: context,
-                      session: widget.session,
-                      proposalId: _proposalId!,
-                    ),
-                  );
-                } else {
-                  unawaited(
-                    showProposalIntakeChange(
-                      context: context,
-                      session: widget.session,
-                      proposalId: _proposalId!,
-                    ),
-                  );
-                }
-              },
-              child: Text(_proposalKind == 'funding' ? '查看提案' : '提案变更'),
-            ),
-          if (!_loading && widget.canEdit) ...[
-            if (_proposalId != null)
-              IconButton(
-                tooltip: '解除绑定',
-                onPressed: _saving ? null : _unbind,
-                icon: const Icon(Icons.link_off_rounded, size: 17),
-              ),
-            OutlinedButton.icon(
-              onPressed: _saving ? null : _pickAndBind,
-              icon: const Icon(Icons.add_link_rounded, size: 15),
-              label: Text(_proposalId == null ? '绑定提案' : '更换'),
-            ),
-          ],
-        ],
+                    if (widget.canEdit && _proposalId != null)
+                      IconButton(
+                        tooltip: '解除绑定',
+                        onPressed: _saving ? null : _unbind,
+                        icon: const Icon(Icons.link_off_rounded, size: 17),
+                      ),
+                    if (widget.canEdit)
+                      OutlinedButton.icon(
+                        onPressed: _saving ? null : _pickAndBind,
+                        icon: const Icon(Icons.add_link_rounded, size: 15),
+                        label: Text(_proposalId == null ? '绑定提案' : '更换'),
+                      ),
+                  ],
+                ),
+              ],
+            ],
+          );
+        },
       ),
     );
   }

@@ -961,25 +961,28 @@ class _BizHubState extends State<LighthouseBizHubPage> {
             button: true,
             label: _searching ? '收起搜索' : '搜索',
             excludeSemantics: true,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () {
-                setState(() => _searching = !_searching);
-                if (!_searching && _keyword.isNotEmpty) {
-                  _searchCtl.clear();
-                  _keyword = '';
-                  unawaited(_loadList());
-                }
-              },
-              child: Container(
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(
-                  color: _bg(context, _searching ? _kLavender : Colors.white),
-                  shape: BoxShape.circle,
-                  border: Border.all(color: _ln(context, _kEdge), width: 0.9),
+            child: TapRegion(
+              groupId: 'lighthouse_biz_search',
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  setState(() => _searching = !_searching);
+                  if (!_searching && _keyword.isNotEmpty) {
+                    _searchCtl.clear();
+                    _keyword = '';
+                    unawaited(_loadList());
+                  }
+                },
+                child: Container(
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(
+                    color: _bg(context, _searching ? _kLavender : Colors.white),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: _ln(context, _kEdge), width: 0.9),
+                  ),
+                  child: Icon(_searching ? Icons.close_rounded : Icons.search_rounded, size: 16, color: _fg(context, _kDeep)),
                 ),
-                child: Icon(_searching ? Icons.close_rounded : Icons.search_rounded, size: 16, color: _fg(context, _kDeep)),
               ),
             ),
           ),
@@ -990,26 +993,35 @@ class _BizHubState extends State<LighthouseBizHubPage> {
 
   Widget _searchField(BuildContext context) {
     final hint = _tab == _BizTab.product || _tab == _BizTab.settlement ? '产品名称或编码' : '名称、简称或编码';
-    return TextField(
-      controller: _searchCtl,
-      autofocus: true,
-      textInputAction: TextInputAction.search,
-      style: _sans(context, size: 13.5),
-      decoration: InputDecoration(
-        isDense: true,
-        hintText: hint,
-        hintStyle: _sans(context, size: 13, color: _kMute),
-        prefixIcon: Icon(Icons.search_rounded, size: 17, color: _fg(context, _kMute)),
-        prefixIconConstraints: const BoxConstraints(minWidth: 34),
-        filled: true,
-        fillColor: _bg(context, _kPanel),
-        contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 10),
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
-      ),
-      onSubmitted: (v) {
-        _keyword = v.trim();
-        unawaited(_loadList());
+    return TapRegion(
+      groupId: 'lighthouse_biz_search',
+      onTapOutside: (_) {
+        FocusManager.instance.primaryFocus?.unfocus();
+        if (_searchCtl.text.trim().isEmpty && _searching) {
+          setState(() => _searching = false);
+        }
       },
+      child: TextField(
+        controller: _searchCtl,
+        autofocus: true,
+        textInputAction: TextInputAction.search,
+        style: _sans(context, size: 13.5),
+        decoration: InputDecoration(
+          isDense: true,
+          hintText: hint,
+          hintStyle: _sans(context, size: 13, color: _kMute),
+          prefixIcon: Icon(Icons.search_rounded, size: 17, color: _fg(context, _kMute)),
+          prefixIconConstraints: const BoxConstraints(minWidth: 34),
+          filled: true,
+          fillColor: _bg(context, _kPanel),
+          contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 10),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+        ),
+        onSubmitted: (v) {
+          _keyword = v.trim();
+          unawaited(_loadList());
+        },
+      ),
     );
   }
 

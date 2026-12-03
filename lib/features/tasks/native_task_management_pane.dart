@@ -64,6 +64,7 @@ class _NativeTaskManagementPaneState extends State<NativeTaskManagementPane> {
   bool _loading = false;
   bool _saving = false;
   bool _syncingCalendar = false;
+  bool _hrbpInSubpage = false;
 
   bool _reportReminderEnabled = true;
   bool _recurringTaskEnabled = true;
@@ -586,7 +587,8 @@ class _NativeTaskManagementPaneState extends State<NativeTaskManagementPane> {
           ),
           child: Column(
             children: [
-              _buildHeader(),
+              if (!(_section == TaskManagementSection.team && _hrbpInSubpage))
+                _buildHeader(),
               Expanded(
                 child: DunesBlurExpandSwitcher(
                   isBack: _section == TaskManagementSection.home,
@@ -664,7 +666,20 @@ class _NativeTaskManagementPaneState extends State<NativeTaskManagementPane> {
   Widget _buildBody() {
     if (_section == TaskManagementSection.home) return _buildHome();
     if (_section == TaskManagementSection.team) {
-      return NativeTaskHrbpPane(session: widget.session);
+      return NativeTaskHrbpPane(
+        session: widget.session,
+        onBackToTasks: () => _select(TaskManagementSection.home),
+        onChromeChanged: (chrome) {
+          final inSub = chrome.hideShellHeader;
+          if (inSub != _hrbpInSubpage && mounted) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted && inSub != _hrbpInSubpage) {
+                setState(() => _hrbpInSubpage = inSub);
+              }
+            });
+          }
+        },
+      );
     }
     if (_section == TaskManagementSection.probation) {
       return NativeTaskProbationPane(

@@ -88,6 +88,7 @@ class _NativeContactsPageState extends State<NativeContactsPage> {
 
   bool _loading = true;
   bool _searchOpen = false;
+  DateTime? _searchCollapsedOutsideAt;
   bool _groupPickMode = false;
   bool _creating = false;
   bool _alphaMode = false;
@@ -670,6 +671,14 @@ class _NativeContactsPageState extends State<NativeContactsPage> {
                       widget.onOpenGlobalSearch!();
                       return;
                     }
+                    final closedAt = _searchCollapsedOutsideAt;
+                    if (!_searchOpen &&
+                        closedAt != null &&
+                        DateTime.now().difference(closedAt) <
+                            const Duration(milliseconds: 250)) {
+                      _searchCollapsedOutsideAt = null;
+                      return;
+                    }
                     setState(() {
                       _searchOpen = !_searchOpen;
                       if (!_searchOpen) {
@@ -680,64 +689,75 @@ class _NativeContactsPageState extends State<NativeContactsPage> {
                 ),
               ),
               if (_searchOpen || _groupPickMode)
-                ColoredBox(
-                  color: DunesColors.resolve(
-                    context,
-                    DunesColors.bgApp,
-                    role: DunesColorRole.surface,
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 10,
-                      ),
-                      decoration: BoxDecoration(
-                        color: DunesColors.resolve(
-                          context,
-                          Colors.white,
-                          role: DunesColorRole.surface,
+                TapRegion(
+                  onTapOutside: (_) {
+                    FocusManager.instance.primaryFocus?.unfocus();
+                    if (!_groupPickMode &&
+                        _searchOpen &&
+                        _searchController.text.trim().isEmpty) {
+                      _searchCollapsedOutsideAt = DateTime.now();
+                      setState(() => _searchOpen = false);
+                    }
+                  },
+                  child: ColoredBox(
+                    color: DunesColors.resolve(
+                      context,
+                      DunesColors.bgApp,
+                      role: DunesColorRole.surface,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
                         ),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.search_rounded,
-                            size: 18,
-                            color: DunesColors.resolve(
-                              context,
-                              DunesColors.text3,
-                            ),
+                        decoration: BoxDecoration(
+                          color: DunesColors.resolve(
+                            context,
+                            Colors.white,
+                            role: DunesColorRole.surface,
                           ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: TextField(
-                              controller: _searchController,
-                              onChanged: _onSearchChanged,
-                              autofocus: _searchOpen && !_groupPickMode,
-                              style: DunesTypography.sans(
-                                fontSize: 14,
-                                context: context,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.search_rounded,
+                              size: 18,
+                              color: DunesColors.resolve(
+                                context,
+                                DunesColors.text3,
                               ),
-                              textInputAction: TextInputAction.search,
-                              decoration: InputDecoration(
-                                isDense: true,
-                                border: InputBorder.none,
-                                hintText: '搜索姓名',
-                                hintStyle: DunesTypography.sans(
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: TextField(
+                                controller: _searchController,
+                                onChanged: _onSearchChanged,
+                                autofocus: _searchOpen && !_groupPickMode,
+                                style: DunesTypography.sans(
                                   fontSize: 14,
-                                  color: DunesColors.resolve(
-                                    context,
-                                    DunesColors.text3,
-                                  ),
                                   context: context,
+                                ),
+                                textInputAction: TextInputAction.search,
+                                decoration: InputDecoration(
+                                  isDense: true,
+                                  border: InputBorder.none,
+                                  hintText: '搜索姓名',
+                                  hintStyle: DunesTypography.sans(
+                                    fontSize: 14,
+                                    color: DunesColors.resolve(
+                                      context,
+                                      DunesColors.text3,
+                                    ),
+                                    context: context,
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),

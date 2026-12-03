@@ -158,28 +158,6 @@ class _NativeTaskActionViewState extends State<NativeTaskActionView> {
       showDunesCenterToast(context, '请填写评价意见');
       return;
     }
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Text(_isProgress ? '确认更新进度' : '确认提交评价'),
-        content: Text(
-          _isProgress ? '将进度更新为 ${_pct.round()}%，确认吗？' : '确认提交这条评价吗？',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: _accent),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('确认'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
     setState(() => _saving = true);
     try {
       if (_isProgress) {

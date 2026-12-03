@@ -177,15 +177,14 @@ class _NativeTaskGoalReportPageState extends State<NativeTaskGoalReportPage> {
   );
 
   Widget _goal(Map row) {
-    final id = (row['goalId'] as num).toInt();
+    final id = (row['goalId'] as num?)?.toInt() ?? 0;
     final owner = _names['${row['ownerId']}'] ?? '—';
     final progress = row['progress'] ?? 0;
     final submittedAt = DateTime.tryParse('${row['submittedAt'] ?? ''}')
-        ?.toUtc()
-        .add(const Duration(hours: 8));
+        ?.toLocal();
     final date = submittedAt == null
         ? row['reportDate'] ?? '—'
-        : submittedAt.toIso8601String().substring(0, 16).replaceFirst('T', ' ');
+        : '${submittedAt.year}-${submittedAt.month.toString().padLeft(2, '0')}-${submittedAt.day.toString().padLeft(2, '0')} ${submittedAt.hour.toString().padLeft(2, '0')}:${submittedAt.minute.toString().padLeft(2, '0')}';
     final blockers = '${row['blockers'] ?? ''}';
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
@@ -237,7 +236,23 @@ class _NativeTaskGoalReportPageState extends State<NativeTaskGoalReportPage> {
   }) => FutureBuilder<Map<String, dynamic>>(
     future: future,
     builder: (context, snapshot) {
-      if (snapshot.hasError) return const ListTile(title: Text('加载日报记录失败'));
+      if (snapshot.hasError) {
+        return ListTile(
+          title: const Text('加载日报记录失败'),
+          trailing: TextButton(
+            onPressed: () {
+              final retry = widget.api.goalReportProgress(
+                from: _period.start,
+                to: _period.end,
+                goalId: id,
+                page: page,
+              );
+              setState(() => _history[id] = retry);
+            },
+            child: const Text('重试'),
+          ),
+        );
+      }
       final data = snapshot.data;
       if (data == null) {
         return const Padding(

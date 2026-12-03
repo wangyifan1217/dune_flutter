@@ -12,7 +12,6 @@ import '../../core/theme/dunes_theme.dart';
 import '../../core/widgets/dunes_month_picker.dart';
 import '../../core/widgets/cached_network_image.dart';
 import '../auth/auth_session.dart';
-import '../hr_performance/hr_performance_screen.dart';
 import '../auth/qr_login_scan_page.dart';
 import '../attendance/native_attendance_page.dart';
 import '../conversation/comm_unread_notifier.dart';
@@ -1587,12 +1586,9 @@ class _NativeMyWorkProfileCenterPageState
                   onApproval: () => widget.onOpenB3(),
                   onMeeting: () => widget.navigation.go('MM-L'),
                   onKnowledge: () => widget.navigation.go('K1'),
-                  onHrPerformance: widget.session.isExternalUser
+                  onPerformanceCenter: widget.session.isExternalUser
                       ? null
-                      : () => HrPerformanceNavigation.open(),
-                  onPerformance: widget.session.isExternalUser
-                      ? null
-                      : () => widget.navigation.go('B2PERF'),
+                      : () => widget.navigation.go('B2PERF_CENTER'),
                   onWorkbench:
                       !isDesktopCommOnly && !widget.session.isExternalUser
                       ? () {

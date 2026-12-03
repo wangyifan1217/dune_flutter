@@ -233,8 +233,14 @@ class _TaskAiAnalysisPanelState extends State<_TaskAiAnalysisPanel> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = '$e';
+        // 已有分析记录时不因轮询瞬断清空列表
+        if (_items.isEmpty) {
+          _error = '$e';
+        }
       });
+      if (_items.isNotEmpty) {
+        _schedulePoll();
+      }
     }
   }
 

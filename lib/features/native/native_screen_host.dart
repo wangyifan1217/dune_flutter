@@ -1,5 +1,6 @@
 import '../hr_performance/hr_performance_notice_page.dart';
 import '../hr_performance/hr_performance_screen.dart';
+import '../profile/performance_center_page.dart';
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
@@ -4970,6 +4971,11 @@ class _NativeScreenHostState extends State<NativeScreenHost>
           onOpenProposal: (item) =>
               _openProposalDetail(item, from: 'B2BUSINESS'),
         );
+      case performanceCenterScreenId:
+        return PerformanceCenterPage(
+          session: widget.session,
+          onBack: widget.navigation.back,
+        );
       case 'B2PERF':
         return NativeWorkProfilePerfPage(
           session: widget.session,
@@ -6179,6 +6185,7 @@ class _NativeScreenHostState extends State<NativeScreenHost>
       'B2COLLAB',
       'B2KNOWLEDGE',
       'B2BUSINESS',
+      performanceCenterScreenId,
       'B2PERF',
       'B2HR',
       'B2SALES',

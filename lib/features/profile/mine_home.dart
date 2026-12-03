@@ -598,6 +598,7 @@ Future<void> showMineCreateSheet(
   VoidCallback? onWorkbench,
   VoidCallback? onPerformance,
   VoidCallback? onHrPerformance,
+  VoidCallback? onPerformanceCenter,
   bool showProposals = true,
 }) {
   Widget buildGlassPanel(BuildContext ctx, {required bool isDialog}) {
@@ -989,28 +990,41 @@ Future<void> showMineCreateSheet(
                       subtitle: '查看组织文档与知识沉淀',
                       onTap: onKnowledge,
                     ),
-                    if (onHrPerformance != null)
+                    if (onPerformanceCenter != null)
                       option(
-                        icon: Icons.fact_check_outlined,
+                        icon: Icons.workspace_premium_rounded,
                         iconGradient: const [
                           Color(0xFF7B5CD8),
                           Color(0xFF552D8E),
                         ],
-                        title: '绩效考核',
-                        subtitle: '查看考核进度与任务证据',
-                        onTap: onHrPerformance,
-                      ),
-                    if (onPerformance != null)
-                      option(
-                        icon: Icons.insights_outlined,
-                        iconGradient: const [
-                          Color(0xFF8C5A91),
-                          Color(0xFF6D4574),
-                        ],
-                        title: '绩效',
-                        subtitle: '查看已发布的月度绩效与得分',
-                        onTap: onPerformance,
-                      ),
+                        title: '绩效中心',
+                        subtitle: '查看月度业务绩效与绩效考核进度',
+                        onTap: onPerformanceCenter,
+                      )
+                    else ...[
+                      if (onHrPerformance != null)
+                        option(
+                          icon: Icons.fact_check_outlined,
+                          iconGradient: const [
+                            Color(0xFF7B5CD8),
+                            Color(0xFF552D8E),
+                          ],
+                          title: '绩效考核',
+                          subtitle: '查看考核进度与任务证据',
+                          onTap: onHrPerformance,
+                        ),
+                      if (onPerformance != null)
+                        option(
+                          icon: Icons.insights_outlined,
+                          iconGradient: const [
+                            Color(0xFF8C5A91),
+                            Color(0xFF6D4574),
+                          ],
+                          title: '绩效',
+                          subtitle: '查看已发布的月度绩效与得分',
+                          onTap: onPerformance,
+                        ),
+                    ],
                     Padding(
                       padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
                       child: Text(

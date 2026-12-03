@@ -724,7 +724,8 @@ class _NativeTaskDetailViewState extends State<NativeTaskDetailView> {
     if (ok != true || !mounted) return;
     setState(() => _busy = true);
     try {
-      await _api.deleteProgressLog(widget.taskId, log.id);
+      final targetTaskId = log.taskId > 0 ? log.taskId : widget.taskId;
+      await _api.deleteProgressLog(targetTaskId, log.id);
       await _reload();
       if (mounted) showDunesCenterToast(context, '已删除');
     } catch (e) {
@@ -763,7 +764,8 @@ class _NativeTaskDetailViewState extends State<NativeTaskDetailView> {
     if (ok != true || !mounted) return;
     setState(() => _busy = true);
     try {
-      await _api.deleteEvalLog(widget.taskId, log.id);
+      final targetTaskId = log.taskId > 0 ? log.taskId : widget.taskId;
+      await _api.deleteEvalLog(targetTaskId, log.id);
       await _reload();
       if (mounted) showDunesCenterToast(context, '已删除');
     } catch (e) {
@@ -850,7 +852,10 @@ class _NativeTaskDetailViewState extends State<NativeTaskDetailView> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (!task.isPending)
+                  if (!widget.forceReadOnly &&
+                      !_viewOnly &&
+                      !_pendingChangeLocked &&
+                      !task.isPending)
                     TextButton(
                       onPressed: _busy ? null : () => _openProgressFor(task),
                       style: TextButton.styleFrom(
@@ -882,58 +887,6 @@ class _NativeTaskDetailViewState extends State<NativeTaskDetailView> {
     );
   }
 
-  Widget _subgoalProgressRow(TaskItem task) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        decoration: BoxDecoration(
-          color: DunesColors.resolve(
-            context,
-            Colors.white,
-            role: DunesColorRole.surface,
-          ),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: DunesColors.resolve(
-              context,
-              const Color(0xFFE8EAED),
-              role: DunesColorRole.border,
-            ),
-          ),
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                task.title.trim().isEmpty ? '未命名子目标' : task.title.trim(),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Text(
-              _shortDate(task.latestProgressAt),
-              style: TextStyle(
-                fontSize: 12,
-                color: DunesColors.resolve(context, DunesColors.text3),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Text(
-              '${task.progressPct}%',
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 
   String _activityKind(TaskDetail d, int logTaskId, bool isSubtask) {
     if (!d.task.isMain) return '子目标';
@@ -1568,14 +1521,14 @@ class _NativeTaskDetailViewState extends State<NativeTaskDetailView> {
           )
         : d == null
         ? const SizedBox.shrink()
-        : RefreshIndicator(
-            onRefresh: _reload,
-            color: _themePurple,
-            child: ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 40),
-              children: [
-                LayoutBuilder(
+        : Column(
+            children: [
+              Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 960),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
+                    child: LayoutBuilder(
                   builder: (context, constraints) {
                     final back = InkWell(
                       borderRadius: BorderRadius.circular(12),
@@ -1724,6 +1677,29 @@ class _NativeTaskDetailViewState extends State<NativeTaskDetailView> {
                     );
                   },
                 ),
+                  ),
+                ),
+              ),
+              Divider(
+                height: 1,
+                thickness: 0.6,
+                color: DunesColors.resolve(
+                  context,
+                  const Color(0xFFE8EAED),
+                  role: DunesColorRole.border,
+                ),
+              ),
+              Expanded(
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 960),
+                    child: RefreshIndicator(
+                      onRefresh: _reload,
+                      color: _themePurple,
+                      child: ListView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: const EdgeInsets.fromLTRB(20, 10, 20, 40),
+                        children: [
                 if (_viewOnly || _isParticipantOnly) ...[
                   const SizedBox(height: 8),
                   Container(
@@ -2107,9 +2083,7 @@ class _NativeTaskDetailViewState extends State<NativeTaskDetailView> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                if (d.task.isMain && d.subtasks.isNotEmpty)
-                  ...d.subtasks.map(_subgoalProgressRow)
-                else if (_visibleProgressLogs(d).isEmpty)
+                if (_visibleProgressLogs(d).isEmpty)
                   Container(
                     width: double.infinity,
                     padding: const EdgeInsets.all(16),
@@ -2207,6 +2181,11 @@ class _NativeTaskDetailViewState extends State<NativeTaskDetailView> {
                     ),
               ],
             ),
+          ),
+                  ),
+                ),
+              ),
+            ],
           );
   }
 }

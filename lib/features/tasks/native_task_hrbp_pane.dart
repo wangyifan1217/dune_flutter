@@ -176,7 +176,10 @@ class _NativeTaskHrbpPaneState extends State<NativeTaskHrbpPane> {
         dateFrom: _dateFrom,
         dateTo: _dateTo,
       );
-      final users = await _api.listAssignees(scope: 'reports');
+      List<TaskAssignee> users = const [];
+      try {
+        users = await _api.listAssignees(scope: 'reports');
+      } catch (_) {}
       if (!mounted) return;
       var filter = _deptFilter;
       if (filter != null && !depts.any((d) => d.departmentId == filter)) {
@@ -1105,14 +1108,19 @@ class _NativeTaskHrbpPaneState extends State<NativeTaskHrbpPane> {
             sliver: SliverToBoxAdapter(
               child: Row(
                 children: [
-                  const Text(
-                    '这个部门的主目标',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                  Text(
+                    _ownerFilter != null ? '该成员的主目标' : '这个部门的主目标',
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                   const Spacer(),
                   TextButton(
-                    onPressed: () => unawaited(_selectDept(null)),
-                    child: const Text('返回全部部门'),
+                    onPressed: _ownerFilter != null
+                        ? () => setState(() => _ownerFilter = null)
+                        : () => unawaited(_selectDept(null)),
+                    child: Text(_ownerFilter != null ? '返回人员' : '返回全部部门'),
                   ),
                 ],
               ),

@@ -6,6 +6,7 @@ const Set<String> kNativePilotScreens = <String>{
   'B2COLLAB',
   'B2KNOWLEDGE',
   'B2BUSINESS',
+  'B2PERF_CENTER',
   'B2PERF',
   'B2HR',
   'FD1',

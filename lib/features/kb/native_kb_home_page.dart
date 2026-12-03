@@ -22,6 +22,7 @@ import '../drive/native_drive_service.dart';
 import '../shell/dunes_toast.dart';
 import 'kb_chat_share.dart';
 import 'kb_document_coordinator.dart';
+import 'kb_document_preview_modal.dart';
 import 'kb_list_cache.dart';
 import 'kb_upload_coordinator.dart';
 import 'native_kb_models.dart';
@@ -1085,63 +1086,51 @@ class _NativeKbHomePageState extends State<NativeKbHomePage> {
                         padding: EdgeInsets.zero,
                         children: [
                           _buildHero(),
-                          _buildSyncRow(),
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(12, 10, 12, 20),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                _sectionLabel('上传', '知识库文档'),
-                                const SizedBox(height: 8),
-                                _buildUploadPanel(),
-                                const SizedBox(height: 14),
-                                _sectionLabel(
-                                  '我的',
-                                  '文档',
-                                  count: '$_listTotal 篇',
-                                  action: _pageDocs.isEmpty
-                                      ? null
-                                      : OrgFolderMultiSelectButton(
-                                          selecting: _selecting,
-                                          onPressed: () {
-                                            setState(() {
-                                              if (_selecting) {
-                                                _selecting = false;
-                                                _selectedDocIds.clear();
-                                              } else {
-                                                _selecting = true;
-                                              }
-                                            });
-                                          },
-                                        ),
+                          Center(
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 1080),
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  16,
+                                  14,
+                                  16,
+                                  24,
                                 ),
-                                const SizedBox(height: 8),
-                                _buildDocumentSearch(),
-                                const SizedBox(height: 8),
-                                OrgFolderBar(
-                                  folders: _folders,
-                                  selected: _folderFilter,
-                                  onSelected: (filter) {
-                                    if (_folderFilter.cacheKey ==
-                                        filter.cacheKey) {
-                                      return;
-                                    }
-                                    setState(() {
-                                      _folderFilter = filter;
-                                      _selecting = false;
-                                      _selectedDocIds.clear();
-                                    });
-                                    unawaited(_load(silent: true));
-                                  },
-                                  onCreate: () => unawaited(_createFolder()),
-                                  onRename: (folder) =>
-                                      unawaited(_renameFolder(folder)),
-                                  onDelete: (folder) =>
-                                      unawaited(_deleteFolder(folder)),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    _buildUploadPanel(),
+                                    const SizedBox(height: 16),
+                                    _buildDocsToolbar(),
+                                    const SizedBox(height: 10),
+                                    OrgFolderBar(
+                                      folders: _folders,
+                                      selected: _folderFilter,
+                                      onSelected: (filter) {
+                                        if (_folderFilter.cacheKey ==
+                                            filter.cacheKey) {
+                                          return;
+                                        }
+                                        setState(() {
+                                          _folderFilter = filter;
+                                          _selecting = false;
+                                          _selectedDocIds.clear();
+                                        });
+                                        unawaited(_load(silent: true));
+                                      },
+                                      onCreate: () =>
+                                          unawaited(_createFolder()),
+                                      onRename: (folder) =>
+                                          unawaited(_renameFolder(folder)),
+                                      onDelete: (folder) =>
+                                          unawaited(_deleteFolder(folder)),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    _buildDocList(),
+                                  ],
                                 ),
-                                const SizedBox(height: 8),
-                                _buildDocList(),
-                              ],
+                              ),
                             ),
                           ),
                         ],
@@ -1192,387 +1181,427 @@ class _NativeKbHomePageState extends State<NativeKbHomePage> {
 
   Widget _buildHero() {
     final s = _summary;
-    final phone = widget.session.phone;
-    return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            DunesColors.resolve(
-              context,
-              Color(0xFF8B7BE0),
-              role: DunesColorRole.surface,
-            ),
-            DunesColors.resolve(
-              context,
-              Color(0xFF7B5CD8),
-              role: DunesColorRole.surface,
-            ),
-            DunesColors.resolve(
-              context,
-              Color(0xFF5B3FB0),
-              role: DunesColorRole.surface,
-            ),
-          ],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
+    final ready = s?.ready ?? false;
+    final accent = DunesColors.resolve(context, _kbAccent);
+    final surface = DunesColors.resolve(
+      context,
+      Colors.white,
+      role: DunesColorRole.surface,
+    );
+    final border = DunesColors.resolve(
+      context,
+      DunesColors.borderSoft,
+      role: DunesColorRole.border,
+    );
+    final ink = DunesColors.resolve(context, DunesColors.text);
+    final muted = DunesColors.resolve(context, DunesColors.text3);
+    final unread = s?.unreadCount ?? 0;
+
+    final wide = MediaQuery.sizeOf(context).width >= 640;
+    final leftBlock = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          tooltip: '返回',
+          onPressed: widget.onBack,
+          icon: Icon(Icons.chevron_left_rounded, size: 22, color: ink),
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
         ),
-        borderRadius: BorderRadius.vertical(bottom: Radius.circular(18)),
-      ),
-      clipBehavior: Clip.antiAlias,
-      padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
-      child: Stack(
-        children: [
-          Positioned(
-            right: -28,
-            top: -36,
-            child: Container(
-              width: 120,
-              height: 120,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: DunesColors.resolveNullable(
-                  context,
-                  Colors.white.withValues(alpha: 0.10),
-                  role: DunesColorRole.surface,
-                ),
-              ),
+        const SizedBox(width: 4),
+        Container(
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [
+                accent.withValues(alpha: 0.92),
+                const Color(0xFF5B3FB0),
+              ],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
             ),
+            borderRadius: BorderRadius.circular(10),
           ),
-          Positioned(
-            right: 40,
-            bottom: -50,
-            child: Container(
-              width: 100,
-              height: 100,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: DunesColors.resolveNullable(
-                  context,
-                  Colors.white.withValues(alpha: 0.07),
-                  role: DunesColorRole.surface,
-                ),
-              ),
-            ),
+          alignment: Alignment.center,
+          child: const Icon(
+            Icons.menu_book_rounded,
+            size: 17,
+            color: Colors.white,
           ),
-          Column(
+        ),
+        const SizedBox(width: 10),
+        Flexible(
+          child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
             children: [
               Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  IconButton(
-                    onPressed: widget.onBack,
-                    icon: Icon(
-                      Icons.chevron_left,
-                      color: DunesColors.resolve(context, Colors.white),
-                    ),
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(
-                      minWidth: 36,
-                      minHeight: 36,
+                  Text(
+                    '知识库',
+                    style: TextStyle(
+                      color: ink,
+                      fontSize: 16,
+                      height: 1.15,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
+                  const SizedBox(width: 8),
+                  _heroStat('$_displayDocumentCount 文档'),
+                  const SizedBox(width: 6),
+                  _heroStat('${s?.categoryCount ?? 0} 分类'),
+                  if (unread > 0) ...[
+                    const SizedBox(width: 6),
+                    _heroStat('$unread 未读', highlight: true),
+                  ],
                 ],
               ),
+              const SizedBox(height: 2),
               Text(
-                'DUNES KNOWLEDGE · 企业知识库',
-                style: TextStyle(
-                  color: DunesColors.resolve(context, Colors.white70),
-                  fontSize: 9,
-                  letterSpacing: 0.6,
-                  fontWeight: FontWeight.w600,
-                ),
+                '公司制度、流程与项目文档，上传即自动解析索引',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11.5, color: muted),
               ),
-              Text(
-                '知识库',
-                style: TextStyle(
-                  color: DunesColors.resolve(context, Colors.white),
-                  fontSize: 21,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 5),
-              Text(
-                '公司制度 / 流程 SOP / 合同模板 / 法务条款 / 财务规则 — 一处查全',
-                style: TextStyle(
-                  color: DunesColors.resolve(context, Colors.white70),
-                  fontSize: 10.5,
-                  height: 1.45,
-                ),
-              ),
-              const SizedBox(height: 11),
-              Container(
-                padding: const EdgeInsets.only(top: 10),
-                decoration: BoxDecoration(
-                  border: Border(
-                    top: BorderSide(
-                      color: DunesColors.resolve(
-                        context,
-                        Colors.white.withValues(alpha: 0.13),
-                        role: DunesColorRole.border,
-                      ),
-                    ),
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    _heroStat('${_displayDocumentCount}', '文档'),
-                    const SizedBox(width: 14),
-                    _heroStat('${s?.categoryCount ?? 0}', '分类'),
-                    const SizedBox(width: 14),
-                    _heroStat('${s?.unreadCount ?? 0}', '未读'),
-                  ],
-                ),
-              ),
-              if (phone.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(
-                  '我的知识库（$phone）',
-                  style: TextStyle(
-                    color: DunesColors.resolveNullable(
-                      context,
-                      Colors.white.withValues(alpha: 0.65),
-                    ),
-                    fontSize: 10,
-                  ),
-                ),
-              ],
             ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _heroStat(String value, String label) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          value,
-          style: TextStyle(
-            color: DunesColors.resolve(context, Colors.white),
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        Text(
-          label.toUpperCase(),
-          style: TextStyle(
-            color: DunesColors.resolveNullable(
-              context,
-              Colors.white.withValues(alpha: 0.55),
-            ),
-            fontSize: 8,
-            letterSpacing: 0.5,
           ),
         ),
       ],
     );
-  }
-
-  Widget _buildSyncRow() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
-      child: Row(
-        children: [
-          OutlinedButton.icon(
-            onPressed: _syncing ? null : _sync,
-            icon: _syncing
-                ? const SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.refresh, size: 16),
-            label: const Text('同步 RAGFlow', style: TextStyle(fontSize: 11)),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              _syncStatus,
-              style: TextStyle(
-                fontSize: 10,
-                color: DunesColors.resolve(context, DunesColors.text3),
+    final rightActions = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Tooltip(
+          message: _syncStatus.isEmpty
+              ? '手动同步知识库索引'
+              : _syncStatus.replaceAll('RAGFlow', '知识库'),
+          child: SizedBox(
+            height: 34,
+            child: OutlinedButton.icon(
+              onPressed: _syncing ? null : _sync,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: ink,
+                side: BorderSide(color: border, width: 0.9),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                visualDensity: VisualDensity.compact,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(9),
+                ),
+              ),
+              icon: _syncing
+                  ? SizedBox(
+                      width: 13,
+                      height: 13,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: accent,
+                      ),
+                    )
+                  : Icon(Icons.sync_rounded, size: 15, color: muted),
+              label: Text(
+                _syncing ? '同步中' : '同步',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
             ),
           ),
-        ],
+        ),
+        const SizedBox(width: 8),
+        SizedBox(
+          height: 34,
+          child: FilledButton.icon(
+            onPressed: ready && !_uploading ? _pickAndUpload : null,
+            style: FilledButton.styleFrom(
+              backgroundColor: accent,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              visualDensity: VisualDensity.compact,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(9),
+              ),
+            ),
+            icon: const Icon(Icons.upload_rounded, size: 15),
+            label: const Text(
+              '上传文档',
+              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ),
+      ],
+    );
+
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: surface,
+        border: Border(bottom: BorderSide(color: border, width: 0.8)),
+      ),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1080),
+          child: SizedBox(
+            width: double.infinity,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 11, 16, 11),
+              child: wide
+                  ? Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Expanded(child: leftBlock),
+                        const SizedBox(width: 16),
+                        rightActions,
+                      ],
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        leftBlock,
+                        const SizedBox(height: 10),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: rightActions,
+                        ),
+                      ],
+                    ),
+            ),
+          ),
+        ),
       ),
     );
   }
 
-  Widget _sectionLabel(
-    String accent,
-    String title, {
-    String? count,
-    Widget? action,
-  }) {
-    return Row(
+  Widget _heroStat(String label, {bool highlight = false}) {
+    final accent = DunesColors.resolve(context, _kbAccent);
+    final muted = DunesColors.resolve(context, DunesColors.text2);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: highlight
+            ? accent.withValues(alpha: 0.12)
+            : DunesColors.resolve(
+                context,
+                DunesColors.bgApp,
+                role: DunesColorRole.surface,
+              ),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          color: highlight ? accent : muted,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDocsToolbar() {
+    final accent = DunesColors.resolve(context, _kbAccent);
+    final ink = DunesColors.resolve(context, DunesColors.text);
+    final wide = MediaQuery.sizeOf(context).width >= 680;
+    final titleRow = Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
         Text(
-          accent,
+          '我的文档',
           style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w600,
-            color: DunesColors.resolveNullable(context, Color(0xFF7B5CD8)),
+            fontSize: 14.5,
+            fontWeight: FontWeight.w700,
+            color: ink,
           ),
         ),
-        Text(
-          ' · $title',
-          style: TextStyle(
-            fontSize: 11,
-            color: DunesColors.resolve(context, DunesColors.text2),
+        const SizedBox(width: 8),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+          decoration: BoxDecoration(
+            color: accent.withValues(alpha: 0.1),
+            borderRadius: BorderRadius.circular(999),
           ),
-        ),
-        Expanded(
-          child: Divider(
-            indent: 8,
-            endIndent: 8,
-            color: DunesColors.resolve(
-              context,
-              DunesColors.borderSoft,
-              role: DunesColorRole.border,
-            ),
-          ),
-        ),
-        if (count != null)
-          Text(
-            count,
+          child: Text(
+            '$_listTotal',
             style: TextStyle(
-              fontSize: 10,
-              color: DunesColors.resolve(context, DunesColors.text3),
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: accent,
             ),
           ),
-        if (action != null) action,
+        ),
+      ],
+    );
+    final multiBtn = _pageDocs.isEmpty
+        ? null
+        : OrgFolderMultiSelectButton(
+            selecting: _selecting,
+            onPressed: () {
+              setState(() {
+                if (_selecting) {
+                  _selecting = false;
+                  _selectedDocIds.clear();
+                } else {
+                  _selecting = true;
+                }
+              });
+            },
+          );
+
+    if (wide) {
+      return Row(
+        children: [
+          titleRow,
+          const Spacer(),
+          SizedBox(width: 300, child: _buildDocumentSearch()),
+          if (multiBtn != null) ...[
+            const SizedBox(width: 10),
+            multiBtn,
+          ],
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            titleRow,
+            const Spacer(),
+            if (multiBtn != null) multiBtn,
+          ],
+        ),
+        const SizedBox(height: 10),
+        _buildDocumentSearch(),
       ],
     );
   }
 
   Widget _buildUploadPanel() {
     final ready = _summary?.ready ?? false;
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: DunesColors.resolve(
-          context,
-          Colors.white,
-          role: DunesColorRole.surface,
-        ),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: DunesColors.resolve(
-            context,
-            DunesColors.border,
-            role: DunesColorRole.border,
-          ),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (_supportsDesktopDrop)
-            DropTarget(
-              enable: ready && !_uploading,
-              onDragEntered: (_) {
-                if (!_dragging) setState(() => _dragging = true);
-              },
-              onDragExited: (_) {
-                if (_dragging) setState(() => _dragging = false);
-              },
-              onDragDone: (d) => unawaited(_onDesktopDrop(d)),
-              child: _buildUploadZone(ready),
-            )
-          else
-            _buildUploadZone(ready),
-          if (_uploading) ...[
-            const SizedBox(height: 10),
-            LinearProgressIndicator(
-              minHeight: 2,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_supportsDesktopDrop)
+          DropTarget(
+            enable: ready && !_uploading,
+            onDragEntered: (_) {
+              if (!_dragging) setState(() => _dragging = true);
+            },
+            onDragExited: (_) {
+              if (_dragging) setState(() => _dragging = false);
+            },
+            onDragDone: (d) => unawaited(_onDesktopDrop(d)),
+            child: _buildUploadZone(ready),
+          )
+        else
+          _buildUploadZone(ready),
+        if (_uploading) ...[
+          const SizedBox(height: 8),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(99),
+            child: LinearProgressIndicator(
+              minHeight: 3,
               value: KbUploadCoordinator.instance.progress,
             ),
-            const SizedBox(height: 6),
-            Text(
-              _uploadProgress ?? '正在上传并解析…',
-              style: TextStyle(
-                fontSize: 10,
-                color: DunesColors.resolve(context, DunesColors.text3),
-              ),
+          ),
+          const SizedBox(height: 5),
+          Text(
+            _uploadProgress ?? '正在上传并解析…',
+            style: TextStyle(
+              fontSize: 11,
+              color: DunesColors.resolve(context, DunesColors.text3),
             ),
-          ],
+          ),
         ],
-      ),
+      ],
     );
   }
 
   Widget _buildUploadZone(bool ready) {
     final highlight = _dragging && ready && !_uploading;
+    final accent = DunesColors.resolve(context, _kbAccent);
+    final surface = DunesColors.resolve(
+      context,
+      Colors.white,
+      role: DunesColorRole.surface,
+    );
+    final border = DunesColors.resolve(
+      context,
+      DunesColors.borderSoft,
+      role: DunesColorRole.border,
+    );
     return InkWell(
       onTap: ready && !_uploading ? _pickAndUpload : null,
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 12),
+      borderRadius: BorderRadius.circular(12),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
         decoration: BoxDecoration(
-          color: highlight
-              ? DunesColors.resolve(
-                  context,
-                  _kbAccent,
-                  role: DunesColorRole.surface,
-                ).withValues(alpha: 0.08)
-              : DunesColors.resolve(
-                  context,
-                  const Color(0xFFF7F6F2),
-                  role: DunesColorRole.surface,
-                ),
-          borderRadius: BorderRadius.circular(10),
+          color: highlight ? accent.withValues(alpha: 0.08) : surface,
+          borderRadius: BorderRadius.circular(12),
           border: Border.all(
-            color: highlight
-                ? DunesColors.resolve(
-                    context,
-                    _kbAccent,
-                    role: DunesColorRole.border,
-                  )
-                : DunesColors.resolve(
-                    context,
-                    DunesColors.borderSoft,
-                    role: DunesColorRole.border,
-                  ),
-            width: highlight ? 1.5 : 1,
+            color: highlight ? accent : border,
+            width: highlight ? 1.4 : 0.9,
           ),
         ),
-        child: Column(
+        child: Row(
           children: [
-            Icon(
-              Icons.upload_file,
-              color: ready
-                  ? DunesColors.resolve(context, _kbAccent)
-                  : DunesColors.resolve(context, DunesColors.text3),
-              size: 28,
-            ),
-            const SizedBox(height: 6),
-            Text(
-              _supportsDesktopDrop
-                  ? (highlight
-                        ? '松开以上传文件（一次最多 $_maxKbUploadBatch 个）'
-                        : '点击选择，或拖拽文件到此处（一次最多 $_maxKbUploadBatch 个）')
-                  : '点击选择文档 / 图片 / 语音等文件',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 11.5,
-                color: highlight
-                    ? DunesColors.resolve(context, _kbAccent)
-                    : null,
-                fontWeight: highlight ? FontWeight.w600 : FontWeight.w400,
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: ready
+                    ? accent.withValues(alpha: 0.1)
+                    : DunesColors.resolve(
+                        context,
+                        DunesColors.borderSoft,
+                        role: DunesColorRole.surface,
+                      ),
+                borderRadius: BorderRadius.circular(9),
+              ),
+              alignment: Alignment.center,
+              child: Icon(
+                Icons.cloud_upload_outlined,
+                color: ready
+                    ? accent
+                    : DunesColors.resolve(context, DunesColors.text3),
+                size: 18,
               ),
             ),
-            const SizedBox(height: 4),
-            Text(
-              ready
-                  ? '支持 $kChatKbUploadSupportLabel · 上传后自动解析'
-                  : 'Nova 知识库未就绪，请稍后重试',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 10,
-                color: DunesColors.resolve(context, DunesColors.text3),
+            const SizedBox(width: 11),
+            Expanded(
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(
+                      text: _supportsDesktopDrop
+                          ? (highlight
+                                ? '松开以上传文件（一次最多 $_maxKbUploadBatch 个）'
+                                : '拖拽文件到此处，或点击上传')
+                          : '点击上传文档 / 图片 / 语音',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: highlight
+                            ? accent
+                            : DunesColors.resolve(context, DunesColors.text),
+                      ),
+                    ),
+                    TextSpan(
+                      text: ready
+                          ? '  ·  支持 $kChatKbUploadSupportLabel'
+                          : '  ·  知识库初始化中，请稍后重试',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: DunesColors.resolve(context, DunesColors.text3),
+                      ),
+                    ),
+                  ],
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
             ),
           ],
@@ -1662,236 +1691,280 @@ class _NativeKbHomePageState extends State<NativeKbHomePage> {
                   _selectedDocIds.add(doc.id);
                 });
               },
-              child: Container(
-                key: ValueKey(doc.id),
-                margin: const EdgeInsets.only(bottom: 8),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 10,
-                ),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: DunesColors.resolve(
-                      context,
-                      DunesColors.border,
-                      role: DunesColorRole.border,
+              child: Builder(
+                builder: (context) {
+                  final selected = _selectedDocIds.contains(doc.id);
+                  final accent = DunesColors.resolve(context, _kbAccent);
+                  final fStyle = kbFileTypeStyle(context, doc.fileExtension);
+                  final statusText = doc.statusLabel;
+                  final statusColor = statusText.contains('失败')
+                      ? DunesColors.resolve(context, DunesColors.coral)
+                      : (statusText.contains('解析中') ||
+                                statusText.contains('处理中') ||
+                                statusText.contains('排队')
+                            ? const Color(0xFFD97706)
+                            : const Color(0xFF059669));
+                  return AnimatedContainer(
+                    key: ValueKey(doc.id),
+                    duration: const Duration(milliseconds: 140),
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 11,
                     ),
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    if (_selecting) ...[
-                      Icon(
-                        _selectedDocIds.contains(doc.id)
-                            ? Icons.check_circle
-                            : Icons.circle_outlined,
-                        color: _selectedDocIds.contains(doc.id)
-                            ? DunesColors.resolve(context, _kbAccent)
-                            : DunesColors.resolve(context, DunesColors.text3),
-                        size: 22,
-                      ),
-                      const SizedBox(width: 8),
-                    ],
-                    Container(
-                      width: 36,
-                      height: 36,
-                      decoration: BoxDecoration(
-                        color: DunesColors.resolve(
-                          context,
-                          const Color(0xFFF0EEE8),
-                          role: DunesColorRole.surface,
-                        ),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Icon(
-                        Icons.description_outlined,
-                        size: 18,
-                        color: DunesColors.resolve(context, DunesColors.text2),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            doc.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                          const SizedBox(height: 3),
-                          Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 5,
-                                  vertical: 1,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: DunesColors.resolve(
-                                    context,
-                                    const Color(0xFFF0EEE8),
-                                    role: DunesColorRole.surface,
-                                  ),
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                                child: Text(
-                                  (doc.fileExtension.isEmpty
-                                          ? 'DOC'
-                                          : doc.fileExtension)
-                                      .toUpperCase(),
-                                  style: const TextStyle(
-                                    fontSize: 8.5,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
+                    decoration: BoxDecoration(
+                      color: selected
+                          ? accent.withValues(alpha: 0.06)
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: selected
+                            ? accent.withValues(alpha: 0.45)
+                            : DunesColors.resolve(
+                                context,
+                                DunesColors.border,
+                                role: DunesColorRole.border,
                               ),
-                              const SizedBox(width: 6),
-                              Text(
-                                doc.statusLabel,
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  color: DunesColors.resolve(
+                        width: selected ? 1.2 : 0.9,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        if (_selecting) ...[
+                          Icon(
+                            selected
+                                ? Icons.check_circle
+                                : Icons.circle_outlined,
+                            color: selected
+                                ? accent
+                                : DunesColors.resolve(
                                     context,
                                     DunesColors.text3,
                                   ),
+                            size: 21,
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                        Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            color: fStyle.bg,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          alignment: Alignment.center,
+                          child: Icon(fStyle.icon, size: 19, color: fStyle.fg),
+                        ),
+                        const SizedBox(width: 11),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                doc.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  height: 1.25,
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
-                              const SizedBox(width: 6),
-                              Flexible(
-                                child: OrgFolderBadge(
-                                  label: orgFolderDisplayName(
-                                    doc.folderId,
-                                    _folders,
+                              const SizedBox(height: 5),
+                              Row(
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 1.5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: fStyle.bg,
+                                      borderRadius: BorderRadius.circular(5),
+                                    ),
+                                    child: Text(
+                                      (doc.fileExtension.isEmpty
+                                              ? 'DOC'
+                                              : doc.fileExtension)
+                                          .toUpperCase(),
+                                      style: TextStyle(
+                                        fontSize: 9.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: fStyle.fg,
+                                      ),
+                                    ),
                                   ),
-                                ),
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 1.5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: statusColor.withValues(alpha: 0.1),
+                                      borderRadius: BorderRadius.circular(99),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Container(
+                                          width: 5,
+                                          height: 5,
+                                          decoration: BoxDecoration(
+                                            color: statusColor,
+                                            shape: BoxShape.circle,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          statusText,
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w600,
+                                            color: statusColor,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: OrgFolderBadge(
+                                      label: orgFolderDisplayName(
+                                        doc.folderId,
+                                        _folders,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ],
                           ),
-                        ],
-                      ),
-                    ),
-                    Builder(
-                      builder: (context) {
-                        final driveKey = _driveSourceKeyForDoc(doc);
-                        final driveSaved =
-                            driveKey.isNotEmpty &&
-                            _driveSavedDocKeys.contains(driveKey);
-                        return Tooltip(
-                          message: driveSaved ? '再次存入微盘' : '存入微盘',
+                        ),
+                        Builder(
+                          builder: (context) {
+                            final driveKey = _driveSourceKeyForDoc(doc);
+                            final driveSaved =
+                                driveKey.isNotEmpty &&
+                                _driveSavedDocKeys.contains(driveKey);
+                            return Tooltip(
+                              message: driveSaved ? '再次存入微盘' : '存入微盘',
+                              child: Material(
+                                color: DunesColors.resolveNullable(
+                                  context,
+                                  _driveBlueSoft,
+                                  role: DunesColorRole.surface,
+                                ),
+                                borderRadius: BorderRadius.circular(8),
+                                child: InkWell(
+                                  onTap:
+                                      _savingDriveDocId == doc.id ||
+                                          _forwardingDocId != null
+                                      ? null
+                                      : () => unawaited(_saveDocToDrive(doc)),
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: SizedBox(
+                                    width: 30,
+                                    height: 30,
+                                    child: _savingDriveDocId == doc.id
+                                        ? const Padding(
+                                            padding: EdgeInsets.all(7),
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                              color: _driveBlue,
+                                            ),
+                                          )
+                                        : Icon(
+                                            driveSaved
+                                                ? Icons.folder_copy_outlined
+                                                : Icons.folder_shared_outlined,
+                                            size: 15,
+                                            color: DunesColors.resolveNullable(
+                                              context,
+                                              _driveBlue,
+                                            ),
+                                          ),
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                        const SizedBox(width: 6),
+                        Tooltip(
+                          message: '转发给同事',
                           child: Material(
-                            color: DunesColors.resolveNullable(
+                            color: DunesColors.resolve(
                               context,
-                              _driveBlueSoft,
+                              DunesColors.brandPurpleSoft,
                               role: DunesColorRole.surface,
                             ),
                             borderRadius: BorderRadius.circular(8),
                             child: InkWell(
                               onTap:
-                                  _savingDriveDocId == doc.id ||
-                                      _forwardingDocId != null
+                                  _forwardingDocId == doc.id ||
+                                      _savingDriveDocId != null
                                   ? null
-                                  : () => unawaited(_saveDocToDrive(doc)),
+                                  : () => unawaited(_forwardDoc(doc)),
                               borderRadius: BorderRadius.circular(8),
                               child: SizedBox(
                                 width: 30,
                                 height: 30,
-                                child: _savingDriveDocId == doc.id
-                                    ? const Padding(
-                                        padding: EdgeInsets.all(7),
+                                child: _forwardingDocId == doc.id
+                                    ? Padding(
+                                        padding: const EdgeInsets.all(7),
                                         child: CircularProgressIndicator(
                                           strokeWidth: 2,
-                                          color: _driveBlue,
+                                          color: DunesColors.resolve(
+                                            context,
+                                            DunesColors.brandPurple,
+                                          ),
                                         ),
                                       )
                                     : Icon(
-                                        driveSaved
-                                            ? Icons.folder_copy_outlined
-                                            : Icons.folder_shared_outlined,
+                                        Icons.ios_share_rounded,
                                         size: 15,
-                                        color: DunesColors.resolveNullable(
+                                        color: DunesColors.resolve(
                                           context,
-                                          _driveBlue,
+                                          DunesColors.brandPurple,
                                         ),
                                       ),
                               ),
                             ),
                           ),
-                        );
-                      },
-                    ),
-                    const SizedBox(width: 6),
-                    Material(
-                      color: DunesColors.resolve(
-                        context,
-                        DunesColors.brandPurpleSoft,
-                        role: DunesColorRole.surface,
-                      ),
-                      borderRadius: BorderRadius.circular(8),
-                      child: InkWell(
-                        onTap:
-                            _forwardingDocId == doc.id ||
-                                _savingDriveDocId != null
-                            ? null
-                            : () => unawaited(_forwardDoc(doc)),
-                        borderRadius: BorderRadius.circular(8),
-                        child: SizedBox(
-                          width: 30,
-                          height: 30,
-                          child: _forwardingDocId == doc.id
-                              ? Padding(
-                                  padding: EdgeInsets.all(7),
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: DunesColors.resolve(
-                                      context,
-                                      DunesColors.brandPurple,
-                                    ),
-                                  ),
-                                )
-                              : Icon(
-                                  Icons.ios_share_rounded,
-                                  size: 15,
-                                  color: DunesColors.resolve(
-                                    context,
-                                    DunesColors.brandPurple,
-                                  ),
-                                ),
                         ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Material(
-                      color: DunesColors.resolve(
-                        context,
-                        DunesColors.coralSoft,
-                        role: DunesColorRole.surface,
-                      ),
-                      borderRadius: BorderRadius.circular(8),
-                      child: InkWell(
-                        onTap: () => _deleteDoc(doc),
-                        borderRadius: BorderRadius.circular(8),
-                        child: SizedBox(
-                          width: 30,
-                          height: 30,
-                          child: Icon(
-                            Icons.delete_outline,
-                            size: 16,
+                        const SizedBox(width: 6),
+                        Tooltip(
+                          message: '删除文档',
+                          child: Material(
                             color: DunesColors.resolve(
                               context,
-                              DunesColors.coral,
+                              DunesColors.coralSoft,
+                              role: DunesColorRole.surface,
+                            ),
+                            borderRadius: BorderRadius.circular(8),
+                            child: InkWell(
+                              onTap: () => _deleteDoc(doc),
+                              borderRadius: BorderRadius.circular(8),
+                              child: SizedBox(
+                                width: 30,
+                                height: 30,
+                                child: Icon(
+                                  Icons.delete_outline,
+                                  size: 16,
+                                  color: DunesColors.resolve(
+                                    context,
+                                    DunesColors.coral,
+                                  ),
+                                ),
+                              ),
                             ),
                           ),
                         ),
-                      ),
+                      ],
                     ),
-                  ],
-                ),
+                  );
+                },
               ),
             ),
           ),
@@ -1935,56 +2008,77 @@ class _NativeKbHomePageState extends State<NativeKbHomePage> {
   }
 
   Widget _buildDocumentSearch() {
-    return TextField(
-      controller: _search,
-      onChanged: _onKeywordChanged,
-      decoration: InputDecoration(
-        hintText: '搜索文档名称、文件类型…',
-        prefixIcon: const Icon(Icons.search_rounded, size: 19),
-        suffixIcon: _searching
-            ? const Padding(
-                padding: EdgeInsets.all(12),
-                child: SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-              )
-            : _search.text.isEmpty
-            ? null
-            : IconButton(
-                tooltip: '清除搜索',
-                icon: const Icon(Icons.close_rounded, size: 18),
-                onPressed: () {
-                  _search.clear();
-                  _onKeywordChanged('');
-                },
-              ),
-        filled: true,
-        fillColor: DunesColors.resolve(
-          context,
-          Colors.white,
-          role: DunesColorRole.surface,
-        ),
-        contentPadding: const EdgeInsets.symmetric(vertical: 0),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
-          borderSide: BorderSide(
-            color: DunesColors.resolve(
-              context,
-              DunesColors.border,
-              role: DunesColorRole.border,
-            ),
+    final accent = DunesColors.resolve(context, _kbAccent);
+    final border = DunesColors.resolve(
+      context,
+      DunesColors.borderSoft,
+      role: DunesColorRole.border,
+    );
+    final muted = DunesColors.resolve(context, DunesColors.text3);
+    return SizedBox(
+      height: 36,
+      child: TextField(
+        controller: _search,
+        onChanged: _onKeywordChanged,
+        onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
+        style: const TextStyle(fontSize: 13),
+        decoration: InputDecoration(
+          isDense: true,
+          hintText: '搜索文档名称、文件类型…',
+          hintStyle: TextStyle(fontSize: 12.5, color: muted),
+          prefixIcon: Icon(Icons.search_rounded, size: 17, color: muted),
+          prefixIconConstraints: const BoxConstraints(
+            minWidth: 34,
+            minHeight: 36,
           ),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
-          borderSide: BorderSide(
-            color: DunesColors.resolve(
-              context,
-              DunesColors.border,
-              role: DunesColorRole.border,
-            ),
+          suffixIcon: _searching
+              ? Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: accent,
+                    ),
+                  ),
+                )
+              : _search.text.isEmpty
+              ? null
+              : IconButton(
+                  tooltip: '清除搜索',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(
+                    minWidth: 32,
+                    minHeight: 32,
+                  ),
+                  icon: Icon(Icons.close_rounded, size: 16, color: muted),
+                  onPressed: () {
+                    _search.clear();
+                    _onKeywordChanged('');
+                  },
+                ),
+          filled: true,
+          fillColor: DunesColors.resolve(
+            context,
+            Colors.white,
+            role: DunesColorRole.surface,
+          ),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 10,
+            vertical: 8,
+          ),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: BorderSide(color: border, width: 0.9),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: BorderSide(color: border, width: 0.9),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: BorderSide(color: accent, width: 1.2),
           ),
         ),
       ),

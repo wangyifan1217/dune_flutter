@@ -61,6 +61,7 @@ bool isDesktopAllowedCommScreen(String screenId) {
     'B2COLLAB',
     'B2KNOWLEDGE',
     'B2BUSINESS',
+    'B2PERF_CENTER',
     'B2PERF',
     'B2HR',
     'B2SALES',

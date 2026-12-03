@@ -111,44 +111,59 @@ class QianjiChatService {
       String event = '';
       final dataLines = <String>[];
       Map<String, dynamic>? result;
+      void flushEvent() {
+        if (dataLines.isEmpty) {
+          event = '';
+          return;
+        }
+        final raw = dataLines.join('\n');
+        final currentEvent = event;
+        event = '';
+        dataLines.clear();
+        dynamic data;
+        try {
+          data = jsonDecode(raw);
+        } catch (_) {
+          return;
+        }
+        if (currentEvent == 'progress' && data is Map) {
+          onProgress('${data['message'] ?? ''}');
+        }
+        if (currentEvent == 'delta' && data is Map) {
+          onDelta(
+            '${data['text'] ?? ''}',
+            data['meetingSources'] is List
+                ? data['meetingSources'] as List
+                : const [],
+          );
+        }
+        if (currentEvent == 'done' && data is Map) {
+          result = Map<String, dynamic>.from(data);
+        }
+        if (currentEvent == 'error') {
+          throw Exception(
+            data is Map ? '${data['message'] ?? '处理失败'}' : '处理失败',
+          );
+        }
+      }
+
       await for (final line
           in response.stream
               .transform(utf8.decoder)
               .transform(const LineSplitter())
               .timeout(const Duration(seconds: 100))) {
         if (line.isEmpty) {
-          if (dataLines.isNotEmpty) {
-            final data = jsonDecode(dataLines.join('\n'));
-            if (event == 'progress' && data is Map) {
-              onProgress('${data['message'] ?? ''}');
-            }
-            if (event == 'delta' && data is Map) {
-              onDelta(
-                '${data['text'] ?? ''}',
-                data['meetingSources'] is List
-                    ? data['meetingSources'] as List
-                    : const [],
-              );
-            }
-            if (event == 'done' && data is Map) {
-              result = Map<String, dynamic>.from(data);
-            }
-            if (event == 'error') {
-              throw Exception(
-                data is Map ? '${data['message'] ?? '处理失败'}' : '处理失败',
-              );
-            }
-          }
-          event = '';
-          dataLines.clear();
+          flushEvent();
         } else if (line.startsWith('event:')) {
           event = line.substring(6).trim();
         } else if (line.startsWith('data:')) {
           dataLines.add(line.substring(5).trimLeft());
         }
       }
-      if (result == null) throw Exception('连接中断，未收到完整结果');
-      return result;
+      flushEvent();
+      final out = result;
+      if (out == null) throw Exception('连接中断，未收到完整结果');
+      return out;
     } finally {
       if (_activeStreamClient == client) {
         _activeStreamClient = null;

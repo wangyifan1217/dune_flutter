@@ -46043,81 +46043,89 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     final all = _currentRows;
     final matched = _ledgerSearchFiltered(all).length;
     final typing = _ledgerSearch.trim().isNotEmpty;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        Icon(
-          Icons.search_rounded,
-          size: 15,
-          color: DunesColors.resolve(context, _LhPlum.primary),
-        ),
-        const SizedBox(width: 7),
-        Expanded(
-          child: TextField(
-            controller: _ledgerSearchCtl,
-            focusNode: _ledgerSearchFocus,
-            autofocus: true,
-            textInputAction: TextInputAction.search,
-            cursorColor: DunesColors.resolve(context, _LhPlum.primary),
-            cursorWidth: 1.4,
-            style: LhTypography.sans(
-              size: 12.5,
-              color: DunesColors.resolve(context, LhColors.ink),
-              weight: FontWeight.w600,
-              context: context,
-            ),
-            decoration: InputDecoration(
-              isDense: true,
-              contentPadding: EdgeInsets.zero,
-              border: InputBorder.none,
-              enabledBorder: InputBorder.none,
-              focusedBorder: InputBorder.none,
-              hintText: _ledgerSearchHint,
-              hintStyle: LhTypography.sans(
+    return TapRegion(
+      onTapOutside: (_) {
+        FocusManager.instance.primaryFocus?.unfocus();
+        if (_ledgerSearch.trim().isEmpty && _ledgerSearchOpen) {
+          setState(() => _ledgerSearchOpen = false);
+        }
+      },
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Icon(
+            Icons.search_rounded,
+            size: 15,
+            color: DunesColors.resolve(context, _LhPlum.primary),
+          ),
+          const SizedBox(width: 7),
+          Expanded(
+            child: TextField(
+              controller: _ledgerSearchCtl,
+              focusNode: _ledgerSearchFocus,
+              autofocus: true,
+              textInputAction: TextInputAction.search,
+              cursorColor: DunesColors.resolve(context, _LhPlum.primary),
+              cursorWidth: 1.4,
+              style: LhTypography.sans(
                 size: 12.5,
+                color: DunesColors.resolve(context, LhColors.ink),
+                weight: FontWeight.w600,
+                context: context,
+              ),
+              decoration: InputDecoration(
+                isDense: true,
+                contentPadding: EdgeInsets.zero,
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                hintText: _ledgerSearchHint,
+                hintStyle: LhTypography.sans(
+                  size: 12.5,
+                  color: DunesColors.resolve(context, LhColors.mute2),
+                  weight: FontWeight.w500,
+                  context: context,
+                ),
+              ),
+              onChanged: (v) => setState(() {
+                _ledgerSearch = v;
+                _ledgerSearchTab = _tab;
+                // 命中变少了还停在上一次的分页位置，会看起来像「搜出来是空的」。
+                _listLimit = _listPageSize;
+              }),
+            ),
+          ),
+          if (typing) ...[
+            Text(
+              '$matched / ${all.length}',
+              style: _tabular(
+                LhTypography.mono(
+                  size: 10,
+                  color: matched == 0
+                      ? DunesColors.resolve(context, LhColors.neg)
+                      : DunesColors.resolve(context, LhColors.mute2),
+                  weight: FontWeight.w700,
+                  letterSpacing: 0.2,
+                  context: context,
+                ),
+              ),
+            ),
+            const SizedBox(width: 9),
+          ],
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _closeLedgerSearch,
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+              child: Icon(
+                Icons.close_rounded,
+                size: 15,
                 color: DunesColors.resolve(context, LhColors.mute2),
-                weight: FontWeight.w500,
-                context: context,
-              ),
-            ),
-            onChanged: (v) => setState(() {
-              _ledgerSearch = v;
-              _ledgerSearchTab = _tab;
-              // 命中变少了还停在上一次的分页位置，会看起来像「搜出来是空的」。
-              _listLimit = _listPageSize;
-            }),
-          ),
-        ),
-        if (typing) ...[
-          Text(
-            '$matched / ${all.length}',
-            style: _tabular(
-              LhTypography.mono(
-                size: 10,
-                color: matched == 0
-                    ? DunesColors.resolve(context, LhColors.neg)
-                    : DunesColors.resolve(context, LhColors.mute2),
-                weight: FontWeight.w700,
-                letterSpacing: 0.2,
-                context: context,
               ),
             ),
           ),
-          const SizedBox(width: 9),
         ],
-        GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: _closeLedgerSearch,
-          child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: 2, vertical: 4),
-            child: Icon(
-              Icons.close_rounded,
-              size: 15,
-              color: DunesColors.resolve(context, LhColors.mute2),
-            ),
-          ),
-        ),
-      ],
+      ),
     );
   }
 

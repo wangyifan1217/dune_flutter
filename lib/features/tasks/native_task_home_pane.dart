@@ -520,6 +520,9 @@ class _NativeTaskHomePaneState extends State<NativeTaskHomePane> {
         _dailyPending =
             daily != null && daily.canSubmit && daily.report?.submitted != true;
       });
+      if (_inbox == null) {
+        unawaited(_refreshInboxBadge());
+      }
     } catch (e) {
       if (!mounted || generation != _listGeneration) return;
       setState(() {
@@ -528,6 +531,22 @@ class _NativeTaskHomePaneState extends State<NativeTaskHomePane> {
         _loadingMore = false;
       });
     }
+  }
+
+  Future<void> _refreshInboxBadge() async {
+    try {
+      final results = await Future.wait([
+        _api.listTasks(scope: 'pending_actions', size: 100, maxPages: 2),
+        _api.listTasks(scope: 'actionable', size: 50, maxPages: 2),
+      ]);
+      if (!mounted) return;
+      final inbox = TaskInboxSnapshot.build(
+        userId: widget.session.userId,
+        pending: results[0],
+        actionable: results[1],
+      );
+      setState(() => _inbox = inbox);
+    } catch (_) {}
   }
 
   Future<void> _reloadInbox(int generation) async {
@@ -1005,13 +1024,15 @@ class _NativeTaskHomePaneState extends State<NativeTaskHomePane> {
             0) +
         (_inbox?.attention.fold<int>(0, (s, sec) => s + sec.items.length) ?? 0);
 
-    return ColoredBox(
-      color: DunesColors.resolve(
-        context,
-        const Color(0xFFF5F5F7),
-        role: DunesColorRole.surface,
-      ),
-      child: Center(
+    return Stack(
+      children: [
+        ColoredBox(
+          color: DunesColors.resolve(
+            context,
+            const Color(0xFFF5F5F7),
+            role: DunesColorRole.surface,
+          ),
+          child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 1140),
           child: RefreshIndicator(
@@ -1129,10 +1150,14 @@ class _NativeTaskHomePaneState extends State<NativeTaskHomePane> {
                           ],
                         ),
                         if (!isWide) ...[
-                          const SizedBox(height: 10),
-                          _dailyStatusChip(compact: false),
                           const SizedBox(height: 8),
-                          _weeklyReportChip(compact: false),
+                          Row(
+                            children: [
+                              Expanded(child: _dailyStatusChip(compact: true)),
+                              const SizedBox(width: 8),
+                              Expanded(child: _weeklyReportChip(compact: true)),
+                            ],
+                          ),
                         ],
                         if (_scope == 'goals') ...[
                           const SizedBox(height: 10),
@@ -1184,6 +1209,54 @@ class _NativeTaskHomePaneState extends State<NativeTaskHomePane> {
           ),
         ),
       ),
+        ),
+        if (screenW < 720)
+          Positioned(
+            right: 16,
+            bottom: 18,
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                onTap: _openQuickCreate,
+                borderRadius: BorderRadius.circular(999),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 11,
+                  ),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF6D4AFF), kTaskPurple],
+                    ),
+                    borderRadius: BorderRadius.circular(999),
+                    boxShadow: [
+                      BoxShadow(
+                        color: kTaskPurple.withValues(alpha: 0.34),
+                        blurRadius: 14,
+                        offset: const Offset(0, 5),
+                      ),
+                    ],
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.add_rounded, size: 18, color: Colors.white),
+                      SizedBox(width: 4),
+                      Text(
+                        '新建任务',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 
@@ -1584,6 +1657,12 @@ class _NativeTaskHomePaneState extends State<NativeTaskHomePane> {
                               label: _ownerFilter?.displayName ?? '负责人',
                               active: _ownerFilter != null,
                               onTap: _filterByOwner,
+                              onClear: _ownerFilter == null
+                                  ? null
+                                  : () {
+                                      setState(() => _ownerFilter = null);
+                                      unawaited(_reload());
+                                    },
                             ),
                             _uniformFilterPill(
                               label: _completedMonth == null
@@ -1591,6 +1670,12 @@ class _NativeTaskHomePaneState extends State<NativeTaskHomePane> {
                                   : '${_completedMonth!.year}年${_completedMonth!.month}月',
                               active: _completedMonth != null,
                               onTap: _filterByCompletedMonth,
+                              onClear: _completedMonth == null
+                                  ? null
+                                  : () {
+                                      setState(() => _completedMonth = null);
+                                      unawaited(_reload());
+                                    },
                             ),
                             if (advCount > 0)
                               _uniformFilterPill(
@@ -1655,13 +1740,44 @@ class _NativeTaskHomePaneState extends State<NativeTaskHomePane> {
     required String label,
     required bool active,
     required VoidCallback onTap,
+    VoidCallback? onClear,
   }) {
-    return _TaskTactilePill(
-      label: label,
-      active: active,
-      height: 34,
-      radius: 999,
-      onTap: onTap,
+    if (onClear == null) {
+      return _TaskTactilePill(
+        label: label,
+        active: active,
+        height: 34,
+        radius: 999,
+        onTap: onTap,
+      );
+    }
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _TaskTactilePill(
+          label: label,
+          active: active,
+          height: 34,
+          radius: 999,
+          onTap: onTap,
+        ),
+        const SizedBox(width: 2),
+        Tooltip(
+          message: '清除此筛选',
+          child: InkWell(
+            onTap: onClear,
+            borderRadius: BorderRadius.circular(999),
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: Icon(
+                Icons.close_rounded,
+                size: 14,
+                color: DunesColors.resolve(context, DunesColors.text3),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -1742,11 +1858,17 @@ class _NativeTaskHomePaneState extends State<NativeTaskHomePane> {
 
     final items = _focusItems(_items);
     final defaultActive =
-        _scope == 'goals' && _goalRole != 'owned' && _status == 'active';
+        _scope == 'goals' &&
+        _goalRole != 'owned' &&
+        _goalRole != 'assigned' &&
+        _status == 'active';
     final hasFilters =
         ((_status != null && _status!.isNotEmpty) && !defaultActive) ||
         (_priority != null && _priority!.isNotEmpty) ||
         _listFocus != null ||
+        _goalSource != null ||
+        _ownerFilter != null ||
+        _completedMonth != null ||
         _search.text.trim().isNotEmpty ||
         _dateFrom != null ||
         _dateTo != null;

@@ -30,9 +30,29 @@ const kNovaIntro = '你好，我是你的小饕AI助手。可以帮你检索知�
 const kNovaInputPlaceholder = '问小饕...';
 const kNovaInputBusyHint = '小饕正在生成中，请稍候…';
 
+bool novaIsFileGeneratingStatus(String status) {
+  final v = status.trim();
+  if (v.isEmpty) return false;
+  return v.contains('Word') ||
+      v.contains('docx') ||
+      v.contains('Excel') ||
+      v.contains('xlsx') ||
+      v.contains('PPT') ||
+      v.contains('PDF') ||
+      v.contains('生成图片') ||
+      v.contains('写入生成文件') ||
+      v.contains('运行脚本生成');
+}
+
 String novaThinkingStatusLabel(String status) {
   final value = status.trim();
   if (value.isEmpty) return '正在整理你的问题';
+  // 文件生成与具体工具阶段文案直接保留，避免被洗成通用提示。
+  if (novaIsFileGeneratingStatus(value) ||
+      value.contains('识别图片') ||
+      value.contains('听懂语音')) {
+    return value.replaceFirst(RegExp(r'[.…。]+$'), '').trim();
+  }
   if (value.contains('查询你的任务')) return '正在查看你的任务';
   if (value.contains('灯塔数据')) return '正在查询灯塔数据';
   if (value.contains('知识库') || value.contains('检索') || value.contains('搜索')) {
@@ -45,7 +65,7 @@ String novaThinkingStatusLabel(String status) {
     return '正在整理你的问题';
   }
   if (value.contains('调用工具') || value.contains('执行工具')) {
-    return '正在查询相关信息';
+    return '正在调用工具处理';
   }
   return value.replaceFirst(RegExp(r'[.…。]+$'), '').trim();
 }
@@ -853,6 +873,197 @@ class NovaC4BusyHint extends StatelessWidget {
           height: 1.4,
           context: context,
         ),
+      ),
+    );
+  }
+}
+
+/// 文件/文档生成期间的专属骨架 Loading 卡片（带格式彩色徽标、动态进度条与实时计时）。
+class NovaFileGeneratingCard extends StatefulWidget {
+  const NovaFileGeneratingCard({super.key, required this.status});
+
+  final String status;
+
+  @override
+  State<NovaFileGeneratingCard> createState() => _NovaFileGeneratingCardState();
+}
+
+class _NovaFileGeneratingCardState extends State<NovaFileGeneratingCard> {
+  late final Timer _timer;
+  int _elapsedSec = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      setState(() => _elapsedSec++);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer.cancel();
+    super.dispose();
+  }
+
+  ({Color accent, IconData icon, String title}) _meta() {
+    final s = widget.status;
+    if (s.contains('Word') || s.contains('docx')) {
+      return (
+        accent: const Color(0xFF2563EB),
+        icon: Icons.description_rounded,
+        title: '正在生成 Word 文档',
+      );
+    }
+    if (s.contains('Excel') || s.contains('xlsx')) {
+      return (
+        accent: const Color(0xFF16A34A),
+        icon: Icons.table_chart_rounded,
+        title: '正在生成 Excel 表格',
+      );
+    }
+    if (s.contains('PPT')) {
+      return (
+        accent: const Color(0xFFEA580C),
+        icon: Icons.slideshow_rounded,
+        title: '正在制作 PPT 演示文稿',
+      );
+    }
+    if (s.contains('PDF')) {
+      return (
+        accent: const Color(0xFFDC2626),
+        icon: Icons.picture_as_pdf_rounded,
+        title: '正在生成 PDF 文档',
+      );
+    }
+    if (s.contains('图片')) {
+      return (
+        accent: const Color(0xFF7C3AED),
+        icon: Icons.image_rounded,
+        title: '正在生成图片',
+      );
+    }
+    return (
+      accent: const Color(0xFF4F46E5),
+      icon: Icons.auto_awesome_rounded,
+      title: '正在生成文件',
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final meta = _meta();
+    final detail = novaThinkingStatusLabel(widget.status);
+    final elapsedText = _elapsedSec > 0 ? '已用 ${_elapsedSec}s' : '准备中…';
+    return Container(
+      margin: const EdgeInsets.only(top: 6, bottom: 2),
+      padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
+      decoration: BoxDecoration(
+        color: DunesColors.resolve(
+          context,
+          const Color(0xFFFDFDFE),
+          role: DunesColorRole.surface,
+        ),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: meta.accent.withValues(alpha: isDark ? 0.32 : 0.22),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: meta.accent.withValues(alpha: isDark ? 0.10 : 0.06),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: meta.accent.withValues(alpha: isDark ? 0.20 : 0.10),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(meta.icon, size: 20, color: meta.accent),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            meta.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: DunesTypography.sans(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              color: DunesColors.resolve(
+                                context,
+                                DunesColors.text,
+                              ),
+                              context: context,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          elapsedText,
+                          style: DunesTypography.mono(
+                            fontSize: 11,
+                            color: meta.accent,
+                            context: context,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      detail,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: DunesTypography.sans(
+                        fontSize: 11.5,
+                        color: DunesColors.resolve(context, DunesColors.text3),
+                        context: context,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: meta.accent,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 9),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              minHeight: 3.5,
+              backgroundColor: meta.accent.withValues(
+                alpha: isDark ? 0.16 : 0.10,
+              ),
+              valueColor: AlwaysStoppedAnimation<Color>(meta.accent),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1741,6 +1952,7 @@ class NovaC4MessageRow extends StatelessWidget {
     this.onCopyReply,
     this.onForwardReply,
     this.onRegenerateReply,
+    this.onContinueEditFile,
   });
 
   final bool mine;
@@ -1770,6 +1982,7 @@ class NovaC4MessageRow extends StatelessWidget {
   final VoidCallback? onCopyReply;
   final VoidCallback? onForwardReply;
   final VoidCallback? onRegenerateReply;
+  final ValueChanged<NovaDeliverableItem>? onContinueEditFile;
 
   bool _isImageAttachment(NovaMessageAttachment a) {
     final k = a.kind.toUpperCase();
@@ -1862,6 +2075,12 @@ class NovaC4MessageRow extends StatelessWidget {
     // 有本地 previewBytes 时即使 resolver 暂不可用也先展示缩略图。
     if (upperKind == 'TEXT' && hasAttachments) {
       final uniqueAttachments = dedupeNovaMessageAttachments(attachments);
+      final imageAtts = uniqueAttachments.where(_isImageAttachment).toList();
+      final otherAtts = uniqueAttachments
+          .where((a) => !_isImageAttachment(a))
+          .toList();
+      final multiImages = imageAtts.length >= 2;
+      final tileSize = imageAtts.length >= 3 ? 86.0 : 108.0;
       return NovaC4SentBubble(
         highlighted: highlighted,
         child: Column(
@@ -1873,12 +2092,53 @@ class NovaC4MessageRow extends StatelessWidget {
                 text,
                 style: DunesTypography.sans(
                   fontSize: 13,
-                  color: DunesColors.resolve(context, const Color(0xFF1D2129)),
+                  color: Colors.white,
                   height: 1.5,
                   context: context,
                 ),
               ),
-            ...uniqueAttachments.map(
+            if (multiImages)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: imageAtts.map((a) {
+                    if (resolver != null) {
+                      return SizedBox(
+                        width: tileSize,
+                        height: tileSize,
+                        child: NovaC4ImageThumb(
+                          resolver: resolver,
+                          url: a.url,
+                          objectKey: a.objectKey,
+                          fileName: a.fileName,
+                          maxWidth: tileSize,
+                          previewBytes: a.previewBytes,
+                        ),
+                      );
+                    }
+                    return ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: SizedBox(
+                        width: tileSize,
+                        height: tileSize,
+                        child: a.previewBytes != null &&
+                                a.previewBytes!.isNotEmpty
+                            ? Image.memory(a.previewBytes!, fit: BoxFit.cover)
+                            : const SizedBox.shrink(),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              )
+            else
+              ...imageAtts.map(
+                (a) => resolver != null
+                    ? _combinedAttachment(context, resolver, a)
+                    : _localAttachmentFallback(context, a),
+              ),
+            ...otherAtts.map(
               (a) => resolver != null
                   ? _combinedAttachment(context, resolver, a)
                   : _localAttachmentFallback(context, a),
@@ -1933,17 +2193,32 @@ class NovaC4MessageRow extends StatelessWidget {
     final presentation = NovaLighthouseReplyPresentation.tryParse(text);
     final kindMedia = _buildKindMedia(context, resolver, onDarkBubble: false);
     if (kindMedia != null) return kindMedia;
+    final isFileGen = novaIsFileGeneratingStatus(thinkStatus);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (thinking)
+        if (thinkText.trim().isNotEmpty)
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: 2),
-            child: NovaC4ThinkingDots(
-              label: novaThinkingStatusLabel(thinkStatus),
+            padding: const EdgeInsets.only(bottom: 8),
+            child: NovaC4ThinkPanel(
+              status: streaming
+                  ? novaThinkingStatusLabel(thinkStatus)
+                  : '思考已完成',
+              body: thinkText,
+              initialCollapsed: !streaming,
+              streaming: streaming,
             ),
-          )
+          ),
+        if (thinking)
+          isFileGen
+              ? NovaFileGeneratingCard(status: thinkStatus)
+              : Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: NovaC4ThinkingDots(
+                    label: novaThinkingStatusLabel(thinkStatus),
+                  ),
+                )
         else ...[
           if (presentation?.empty == true)
             Padding(
@@ -1966,6 +2241,22 @@ class NovaC4MessageRow extends StatelessWidget {
               streaming: streaming,
               mediaResolver: resolver,
               manageSelection: false,
+              onContinueEditFile: onContinueEditFile,
+            ),
+          if (streaming && isFileGen)
+            NovaFileGeneratingCard(status: thinkStatus)
+          else if (streaming &&
+              thinkStatus.trim().isNotEmpty &&
+              !thinkStatus.contains('中断') &&
+              (thinkStatus.contains('工具') ||
+                  thinkStatus.contains('检索') ||
+                  thinkStatus.contains('查询') ||
+                  thinkStatus.contains('分析')))
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: NovaC4ThinkingDots(
+                label: novaThinkingStatusLabel(thinkStatus),
+              ),
             ),
           if (presentation != null)
             Container(
@@ -2149,6 +2440,7 @@ class NovaC4MessageRow extends StatelessWidget {
   bool get _showReplyActions =>
       !mine &&
       !thinking &&
+      !streaming &&
       _aiCopyText.trim().isNotEmpty &&
       (onCopyReply != null ||
           onForwardReply != null ||
@@ -2226,21 +2518,29 @@ class NovaC4MessageRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final body = mine ? _buildMineColumn(context) : _buildAiRow(context);
+    // AI 气泡头部已展示时间戳，不再重复包 _NovaTappableTime；仅用户气泡点击展示时间。
+    final wrapped = mine
+        ? _NovaTappableTime(time: time, alignEnd: true, child: body)
+        : body;
+    // 仅新发送/流式中的气泡播放淡入动画，避免回翻历史时老消息反复闪烁。
+    if (!streaming && !thinking && messageId > 0) {
+      return wrapped;
+    }
     return TweenAnimationBuilder<double>(
       key: ValueKey('nova-anim-$messageId-$mine'),
       tween: Tween(begin: 0, end: 1),
-      duration: const Duration(milliseconds: 280),
+      duration: const Duration(milliseconds: 240),
       curve: Curves.easeOutCubic,
       builder: (context, value, child) {
         return Opacity(
           opacity: value,
           child: Transform.translate(
-            offset: Offset(0, (1 - value) * 10),
+            offset: Offset(0, (1 - value) * 8),
             child: child,
           ),
         );
       },
-      child: _NovaTappableTime(time: time, alignEnd: mine, child: body),
+      child: wrapped,
     );
   }
 
@@ -2928,6 +3228,7 @@ class _NovaComposerField extends StatefulWidget {
     required this.hintText,
     required this.onInputFocused,
     required this.onSend,
+    this.onPasteClipboard,
   });
 
   final TextEditingController controller;
@@ -2937,6 +3238,7 @@ class _NovaComposerField extends StatefulWidget {
   final String hintText;
   final VoidCallback onInputFocused;
   final VoidCallback onSend;
+  final VoidCallback? onPasteClipboard;
 
   @override
   State<_NovaComposerField> createState() => _NovaComposerFieldState();
@@ -3001,7 +3303,7 @@ class _NovaComposerFieldState extends State<_NovaComposerField> {
 
   @override
   Widget build(BuildContext context) {
-    return TextField(
+    final field = TextField(
       controller: widget.controller,
       focusNode: widget.focusNode,
       enabled: widget.enabled,
@@ -3034,6 +3336,20 @@ class _NovaComposerFieldState extends State<_NovaComposerField> {
         ),
         contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
       ),
+    );
+    if (widget.onPasteClipboard == null) return field;
+    return Focus(
+      skipTraversal: true,
+      onKeyEvent: (_, event) {
+        if (event is KeyDownEvent &&
+            event.logicalKey == LogicalKeyboardKey.keyV &&
+            (HardwareKeyboard.instance.isControlPressed ||
+                HardwareKeyboard.instance.isMetaPressed)) {
+          widget.onPasteClipboard?.call();
+        }
+        return KeyEventResult.ignored;
+      },
+      child: field,
     );
   }
 }
@@ -3075,6 +3391,8 @@ class NovaC4InputBar extends StatelessWidget {
     this.onVoiceHoldCancel,
     this.capability,
     this.onCapabilityChanged,
+    this.hasAttachments = false,
+    this.onPasteClipboard,
   });
 
   final TextEditingController controller;
@@ -3110,6 +3428,8 @@ class NovaC4InputBar extends StatelessWidget {
   final VoidCallback? onVoiceHoldCancel;
   final NovaPersonalCapability? capability;
   final ValueChanged<NovaPersonalCapability?>? onCapabilityChanged;
+  final bool hasAttachments;
+  final VoidCallback? onPasteClipboard;
 
   @override
   Widget build(BuildContext context) {
@@ -3255,6 +3575,7 @@ class NovaC4InputBar extends StatelessWidget {
                           hintText: hintText,
                           onInputFocused: onInputFocused,
                           onSend: onSend,
+                          onPasteClipboard: onPasteClipboard,
                         ),
                       ),
                       const SizedBox(width: 6),
@@ -3263,20 +3584,21 @@ class NovaC4InputBar extends StatelessWidget {
                       ValueListenableBuilder<TextEditingValue>(
                         valueListenable: controller,
                         builder: (context, value, _) {
-                          final hasText = value.text.trim().isNotEmpty;
+                          final canSend =
+                              value.text.trim().isNotEmpty || hasAttachments;
                           return _NovaInputIcon(
                             icon: showStop
                                 ? Icons.stop_rounded
-                                : hasText
+                                : canSend
                                 ? Icons.arrow_upward_rounded
                                 : Icons.graphic_eq_rounded,
                             onTap: showStop
                                 ? onStop
                                 : (locked
                                       ? null
-                                      : (hasText ? onSend : onToggleVoice)),
-                            filled: showStop || hasText,
-                            accentBlue: hasText && !showStop,
+                                      : (canSend ? onSend : onToggleVoice)),
+                            filled: showStop || canSend,
+                            accentBlue: canSend && !showStop,
                           );
                         },
                       ),

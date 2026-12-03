@@ -17,6 +17,7 @@ class NovaMarkdownBody extends StatelessWidget {
     this.mediaResolver,
     this.documentPreview = false,
     this.manageSelection = true,
+    this.onContinueEditFile,
   });
 
   final String text;
@@ -28,6 +29,9 @@ class NovaMarkdownBody extends StatelessWidget {
 
   /// 会话气泡外层已经包了 SelectionArea 时关掉，避免两层选区抢节选复制。
   final bool manageSelection;
+
+  /// 点击交付物卡片上的「继续修改」时回调，预填输入框引用该文件。
+  final ValueChanged<NovaDeliverableItem>? onContinueEditFile;
 
   static TextStyle _documentPreviewStyle(BuildContext context) => TextStyle(
     fontFamily: 'Noto Sans SC',
@@ -65,9 +69,18 @@ class NovaMarkdownBody extends StatelessWidget {
     final shownNames = <String>{};
     final shownUrls = <String>{};
     final widgets = <Widget>[];
+    final plannedExtraFiles = collectNovaExtraFiles(
+      prep.raw,
+      const {},
+      const {},
+      toolRaw: prep.toolRaw,
+    );
+    final displayText = plannedExtraFiles.isEmpty
+        ? raw
+        : stripRedundantNovaDownloadLinks(raw, plannedExtraFiles);
 
-    if (raw.contains('```')) {
-      for (final part in splitNovaMarkdownFences(raw)) {
+    if (displayText.contains('```')) {
+      for (final part in splitNovaMarkdownFences(displayText)) {
         if (part.isCode) {
           widgets.add(
             NovaCodeBlock(
@@ -82,16 +95,15 @@ class NovaMarkdownBody extends StatelessWidget {
           );
         }
       }
-    } else {
-      widgets.addAll(_renderInlineSegment(context, raw, shownNames, shownUrls));
+    } else if (displayText.isNotEmpty) {
+      widgets.addAll(
+        _renderInlineSegment(context, displayText, shownNames, shownUrls),
+      );
     }
 
-    for (final f in collectNovaExtraFiles(
-      prep.raw,
-      shownNames,
-      shownUrls,
-      toolRaw: prep.toolRaw,
-    )) {
+    for (final f in plannedExtraFiles) {
+      if (shownNames.contains(f.name)) continue;
+      if (f.url.isNotEmpty && shownUrls.contains(f.url)) continue;
       widgets.add(_deliverableCard(context, f, shownNames, shownUrls));
     }
 
@@ -419,7 +431,13 @@ class NovaMarkdownBody extends StatelessWidget {
     }
     return Padding(
       padding: const EdgeInsets.only(top: 8),
-      child: NovaC4DeliverableFileCard(resolver: mediaResolver!, file: file),
+      child: NovaC4DeliverableFileCard(
+        resolver: mediaResolver!,
+        file: file,
+        onContinueEdit: onContinueEditFile != null
+            ? () => onContinueEditFile!(file)
+            : null,
+      ),
     );
   }
 }

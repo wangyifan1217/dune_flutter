@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -9,6 +10,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:mime/mime.dart';
+import 'package:pasteboard/pasteboard.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../../core/config/nova_config.dart';
@@ -158,6 +160,8 @@ class _NativeNovaPageState extends State<NativeNovaPage>
   int _generationPollEpoch = 0;
   Future<void>? _leaveFlush;
   int _personalTurnToken = 0;
+  bool _draggingFiles = false;
+  int _drawerRefreshSeq = 0;
   List<NativeNovaMessage> _messages = const <NativeNovaMessage>[];
   List<String> _chatModels = const <String>[];
   String _selectedModel = '';
@@ -211,6 +215,7 @@ class _NativeNovaPageState extends State<NativeNovaPage>
       _onMeetingLiveActiveChanged,
     );
     NovaBackgroundCoordinator.instance.addListener(_onNovaBackgroundUpdate);
+    _service.liveStreamVersion.addListener(_onLiveStreamDraftUpdated);
     NovaBackgroundCoordinator.instance.setNovaPageActive(
       true,
       conversationId: _conversationId,
@@ -235,6 +240,31 @@ class _NativeNovaPageState extends State<NativeNovaPage>
       return;
     }
     unawaited(_pollGenerating());
+  }
+
+  /// 后台 SSE 仍在同进程跑时，内存草稿一有变化立即刷新 UI；完成后立刻拉取落库回复。
+  void _onLiveStreamDraftUpdated() {
+    if (!mounted || _conversationId <= 0 || _sending) return;
+    final live = _service.liveStreamDraftFor(_conversationId);
+    if (live != null) {
+      setState(() {
+        _serverGenerating = true;
+        _busyHint = live.status.isNotEmpty ? live.status : kNovaInputBusyHint;
+        _messages = _mergeGeneratingAndDraft(
+          rows: _messages,
+          generating: true,
+          status: _busyHint,
+          afterMessageId: live.afterMessageId,
+          draft: live,
+        );
+      });
+      _scrollBottom(settle: false);
+      return;
+    }
+    if (_serverGenerating || _hasActiveAssistantStream()) {
+      _stopStreamDraftWatcher();
+      unawaited(_pollGenerating());
+    }
   }
 
   void _onMeetingLiveActiveChanged() {
@@ -298,6 +328,7 @@ class _NativeNovaPageState extends State<NativeNovaPage>
       _onMeetingLiveActiveChanged,
     );
     NovaBackgroundCoordinator.instance.removeListener(_onNovaBackgroundUpdate);
+    _service.liveStreamVersion.removeListener(_onLiveStreamDraftUpdated);
     _tabController.removeListener(_onNovaTabChanged);
     _tabController.dispose();
     _streamDraftTimer?.cancel();
@@ -411,9 +442,11 @@ class _NativeNovaPageState extends State<NativeNovaPage>
   Future<void> _onAppResumed() async {
     if (!mounted || _conversationId <= 0) return;
     // PC 切换窗口也会 resumed。活跃请求继续更新当前气泡，无需用旧历史恢复。
-    if (_service.isPersonalQueryInFlight ||
-        _service.isReplyInFlightFor(_conversationId))
+    if (_service.isPersonalQueryInFlight) return;
+    if (_service.isReplyInFlightFor(_conversationId)) {
+      if (!_sending) _onLiveStreamDraftUpdated();
       return;
+    }
     final conversationId = _conversationId;
     final requestToken = _loadToken;
     final messagesBeforeResume = _messages;
@@ -672,7 +705,9 @@ class _NativeNovaPageState extends State<NativeNovaPage>
           final hint = NativeNovaService.friendlyError(e);
           if (hint.isNotEmpty) banner ??= hint;
         }
-        streamDraft = readNovaStreamDraftFromStorage(novaStorage, convId);
+        streamDraft =
+            _service.liveStreamDraftFor(convId) ??
+            readNovaStreamDraftFromStorage(novaStorage, convId);
         final localGen = readNovaGeneratingFromStorage(
           novaStorage,
           convId: convId,
@@ -1788,39 +1823,115 @@ class _NativeNovaPageState extends State<NativeNovaPage>
 
   Future<void> _pickFile() async {
     if (!_novaReady || _isGenerating) return;
-    final file = await openFile();
-    if (file == null) return;
-    final bytes = await file.readAsBytes();
-    final fileName = file.name;
-    final mimeType = lookupMimeType(fileName) ?? 'application/octet-stream';
-    final isImage =
-        mimeType.startsWith('image/') ||
-        RegExp(
-          r'\.(jpe?g|png|gif|webp|bmp|heic|heif)$',
-          caseSensitive: false,
-        ).hasMatch(fileName);
-    if (!isImage) {
-      final reject = novaChatAttachmentRejectReason(
-        fileName: fileName,
-        byteLength: bytes.length,
+    final picked = await openFiles();
+    if (picked.isEmpty) return;
+    for (final file in picked) {
+      final bytes = await file.readAsBytes();
+      final fileName = file.name;
+      final mimeType = lookupMimeType(fileName) ?? 'application/octet-stream';
+      final isImage =
+          mimeType.startsWith('image/') ||
+          RegExp(
+            r'\.(jpe?g|png|gif|webp|bmp|heic|heif)$',
+            caseSensitive: false,
+          ).hasMatch(fileName);
+      if (!isImage) {
+        final reject = novaChatAttachmentRejectReason(
+          fileName: fileName,
+          byteLength: bytes.length,
+        );
+        if (reject != null) {
+          _toast('$fileName：$reject');
+          continue;
+        }
+      } else if (bytes.length > kNovaChatAttachmentMaxBytes) {
+        _toast('$fileName 超过 15MB，请压缩后再试');
+        continue;
+      }
+      _addDraft(
+        NovaDraftAttachment(
+          id: 'draft-${++_draftSeq}',
+          bytes: bytes,
+          fileName: fileName,
+          mimeType: mimeType,
+          isImage: isImage,
+        ),
       );
-      if (reject != null) {
-        _toast(reject);
+    }
+  }
+
+  void _prefillContinueEditFile(NovaDeliverableItem file) {
+    final name = sanitizeNovaDeliverableName(file.name);
+    if (name.isEmpty) return;
+    final prefix = '基于《$name》继续修改：';
+    _inputController.text = prefix;
+    _inputController.selection = TextSelection.collapsed(offset: prefix.length);
+    _inputFocusNode.requestFocus();
+  }
+
+  Future<void> _handlePasteClipboard() async {
+    if (!_novaReady || _isGenerating) return;
+    try {
+      final imageBytes = await Pasteboard.image;
+      if (!mounted || imageBytes == null || imageBytes.isEmpty) return;
+      if (imageBytes.length > kNovaChatAttachmentMaxBytes) {
+        _toast('剪贴板图片超过 15MB，请压缩后再试');
         return;
       }
-    } else if (bytes.length > kNovaChatAttachmentMaxBytes) {
-      _toast('文件超过 15MB，请压缩后再试');
-      return;
+      final ts = DateTime.now().millisecondsSinceEpoch;
+      _addDraft(
+        NovaDraftAttachment(
+          id: 'draft-${++_draftSeq}',
+          bytes: imageBytes,
+          fileName: 'screenshot_$ts.png',
+          mimeType: 'image/png',
+          isImage: true,
+        ),
+      );
+      _toast('已粘贴剪贴板图片');
+    } catch (_) {}
+  }
+
+  Future<void> _handleDroppedFiles(DropDoneDetails details) async {
+    if (!_novaReady || _isGenerating) return;
+    for (final file in details.files) {
+      try {
+        final bytes = await file.readAsBytes();
+        if (!mounted) return;
+        final fileName = file.name.trim().isNotEmpty
+            ? file.name.trim()
+            : file.path.split(RegExp(r'[/\\]')).last;
+        final mimeType = lookupMimeType(fileName) ?? 'application/octet-stream';
+        final isImage =
+            mimeType.startsWith('image/') ||
+            RegExp(
+              r'\.(jpe?g|png|gif|webp|bmp|heic|heif)$',
+              caseSensitive: false,
+            ).hasMatch(fileName);
+        if (!isImage) {
+          final reject = novaChatAttachmentRejectReason(
+            fileName: fileName,
+            byteLength: bytes.length,
+          );
+          if (reject != null) {
+            _toast('$fileName：$reject');
+            continue;
+          }
+        } else if (bytes.length > kNovaChatAttachmentMaxBytes) {
+          _toast('$fileName 超过 15MB，请压缩后再试');
+          continue;
+        }
+        _addDraft(
+          NovaDraftAttachment(
+            id: 'draft-${++_draftSeq}',
+            bytes: bytes,
+            fileName: fileName,
+            mimeType: mimeType,
+            isImage: isImage,
+          ),
+        );
+      } catch (_) {}
     }
-    _addDraft(
-      NovaDraftAttachment(
-        id: 'draft-${++_draftSeq}',
-        bytes: bytes,
-        fileName: fileName,
-        mimeType: mimeType,
-        isImage: isImage,
-      ),
-    );
   }
 
   void _handlePromptCardTapped(String prompt) {
@@ -2568,7 +2679,9 @@ class _NativeNovaPageState extends State<NativeNovaPage>
     if (!_scrollController.hasClients) return;
     final pos = _scrollController.position;
     if (!pos.hasContentDimensions) return;
-    final nearBottom = (pos.maxScrollExtent - pos.pixels) <= 96;
+    // 流式输出插入大块表格/代码/文件卡时放宽贴底阈值，避免误断开自动跟随。
+    final threshold = (_isGenerating && _stickToBottom) ? 220.0 : 96.0;
+    final nearBottom = (pos.maxScrollExtent - pos.pixels) <= threshold;
     final showJump = !nearBottom && !_isEmptyConversation;
     if (nearBottom == _stickToBottom && showJump == _showJumpToLatest) return;
     setState(() {
@@ -3083,88 +3196,93 @@ class _NativeNovaPageState extends State<NativeNovaPage>
       var userPersistedToServer = skipUserBubble || userAlreadyPersisted;
 
       final previewByDraftId = <String, Uint8List>{};
-      for (final d in drafts) {
-        if (d.payload != null &&
-            (d.isImage || (d.novaAttachmentId ?? '').trim().isNotEmpty)) {
-          if (d.bytes.isNotEmpty) previewByDraftId[d.id] = d.bytes;
-          continue;
-        }
-        setState(() {
-          d.uploading = true;
-          d.uploadProgress = 1;
-        });
-        // 图片上传前压缩；文档走 Nova 当轮抽文本接口。
-        var uploadBytes = d.bytes;
-        var uploadName = d.fileName;
-        var uploadMime = d.mimeType;
-        if (d.isImage) {
-          try {
-            final normalized = await normalizeImageForVision(
-              d.bytes,
+      await Future.wait(
+        drafts.map((d) async {
+          if (d.payload != null &&
+              (d.isImage || (d.novaAttachmentId ?? '').trim().isNotEmpty)) {
+            if (d.bytes.isNotEmpty) previewByDraftId[d.id] = d.bytes;
+            return;
+          }
+          if (isCurrentSend()) {
+            setState(() {
+              d.uploading = true;
+              d.uploadProgress = 1;
+            });
+          }
+          // 图片上传前压缩；文档走 Nova 当轮抽文本接口。
+          var uploadBytes = d.bytes;
+          var uploadName = d.fileName;
+          var uploadMime = d.mimeType;
+          if (d.isImage) {
+            try {
+              final normalized = await normalizeImageForVision(
+                d.bytes,
+                fileName: d.fileName,
+              );
+              if (!isCurrentSend()) return;
+              if (normalized.bytes.isNotEmpty) {
+                previewByDraftId[d.id] = normalized.bytes;
+                uploadBytes = normalized.bytes;
+                uploadName = normalized.fileName;
+                uploadMime = normalized.mimeType;
+              }
+            } catch (_) {}
+          } else {
+            final novaAtt = await _service.uploadNovaChatAttachment(
+              bytes: d.bytes,
               fileName: d.fileName,
+              onProgress: (p) {
+                if (isCurrentSend()) {
+                  setState(() {
+                    d.uploadProgress = (p * 0.6).clamp(1, 60).toDouble();
+                  });
+                }
+              },
             );
             if (!isCurrentSend()) return;
-            if (normalized.bytes.isNotEmpty) {
-              previewByDraftId[d.id] = normalized.bytes;
-              uploadBytes = normalized.bytes;
-              uploadName = normalized.fileName;
-              uploadMime = normalized.mimeType;
+            d.novaAttachmentId = novaAtt.attachmentId;
+            d.textPreview = novaAtt.preview;
+            if (novaAtt.truncated) {
+              _toast('文件较长，已截取部分内容用于提问');
             }
-          } catch (_) {}
-        } else {
-          final novaAtt = await _service.uploadNovaChatAttachment(
-            bytes: d.bytes,
-            fileName: d.fileName,
+          }
+          if (!previewByDraftId.containsKey(d.id) && d.bytes.isNotEmpty) {
+            previewByDraftId[d.id] = d.bytes;
+          }
+          // 同步上传到沙丘存储，供气泡展示/历史回看。
+          final uploaded = await _service.uploadAttachment(
+            conversationId: _conversationId,
+            bytes: uploadBytes,
+            fileName: uploadName,
             onProgress: (p) {
-              if (isCurrentSend()) {
-                setState(() {
-                  d.uploadProgress = (p * 0.6).clamp(1, 60).toDouble();
-                });
-              }
+              if (!isCurrentSend()) return;
+              final base = d.isImage ? 0.0 : 60.0;
+              setState(() {
+                d.uploadProgress = (base + p * (d.isImage ? 1 : 0.4))
+                    .clamp(1, 100)
+                    .toDouble();
+              });
             },
           );
           if (!isCurrentSend()) return;
-          d.novaAttachmentId = novaAtt.attachmentId;
-          d.textPreview = novaAtt.preview;
-          if (novaAtt.truncated) {
-            _toast('文件较长，已截取部分内容用于提问');
+          d.payload = _service.buildUploadedAttachmentPayload(
+            url: uploaded.url,
+            objectKey: uploaded.objectKey,
+            fileName: uploadName,
+            mimeType: uploadMime,
+            kind: d.kind,
+          );
+          if ((d.novaAttachmentId ?? '').trim().isNotEmpty) {
+            d.payload = <String, dynamic>{
+              ...?d.payload,
+              'novaAttachmentId': d.novaAttachmentId,
+              if (d.textPreview.trim().isNotEmpty) 'preview': d.textPreview,
+            };
           }
-        }
-        if (!previewByDraftId.containsKey(d.id) && d.bytes.isNotEmpty) {
-          previewByDraftId[d.id] = d.bytes;
-        }
-        // 同步上传到沙丘存储，供气泡展示/历史回看。
-        final uploaded = await _service.uploadAttachment(
-          conversationId: _conversationId,
-          bytes: uploadBytes,
-          fileName: uploadName,
-          onProgress: (p) {
-            if (!isCurrentSend()) return;
-            final base = d.isImage ? 0.0 : 60.0;
-            setState(() {
-              d.uploadProgress = (base + p * (d.isImage ? 1 : 0.4))
-                  .clamp(1, 100)
-                  .toDouble();
-            });
-          },
-        );
-        if (!isCurrentSend()) return;
-        d.payload = _service.buildUploadedAttachmentPayload(
-          url: uploaded.url,
-          objectKey: uploaded.objectKey,
-          fileName: uploadName,
-          mimeType: uploadMime,
-          kind: d.kind,
-        );
-        if ((d.novaAttachmentId ?? '').trim().isNotEmpty) {
-          d.payload = <String, dynamic>{
-            ...?d.payload,
-            'novaAttachmentId': d.novaAttachmentId,
-            if (d.textPreview.trim().isNotEmpty) 'preview': d.textPreview,
-          };
-        }
-        d.uploading = false;
-      }
+          d.uploading = false;
+        }),
+      );
+      if (!isCurrentSend()) return;
 
       final attachments = drafts
           .where((d) => d.payload != null)
@@ -3344,6 +3462,15 @@ class _NativeNovaPageState extends State<NativeNovaPage>
           );
         }
       } else if (mounted) {
+        if (drafts.isNotEmpty && drafts.any((d) => d.payload == null)) {
+          final restored = drafts.map((d) {
+            d.uploading = false;
+            return d;
+          }).toList();
+          setState(() {
+            _drafts = [..._drafts, ...restored];
+          });
+        }
         await _failAssistantTurnInChat(
           assistantMsgId: assistantMsgId,
           message: NativeNovaService.friendlyError(e),
@@ -3375,6 +3502,7 @@ class _NativeNovaPageState extends State<NativeNovaPage>
             _sending = false;
             _serverGenerating = false;
             _busyHint = '';
+            _drawerRefreshSeq++;
           });
         }
       }
@@ -3874,13 +4002,15 @@ class _NativeNovaPageState extends State<NativeNovaPage>
       }
     }
 
-    void jump() {
+    void jump({bool allowForce = false}) {
       if (!mounted || !_scrollController.hasClients) return;
-      if (!force && !_stickToBottom) return;
+      if (!allowForce && !_stickToBottom) return;
       final phase = SchedulerBinding.instance.schedulerPhase;
       if (phase == SchedulerPhase.persistentCallbacks ||
           phase == SchedulerPhase.midFrameMicrotasks) {
-        WidgetsBinding.instance.addPostFrameCallback((_) => jump());
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => jump(allowForce: allowForce),
+        );
         return;
       }
       final position = _scrollController.position;
@@ -3908,12 +4038,14 @@ class _NativeNovaPageState extends State<NativeNovaPage>
       return;
     }
 
-    WidgetsBinding.instance.addPostFrameCallback((_) => jump());
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => jump(allowForce: force),
+    );
     // 历史里的图片/富文本异步撑高后高度才稳定，单次跳转会停在中间；
-    // 用户已主动上滑阅读时不再强行贴底。
+    // 后续延迟补跳不再携带 allowForce，用户只要主动上滑就立即让权不抢滚动。
     if (force || _stickToBottom) {
       for (final ms in const [60, 120, 240, 480, 800, 1200]) {
-        Future.delayed(Duration(milliseconds: ms), jump);
+        Future.delayed(Duration(milliseconds: ms), () => jump());
       }
     }
   }
@@ -4771,6 +4903,12 @@ class _NativeNovaPageState extends State<NativeNovaPage>
                             sending: _isGenerating,
                             enabled: inputEnabled,
                             hintText: inputHint,
+                            hasAttachments:
+                                _drafts.isNotEmpty ||
+                                _analysisSources.isNotEmpty,
+                            onPasteClipboard: isDesktopCommOnly
+                                ? _handlePasteClipboard
+                                : null,
                             onToggleVoice: voiceBlocked
                                 ? () {
                                     if (meetingLive) {
@@ -4836,10 +4974,92 @@ class _NativeNovaPageState extends State<NativeNovaPage>
                       transcribeEnabled: false,
                       focalPoint: _recordFocalPoint,
                     ),
+                  if (_draggingFiles)
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: Container(
+                          color: DunesColors.brandPurple.withValues(
+                            alpha: isDark ? 0.24 : 0.12,
+                          ),
+                          alignment: Alignment.center,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 24,
+                              vertical: 16,
+                            ),
+                            decoration: BoxDecoration(
+                              color: DunesColors.resolve(
+                                context,
+                                Colors.white,
+                                role: DunesColorRole.surface,
+                              ),
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: DunesColors.brandPurple.withValues(
+                                  alpha: 0.45,
+                                ),
+                                width: 1.5,
+                              ),
+                              boxShadow: const [
+                                BoxShadow(
+                                  color: Color(0x1F583EA8),
+                                  blurRadius: 20,
+                                  offset: Offset(0, 6),
+                                ),
+                              ],
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.cloud_upload_outlined,
+                                  size: 22,
+                                  color: DunesColors.brandPurple,
+                                ),
+                                const SizedBox(width: 10),
+                                Text(
+                                  '松手添加图片或文档到小饕',
+                                  style: DunesTypography.sans(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                    color: DunesColors.resolve(
+                                      context,
+                                      DunesColors.text,
+                                    ),
+                                    context: context,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                 ],
               ),
             );
-              if (!showDesktopSidebar) return mainColumn;
+              final wrappedMain = isDesktopCommOnly
+                  ? DropTarget(
+                      onDragEntered: (_) {
+                        if (!_draggingFiles) {
+                          setState(() => _draggingFiles = true);
+                        }
+                      },
+                      onDragExited: (_) {
+                        if (_draggingFiles) {
+                          setState(() => _draggingFiles = false);
+                        }
+                      },
+                      onDragDone: (details) {
+                        if (_draggingFiles) {
+                          setState(() => _draggingFiles = false);
+                        }
+                        unawaited(_handleDroppedFiles(details));
+                      },
+                      child: mainColumn,
+                    )
+                  : mainColumn;
+              if (!showDesktopSidebar) return wrappedMain;
               return Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -4870,6 +5090,7 @@ class _NativeNovaPageState extends State<NativeNovaPage>
                               userName: _userName,
                               userAvatarUrl: _userAvatarUrl,
                               currentConversationId: _conversationId,
+                              refreshSignal: _drawerRefreshSeq,
                               onNewChat: () {
                                 if (_novaReady) _startNewChat();
                               },
@@ -4887,7 +5108,7 @@ class _NativeNovaPageState extends State<NativeNovaPage>
                           )
                         : const SizedBox.shrink(),
                   ),
-                  Expanded(child: mainColumn),
+                  Expanded(child: wrappedMain),
                 ],
               );
             },
@@ -5153,6 +5374,9 @@ class _NativeNovaPageState extends State<NativeNovaPage>
               : null,
           onForwardReply: !mine && !thinking
               ? () => unawaited(_forwardAssistantReply(m))
+              : null,
+          onContinueEditFile: !mine && !_isGenerating
+              ? _prefillContinueEditFile
               : null,
         ),
       ),

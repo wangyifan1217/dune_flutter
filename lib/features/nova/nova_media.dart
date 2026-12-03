@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -87,13 +85,30 @@ String _resolveNovaAbsoluteUrl(String url, String novaBase) {
   return '$base/$trimmed';
 }
 
+final Map<String, String> _novaLocalFileCache = <String, String>{};
+
 Future<void> _novaDownloadWithProgress(
   BuildContext context, {
   required String fileName,
   required Future<String?> Function(void Function(double progress) onProgress)
   download,
   AuthSession? openWithSession,
+  String cacheKey = '',
 }) async {
+  // 点击直接打开时，若本会话已下载过且本地文件仍存在，直接秒开避免重复下载产生 (1)/(2) 副本。
+  final effectiveKey = cacheKey.trim().isNotEmpty ? cacheKey.trim() : fileName;
+  if (openWithSession != null && !kIsWeb && effectiveKey.isNotEmpty) {
+    final cachedPath = _novaLocalFileCache[effectiveKey];
+    if (cachedPath != null && cachedPath.isNotEmpty) {
+      try {
+        await openLocalFile(cachedPath);
+        return;
+      } catch (_) {
+        _novaLocalFileCache.remove(effectiveKey);
+        if (!context.mounted) return;
+      }
+    }
+  }
   if (_novaDownloadInFlight) {
     _novaToast(context, '正在下载，请稍候…');
     return;
@@ -102,7 +117,7 @@ Future<void> _novaDownloadWithProgress(
   try {
     final savedPath = await showDialog<String?>(
       context: context,
-      barrierDismissible: false,
+      barrierDismissible: true,
       builder: (ctx) => _NovaDownloadProgressDialog(
         label: '下载 $fileName',
         download: download,
@@ -110,22 +125,29 @@ Future<void> _novaDownloadWithProgress(
     );
     if (!context.mounted) return;
     if (savedPath != null && savedPath.isNotEmpty) {
+      if (effectiveKey.isNotEmpty) {
+        _novaLocalFileCache[effectiveKey] = savedPath;
+      }
       final display = _formatNovaSavedPath(savedPath);
       _novaToast(
         context,
         display.isNotEmpty ? '已保存到 $display' : '已保存 $fileName',
       );
-      if (openWithSession != null) {
-        if (isDesktopCommOnly) {
+      if (openWithSession != null && !kIsWeb) {
+        try {
           await openLocalFile(savedPath);
-        } else if (context.mounted) {
-          await showChatFilePreview(
-            context: context,
-            service: ConversationService(session: openWithSession),
-            payload: null,
-            fileName: fileName,
-            initialLocalPath: savedPath,
-          );
+        } catch (_) {
+          if (!isDesktopCommOnly && context.mounted) {
+            await showChatFilePreview(
+              context: context,
+              service: ConversationService(session: openWithSession),
+              payload: null,
+              fileName: fileName,
+              initialLocalPath: savedPath,
+            );
+          } else if (context.mounted) {
+            _novaToast(context, '未找到可打开此文件的应用，已保存到本地', error: true);
+          }
         }
       }
     }
@@ -219,6 +241,20 @@ class _NovaDownloadProgressDialogState
                 ),
               ),
             ),
+            const SizedBox(height: 10),
+            TextButton(
+              style: TextButton.styleFrom(
+                foregroundColor: Colors.white70,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 4,
+                ),
+                minimumSize: const Size(0, 28),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              onPressed: () => Navigator.of(context).pop(null),
+              child: const Text('取消', style: TextStyle(fontSize: 12)),
+            ),
           ],
         ),
       ),
@@ -233,6 +269,25 @@ class NovaMediaResolver {
   final AuthSession session;
   final NativeNovaService _service;
   final Map<String, String> _cache = <String, String>{};
+  final Map<String, Uint8List> _imageBytesCache = <String, Uint8List>{};
+  static const int _maxImageCacheEntries = 48;
+
+  Uint8List? _getCachedImageBytes(String key) {
+    final hit = _imageBytesCache.remove(key);
+    if (hit != null) {
+      _imageBytesCache[key] = hit;
+    }
+    return hit;
+  }
+
+  void _putCachedImageBytes(String key, Uint8List bytes) {
+    if (key.isEmpty || bytes.isEmpty) return;
+    _imageBytesCache.remove(key);
+    _imageBytesCache[key] = bytes;
+    while (_imageBytesCache.length > _maxImageCacheEntries) {
+      _imageBytesCache.remove(_imageBytesCache.keys.first);
+    }
+  }
 
   Future<String> resolve(
     String source, {
@@ -326,12 +381,15 @@ class NovaMediaResolver {
     throw lastError ?? Exception('无法读取文档内容');
   }
 
-  /// 用户上传附件缩略图：优先公网直取，失败则走 dunes storage 代理（带 Bearer）。
+  /// 用户上传附件缩略图：优先内存缓存，其次公网直取，失败则走 dunes storage 代理（带 Bearer）。
   Future<Uint8List?> loadAttachmentImageBytes({
     required String url,
     required String objectKey,
     String bucket = 'im-attachments',
   }) async {
+    final cacheKey = 'att|$bucket|${url.trim()}|${objectKey.trim()}';
+    final cached = _getCachedImageBytes(cacheKey);
+    if (cached != null) return cached;
     final tried = <String>{};
 
     Future<Uint8List?> tryGet(String u, {Map<String, String>? headers}) async {
@@ -348,6 +406,7 @@ class NovaMediaResolver {
         if (resp.statusCode >= 200 &&
             resp.statusCode < 300 &&
             resp.bodyBytes.isNotEmpty) {
+          _putCachedImageBytes(cacheKey, resp.bodyBytes);
           return resp.bodyBytes;
         }
       } catch (_) {}
@@ -397,6 +456,9 @@ class NovaMediaResolver {
     List<String> agentPathCandidates = const <String>[],
     String fileName = '',
   }) async {
+    final cacheKey = 'nova|${url.trim()}|${agentPath.trim()}|${fileName.trim()}';
+    final cached = _getCachedImageBytes(cacheKey);
+    if (cached != null) return cached;
     final candidates = <String>[];
     final direct = url.trim();
     if (direct.isNotEmpty &&
@@ -437,6 +499,7 @@ class NovaMediaResolver {
               resp.bodyBytes,
               contentType: resp.headers['content-type'] ?? '',
             )) {
+          _putCachedImageBytes(cacheKey, resp.bodyBytes);
           return resp.bodyBytes;
         }
       } catch (_) {}
@@ -495,6 +558,7 @@ class NovaMediaResolver {
       context,
       fileName: fileName,
       openWithSession: openAfterDownload ? session : null,
+      cacheKey: urls.isNotEmpty ? urls.first : fileName,
       download: (onProgress) async {
         Object? lastError;
         for (final u in urls) {
@@ -516,6 +580,14 @@ class NovaMediaResolver {
   }
 }
 
+String _ensureNovaFileExt(String name, String ext) {
+  final clean = sanitizeNovaDeliverableName(name);
+  final e = ext.trim().replaceFirst(RegExp(r'^\.'), '').toLowerCase();
+  if (e.isEmpty) return clean;
+  if (clean.toLowerCase().endsWith('.$e')) return clean;
+  return '$clean.$e';
+}
+
 /// 仅下载 Nova 交付物（不进入 Markdown 预览页）。
 Future<void> openNovaDeliverableDownloadOnly(
   BuildContext context, {
@@ -524,6 +596,12 @@ Future<void> openNovaDeliverableDownloadOnly(
   bool openAfterDownload = false,
 }) async {
   final url = file.url.trim();
+  final resolvedExt = file.ext.isNotEmpty
+      ? file.ext
+      : (novaFileExt(file.name).isNotEmpty
+            ? novaFileExt(file.name)
+            : novaFileExt(url.split('?').first));
+  final saveName = _ensureNovaFileExt(file.name, resolvedExt);
   final isPublicHttp =
       isDirectHttpUrl(url) &&
       !RegExp(r'/v1/files/download', caseSensitive: false).hasMatch(url) &&
@@ -532,7 +610,7 @@ Future<void> openNovaDeliverableDownloadOnly(
     await _openDownloadUrl(
       context,
       url,
-      file.name,
+      saveName,
       resolver: resolver,
       openAfterDownload: openAfterDownload,
     );
@@ -549,7 +627,7 @@ Future<void> openNovaDeliverableDownloadOnly(
 
   await resolver.downloadAgentFile(
     context,
-    fileName: file.name,
+    fileName: saveName,
     agentPath: paths.isNotEmpty ? paths.first : '',
     agentPathCandidates: paths,
     novaDownloadUrl:
@@ -791,20 +869,33 @@ Future<void> _openDownloadUrl(
   final absolute = resolver != null
       ? _resolveNovaAbsoluteUrl(trimmed, resolver.novaBase)
       : trimmed;
-  final needsAuth =
+  final isNovaApiDownload =
       novaImageUrlNeedsAuthFetch(absolute) ||
       RegExp(r'/v1/files/download', caseSensitive: false).hasMatch(absolute);
+  final isStorageProxy = RegExp(
+    r'/storage/download',
+    caseSensitive: false,
+  ).hasMatch(absolute);
+  Map<String, String>? headers;
+  if (resolver != null) {
+    if (isNovaApiDownload) {
+      headers = resolver.novaDownloadHeaders();
+    } else if (isStorageProxy && resolver.session.token.isNotEmpty) {
+      headers = <String, String>{
+        'Authorization': 'Bearer ${resolver.session.token}',
+      };
+    }
+  }
   await _novaDownloadWithProgress(
     context,
     fileName: fileName,
     openWithSession: openAfterDownload ? resolver?.session : null,
+    cacheKey: absolute,
     download: (onProgress) async {
       return _downloadHttpToFile(
         absolute,
         fileName,
-        headers: needsAuth && resolver != null
-            ? resolver.novaDownloadHeaders()
-            : null,
+        headers: headers,
         onProgress: onProgress,
       );
     },
@@ -1242,156 +1333,274 @@ class _NovaResolvedImage {
   final bool failed;
 }
 
-/// 对齐 WebView `.dunes-nova-file-card`：文件图标 + 名称 + 预览/下载。
+({Color fg, Color bg, IconData icon, String label}) _novaFileBadgeStyle(
+  String ext,
+  BuildContext context,
+) {
+  final e = ext.trim().toLowerCase();
+  final isDark = Theme.of(context).brightness == Brightness.dark;
+  Color tint(Color c) => c.withValues(alpha: isDark ? 0.18 : 0.10);
+  if (e == 'doc' || e == 'docx') {
+    const c = Color(0xFF2563EB);
+    return (fg: c, bg: tint(c), icon: Icons.description_rounded, label: 'WORD');
+  }
+  if (e == 'xls' || e == 'xlsx' || e == 'csv') {
+    const c = Color(0xFF16A34A);
+    return (
+      fg: c,
+      bg: tint(c),
+      icon: Icons.table_chart_rounded,
+      label: e.toUpperCase(),
+    );
+  }
+  if (e == 'pdf') {
+    const c = Color(0xFFDC2626);
+    return (
+      fg: c,
+      bg: tint(c),
+      icon: Icons.picture_as_pdf_rounded,
+      label: 'PDF',
+    );
+  }
+  if (e == 'ppt' || e == 'pptx') {
+    const c = Color(0xFFEA580C);
+    return (fg: c, bg: tint(c), icon: Icons.slideshow_rounded, label: 'PPT');
+  }
+  if (e == 'zip' || e == 'rar' || e == '7z') {
+    const c = Color(0xFFD97706);
+    return (
+      fg: c,
+      bg: tint(c),
+      icon: Icons.folder_zip_rounded,
+      label: e.toUpperCase(),
+    );
+  }
+  if (e == 'md' ||
+      e == 'txt' ||
+      e == 'html' ||
+      e == 'htm' ||
+      e == 'json' ||
+      e == 'xml' ||
+      e == 'yaml' ||
+      e == 'yml') {
+    const c = Color(0xFF4F46E5);
+    return (
+      fg: c,
+      bg: tint(c),
+      icon: novaFileIconData(e),
+      label: e.toUpperCase(),
+    );
+  }
+  final fallback = DunesColors.resolve(context, DunesColors.accentDeep);
+  return (
+    fg: fallback,
+    bg: tint(fallback),
+    icon: novaFileIconData(e),
+    label: e.isNotEmpty ? e.toUpperCase() : 'FILE',
+  );
+}
+
+/// 对齐 WebView `.dunes-nova-file-card`：彩色类型图标 + 文件名 + 直接打开/用其他应用打开 + 继续修改 + 保存本地。
 class NovaC4DeliverableFileCard extends StatelessWidget {
   const NovaC4DeliverableFileCard({
     super.key,
     required this.resolver,
     required this.file,
+    this.onContinueEdit,
   });
 
   final NovaMediaResolver resolver;
   final NovaDeliverableItem file;
+  final VoidCallback? onContinueEdit;
 
   @override
   Widget build(BuildContext context) {
     final ext = file.ext.isNotEmpty ? file.ext : novaFileExt(file.name);
-    final sizeHint = ext.isNotEmpty ? ext.toUpperCase() : 'FILE';
+    final badge = _novaFileBadgeStyle(ext, context);
     final canPreview = novaIsPreviewableDocument(file.name);
+    final subtitle = canPreview
+        ? '${badge.label} · 点击预览正文'
+        : kIsWeb
+        ? '${badge.label} · 点击下载'
+        : isDesktopCommOnly
+        ? '${badge.label} · 点击用默认应用打开'
+        : '${badge.label} · 点击用其他应用打开';
     return ClipRRect(
-      borderRadius: BorderRadius.circular(16),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-        child: Material(
-          color: DunesColors.resolve(
+      borderRadius: BorderRadius.circular(14),
+      child: Material(
+        color: DunesColors.resolve(
+          context,
+          const Color(0xFFFDFDFE),
+          role: DunesColorRole.surface,
+        ),
+        child: InkWell(
+          onTap: () => openNovaDeliverableDownload(
             context,
-            const Color(0xCCFFFFFF),
-            role: DunesColorRole.surface,
+            resolver: resolver,
+            file: file,
           ),
-          child: InkWell(
-            onTap: () => openNovaDeliverableDownload(
-              context,
-              resolver: resolver,
-              file: file,
-            ),
-            child: Ink(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(
-                  color: DunesColors.resolve(
-                    context,
-                    const Color(0x66FFFFFF),
-                    role: DunesColorRole.border,
-                  ),
+          child: Ink(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: DunesColors.resolve(
+                  context,
+                  DunesColors.borderSoft,
+                  role: DunesColorRole.border,
                 ),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Color(0x140F172A),
-                    blurRadius: 18,
-                    offset: Offset(0, 8),
-                  ),
-                ],
               ),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          width: 40,
-                          height: 40,
-                          decoration: BoxDecoration(
-                            color: DunesColors.resolve(
-                              context,
-                              const Color(0xB3FFFFFF),
-                              role: DunesColorRole.surface,
-                            ),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: DunesColors.resolve(
-                                context,
-                                const Color(0x33FFFFFF),
-                                role: DunesColorRole.border,
-                              ),
-                            ),
-                          ),
-                          child: Icon(
-                            novaFileIconData(ext),
-                            size: 22,
-                            color: DunesColors.resolve(
-                              context,
-                              DunesColors.accentDeep,
-                            ),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x0D0F172A),
+                  blurRadius: 12,
+                  offset: Offset(0, 4),
+                ),
+              ],
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 42,
+                        height: 42,
+                        decoration: BoxDecoration(
+                          color: badge.bg,
+                          borderRadius: BorderRadius.circular(11),
+                          border: Border.all(
+                            color: badge.fg.withValues(alpha: 0.20),
                           ),
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                file.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: DunesTypography.sans(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w700,
-                                  color: DunesColors.resolve(
-                                    context,
-                                    DunesColors.text,
-                                  ),
-                                  context: context,
+                        child: Icon(badge.icon, size: 22, color: badge.fg),
+                      ),
+                      const SizedBox(width: 11),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              file.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: DunesTypography.sans(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                                color: DunesColors.resolve(
+                                  context,
+                                  DunesColors.text,
                                 ),
+                                context: context,
                               ),
-                              const SizedBox(height: 2),
-                              Text(
-                                canPreview
-                                    ? '$sizeHint · 点击查看正文'
-                                    : '$sizeHint · 可下载',
-                                style: DunesTypography.sans(
-                                  fontSize: 11,
-                                  color: DunesColors.resolve(
-                                    context,
-                                    DunesColors.text3,
-                                  ),
-                                  context: context,
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: DunesTypography.sans(
+                                fontSize: 11.5,
+                                color: DunesColors.resolve(
+                                  context,
+                                  DunesColors.text3,
                                 ),
+                                context: context,
                               ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
-                        IconButton(
-                          visualDensity: VisualDensity.compact,
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(
-                            minWidth: 34,
-                            minHeight: 34,
+                      ),
+                      if (!kIsWeb) ...[
+                        const SizedBox(width: 6),
+                        TextButton.icon(
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            minimumSize: const Size(0, 32),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            backgroundColor: badge.bg,
+                            foregroundColor: badge.fg,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8),
+                            ),
                           ),
-                          tooltip: '下载',
-                          onPressed: () => openNovaDeliverableDownloadOnly(
+                          onPressed: () => openNovaDeliverableDownload(
                             context,
                             resolver: resolver,
                             file: file,
                           ),
                           icon: Icon(
-                            Icons.download_rounded,
-                            size: 18,
-                            color: DunesColors.resolve(
-                              context,
-                              DunesColors.accentDeep,
+                            canPreview
+                                ? Icons.visibility_outlined
+                                : Icons.open_in_new_rounded,
+                            size: 14,
+                          ),
+                          label: Text(
+                            canPreview ? '预览' : '打开',
+                            style: DunesTypography.sans(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: badge.fg,
+                              context: context,
                             ),
                           ),
                         ),
                       ],
-                    ),
-                    if (canPreview) ...[
-                      const SizedBox(height: 10),
-                      NovaInlineDocumentGlass(resolver: resolver, file: file),
+                      if (onContinueEdit != null) ...[
+                        const SizedBox(width: 2),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 32,
+                            minHeight: 32,
+                          ),
+                          tooltip: '继续修改此文件',
+                          onPressed: onContinueEdit,
+                          icon: Icon(
+                            Icons.edit_note_rounded,
+                            size: 19,
+                            color: DunesColors.resolve(
+                              context,
+                              DunesColors.text2,
+                            ),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(width: 2),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: 32,
+                          minHeight: 32,
+                        ),
+                        tooltip: '保存到本地',
+                        onPressed: () => openNovaDeliverableDownloadOnly(
+                          context,
+                          resolver: resolver,
+                          file: file,
+                        ),
+                        icon: Icon(
+                          Icons.download_rounded,
+                          size: 18,
+                          color: DunesColors.resolve(
+                            context,
+                            DunesColors.text2,
+                          ),
+                        ),
+                      ),
                     ],
+                  ),
+                  if (canPreview) ...[
+                    const SizedBox(height: 10),
+                    NovaInlineDocumentGlass(resolver: resolver, file: file),
                   ],
-                ),
+                ],
               ),
             ),
           ),

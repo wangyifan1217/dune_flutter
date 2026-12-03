@@ -26,6 +26,7 @@ class NovaSideDrawer extends StatefulWidget {
     this.currentConversationId = 0,
     this.onCurrentConversationDeleted,
     this.embedded = false,
+    this.refreshSignal = 0,
   });
 
   final AuthSession session;
@@ -44,6 +45,7 @@ class NovaSideDrawer extends StatefulWidget {
   final int currentConversationId;
   final VoidCallback? onCurrentConversationDeleted;
   final bool embedded;
+  final int refreshSignal;
 
   @override
   State<NovaSideDrawer> createState() => _NovaSideDrawerState();
@@ -61,8 +63,19 @@ class _NovaSideDrawerState extends State<NovaSideDrawer> {
     _loadHistory();
   }
 
-  Future<void> _loadHistory() async {
-    setState(() => _loading = true);
+  @override
+  void didUpdateWidget(covariant NovaSideDrawer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.refreshSignal != widget.refreshSignal ||
+        oldWidget.currentConversationId != widget.currentConversationId) {
+      _loadHistory(silent: true);
+    }
+  }
+
+  Future<void> _loadHistory({bool silent = false}) async {
+    if (!silent) {
+      setState(() => _loading = true);
+    }
     try {
       final res = await _service.fetchHistoryTurns(size: 25);
       if (!mounted) return;
@@ -72,7 +85,9 @@ class _NovaSideDrawerState extends State<NovaSideDrawer> {
       });
     } catch (_) {
       if (!mounted) return;
-      setState(() => _loading = false);
+      if (!silent) {
+        setState(() => _loading = false);
+      }
     }
   }
 

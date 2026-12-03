@@ -52,14 +52,11 @@ String sanitizeNovaDeliverableName(String name) {
 bool novaImageUrlNeedsAuthFetch(String url) {
   final u = url.trim();
   if (u.isEmpty) return false;
-  if (!RegExp(r'/v1/files/download', caseSensitive: false).hasMatch(u)) {
-    return false;
+  // /v1/files/download 端点要求携带授权头，即便域名公网可达也不能跳过鉴权。
+  if (RegExp(r'/v1/files/download', caseSensitive: false).hasMatch(u)) {
+    return true;
   }
-  // 绝对可访问链接（如 Nova 返回的开放地址）优先直连，不强制走 Bearer 抓取。
-  if (isDirectHttpUrl(u) && isUrlLikelyDeviceReachable(u)) {
-    return false;
-  }
-  return true;
+  return false;
 }
 
 String normalizeNovaBodyText(String text) {
@@ -294,7 +291,7 @@ const _novaGenFileExt =
 
 RegExp novaGeneratedFilePathRe() {
   return RegExp(
-    r'((?:/[\w.-]+)+\.(?:' + _novaGenFileExt + r'))',
+    r'((?:/[\w\u4e00-\u9fff()._-]+)+\.(?:' + _novaGenFileExt + r'))',
     caseSensitive: false,
   );
 }
@@ -315,6 +312,44 @@ List<NovaDeliverableItem> extractNovaMarkdownFileLinks(String text) {
     if (seen.contains(url)) continue;
     seen.add(url);
     files.add(NovaDeliverableItem(url: url, name: name, ext: ext));
+  }
+  return files;
+}
+
+final RegExp _novaBareFileUrlRe = RegExp(
+  r'''(https?://)?([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+(?:/[^\s<>'"()\[\]：:，。！？；]*?)\.(?:docx?|xlsx?|pptx?|pdf|md|txt|csv|json|xml|yaml|yml|zip|rar|7z|html?))(\?[A-Za-z0-9_=&%.~+/-]+)?''',
+  caseSensitive: false,
+);
+
+/// 提取正文中裸露的文件直链（包含省略 https:// 协议头的域名链接，如
+/// `image.heunion.com/zdfiles/nova/generated/Energy_BP_港股上市.docx`）。
+List<NovaDeliverableItem> extractNovaBareFileUrls(String text) {
+  final raw = normalizeNovaBodyText(text);
+  if (raw.isEmpty) return const [];
+  final files = <NovaDeliverableItem>[];
+  final seenUrl = <String>{};
+  for (final m in _novaBareFileUrlRe.allMatches(raw)) {
+    // 跳过已经在 Markdown 链接 `](url)` 里的 URL。
+    if (m.start >= 2 && raw.substring(m.start - 2, m.start) == '](') {
+      continue;
+    }
+    final scheme = (m.group(1) ?? '').trim();
+    final hostAndPath = (m.group(2) ?? '').trim();
+    final query = (m.group(3) ?? '').trim();
+    if (hostAndPath.isEmpty) continue;
+    final fullUrl = '${scheme.isNotEmpty ? scheme : 'https://'}$hostAndPath$query';
+    if (seenUrl.contains(fullUrl)) continue;
+    var name = hostAndPath.split('/').last;
+    try {
+      name = Uri.decodeComponent(name);
+    } catch (_) {}
+    name = sanitizeNovaDeliverableName(name);
+    final ext = novaFileExt(name);
+    if (ext.isEmpty || novaIsImageExt(ext) || !novaIsDeliverableFileExt(ext)) {
+      continue;
+    }
+    seenUrl.add(fullUrl);
+    files.add(NovaDeliverableItem(url: fullUrl, name: name, ext: ext));
   }
   return files;
 }
@@ -443,7 +478,7 @@ List<NovaDeliverableItem> extractNovaNamedDownloadFiles(String text) {
   final files = <NovaDeliverableItem>[];
   final seen = <String>{};
   final re = RegExp(
-    r'([\w\u4e00-\u9fff._-]+\.(?:md|txt|html?|pdf|docx?|xlsx?|csv|json|xml|yaml|yml|zip|rar|7z))',
+    r'([\w\u4e00-\u9fff._-]+\.(?:md|txt|html?|pdf|docx?|xlsx?|pptx?|csv|json|xml|yaml|yml|zip|rar|7z))',
     caseSensitive: false,
   );
   for (final m in re.allMatches(raw)) {
@@ -474,20 +509,26 @@ List<NovaDeliverableItem> collectNovaExtraFiles(
 }) {
   final toolSource = toolRaw.trim().isNotEmpty ? toolRaw : displayRaw;
   final markdownFiles = extractNovaMarkdownFileLinks(displayRaw);
-  final mdNames = {for (final f in markdownFiles) f.name: true};
+  final bareUrlFiles = extractNovaBareFileUrls(displayRaw);
+  final directNames = <String>{
+    for (final f in markdownFiles) f.name,
+    for (final f in bareUrlFiles) f.name,
+  };
   final all = <NovaDeliverableItem>[
     ...markdownFiles,
+    ...bareUrlFiles,
     ...extractNovaToolCallFiles(toolSource),
     ...extractNovaGeneratedFiles(toolSource),
     ...extractNovaNamedDownloadFiles(displayRaw),
   ];
   final hasDownloadIntent = RegExp(
-    r'(?:可下载|下载链接|点击下载|Markdown文件|markdown文件|Word文档|word文档|docx文件|📎|下载\s*链接|附件|\.md\)|\.pdf\)|\.docx\))',
+    r'(?:可下载|下载链接|点击下载|文件路径|已生成|生成好了|Markdown文件|markdown文件|Word文档|word文档|docx文件|pptx?文件|PRD|📎|下载\s*链接|附件|\.md\)|\.pdf\)|\.docx\))',
     caseSensitive: false,
   ).hasMatch(displayRaw);
   final out = <NovaDeliverableItem>[];
   final seenUrl = <String>{};
   final seenAgent = <String>{};
+  final seenLocalNames = <String>{};
   for (final f in all) {
     if (f.url.isEmpty && isNovaKbMinutesReferenceFilename(f.name)) continue;
     if (f.url.isNotEmpty) {
@@ -496,18 +537,110 @@ List<NovaDeliverableItem> collectNovaExtraFiles(
     } else {
       final agentKey = f.effectiveAgentPath;
       if (agentKey.isEmpty || seenAgent.contains(agentKey)) continue;
-      if (mdNames.containsKey(f.name)) continue;
+      if (directNames.contains(f.name)) continue;
       if (!hasDownloadIntent && f.url.isEmpty) continue;
       seenAgent.add(agentKey);
     }
-    if (shownNames.contains(f.name)) continue;
+    if (shownNames.contains(f.name) || seenLocalNames.contains(f.name)) {
+      continue;
+    }
+    seenLocalNames.add(f.name);
     out.add(f);
   }
   return out;
 }
 
+/// 当回复底部或行内即将以文件卡片渲染交付物时，剔除正文中冗余的
+/// `文件名: xxx.docx下载链接: domain/.../xxx.docx` 或裸露文件下载链接，
+/// 并在前后紧贴正文处补足换行，避免丑陋的裸链与文字粘连。
+String stripRedundantNovaDownloadLinks(
+  String text,
+  Iterable<NovaDeliverableItem> files,
+) {
+  final fileNames = <String>{
+    for (final f in files)
+      if (f.name.trim().isNotEmpty) f.name.trim(),
+  };
+  if (text.isEmpty || fileNames.isEmpty) return text;
+  var s = text;
+  for (final name in fileNames) {
+    final escaped = RegExp.escape(name);
+    // 1. 连带的 "文件名: xxx.docx" + "下载链接: (https?://)?.../xxx.docx"
+    final combinedRe = RegExp(
+      r'''(?:[\r\n]*\s*(?:[-•●*]\s*)?(?:\*\*)?(?:文件名|文件名称)(?:\*\*)?\s*[:：]\s*`?'''
+      '$escaped'
+      r'''`?\s*)?(?:[\r\n]*\s*(?:[-•●*]\s*)?(?:\*\*)?(?:下载链接|下载地址|文件链接|访问链接|链接)(?:\*\*)?\s*[:：]\s*`?(?:https?://)?[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+/[^\s<>'"()\[\]：:，。！？；]*?'''
+      '$escaped'
+      r'(?:\?[A-Za-z0-9_=&%.~+/-]+)?`?)',
+      caseSensitive: false,
+    );
+    s = s.replaceAllMapped(combinedRe, (m) {
+      final before = m.start > 0 ? s[m.start - 1] : '';
+      final after = m.end < s.length ? s[m.end] : '';
+      if (before.isNotEmpty &&
+          after.isNotEmpty &&
+          before != '\n' &&
+          after != '\n') {
+        return '\n\n';
+      }
+      return '';
+    });
+
+    // 2. 单独裸露的 (https?://)?domain/.../filename（不在 Markdown `](...)` 中）
+    final bareRe = RegExp(
+      r'''(?<!\]\()(?:https?://)?[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+/[^\s<>'"()\[\]：:，。！？；]*?'''
+      '$escaped'
+      r'(?:\?[A-Za-z0-9_=&%.~+/-]+)?',
+      caseSensitive: false,
+    );
+    s = s.replaceAllMapped(bareRe, (m) {
+      final before = m.start > 0 ? s[m.start - 1] : '';
+      final after = m.end < s.length ? s[m.end] : '';
+      if (before.isNotEmpty &&
+          after.isNotEmpty &&
+          before != '\n' &&
+          after != '\n') {
+        return '\n\n';
+      }
+      return '';
+    });
+    // 3. 原始沙箱绝对路径（如 `文件路径如下：/opt/data/.../PRD-xxx.md`），卡片已渲染则剔除避免露丑或被误拆。
+    for (final f in files) {
+      final ap = f.effectiveAgentPath.trim();
+      if (ap.isEmpty || !ap.startsWith('/')) continue;
+      final escapedPath = RegExp.escape(ap);
+      final pathRe = RegExp(
+        r'(?:[\r\n]*\s*(?:文件路径|保存路径|存储路径|路径)(?:如下|为)?\s*[:：]\s*)?`?'
+        '$escapedPath'
+        r'`?',
+        caseSensitive: false,
+      );
+      s = s.replaceAllMapped(pathRe, (m) {
+        final before = m.start > 0 ? s[m.start - 1] : '';
+        final after = m.end < s.length ? s[m.end] : '';
+        if (before.isNotEmpty &&
+            after.isNotEmpty &&
+            before != '\n' &&
+            after != '\n') {
+          return '\n\n';
+        }
+        return '';
+      });
+    }
+  }
+  s = s.replaceAll(RegExp(r'\n{3,}'), '\n\n');
+  return s.trim();
+}
+
 String normalizeNovaMarkdownLayout(String text) {
   var s = text;
+  // 先保护绝对路径（如 /opt/data/.../PRD-会议纪要-xxx.md），避免里面的 `-` 被下面的列表规则误拆。
+  final protectedPaths = <String>[];
+  s = s.replaceAllMapped(novaGeneratedFilePathRe(), (m) {
+    final idx = protectedPaths.length;
+    protectedPaths.add(m.group(0)!);
+    return '__NOVA_PROTECTED_PATH_${idx}__';
+  });
   // Normalize headings like "##标题" / "###标题" to "## 标题" so they are parsed as headings.
   s = s.replaceAllMapped(
     RegExp(r'(^|\n)(\s*#{1,3})([^\s#\n])'),
@@ -515,10 +648,23 @@ String normalizeNovaMarkdownLayout(String text) {
   );
   s = s.replaceAll(
     RegExp(
-      r'(\.(?:md|txt|html?|pdf|docx?|xlsx?|csv|json|yaml|yml|zip|rar|7z))(#\s*)',
+      r'(\.(?:md|txt|html?|pdf|docx?|xlsx?|pptx?|csv|json|yaml|yml|zip|rar|7z))(#\s*)',
       caseSensitive: false,
     ),
     r'$1\n\n$2',
+  );
+  // 文件后缀紧贴中文正文（如 `Energy_BP_港股上市.docx文档按照...`）自动补段间换行。
+  s = s.replaceAllMapped(
+    RegExp(
+      r'(\.(?:md|txt|html?|pdf|docx?|xlsx?|pptx?|csv|json|yaml|yml|zip|rar|7z))(?=[\u4e00-\u9fff])',
+      caseSensitive: false,
+    ),
+    (m) => '${m.group(1)}\n\n',
+  );
+  // 「文件名: xxx」「下载链接: xxx」紧贴前文时单独换行。
+  s = s.replaceAllMapped(
+    RegExp(r'([^\n\s])((?:文件名|文件名称|下载链接|下载地址)\s*[:：])'),
+    (m) => '${m.group(1)}\n${m.group(2)}',
   );
   s = s.replaceAllMapped(
     RegExp(r'([。！？!?.])(#\s*[^\n#]+)'),
@@ -554,6 +700,13 @@ String normalizeNovaMarkdownLayout(String text) {
     ),
     (m) => '${m.group(1)}\n- ',
   );
+  // 模型有时把无冒号的章节/要点列表压成一行，如：
+  // "• 执行摘要- 公司概况- 行业与市场分析- 商业模式"
+  // 左侧紧贴汉字/右括号、右侧为 "-" + 空白 + 汉字/加粗，与日期/数字范围/英文连字符无冲突。
+  s = s.replaceAllMapped(
+    RegExp(r'([\u4e00-\u9fff）)])-\s+(?=[\u4e00-\u9fff*])'),
+    (m) => '${m.group(1)}\n- ',
+  );
   s = s.replaceAllMapped(
     RegExp(r'([^\n])([•●])\s*'),
     (m) => '${m.group(1)}\n${m.group(2)} ',
@@ -565,11 +718,19 @@ String normalizeNovaMarkdownLayout(String text) {
     (m) => '${m.group(1)}\n\n${m.group(2)}',
   );
   s = s.replaceAllMapped(RegExp(r'([：:])\s*-\s*'), (m) => '${m.group(1)}\n- ');
+  // 贴在句尾的 Markdown 引用块（如 `家庭医生工作站>文档来源...`）自动换行。
+  s = s.replaceAllMapped(
+    RegExp(r'([^\n>])(>\s*[\u4e00-\u9fff*])'),
+    (m) => '${m.group(1)}\n\n${m.group(2)}',
+  );
   // Drop orphan heading markers left on their own line (legacy bad splits).
   s = s
       .split('\n')
       .where((line) => !RegExp(r'^\s*#{1,3}\s*$').hasMatch(line))
       .join('\n');
+  for (var i = 0; i < protectedPaths.length; i++) {
+    s = s.replaceAll('__NOVA_PROTECTED_PATH_${i}__', protectedPaths[i]);
+  }
   return s.trim();
 }
 

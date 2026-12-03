@@ -259,6 +259,12 @@ NovaOpenAiSseEvent? parseNovaOpenAiSseJson(Map<String, dynamic> json) {
             ? null
             : NovaOpenAiSseEvent(text: text, conversationId: conversationId);
       case 'thinking':
+        return NovaOpenAiSseEvent(
+          think: '',
+          status: text.isNotEmpty
+              ? text
+              : (data['status'] ?? '思考中…').toString(),
+        );
       case 'thinking_delta':
       case 'reasoning':
         return text.isEmpty

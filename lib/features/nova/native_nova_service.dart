@@ -1215,6 +1215,26 @@ class NativeNovaService {
   /// 「查询结束 → 普通对话开始」的空档里误判回复已结束。
   final Set<int> _backgroundChatConversations = <int>{};
 
+  /// 内存实时流式草稿：用户思考/生成中切走再切回时 0 延迟恢复，不依赖磁盘节流落盘。
+  final Map<int, NovaStreamDraft> _liveStreamDrafts = <int, NovaStreamDraft>{};
+  final ValueNotifier<int> liveStreamVersion = ValueNotifier<int>(0);
+
+  NovaStreamDraft? liveStreamDraftFor(int conversationId) =>
+      conversationId > 0 ? _liveStreamDrafts[conversationId] : null;
+
+  void _setLiveStreamDraft(int conversationId, NovaStreamDraft draft) {
+    if (conversationId <= 0) return;
+    _liveStreamDrafts[conversationId] = draft;
+    liveStreamVersion.value++;
+  }
+
+  void _clearLiveStreamDraft(int conversationId) {
+    if (conversationId <= 0) return;
+    if (_liveStreamDrafts.remove(conversationId) != null) {
+      liveStreamVersion.value++;
+    }
+  }
+
   bool get isStreamInFlight => _streamClient != null && !userStoppedStream;
 
   NovaConversationSnapshot? get lastSessionSnapshot => _lastSessionSnapshot;
@@ -3919,6 +3939,10 @@ class NativeNovaService {
     }
     final resp = await _client.get(
       Uri.parse(mediaProxyUrl(key, bucket: bucket)),
+      headers: {
+        if (session.token.trim().isNotEmpty)
+          'Authorization': 'Bearer ${session.token.trim()}',
+      },
     );
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
       throw Exception('读取失败（HTTP ${resp.statusCode}）');
@@ -4612,17 +4636,32 @@ class NativeNovaService {
     Future<void>? pendingDraftWrite;
     onUpdate = (update) {
       final now = DateTime.now().millisecondsSinceEpoch;
+      final effectiveStatus = update.thinkStatus.isNotEmpty
+          ? update.thinkStatus
+          : '正在生成…';
+      if (!userStoppedStream && requestEpoch == _streamEpoch) {
+        _setLiveStreamDraft(
+          activeConvId,
+          NovaStreamDraft(
+            at: now,
+            status: effectiveStatus,
+            afterMessageId: userMessageId ?? 0,
+            userText: contentLabel.toString(),
+            thinkText: update.thinkText,
+            text: update.replyText,
+            streaming: true,
+          ),
+        );
+      }
       if (!userStoppedStream &&
           requestEpoch == _streamEpoch &&
-          now - lastDraftWrite >= 200) {
+          now - lastDraftWrite >= 1000) {
         lastDraftWrite = now;
         unawaited(
           pendingDraftWrite = persistNovaStreamDraftState(
             userId: session.userId,
             conversationId: activeConvId,
-            status: update.thinkStatus.isNotEmpty
-                ? update.thinkStatus
-                : '正在生成…',
+            status: effectiveStatus,
             afterMessageId: userMessageId ?? 0,
             userText: contentLabel.toString(),
             thinkText: update.thinkText,
@@ -4639,6 +4678,18 @@ class NativeNovaService {
     _streamClient?.close();
     _streamClient = http.Client();
     _streamConversationId = activeConvId;
+    _setLiveStreamDraft(
+      activeConvId,
+      NovaStreamDraft(
+        at: DateTime.now().millisecondsSinceEpoch,
+        status: '正在思考…',
+        afterMessageId: userMessageId ?? 0,
+        userText: contentLabel.toString(),
+        thinkText: '',
+        text: '',
+        streaming: true,
+      ),
+    );
     final streamClient = _streamClient!;
 
     final model = resolveModelForContent(
@@ -4687,6 +4738,10 @@ class NativeNovaService {
         final previous = activeConvId;
         activeConvId = event.conversationId;
         _streamConversationId = activeConvId;
+        final prevLive = _liveStreamDrafts.remove(previous);
+        if (prevLive != null) {
+          _setLiveStreamDraft(activeConvId, prevLive);
+        }
         unawaited(remapConversationId(previous, activeConvId));
         onConversationId?.call(activeConvId);
       }
@@ -4722,6 +4777,14 @@ class NativeNovaService {
             ),
           );
         }
+      } else if (event.think.isEmpty && event.status.isNotEmpty) {
+        onUpdate(
+          NovaStreamUpdate(
+            replyText: replyBuffer,
+            thinkText: thinkBuffer.trim(),
+            thinkStatus: event.status,
+          ),
+        );
       }
     }
 
@@ -4932,7 +4995,10 @@ class NativeNovaService {
       if (requestEpoch == _streamEpoch) await clearDraftAfterSuccess();
       return reply;
     } finally {
-      if (_streamClient == streamClient) _streamClient = null;
+      if (_streamClient == streamClient) {
+        _streamClient = null;
+        _clearLiveStreamDraft(activeConvId);
+      }
     }
   }
 
@@ -5004,6 +5070,10 @@ class NativeNovaService {
         final previous = activeConvId;
         activeConvId = event.conversationId;
         _streamConversationId = activeConvId;
+        final prevLive = _liveStreamDrafts.remove(previous);
+        if (prevLive != null) {
+          _setLiveStreamDraft(activeConvId, prevLive);
+        }
         unawaited(remapConversationId(previous, activeConvId));
         onConversationId?.call(activeConvId);
       }
@@ -5039,6 +5109,14 @@ class NativeNovaService {
             ),
           );
         }
+      } else if (event.think.isEmpty && event.status.isNotEmpty) {
+        onUpdate(
+          NovaStreamUpdate(
+            replyText: replyBuffer,
+            thinkText: thinkBuffer.trim(),
+            thinkStatus: event.status,
+          ),
+        );
       }
     }
 

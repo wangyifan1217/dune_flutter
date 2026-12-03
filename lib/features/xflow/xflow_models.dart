@@ -377,6 +377,12 @@ class XflowField {
     return xflowParseFormCond(cond, values);
   }
 
+  /// 卡片分组里的列：条件可以引用表单字段，也可以引用本组字段。
+  bool visibleInGroup(
+    Map<String, dynamic> formValues,
+    Map<String, dynamic> group,
+  ) => matchesVisibleWhen({...formValues, ...group});
+
   bool requiredIn(Map<String, dynamic> values) {
     if (required) return true;
     final cond = (raw['requiredWhen'] ?? '').toString().trim();
@@ -385,7 +391,10 @@ class XflowField {
   }
 
   /// 卡片分组的组内必填缺口，文案含「付款1…」。非卡片 dynamicList 返回空。
-  List<String> missingRequiredGroupLabels(dynamic rawValue) {
+  List<String> missingRequiredGroupLabels(
+    dynamic rawValue, [
+    Map<String, dynamic> formValues = const {},
+  ]) {
     if (!isCardDynamicList) return const [];
     final groups = _asGroupList(rawValue);
     final cols = columnsAsFields;
@@ -399,6 +408,7 @@ class XflowField {
       final prefix = '$itemTitle${i + 1}';
       for (final col in cols) {
         if (!col.required) continue;
+        if (!col.visibleInGroup(formValues, groups[i])) continue;
         if (!_groupCellHasValue(col, groups[i])) {
           out.add('$prefix${col.label.isEmpty ? col.key : col.label}');
         }
@@ -449,7 +459,7 @@ List<String> xflowMissingRequiredLabels(
     }
     if (!field.visibleIn(values)) continue;
     if (field.isCardDynamicList) {
-      out.addAll(field.missingRequiredGroupLabels(values[field.key]));
+      out.addAll(field.missingRequiredGroupLabels(values[field.key], values));
       continue;
     }
     if (!field.requiredIn(values)) continue;

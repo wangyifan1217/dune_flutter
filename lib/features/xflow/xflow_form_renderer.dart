@@ -1373,10 +1373,11 @@ class _XflowFormRendererState extends State<XflowFormRenderer> {
           ),
           const SizedBox(height: 8),
           for (final col in cols)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: _groupColumnField(field, col, groups, index),
-            ),
+            if (col.visibleInGroup(widget.values, groups[index]))
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: _groupColumnField(field, col, groups, index),
+              ),
         ],
       ),
     );
@@ -3588,7 +3589,7 @@ class _XflowRemoteSearchPickerState extends State<_XflowRemoteSearchPicker> {
         return;
       }
       setState(() {
-        _results = rows;
+        _results = _dedupeRows(rows);
         _searched = true;
         _loading = false;
       });
@@ -3601,6 +3602,21 @@ class _XflowRemoteSearchPickerState extends State<_XflowRemoteSearchPicker> {
       });
       showDunesToast(context, _errorMessage(e), kind: DunesToastKind.error);
     }
+  }
+
+  /// 同一公司有多个账户时白名单会返回多行；显示和回填完全相同的只留一条。
+  List<Map<String, dynamic>> _dedupeRows(List<Map<String, dynamic>> rows) {
+    final seen = <String>{};
+    final out = <Map<String, dynamic>>[];
+    for (final row in rows) {
+      final key = [
+        _cfg.labelOf(row),
+        _cfg.valueOf(row) ?? '',
+        for (final source in _cfg.fill.values) '${row[source] ?? ''}'.trim(),
+      ].join('\u0001');
+      if (seen.add(key)) out.add(row);
+    }
+    return out;
   }
 
   void _onQueryChanged(String q) {

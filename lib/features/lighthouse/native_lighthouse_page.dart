@@ -15140,6 +15140,9 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
   /// 2026-11-24 · 灯塔 › 运营：日清月结（lighthouse_ops.dart），和资管 / 业务一样嵌在内容区。
   bool _opsOpen = false;
 
+  /// 运营页内部返回（收起卡片 / 清筛选 / 月结回日报），退到底才离开运营页。
+  final LighthouseOpsBackController _opsBack = LighthouseOpsBackController();
+
   /// 供给方卡片「阶梯」折叠条展开的卡片 key（tier::prefix::name::group）。
   final Set<String> _expandedSupplyTier = <String>{};
 
@@ -19448,6 +19451,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
 
   bool _handleInternalBack() {
     if (_opsOpen) {
+      if (_opsBack.handleBack()) return true;
       _closeOpsPage();
       return true;
     }
@@ -23292,6 +23296,8 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
                                 child: LighthouseOpsPage(
                                   key: ObjectKey(widget.session),
                                   session: widget.session,
+                                  backController: _opsBack,
+                                  onExit: _closeOpsPage,
                                 ),
                               ),
                             ),

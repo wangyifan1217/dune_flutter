@@ -20,12 +20,14 @@ import '../reconciliation/tag3_daily_table.dart'
         showTag3DailyActionDialog,
         showTag3DailyCommentHistory;
 import 'lighthouse_feedback.dart';
+import 'lighthouse_hscroll.dart';
 import 'lighthouse_hero_metric.dart'
     show
         lighthouseHeroShellMarginH,
         lighthouseHeroSummaryIconRadius,
         lighthouseHeroSummaryIconSize,
         lighthouseHeroSummaryTitleFontSize;
+import 'lighthouse_monthly_settle.dart';
 import 'lighthouse_theme.dart';
 
 // ════════════════════════════════════════════════════════════════════════
@@ -149,13 +151,45 @@ class _OpsRow {
   final String statDay;
 }
 
+/// 外层灯塔页把系统返回 / 右滑先交给运营页：页内还有能退的（展开的卡片、
+/// 渠道筛选、月结）就先退一层，退到底才离开运营页。
+class LighthouseOpsBackController {
+  bool Function()? _handler;
+
+  /// true = 运营页内部已经处理了这次返回。
+  bool handleBack() => _handler?.call() ?? false;
+}
+
 class LighthouseOpsPage extends StatefulWidget {
-  const LighthouseOpsPage({super.key, required this.session});
+  const LighthouseOpsPage({
+    super.key,
+    required this.session,
+    this.backController,
+    this.onExit,
+  });
 
   final AuthSession session;
+  final LighthouseOpsBackController? backController;
+
+  /// 在横滑表格上右拉到底、页内已经没有能退的时，离开运营页。
+  final VoidCallback? onExit;
 
   @override
   State<LighthouseOpsPage> createState() => _LighthouseOpsPageState();
+}
+
+/// 离开运营页再回来要保留的视图状态（按登录区分）：日报 / 月结、近 3 / 7 天、
+/// 每个产品块的渠道筛选。
+class _OpsViewMemory {
+  String mode = 'day';
+  bool allDays = false;
+  final Map<String, String> channels = {};
+
+  /// 日报表上面的横排切换：3 = 标签三 · 渠道，2 = 标签二 · 供给。
+  int tag = 3;
+
+  /// 日报表横排项目切换选中的产品（板块|产品），空 = 默认。
+  String product = '';
 }
 
 // Keep recent snapshots across visits to the Ops tab, scoped to the login.
@@ -188,8 +222,45 @@ class _LighthouseOpsPageState extends State<LighthouseOpsPage> {
 
   late String _asOfDate = _ymd(_yesterday());
 
-  /// 'day' = 日清，'month' = 月结（标签三上月）。
-  String _mode = 'day';
+  static final Map<(String, int), _OpsViewMemory> _memories = {};
+  late final _OpsViewMemory _memory = _memories.putIfAbsent(
+    (_session.apiBase, _session.userId),
+    _OpsViewMemory.new,
+  );
+
+  /// 'day' = 日报表，'month' = 月结（应收 / 应付矩阵，旧的标签三上月确认收在下面）。
+  String get _mode => _memory.mode;
+  set _mode(String v) => _memory.mode = v;
+
+  /// 日报表：false = 近 3 天（会上定的默认），true = 近 7 天。
+  bool get _dailyAllDays => _memory.allDays;
+  set _dailyAllDays(bool v) => _memory.allDays = v;
+
+  /// 日报表：每个产品块（板块|产品）的渠道筛选，空 = 全部渠道。
+  Map<String, String> get _dailyChannels => _memory.channels;
+
+  /// 日报表：横排项目切换当前选中的（板块|产品）。
+  String get _dailyProduct => _memory.product;
+  set _dailyProduct(String v) => _memory.product = v;
+
+  /// 日报表：每个产品块的位置，「去确认」滚过去用。
+  final Map<String, GlobalKey> _productKeys = {};
+
+  /// 日报表：每个产品块的「分项目确认」展开没有；没点过 = 名下有待我确认的才展开。
+  final Map<String, bool> _confirmOpen = {};
+
+  /// 月结面板的刷新入口：下拉刷新在月结模式下要刷月结。
+  final LighthouseMonthlySettleRefresh _monthlyRefresh = LighthouseMonthlySettleRefresh();
+
+  /// 月结模式下，旧的「上月 · 标签三确认」是否展开（默认收起）。
+  bool _showLegacyMonth = false;
+
+  /// 日报表：分项目确认里展开了确认卡片的行。
+  final Set<String> _dayOpenRows = {};
+
+  /// 日报表透视补拉中的历史对账日。
+  final Set<String> _historyLoading = {};
+
 
   /// 汇报视图页签：1 渠道（标签二为省份），2 人员。
   final Map<int, int> _reportViews = {};
@@ -208,8 +279,9 @@ class _LighthouseOpsPageState extends State<LighthouseOpsPage> {
   final GlobalKey _reportTargetKey = GlobalKey();
   String? _reportTargetId;
 
-  /// 3 = 标签三 · 渠道，2 = 标签二 · 供给。
-  int _tag = 3;
+  /// 3 = 标签三 · 渠道，2 = 标签二 · 供给（日报表顶上横排切换，离开再回来保留）。
+  int get _tag => _memory.tag;
+  set _tag(int v) => _memory.tag = v;
 
   static final _tag3Cache = _OpsSnapshotCache<(String, int, String, String), Tag3DailySnapshot>();
   static final _tag2Cache = _OpsSnapshotCache<(String, int, String, String), Tag2EntitySnapshot>();
@@ -250,10 +322,51 @@ class _LighthouseOpsPageState extends State<LighthouseOpsPage> {
     _loading.add(date);
     unawaited(_fetchBoth(date));
     unawaited(_loadDates());
+    widget.backController?._handler = _handleBack;
+  }
+
+  @override
+  void didUpdateWidget(covariant LighthouseOpsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.backController != widget.backController) {
+      if (oldWidget.backController?._handler == _handleBack) oldWidget.backController?._handler = null;
+      widget.backController?._handler = _handleBack;
+    }
+  }
+
+  /// 页内返回，一层层退。返回 true = 已在页内处理，外层不要离开运营页。
+  bool _handleBack() {
+    if (!mounted) return false;
+    if (_dayOpenRows.isNotEmpty) {
+      setState(_dayOpenRows.clear);
+      return true;
+    }
+    if (_mode == 'day' && _dailyChannels.values.any((v) => v.isNotEmpty)) {
+      setState(_dailyChannels.clear);
+      return true;
+    }
+    if (_mode == 'month') {
+      setState(() {
+        _mode = 'day';
+        _showLegacyMonth = false;
+      });
+      return true;
+    }
+    return false;
+  }
+
+  /// 横滑表格滑到最左还往右拉：当成右滑返回。
+  void _edgeBack() {
+    if (_handleBack()) {
+      LighthouseFeedback.instance.play(LighthouseFeedbackKind.select, sound: false);
+      return;
+    }
+    widget.onExit?.call();
   }
 
   @override
   void dispose() {
+    if (widget.backController?._handler == _handleBack) widget.backController?._handler = null;
     _reportScroll.dispose();
     _pinnedReport.dispose();
     _api.dispose();
@@ -365,7 +478,12 @@ class _LighthouseOpsPageState extends State<LighthouseOpsPage> {
       _openTag3Details.removeWhere((key, _) => key.$1 == _asOfDate);
       _tag3Details.removeWhere((key, _) => key.$1 == _asOfDate);
     });
-    await Future.wait([_load(_asOfDate, force: true), _loadDates()]);
+    await Future.wait([
+      _load(_asOfDate, force: true),
+      _loadDates(),
+      // 月结面板自己有 5 分钟缓存，以前下拉刷新刷不到它：财务导入回款后半天不变白。
+      if (_mode == 'month') _monthlyRefresh.refresh(),
+    ]);
   }
 
   // ── 金额 ──────────────────────────────────────────────────────────────
@@ -938,13 +1056,16 @@ class _LighthouseOpsPageState extends State<LighthouseOpsPage> {
     required ValueChanged<T> onChanged,
     Set<T> disabled = const {},
     bool expand = false,
+    ValueChanged<T>? onDisabledTap,
   }) {
     Widget seg((T, String) item) {
       final on = item.$1 == value;
       final off = disabled.contains(item.$1);
       final child = GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: off || on
+        onTap: off
+            ? (onDisabledTap == null ? null : () => onDisabledTap(item.$1))
+            : on
             ? null
             : () {
                 LighthouseFeedback.instance.play(
@@ -1014,7 +1135,1216 @@ class _LighthouseOpsPageState extends State<LighthouseOpsPage> {
     );
   }
 
+  // ── 日报表（2026-12-03 按原型「日清月结 · 整改原型」① 重排）────────────────
+  //
+  //   板块（能源 / 运营商，按资管 sourceTab）→ 产品页签 → 日期 × 渠道透视
+  //   → 分项目确认（点开就是原来的确认卡片，可催）→ 同板块其他产品。
+  //   资管日报一行是「渠道 × 项目」，省份只在明细里有，所以透视的列先用渠道。
+  //   标签二 · 供给收到最下面，点开还是原来的列表。老布局备份在
+  //   .lighthouse_backups/ops-old-layout-20261203/。
+
+  static String _boardOf(_OpsRow r) => _boardOfTab(r.tag3?.sourceTab ?? '', r.channel);
+
+  static String _channelOfRow(Tag3DailyRow row) {
+    final ch = row.channelCategoryL1Name.trim();
+    return ch.isEmpty ? '未分渠道' : ch;
+  }
+
+  static String _boardOfTab(String tab, String ch) {
+    switch (tab) {
+      case 'energy':
+      case 'MY':
+        return '能源';
+      case 'operator':
+      case 'starCall':
+      case 'goodCarOwner':
+      case 'travelGold':
+        return '运营商';
+    }
+    if (ch.contains('运营商') || ch.contains('移动') || ch.contains('联通') || ch.contains('电信')) {
+      return '运营商';
+    }
+    return '能源';
+  }
+
+  static String _productOf(_OpsRow r) => _productOfTab(r.tag3?.sourceTab ?? '');
+
+  static String _productOfTab(String tab) => switch (tab) {
+    'energy' => '能源',
+    'MY' => '民营',
+    'operator' => '运营商权益',
+    'starCall' => '明星来电',
+    'goodCarOwner' => '好车主',
+    'travelGold' => '出行金',
+    // 资管给了没见过的 sourceTab：以前兜底叫「全部」，看着像汇总，其实只是几行没归类的数据。
+    _ => '未归类',
+  };
+
+  static String _wan(double yuan) => (yuan / 10000).toStringAsFixed(2);
+
+  static String _dayLabel(String ymd) {
+    final d = DateTime.tryParse(ymd);
+    return d == null ? ymd : '${d.month}/${d.day}';
+  }
+
+  /// 某一天的日行推送后已等几天（推送当天没确认是黄，过了推送当天还没确认是红）。
+  ///
+  /// 2026-12-03 修：按这一行自己的统计日算，不按对账日。一个对账日的快照里会带着
+  /// 前几天没确认完的日行，按对账日算这些行永远不超时，和透视表里的红格对不上。
+  /// [asOf] 只留着兼容旧调用，不再参与计算。
+  int _waitDaysFrom(String asOf, _OpsRow r) {
+    if (r.statDay.isEmpty || r.group == _OpsGroup.done) return 0;
+    final d = DateTime.tryParse(r.statDay);
+    if (d == null) return 0;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final pushed = DateTime(d.year, d.month, d.day).add(const Duration(days: 1));
+    final days = today.difference(pushed).inDays;
+    return days >= 1 ? days : 0;
+  }
+
+  /// 透视表要用到对账日之前的几天（日期条上那 7 天）：后台补拉，只拉标签三。
+  /// 2026-12-03：不再在月初截断，选 12/2 也能看到 11/26–11/30。
+  void _ensureDailyHistory() {
+    final asOf = DateTime.tryParse(_asOfDate);
+    if (asOf == null) return;
+    final end = _yesterday();
+    for (var i = 1; i <= 6; i++) {
+      final d = asOf.subtract(Duration(days: i));
+      if (end.difference(d).inDays > 6) break;
+      final key = _ymd(d);
+      if (_tag3ByDate[key] != null || _historyLoading.contains(key)) continue;
+      final cached = _tag3Cache.read(_cacheKey(key));
+      if (cached != null) {
+        _tag3ByDate[key] = cached;
+        continue;
+      }
+      _historyLoading.add(key);
+      unawaited(() async {
+        try {
+          final snap = await _api.fetchTag3Daily(asOfDate: key);
+          _tag3Cache.write(_cacheKey(key), snap);
+          if (mounted) setState(() => _tag3ByDate[key] = snap);
+        } catch (_) {
+          // 补拉失败只少一行历史，不打扰。
+        } finally {
+          _historyLoading.remove(key);
+        }
+      }());
+    }
+  }
+
+  /// 透视用的日行：把已经拉到的、不晚于对账日的各快照合起来，按「行 + 统计日」去重，
+  /// 同一行以最新的对账日为准。
+  ///
+  /// 2026-12-03 修：一个对账日的快照里会带着前几天还没确认完的日行，以前整张快照
+  /// 记在对账日那一行，钱被重复算（12/2 单日 4594.92 万比 12 月累计 3619.77 万还大）。
+  List<_OpsRow> _mergedDayRows() {
+    final dates = [
+      for (final k in _tag3ByDate.keys)
+        if (k.compareTo(_asOfDate) <= 0) k,
+    ]..sort((a, b) => b.compareTo(a));
+    final seen = <String>{};
+    final out = <_OpsRow>[];
+    for (final date in dates) {
+      for (final r in _tag3Rows(_tag3ByDate[date]!)) {
+        if (r.statDay.isEmpty) continue;
+        if (seen.add(r.id)) out.add(r);
+      }
+    }
+    return out;
+  }
+
+  /// 透视表一格：某渠道某天（或本月累计）的销售额、利润和确认情况。
+  ({double sales, double profit, int total, int done, int overdue}) _cellOf(
+    Iterable<_OpsRow> rows,
+    String asOf,
+  ) {
+    var sales = 0.0, profit = 0.0;
+    var total = 0, done = 0, overdue = 0;
+    for (final r in rows) {
+      final t = r.tag3;
+      if (t == null) continue;
+      sales += t.salesAmount;
+      profit += t.profitAmount;
+      if (r.group == _OpsGroup.readOnly) continue;
+      total++;
+      if (r.group == _OpsGroup.done) {
+        done++;
+      } else if (_waitDaysFrom(asOf, r) > 0) {
+        overdue++;
+      }
+    }
+    return (sales: sales, profit: profit, total: total, done: done, overdue: overdue);
+  }
+
+  static String _productKeyOf(String board, String product) => '$board|$product';
+
+  /// 产品排序：销售额大的在前，「未归类」永远最后。
+  static int _compareProducts(String a, String b, double Function(String) sales) {
+    if ((a == '未归类') != (b == '未归类')) return a == '未归类' ? 1 : -1;
+    final c = sales(b).compareTo(sales(a));
+    return c != 0 ? c : a.compareTo(b);
+  }
+
+  // ── 日报表（2026-12-03 晚，第三版）──────────────────────────────────────
+  //
+  //   顶上横排切换「标签三 · 渠道 / 标签二 · 供给」。标签三下面：一行进度（今天的
+  //   日行确认了几条）+ 一句话（前几天还有几条没确认、几条没配负责人）→ 横排项目
+  //   切换（按运营商 / 能源分两段，胶囊带待确认数）→ 选中的那一个产品：
+  //   标题 + 「今天 x/y 已确认 · 超时 n」→ 透视表 → 分项目确认（默认收起）。
+  //   前几天带过来的日行不算进「今天」，行上写日期。
+
+  /// 标签二 · 供给 是否开放。会议纪要 / Excel 里没有，先锁着。
+  static const bool _kTag2Open = false;
+
+  /// 日报表：顶上横排切换 标签三 · 渠道 / 标签二 · 供给，下面只放选中的那个。
+  List<Widget> _buildDaily({
+    required Tag3DailySnapshot? tag3,
+    required Tag2EntitySnapshot? tag2,
+    required List<_OpsRow> rows3,
+    required List<_OpsRow> rows2,
+    required bool loading,
+  }) {
+    // 2026-12-03：会议纪要和 Excel 里日报只有运营商、能源，没有标签二（供给资金核对），
+    // 先锁上显示「未开放」，点了只提示。要放开：把 _kTag2Open 改成 true。
+    if (!_kTag2Open && _tag == 2) _tag = 3;
+    return [
+      _segmented<int>(
+        items: const [(3, '标签三 · 渠道'), (2, _kTag2Open ? '标签二 · 供给' : '标签二 · 供给（未开放）')],
+        value: _tag == 2 ? 2 : 3,
+        expand: true,
+        disabled: _kTag2Open ? const <int>{} : const {2},
+        onDisabledTap: (_) => _toast('标签二 · 供给 暂未开放'),
+        onChanged: (v) => setState(() => _tag = v),
+      ),
+      const SizedBox(height: 16),
+      if (_kTag2Open && _tag == 2)
+        ..._dailyTag2Section(tag2, rows2)
+      else
+        ..._dailyTag3(tag3: tag3, tag2: tag2, rows3: rows3, loading: loading),
+    ];
+  }
+
+  List<Widget> _dailyTag3({
+    required Tag3DailySnapshot? tag3,
+    required Tag2EntitySnapshot? tag2,
+    required List<_OpsRow> rows3,
+    required bool loading,
+  }) {
+    final error = _tag3Error[_asOfDate];
+    if (tag3 == null) {
+      return [
+        if (loading)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 48),
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else if (error != null)
+          _errorCard(error)
+        else
+          _notice('这一天还没有日报'),
+      ];
+    }
+    _ensureDailyHistory();
+
+    final merged = _mergedDayRows();
+
+    // 板块 → 产品 → 当前对账日的行（只在前几天出现过的产品也给一块）。
+    final boards = <String, Map<String, List<_OpsRow>>>{};
+    for (final r in rows3) {
+      boards.putIfAbsent(_boardOf(r), () => {}).putIfAbsent(_productOf(r), () => []).add(r);
+    }
+    final mergedBy = <String, List<_OpsRow>>{};
+    for (final r in merged) {
+      final b = _boardOf(r), p = _productOf(r);
+      boards.putIfAbsent(b, () => {}).putIfAbsent(p, () => []);
+      mergedBy.putIfAbsent(_productKeyOf(b, p), () => []).add(r);
+    }
+    final boardNames = [
+      // 能源是主业务，排最前。
+      for (final b in const ['能源', '运营商'])
+        if (boards.containsKey(b)) b,
+    ];
+    if (boardNames.isEmpty) {
+      return [
+        if (tag3.snapshotHint.trim().isNotEmpty) ...[_notice(tag3.snapshotHint, warn: true), const SizedBox(height: 12)],
+        _notice('这一天没有你能看的日报明细'),
+      ];
+    }
+    final blocks = <(String, String)>[];
+    for (final b in boardNames) {
+      final products = boards[b]!;
+      double sales(String p) => products[p]!.fold(0.0, (v, r) => v + (r.tag3?.salesAmount ?? 0));
+      final names = products.keys.toList()..sort((x, y) => _compareProducts(x, y, sales));
+      for (final p in names) {
+        blocks.add((b, p));
+      }
+    }
+    // 选中的产品：记住的那个还在就用它，否则就是第一个（能源排最前）。
+    // 不再按「名下有待我确认」自动挑，免得一进来位置跳来跳去。
+    var selected = blocks.first;
+    for (final x in blocks) {
+      if (_productKeyOf(x.$1, x.$2) == _dailyProduct) {
+        selected = x;
+        break;
+      }
+    }
+
+    // 统计日：对账日 + 往前 6 天里有日行的那几天；默认只展 3 天（会上定的），可切 7 天。
+    final asOf = DateTime.tryParse(_asOfDate);
+    final minDay = asOf == null ? '' : _ymd(asOf.subtract(const Duration(days: 6)));
+    final allDays = <String>{
+      _asOfDate,
+      for (final r in merged)
+        if (r.statDay.compareTo(_asOfDate) <= 0 && r.statDay.compareTo(minDay) >= 0) r.statDay,
+    }.toList()
+      ..sort((a, b) => b.compareTo(a));
+    final days = _dailyAllDays ? allDays : allDays.take(3).toList();
+
+    // 2026-12-03 晚：上一版顶上一堆计数标签 + 一排红按钮，看不出该干什么。
+    // 现在只留一行进度：今天的日行确认了几条；前几天带过来没确认的单独一句话，不混进今天。
+    bool isToday(_OpsRow r) => r.statDay.isEmpty || r.statDay == _asOfDate;
+    final active = [
+      for (final r in rows3)
+        if (r.group != _OpsGroup.readOnly) r,
+    ];
+    final today = active.where(isToday).toList();
+    final todayDone = today.where((r) => r.group == _OpsGroup.done).length;
+    final backlog = active.where((r) => !isToday(r) && r.group != _OpsGroup.done).length;
+    final unassigned = active
+        .where((r) => r.group != _OpsGroup.done && r.assignees.any((p) => p.unassigned && !p.done))
+        .length;
+    final mine = rows3.where((r) => r.group == _OpsGroup.mine).toList();
+    final people = _reportPeople(rows3);
+
+    final status = <InlineSpan>[
+      if (backlog > 0)
+        TextSpan(text: '前几天还有 $backlog 条没确认', style: _t(12, weight: FontWeight.w600, color: _kRed)),
+      if (backlog > 0 && unassigned > 0) const TextSpan(text: '  ·  '),
+      if (unassigned > 0) TextSpan(text: '$unassigned 条没配负责人'),
+      if (backlog == 0 && unassigned == 0 && today.isNotEmpty && todayDone == today.length)
+        TextSpan(text: '今天全部确认完了', style: _t(12, weight: FontWeight.w600, color: _kOkText)),
+    ];
+
+    return [
+      if (tag3.snapshotHint.trim().isNotEmpty) ...[
+        _notice(tag3.snapshotHint, warn: true),
+        const SizedBox(height: 12),
+      ],
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Expanded(
+            child: Text(
+              asOf == null ? '日报' : '${asOf.month}月${asOf.day}日 日报',
+              style: _t(17, weight: FontWeight.w800),
+            ),
+          ),
+          Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(text: '$todayDone', style: _t(24, weight: FontWeight.w800, color: _kPurple, tabular: true)),
+                TextSpan(text: ' / ${today.length} 今天已确认', style: _t(12.5, color: _kMute)),
+              ],
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 8),
+      ClipRRect(
+        borderRadius: BorderRadius.circular(3),
+        child: LinearProgressIndicator(
+          minHeight: 5,
+          value: today.isEmpty ? 0 : todayDone / today.length,
+          backgroundColor: _c(const Color(0xFFECE8F3), role: DunesColorRole.surface),
+          valueColor: AlwaysStoppedAnimation(_c(_kPurple)),
+        ),
+      ),
+      if (status.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        Text.rich(TextSpan(style: _t(12, color: _kMute), children: status)),
+      ],
+      if (mine.isNotEmpty) ...[
+        const SizedBox(height: 12),
+        _dailyMineCard(mine),
+      ],
+      const SizedBox(height: 14),
+      _dailyProductTabs(blocks, boards, selected),
+      const SizedBox(height: 4),
+      // 只显示选中的那一个产品，别的不显示；点上面的项目切换就换成那个，页面不滚动。
+      _dailyProductBlock(
+        board: selected.$1,
+        product: selected.$2,
+        current: boards[selected.$1]![selected.$2]!,
+        merged: mergedBy[_productKeyOf(selected.$1, selected.$2)] ?? const <_OpsRow>[],
+        monthRows: [
+          for (final row in tag3.rows)
+            if (row.period == 'MONTH' &&
+                _productOfTab(row.sourceTab) == selected.$2 &&
+                _boardOfTab(row.sourceTab, _channelOfRow(row)) == selected.$1)
+              row,
+        ],
+        days: days,
+        people: people,
+        expanded: true,
+      ),
+      const SizedBox(height: 12),
+      _buildReportFooter(tag3, tag2, 3),
+    ];
+  }
+
+  /// 横排项目切换：按板块分两段（运营商 / 能源），每个产品一个胶囊，带待确认数；
+  /// 选中的是深紫。一次只看一个产品，不再一路往下排。
+  Widget _dailyProductTabs(
+    List<(String, String)> blocks,
+    Map<String, Map<String, List<_OpsRow>>> boards,
+    (String, String) selected,
+  ) {
+    final items = <Widget>[];
+    String? lastBoard;
+    for (final (b, p) in blocks) {
+      if (b != lastBoard) {
+        if (lastBoard != null) {
+          items.add(Container(
+            width: 1,
+            height: 18,
+            margin: const EdgeInsets.only(left: 4, right: 10),
+            color: _c(_kLine, role: DunesColorRole.border),
+          ));
+        }
+        items.add(Padding(
+          padding: const EdgeInsets.only(right: 8),
+          child: Text(b, style: _t(11.5, weight: FontWeight.w700, color: _kMute2)),
+        ));
+        lastBoard = b;
+      }
+      final on = b == selected.$1 && p == selected.$2;
+      final rows = boards[b]![p]!.where((r) => r.group != _OpsGroup.readOnly).toList();
+      final pending = rows.where((r) => r.group != _OpsGroup.done).length;
+      final late = rows.where((r) => _waitDaysFrom(_asOfDate, r) > 0).length;
+      final mine = rows.any((r) => r.group == _OpsGroup.mine);
+      final badgeFg = on ? Colors.white : (late > 0 ? _kRed : _kWaitText);
+      final badgeBg = on ? Colors.white.withAlpha(48) : (late > 0 ? _kRedBg : _kWaitBg);
+      items.add(Padding(
+        padding: const EdgeInsets.only(right: 6),
+        child: Semantics(
+          button: true,
+          selected: on,
+          label: p,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(11),
+            onTap: on ? null : () => _openProduct(_productKeyOf(b, p)),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              padding: const EdgeInsets.fromLTRB(12, 7, 10, 7),
+              decoration: BoxDecoration(
+                color: on
+                    ? _c(_kDeep, role: DunesColorRole.surface)
+                    : _c(const Color(0xFFF5F2FA), role: DunesColorRole.surface),
+                borderRadius: BorderRadius.circular(11),
+                border: Border.all(
+                  color: on ? Colors.transparent : _c(_kLine, role: DunesColorRole.border),
+                  width: 0.8,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (mine) ...[
+                    Container(
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        color: on ? Colors.white : _c(_kPurple),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  Text(
+                    p,
+                    style: _t(13, weight: on ? FontWeight.w800 : FontWeight.w600, color: on ? Colors.white : _kInk2),
+                  ),
+                  if (pending > 0) ...[
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                      decoration: BoxDecoration(
+                        color: on ? badgeBg : _c(badgeBg, role: DunesColorRole.surface),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        '$pending',
+                        style: _t(11, weight: FontWeight.w700, color: badgeFg, tabular: true),
+                      ),
+                    ),
+                  ] else if (rows.isNotEmpty) ...[
+                    const SizedBox(width: 5),
+                    Icon(Icons.check_rounded, size: 14, color: on ? Colors.white : _c(_kOkText)),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ));
+    }
+    return SizedBox(
+      height: 38,
+      child: LighthouseHScroll(
+        fadeColor: _c(Colors.white, role: DunesColorRole.surface),
+        onEdgeBack: _edgeBack,
+        child: Row(children: items),
+      ),
+    );
+  }
+
+  /// 展开一个产品（别的自动收起），再滚到它。
+  void _openProduct(String productKey) {
+    // 只换下面显示的产品，不滚动页面（之前点了会滚过去，跳来跳去）。
+    LighthouseFeedback.instance.play(LighthouseFeedbackKind.select, sound: false);
+    setState(() => _dailyProduct = productKey);
+  }
+
+  /// 图例一格：色块 + 文字。
+  Widget _dailyLegend(Color color, String label, {bool border = false}) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Container(
+        width: 10,
+        height: 10,
+        decoration: BoxDecoration(
+          color: _c(color, role: DunesColorRole.surface),
+          borderRadius: BorderRadius.circular(2),
+          border: border ? Border.all(color: _c(_kLine, role: DunesColorRole.border)) : null,
+        ),
+      ),
+      const SizedBox(width: 4),
+      Text(label, style: _t(11, color: _kMute)),
+    ],
+  );
+
+  /// 整表：全屏，双指缩放、拖动看（Excel「手机可以展示整体图…可以拉动可以缩放」）。
+  void _openTableZoom(String title, Widget Function() table) {
+    LighthouseFeedback.instance.play(LighthouseFeedbackKind.select, sound: false);
+    unawaited(showLighthouseTableZoom(context: context, title: title, table: table));
+  }
+
+  /// 一个产品一张表，和 Excel 一样：标题一行 → 透视表 → 分项目确认（默认收起，
+  /// 名下有待我确认的才默认展开）。
+  Widget _dailyProductBlock({
+    required String board,
+    required String product,
+    required List<_OpsRow> current,
+    required List<_OpsRow> merged,
+    required List<Tag3DailyRow> monthRows,
+    required List<String> days,
+    required List<_ReportPerson> people,
+    required bool expanded,
+  }) {
+    final pk = _productKeyOf(board, product);
+    final key = _productKeys.putIfAbsent(pk, () => GlobalKey());
+    bool isToday(_OpsRow r) => r.statDay.isEmpty || r.statDay == _asOfDate;
+    final active = [
+      for (final r in current)
+        if (r.group != _OpsGroup.readOnly) r,
+    ];
+    final today = active.where(isToday).toList();
+    final todayDone = today.where((r) => r.group == _OpsGroup.done).length;
+    final overdue = active.where((r) => _waitDaysFrom(_asOfDate, r) > 0).length;
+    final hasMine = active.any((r) => r.group == _OpsGroup.mine);
+    final unsorted = product == '未归类';
+
+    Widget summary() => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(unsorted ? '未归类' : product, style: _t(15, weight: FontWeight.w800)),
+        const SizedBox(height: 2),
+        Text.rich(
+          TextSpan(
+            style: _t(11.5, color: _kMute),
+            children: [
+              if (unsorted) const TextSpan(text: '资管产品类型没对上 · '),
+              TextSpan(text: '今天 $todayDone/${today.length} 已确认'),
+              if (overdue > 0)
+                TextSpan(
+                  text: '  ·  超时 $overdue',
+                  style: _t(11.5, weight: FontWeight.w700, color: _kRed),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+
+    // 收起的卡片：只有一行标题，点开它、别的自动收起（同一时间只展开一个）。
+    if (!expanded) {
+      final waiting = active.where((r) => r.group != _OpsGroup.done).length;
+      return Container(
+        key: key,
+        margin: const EdgeInsets.only(top: 8),
+        decoration: _card(radius: 14),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => _openProduct(pk),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+            child: Row(
+              children: [
+                if (hasMine) ...[
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(color: _c(_kPurple), shape: BoxShape.circle),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                Expanded(child: summary()),
+                if (waiting > 0)
+                  _pillTag('$waiting 条待确认', overdue > 0 ? _kRed : _kWaitText, overdue > 0 ? _kRedBg : _kWaitBg)
+                else if (active.isNotEmpty)
+                  _pillTag('全部确认', _kOkText, _kOkBg, icon: Icons.done_rounded),
+                const SizedBox(width: 4),
+                Icon(Icons.keyboard_arrow_down_rounded, size: 20, color: _c(_kMute)),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    final dayRows = <String, List<_OpsRow>>{
+      for (final k in days) k: [for (final r in merged) if (r.statDay == k) r],
+    };
+    double monthSales(String ch) => monthRows
+        .where((r) => _channelOfRow(r) == ch)
+        .fold(0.0, (v, r) => v + r.salesAmount);
+    double daySales(String ch) => [
+          for (final rows in dayRows.values) ...rows,
+        ].where((r) => r.channel == ch).fold(0.0, (v, r) => v + (r.tag3?.salesAmount ?? 0));
+    // 有数据的渠道排前：先看本月累计，再看展示的这几天。
+    final channels = {
+      for (final rows in dayRows.values)
+        for (final r in rows) r.channel,
+      for (final r in current) r.channel,
+      for (final r in monthRows) _channelOfRow(r),
+    }.toList()
+      ..sort((a, b) {
+        final m = monthSales(b).compareTo(monthSales(a));
+        if (m != 0) return m;
+        final d = daySales(b).compareTo(daySales(a));
+        return d != 0 ? d : a.compareTo(b);
+      });
+    final saved = _dailyChannels[pk] ?? '';
+    final channel = channels.contains(saved) ? saved : '';
+    final shownChannels = channel.isEmpty ? channels : [channel];
+
+    // 月累计校验：本月累计比已列出的本月几天加起来还小，说明资管月累计口径有问题。
+    final asOf = DateTime.tryParse(_asOfDate);
+    final monthPrefix = asOf == null ? '' : _ymd(asOf).substring(0, 7);
+    final monthTotal = monthRows.fold(0.0, (v, r) => v + r.salesAmount);
+    final shownMonthDays = [
+      for (final k in days)
+        if (monthPrefix.isNotEmpty && k.startsWith(monthPrefix))
+          for (final r in dayRows[k]!) r.tag3?.salesAmount ?? 0.0,
+    ].fold(0.0, (v, x) => v + x);
+    final monthSuspect = monthRows.isNotEmpty && shownMonthDays - monthTotal > 100;
+
+    final listRows = [
+      for (final r in active)
+        if (channel.isEmpty || r.channel == channel) r,
+    ]..sort((a, b) {
+        int rank(_OpsRow r) => r.group == _OpsGroup.done
+            ? 3
+            : _waitDaysFrom(_asOfDate, r) > 0
+            ? 0
+            : r.group == _OpsGroup.mine
+            ? 1
+            : 2;
+        final k = rank(a).compareTo(rank(b));
+        if (k != 0) return k;
+        final d = b.diff.abs().compareTo(a.diff.abs());
+        return d != 0 ? d : b.statDay.compareTo(a.statDay);
+      });
+    final pending = listRows.where((r) => r.group != _OpsGroup.done).length;
+    final open = _confirmOpen[pk] ?? hasMine;
+
+    Widget pivot({bool full = false}) => _dailyPivot(
+      channels: full ? channels : shownChannels,
+      dayKeys: days,
+      dayRows: dayRows,
+      monthRows: monthRows,
+      current: current,
+      selected: channel,
+      onChannel: (v) => setState(() => _dailyChannels[pk] = v),
+      full: full,
+    );
+
+    return Container(
+      key: key,
+      margin: const EdgeInsets.only(top: 8),
+      decoration: BoxDecoration(
+        color: _c(Colors.white, role: DunesColorRole.surface),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: _c(const Color(0xFFCFC3F2), role: DunesColorRole.border), width: 1),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 10, 4, 8),
+            child: Row(
+              children: [
+                Expanded(child: summary()),
+                if (channel.isNotEmpty)
+                  InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () => setState(() => _dailyChannels[pk] = ''),
+                    child: Container(
+                      padding: const EdgeInsets.fromLTRB(9, 4, 6, 4),
+                      decoration: BoxDecoration(
+                        color: _c(const Color(0xFFF0EBFC), role: DunesColorRole.surface),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text('只看 $channel', style: _t(11.5, weight: FontWeight.w700, color: _kPurple)),
+                          const SizedBox(width: 2),
+                          Icon(Icons.close_rounded, size: 14, color: _c(_kPurple)),
+                        ],
+                      ),
+                    ),
+                  ),
+                IconButton(
+                  tooltip: '整表（可缩放）',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: channels.isEmpty
+                      ? null
+                      : () => _openTableZoom(
+                            '${asOf == null ? '' : '${asOf.month}/${asOf.day} '}$product 日报 · 单位万元',
+                            () => pivot(full: true),
+                          ),
+                  icon: Icon(Icons.open_in_full_rounded, size: 17, color: _c(_kMute)),
+                ),
+              ],
+            ),
+          ),
+          // 近 3 / 7 天和图例贴着表格放，顶上只留进度和项目切换。
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+            child: Row(
+              children: [
+                _segmented<bool>(
+                  items: const [(false, '近 3 天'), (true, '近 7 天')],
+                  value: _dailyAllDays,
+                  onChanged: (v) => setState(() => _dailyAllDays = v),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Wrap(
+                    alignment: WrapAlignment.end,
+                    spacing: 10,
+                    runSpacing: 4,
+                    children: [
+                      _dailyLegend(Colors.white, '已确认', border: true),
+                      _dailyLegend(_kWaitBg, '未确认'),
+                      _dailyLegend(_kRedBg, '超时'),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: pivot(),
+          ),
+          if (monthSuspect)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
+              child: Text('本月累计比上面本月几天加起来还小，资管月累计口径待核', style: _t(11, color: _kRed)),
+            ),
+          const SizedBox(height: 6),
+          InkWell(
+            onTap: listRows.isEmpty ? null : () => setState(() => _confirmOpen[pk] = !open),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 9, 12, 11),
+              child: Row(
+                children: [
+                  Text('分项目确认', style: _t(13, weight: FontWeight.w700)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      listRows.isEmpty
+                          ? '没有要确认的项目'
+                          : pending == 0
+                          ? '全部确认了'
+                          : '$pending 条待确认${channel.isEmpty ? '' : ' · $channel'}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: _t(
+                        12,
+                        color: pending == 0 ? _kMute : (overdue > 0 ? _kRed : _kWaitText),
+                        weight: pending == 0 ? FontWeight.w400 : FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  if (listRows.isNotEmpty)
+                    Icon(
+                      open ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
+                      size: 20,
+                      color: _c(_kMute),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          if (open && listRows.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+              child: _dailyConfirmList(listRows, people, '$pk|$channel'),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _dailyMineCard(List<_OpsRow> mine) => Container(
+    padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+    decoration: BoxDecoration(
+      color: _c(_kDeep, role: DunesColorRole.surface),
+      borderRadius: BorderRadius.circular(14),
+    ),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            '你名下 ${mine.length} 条待确认',
+            style: _t(14, weight: FontWeight.w800, color: Colors.white, tabular: true),
+          ),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: Colors.white,
+            foregroundColor: _kDeep,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          ),
+          onPressed: () {
+            // 平铺以后「去确认」= 展开第一条并滚到它所在的产品块。
+            final first = mine.first;
+            final pk = _productKeyOf(_boardOf(first), _productOf(first));
+            setState(() {
+              _dailyProduct = pk;
+              _dailyChannels[pk] = '';
+              _confirmOpen[pk] = true;
+              _openGroups.add('daily|$pk|');
+              _dayOpenRows.add(first.id);
+            });
+          },
+          child: Text('去确认', style: _t(13, weight: FontWeight.w800, color: _kDeep)),
+        ),
+      ],
+    ),
+  );
+
+  static const double _pvRowH = 42;
+  // 2026-12-03：70 放不下「12月累计」，表头「销售额合计」也被截成「销售额…」。
+  static const double _pvDateW = 80;
+  static const double _pvSumW = 76;
+  static const double _pvColW = 86;
+
+  /// 一个产品的透视表。行 = 本月累计 + 每个统计日（按日行自己的统计日归，不按对账日）；
+  /// 列 = 渠道。[current] 是当前对账日快照里这个产品的行，表头「待确认 n」按它算。
+  /// [full] = 放到整表缩放里用：不套横滑、表头不可点。
+  Widget _dailyPivot({
+    required List<String> channels,
+    required List<String> dayKeys,
+    required Map<String, List<_OpsRow>> dayRows,
+    required List<Tag3DailyRow> monthRows,
+    required List<_OpsRow> current,
+    String selected = '',
+    ValueChanged<String>? onChannel,
+    bool full = false,
+  }) {
+    String chOf(Tag3DailyRow r) => _channelOfRow(r);
+    final monthByCh = <String, (double, double)>{};
+    for (final r in monthRows) {
+      final cur = monthByCh[chOf(r)] ?? (0.0, 0.0);
+      monthByCh[chOf(r)] = (cur.$1 + r.salesAmount, cur.$2 + r.profitAmount);
+    }
+    final monthSales = monthRows.fold(0.0, (v, r) => v + r.salesAmount);
+    final monthProfit = monthRows.fold(0.0, (v, r) => v + r.profitAmount);
+    final todayRows = current;
+
+    Widget cell(String text, double w, {Color? bg, Color fg = _kInk, bool bold = false, TextAlign align = TextAlign.right}) =>
+        Container(
+          width: w,
+          height: _pvRowH,
+          padding: const EdgeInsets.all(3),
+          child: Container(
+            alignment: align == TextAlign.left ? Alignment.centerLeft : Alignment.centerRight,
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            decoration: bg == null
+                ? null
+                : BoxDecoration(color: _c(bg, role: DunesColorRole.surface), borderRadius: BorderRadius.circular(6)),
+            child: Text(
+              text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: _t(12.5, weight: bold ? FontWeight.w700 : FontWeight.w400, color: fg, tabular: true),
+            ),
+          ),
+        );
+
+    Widget head(String text, double w, {String sub = '', VoidCallback? onTap, bool on = false, TextAlign align = TextAlign.right}) {
+      final body = Container(
+        width: w,
+        height: 46,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        alignment: align == TextAlign.left ? Alignment.centerLeft : Alignment.centerRight,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: align == TextAlign.left ? CrossAxisAlignment.start : CrossAxisAlignment.end,
+          children: [
+            Text(
+              text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: _t(12, weight: onTap == null ? FontWeight.w500 : FontWeight.w700, color: on ? _kPurple : (onTap == null ? _kMute : _kInk)),
+            ),
+            if (sub.isNotEmpty)
+              Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: _t(10.5, color: _kMute)),
+          ],
+        ),
+      );
+      return onTap == null ? body : InkWell(onTap: onTap, child: body);
+    }
+
+    BoxDecoration line({bool month = false}) => BoxDecoration(
+      color: month ? _c(const Color(0xFFF7F3FC), role: DunesColorRole.surface) : null,
+      border: Border(bottom: BorderSide(color: _c(_kHair, role: DunesColorRole.border), width: 0.8)),
+    );
+
+    final left = Column(
+      children: [
+        Container(
+          color: _c(const Color(0xFFFBFAFD), role: DunesColorRole.surface),
+          child: Row(children: [
+            head('日期', _pvDateW, align: TextAlign.left),
+            head('销售合计', _pvSumW),
+            head('利润合计', _pvSumW),
+          ]),
+        ),
+        Container(
+          decoration: line(month: true),
+          child: Row(children: [
+            cell(DateTime.tryParse(_asOfDate) == null ? '本月累计' : '${DateTime.parse(_asOfDate).month}月累计', _pvDateW, bold: true, align: TextAlign.left),
+            cell(_wan(monthSales), _pvSumW, bold: true),
+            cell(_wan(monthProfit), _pvSumW, bold: true, fg: monthProfit < 0 ? _kRed : _kInk),
+          ]),
+        ),
+        for (final k in dayKeys)
+          Container(
+            decoration: line(),
+            child: Builder(builder: (_) {
+              final c = _cellOf(dayRows[k] ?? const <_OpsRow>[], k);
+              return Row(children: [
+                cell(_dayLabel(k), _pvDateW, align: TextAlign.left, bold: k == _asOfDate),
+                cell(_wan(c.sales), _pvSumW),
+                cell(_wan(c.profit), _pvSumW, fg: c.profit < 0 ? _kRed : _kInk),
+              ]);
+            }),
+          ),
+      ],
+    );
+
+    // 渠道列宽：至少 86，渠道少的时候平分剩下的宽度，表格铺满不留白。
+    Widget rightOf(double colW) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          color: _c(const Color(0xFFFBFAFD), role: DunesColorRole.surface),
+          child: Row(children: [
+            for (final ch in channels)
+              Builder(builder: (_) {
+                final today = todayRows.where((r) => r.channel == ch && r.group != _OpsGroup.readOnly);
+                final pending = today.where((r) => r.group != _OpsGroup.done).length;
+                return head(
+                  ch,
+                  colW,
+                  sub: today.isEmpty ? '无当日行' : (pending == 0 ? '已全部确认' : '待确认 $pending'),
+                  on: !full && selected == ch,
+                  onTap: full || onChannel == null ? null : () => onChannel(selected == ch ? '' : ch),
+                );
+              }),
+          ]),
+        ),
+        Container(
+          decoration: line(month: true),
+          child: Row(children: [
+            for (final ch in channels) cell(_wan(monthByCh[ch]?.$1 ?? 0.0), colW, bold: true),
+          ]),
+        ),
+        for (final k in dayKeys)
+          Container(
+            decoration: line(),
+            child: Row(children: [
+              for (final ch in channels)
+                Builder(builder: (_) {
+                  final rows = (dayRows[k] ?? const <_OpsRow>[]).where((r) => r.channel == ch);
+                  if (rows.isEmpty) return cell('·', colW, fg: const Color(0xFFC9C4D6));
+                  final c = _cellOf(rows, k);
+                  final pending = c.total > c.done;
+                  return cell(
+                    _wan(c.sales),
+                    colW,
+                    bg: !pending ? null : (c.overdue > 0 ? _kRedBg : _kWaitBg),
+                    fg: !pending ? _kInk : (c.overdue > 0 ? _kRed : _kWaitText),
+                    bold: c.overdue > 0,
+                  );
+                }),
+            ]),
+          ),
+      ],
+    );
+
+    final frozen = Container(
+      decoration: BoxDecoration(
+        border: Border(right: BorderSide(color: _c(_kLine, role: DunesColorRole.border), width: 0.8)),
+      ),
+      child: left,
+    );
+    if (full) {
+      return Container(
+        decoration: _card(radius: 12),
+        clipBehavior: Clip.antiAlias,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [frozen, rightOf(_pvColW)],
+        ),
+      );
+    }
+    return Container(
+      decoration: _card(radius: 12),
+      clipBehavior: Clip.antiAlias,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          frozen,
+          Expanded(
+            child: channels.isEmpty
+                ? Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Text('没有渠道数据', style: _t(12, color: _kMute)),
+                  )
+                : LayoutBuilder(
+                    builder: (context, box) {
+                      final fill = box.maxWidth.isFinite ? (box.maxWidth / channels.length).floorToDouble() : 0.0;
+                      return LighthouseHScroll(
+                        fadeColor: _c(Colors.white, role: DunesColorRole.surface),
+                        onEdgeBack: _edgeBack,
+                        child: rightOf(fill > _pvColW ? fill : _pvColW),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _lanes(_OpsRow r, String role) {
+    final names = [
+      for (final p in r.assignees)
+        if (p.role == role) p.unassigned ? '未配置' : p.name,
+    ];
+    return names.isEmpty ? '未配置' : names.toSet().join('、');
+  }
+
+  _ReportPerson? _dailyNudgeTarget(_OpsRow r, List<_ReportPerson> people) {
+    for (final a in r.assignees) {
+      if (a.done || a.unassigned) continue;
+      final key = '${a.id.isEmpty ? a.name : a.id}|${a.role}';
+      for (final p in people) {
+        if (p.key == key && !p.isMe && p.phone.trim().isNotEmpty) return p;
+      }
+    }
+    return null;
+  }
+
+  Widget _dailyConfirmList(
+    List<_OpsRow> rows,
+    List<_ReportPerson> people,
+    String groupKey, {
+    int preview = 8,
+  }) {
+    if (rows.isEmpty) return _notice('这个产品当天没有要确认的项目');
+    final showAll = _openGroups.contains('daily|$groupKey');
+    final shown = showAll || rows.length <= preview ? rows : rows.take(preview).toList();
+    return Container(
+      decoration: _card(radius: 12),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < shown.length; i++) _dailyConfirmLine(shown[i], people, first: i == 0, index: i, total: rows.length),
+          if (shown.length < rows.length)
+            InkWell(
+              onTap: () => setState(() => _openGroups.add('daily|$groupKey')),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 11),
+                child: Center(
+                  child: Text('展开全部 ${rows.length} 条', style: _t(12.5, weight: FontWeight.w600, color: _kPurple)),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _dailyConfirmLine(
+    _OpsRow r,
+    List<_ReportPerson> people, {
+    required bool first,
+    required int index,
+    required int total,
+  }) {
+    final wait = _waitDaysFrom(_asOfDate, r);
+    final (label, fg, bg) = wait > 0
+        ? ('超时 · 已等 $wait 天', _kRed, _kRedBg)
+        : switch (r.group) {
+            _OpsGroup.mine => ('待我确认', Colors.white, _kPurple),
+            _OpsGroup.done => ('✓ 已确认', _kOkText, _kOkBg),
+            _OpsGroup.waitOps => ('等运营', _kInk2, const Color(0xFFEDE8FB)),
+            _OpsGroup.waitBiz => ('等业务', _kWaitText, _kWaitBg),
+            _OpsGroup.readOnly => ('只读', _kMute, _kGreyBg),
+          };
+    final open = _dayOpenRows.contains(r.id);
+    final nudge = r.group == _OpsGroup.done ? null : _dailyNudgeTarget(r, people);
+    final busy = _busy.contains(r.id);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        InkWell(
+          onTap: () => setState(() {
+            if (!_dayOpenRows.remove(r.id)) _dayOpenRows.add(r.id);
+          }),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+            decoration: BoxDecoration(
+              color: wait > 0 ? _c(const Color(0xFFFFF8F7), role: DunesColorRole.surface) : null,
+              border: first ? null : Border(top: BorderSide(color: _c(_kHair, role: DunesColorRole.border))),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(r.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: _t(13, weight: FontWeight.w700)),
+                      const SizedBox(height: 2),
+                      Text(
+                        // 同一个项目可能有好几天的日行（前几天没确认完的会带过来），行上写明是哪天。
+                        '${r.statDay.isEmpty ? '' : '${_dayLabel(r.statDay)} · '}'
+                        '${r.channel} · 业务 ${_lanes(r, '业务')} · 运营 ${_lanes(r, '运营')}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: _t(11, color: _kMute),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      r.flag.isNotEmpty ? r.flag : '销售额 ${r.main}',
+                      style: _t(11.5, weight: FontWeight.w700, color: r.flag.isNotEmpty ? _kRed : _kInk2, tabular: true),
+                    ),
+                    const SizedBox(height: 4),
+                    busy
+                        ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                        : _pillTag(label, fg, bg),
+                  ],
+                ),
+                if (nudge != null) ...[
+                  const SizedBox(width: 6),
+                  _nudgeButton(nudge, compact: true),
+                ],
+              ],
+            ),
+          ),
+        ),
+        if (open && r.tag3 != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+            child: Container(
+              padding: const EdgeInsets.all(12),
+              decoration: _card(radius: 12, color: const Color(0xFFFBFAFD)),
+              child: _tag3Detail(r, r.tag3!, busy: busy, positionLabel: '第 ${index + 1}/$total 条'),
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// 标签二 · 供给：日报表顶上横排切到「标签二」时显示，内容和确认流程不变。
+  List<Widget> _dailyTag2Section(Tag2EntitySnapshot? tag2, List<_OpsRow> rows2) {
+    final error = _tag2Error[_asOfDate];
+    return [
+      if (tag2 == null && error != null)
+        _errorCard(error)
+      else if (tag2 == null)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 24),
+          child: Center(child: CircularProgressIndicator()),
+        )
+      else if (rows2.isEmpty)
+        _notice('这一天没有可查看的供给明细')
+      else ...[
+        if (tag2.snapshotHint.trim().isNotEmpty) ...[
+          _notice(tag2.snapshotHint, warn: true),
+          const SizedBox(height: 12),
+        ],
+        _buildReport(rows2, 2),
+        ..._buildTag2Total(tag2),
+      ],
+    ];
+  }
+
   // ── 页面 ──────────────────────────────────────────────────────────────
+
+  /// 月结模式底部：旧的「上月 · 标签三确认」，默认收起，点开才加载列表。
+  Widget _legacyMonthToggle() => InkWell(
+    borderRadius: BorderRadius.circular(12),
+    onTap: () => setState(() => _showLegacyMonth = !_showLegacyMonth),
+    child: Container(
+      padding: const EdgeInsets.fromLTRB(14, 11, 12, 11),
+      decoration: _card(radius: 12, color: const Color(0xFFFBFAFD)),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('上月 · 标签三确认', style: _t(13, weight: FontWeight.w700)),
+                const SizedBox(height: 2),
+                Text('原来的月结确认，流程不变，按对账日查看', style: _t(11, color: _kMute2)),
+              ],
+            ),
+          ),
+          Text(_showLegacyMonth ? '收起' : '展开', style: _t(12, weight: FontWeight.w600, color: _kPurple)),
+        ],
+      ),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -1045,14 +2375,21 @@ class _LighthouseOpsPageState extends State<LighthouseOpsPage> {
               color: _c(_kPage, role: DunesColorRole.surface),
               child: RefreshIndicator(
                 onRefresh: _refresh,
-                child: ListView(
+                child: ScrollConfiguration(
+                  // 桌面上用鼠标拖也能上下滑（Flutter 默认鼠标只能滚轮）。
+                  behavior: ScrollConfiguration.of(context).copyWith(dragDevices: kLighthouseDragDevices),
+                  child: ListView(
                   controller: _reportScroll,
                   physics: const AlwaysScrollableScrollPhysics(),
                   padding: EdgeInsets.zero,
                   children: [
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(
-                        lighthouseHeroShellMarginH, 12, lighthouseHeroShellMarginH, 28,
+                      // 底下浮着「通讯 / 灯塔 / 我的」那条 Tab，末尾要留够空，不然最后一块滑不出来。
+                      padding: EdgeInsets.fromLTRB(
+                        lighthouseHeroShellMarginH,
+                        12,
+                        lighthouseHeroShellMarginH,
+                        120 + MediaQuery.paddingOf(context).bottom,
                       ),
                       child: Center(
                         child: ConstrainedBox(
@@ -1065,57 +2402,60 @@ class _LighthouseOpsPageState extends State<LighthouseOpsPage> {
                               children: [
                                 _buildHeader(),
                                 const SizedBox(height: 14),
-                                _segmented<int>(
-                                  items: [
-                                    (3, '标签三 · 渠道  ${tag3 == null ? '' : rows3.length}'.trim()),
-                                    (
-                                      2,
-                                      _mode == 'month'
-                                          ? '标签二 · 无月结'
-                                          : '标签二 · 供给  ${tag2 == null ? '' : rows2.length}'.trim(),
-                                    ),
+                                if (_mode == 'month') ...[
+                                  LighthouseMonthlySettlePanel(
+                                    session: _session,
+                                    refresh: _monthlyRefresh,
+                                    onEdgeBack: _edgeBack,
+                                  ),
+                                  const SizedBox(height: 14),
+                                  _legacyMonthToggle(),
+                                ] else
+                                  ..._buildDaily(
+                                    tag3: tag3,
+                                    tag2: tag2,
+                                    rows3: rows3,
+                                    rows2: rows2,
+                                    loading: loading,
+                                  ),
+                                if (_mode == 'month' && _showLegacyMonth) ...[
+                                  if (hint.trim().isNotEmpty) ...[
+                                    const SizedBox(height: 10),
+                                    _notice(hint, warn: true),
                                   ],
-                                  value: tag,
-                                  disabled: _mode == 'month' ? const {2} : const {},
-                                  expand: true,
-                                  onChanged: (v) => setState(() => _tag = v),
-                                ),
-                                if (hint.trim().isNotEmpty) ...[
-                                  const SizedBox(height: 10),
-                                  _notice(hint, warn: true),
-                                ],
-                                const SizedBox(height: 14),
-                                if (!hasData && loading)
-                                  const Padding(
-                                    padding: EdgeInsets.symmetric(vertical: 48),
-                                    child: Center(child: CircularProgressIndicator()),
-                                  )
-                                else if (!hasData && error != null)
-                                  _errorCard(error)
-                                else if (rows.isEmpty)
-                                  _notice(
+                                  const SizedBox(height: 14),
+                                  if (!hasData && loading)
+                                    const Padding(
+                                      padding: EdgeInsets.symmetric(vertical: 48),
+                                      child: Center(child: CircularProgressIndicator()),
+                                    )
+                                  else if (!hasData && error != null)
+                                    _errorCard(error)
+                                  else if (rows.isEmpty)
+                                    _notice(
+                                      _mode == 'month'
+                                          ? '这一天没有上月月结的行'
+                                          : tag == 3
+                                          ? '这一天没有你能看的标签三明细'
+                                          : '这一天没有可查看的供给明细',
+                                    )
+                                  else ...[
+                                    _buildReport(rows, tag),
+                                    _buildReportFooter(tag3, tag2, tag),
+                                  ],
+                                  if (tag == 2 && _mode == 'day' && tag2 != null)
+                                    ..._buildTag2Total(tag2),
+                                  const SizedBox(height: 12),
+                                  Text(
                                     _mode == 'month'
-                                        ? '这一天没有上月月结的行'
-                                        : tag == 3
-                                        ? '这一天没有你能看的标签三明细'
-                                        : '这一天没有可查看的供给明细',
-                                  )
-                                else ...[
-                                  _buildReport(rows, tag),
-                                  _buildReportFooter(tag3, tag2, tag),
+                                        ? '上月可确认；本月累计只看，供对照'
+                                        : tag == 2
+                                        ? '标签二按天核对主体余额，没有月结'
+                                        : '日行可确认，本月累计只展示',
+                                    textAlign: TextAlign.center,
+                                    style: _t(11.5, color: _kMute2),
+                                  ),
                                 ],
-                                if (tag == 2 && _mode == 'day' && tag2 != null)
-                                  ..._buildTag2Total(tag2),
-                                const SizedBox(height: 12),
-                                Text(
-                                  _mode == 'month'
-                                      ? '上月可确认；本月累计只看，供对照'
-                                      : tag == 2
-                                      ? '标签二按天核对主体余额，没有月结'
-                                      : '日行可确认，本月累计只展示',
-                                  textAlign: TextAlign.center,
-                                  style: _t(11.5, color: _kMute2),
-                                ),
                               ],
                             ),
                           ),
@@ -1123,6 +2463,7 @@ class _LighthouseOpsPageState extends State<LighthouseOpsPage> {
                       ),
                     ),
                   ],
+                  ),
                 ),
               ),
             ),
@@ -1330,7 +2671,9 @@ class _LighthouseOpsPageState extends State<LighthouseOpsPage> {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                asOf == null
+                _mode == 'month' && !_showLegacyMonth
+                    ? '按账单月份 · 近 6 个月'
+                    : asOf == null
                     ? _asOfDate
                     : '对账日 ${asOf.month}/${asOf.day}',
                 maxLines: 1,
@@ -1339,23 +2682,26 @@ class _LighthouseOpsPageState extends State<LighthouseOpsPage> {
               ),
             ),
             _segmented<String>(
-              items: const [('day', '日清'), ('month', '月结')],
+              items: const [('day', '日报表'), ('month', '月结')],
               value: _mode,
               onChanged: (v) => setState(() => _mode = v),
             ),
           ],
         ),
-        const SizedBox(height: 14),
-        Container(
-          padding: const EdgeInsets.all(3),
-          decoration: BoxDecoration(
-            color: _c(const Color(0xFFF7F5FA), role: DunesColorRole.surface),
-            border: Border.all(color: _c(_kLine, role: DunesColorRole.border)),
-            borderRadius: BorderRadius.circular(12),
+        // 月结矩阵按账单月份看，不用选对账日；展开旧的上月确认时才出日期条。
+        if (_mode == 'day' || _showLegacyMonth) ...[
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+              color: _c(const Color(0xFFF7F5FA), role: DunesColorRole.surface),
+              border: Border.all(color: _c(_kLine, role: DunesColorRole.border)),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(children: [for (final d in days) day(d)]),
           ),
-          child: Row(children: [for (final d in days) day(d)]),
-        ),
-        if (hasStatus) ...[
+        ],
+        if (hasStatus && (_mode == 'day' || _showLegacyMonth)) ...[
           const SizedBox(height: 10),
           Wrap(
             alignment: WrapAlignment.center,
@@ -1996,6 +3342,7 @@ class _LighthouseOpsPageState extends State<LighthouseOpsPage> {
     final total = rows.length;
     final done = rows.where((r) => r.group == _OpsGroup.done).length;
     final mine = rows.where((r) => r.group == _OpsGroup.mine).toList();
+    final overdueWaits = rows.where((r) => _waitDays(r) > 0).length;
     final channels = _reportChannels(tag == 2 ? all : rows);
     final people = _reportPeople(rows);
     final unassigned = rows
@@ -2009,8 +3356,8 @@ class _LighthouseOpsPageState extends State<LighthouseOpsPage> {
     final title = _mode == 'month'
         ? '上月月结汇报'
         : asOf == null
-        ? '日清汇报'
-        : '${asOf.month}月${asOf.day}日 日清汇报';
+        ? '日报汇报'
+        : '${asOf.month}月${asOf.day}日 日报汇报';
     final allDone = total > 0 && done == total;
     final view = _reportViews[tag] ?? 1;
     final me = people.where((p) => p.isMe).toList();
@@ -2063,6 +3410,7 @@ class _LighthouseOpsPageState extends State<LighthouseOpsPage> {
               _pillTag('${tag == 2 ? '主体' : '项目'} $projects', _kInk2, _kGreyBg),
               _pillTag('已确认 $done', _kOkText, _kOkBg, icon: Icons.done_rounded),
               _pillTag('待确认 ${total - done}', _kWaitText, _kWaitBg),
+              if (overdueWaits > 0) _pillTag('超时未确认 $overdueWaits', _kRed, _kRedBg),
               if (readOnly > 0) _pillTag('只读 $readOnly', _kMute, _kGreyBg),
               if (unassigned > 0) _pillTag('无人负责 $unassigned', _kRed, _kRedBg),
             ],
@@ -2418,16 +3766,9 @@ class _LighthouseOpsPageState extends State<LighthouseOpsPage> {
     unawaited(_loadDates());
   }
 
-  /// 日行待确认超过 1 天才标（对账日是昨天，刚出来的行都是「1 天」）。
-  static int _waitDays(_OpsRow r) {
-    if (r.statDay.isEmpty || r.group == _OpsGroup.done) return 0;
-    final d = DateTime.tryParse(r.statDay);
-    if (d == null) return 0;
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final days = today.difference(DateTime(d.year, d.month, d.day)).inDays;
-    return days >= 2 ? days : 0;
-  }
+  /// 日报超时：对账日 D 的数据在 D+1 推送，推送当天没确认是黄，
+  /// 过了推送当天还没确认才算超时（标红）。返回推送后已等的天数，没超时返回 0。
+  int _waitDays(_OpsRow r) => _waitDaysFrom(_asOfDate, r);
 
   /// 报表下面的群转发入口。
   Widget _buildReportFooter(Tag3DailySnapshot? tag3, Tag2EntitySnapshot? tag2, int tag) {
@@ -2442,7 +3783,7 @@ class _LighthouseOpsPageState extends State<LighthouseOpsPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(_mode == 'month' ? '分享月结' : '分享日清', style: _t(13, weight: FontWeight.w700)),
+                Text(_mode == 'month' ? '分享月结' : '分享日报', style: _t(13, weight: FontWeight.w700)),
                 const SizedBox(height: 2),
                 Text('转发到群，群成员可在卡片里查看进度', style: _t(11, color: _kMute, height: 1.4)),
               ],
@@ -2772,11 +4113,13 @@ class _LighthouseOpsPageState extends State<LighthouseOpsPage> {
       onTap: busy ? null : () => _openRow(r),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-        decoration: first
-            ? null
-            : BoxDecoration(
-                border: Border(top: BorderSide(color: _c(_kLine, role: DunesColorRole.border))),
-              ),
+        decoration: BoxDecoration(
+          // 日报：当天没确认是黄（等业务 / 待确认），超过 1 天还没确认整行标红（会上「推送没点是红色」）。
+          color: _waitDays(r) > 0 ? _c(_kRedBg, role: DunesColorRole.surface) : null,
+          border: first
+              ? null
+              : Border(top: BorderSide(color: _c(_kLine, role: DunesColorRole.border))),
+        ),
         child: Row(
           children: [
             Expanded(
@@ -2811,11 +4154,11 @@ class _LighthouseOpsPageState extends State<LighthouseOpsPage> {
                 if (_waitDays(r) > 0) ...[
                   const SizedBox(height: 3),
                   Text(
-                    '已等 ${_waitDays(r)} 天',
+                    '超时 · 已等 ${_waitDays(r)} 天',
                     style: _t(
                       10.5,
                       weight: FontWeight.w700,
-                      color: _waitDays(r) >= 3 ? _kRed : _kWaitText,
+                      color: _kRed,
                       tabular: true,
                     ),
                   ),

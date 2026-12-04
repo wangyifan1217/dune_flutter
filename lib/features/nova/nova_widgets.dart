@@ -1074,7 +1074,7 @@ class NovaC4ThinkPanel extends StatefulWidget {
     super.key,
     required this.status,
     required this.body,
-    this.initialCollapsed = false,
+    this.initialCollapsed = true,
     this.streaming = false,
   });
 
@@ -2191,6 +2191,16 @@ class NovaC4MessageRow extends StatelessWidget {
   Widget _buildAiBubbleContent(BuildContext context) {
     final resolver = mediaResolver;
     final presentation = NovaLighthouseReplyPresentation.tryParse(text);
+    final files = extractNovaMarkdownFileLinks(text);
+    final fileReply =
+        !streaming &&
+        presentation == null &&
+        files.isNotEmpty &&
+        text.runes.length > 350;
+    var fileBody = text;
+    for (final file in files) {
+      fileBody = fileBody.replaceAll('[${file.name}](${file.url})', '');
+    }
     final kindMedia = _buildKindMedia(context, resolver, onDarkBubble: false);
     if (kindMedia != null) return kindMedia;
     final isFileGen = novaIsFileGeneratingStatus(thinkStatus);
@@ -2206,7 +2216,7 @@ class NovaC4MessageRow extends StatelessWidget {
                   ? novaThinkingStatusLabel(thinkStatus)
                   : '思考已完成',
               body: thinkText,
-              initialCollapsed: !streaming,
+              initialCollapsed: true,
               streaming: streaming,
             ),
           ),
@@ -2235,6 +2245,26 @@ class NovaC4MessageRow extends StatelessWidget {
             ),
           if (presentation != null && !streaming)
             NovaReplyBlocksView(body: presentation.body)
+          else if (fileReply) ...[
+            NovaMarkdownBody(
+              text: files.map((f) => '[${f.name}](${f.url})').join('\n\n'),
+              mediaResolver: resolver,
+              manageSelection: false,
+              onContinueEditFile: onContinueEditFile,
+            ),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: const Text('查看完整内容'),
+              children: [
+                NovaMarkdownBody(
+                  text: fileBody.trim(),
+                  mediaResolver: resolver,
+                  manageSelection: false,
+                  onContinueEditFile: onContinueEditFile,
+                ),
+              ],
+            ),
+          ]
           else
             NovaMarkdownBody(
               text: presentation?.body ?? text,
@@ -3488,10 +3518,12 @@ class NovaC4InputBar extends StatelessWidget {
                       child: BackdropFilter(
                         filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
                         child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 6,
-                          ),
+                          padding: voiceMode
+                              ? const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 6,
+                                )
+                              : const EdgeInsets.fromLTRB(12, 8, 10, 8),
                           decoration: BoxDecoration(
                             color: (isDark
                                     ? const Color(0xFF222030)
@@ -3550,77 +3582,113 @@ class NovaC4InputBar extends StatelessWidget {
                       ),
                     ],
                   )
-                : Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      // 左侧：加号快捷操作按钮
-                      if (_hasQuickActions)
-                        _NovaInputIcon(
-                          icon: quickActionsOpen
-                              ? Icons.close_rounded
-                              : Icons.add_rounded,
-                          onTap: locked ? null : onToggleQuickActions,
-                        ),
-                      const SizedBox(width: 6),
-                      _NovaCapabilitySwitch(
-                        capability: capability,
-                        onChanged: locked ? null : onCapabilityChanged,
+                      // 第一行：全宽输入区，手机端不再被左侧按钮挤压
+                      _NovaComposerField(
+                        controller: controller,
+                        focusNode: focusNode,
+                        // 生成中仍可输入下一句；保持焦点，移动端键盘不会被收起。
+                        enabled: enabled,
+                        locked: locked,
+                        hintText: hintText,
+                        onInputFocused: onInputFocused,
+                        onSend: onSend,
+                        onPasteClipboard: onPasteClipboard,
                       ),
-                      _capabilityDivider(context),
-
-                      // 中间：输入框
-                      Expanded(
-                        child: _NovaComposerField(
-                          controller: controller,
-                          focusNode: focusNode,
-                          // 生成中仍可输入下一句；保持焦点，移动端键盘不会被收起。
-                          enabled: enabled,
-                          locked: locked,
-                          hintText: hintText,
-                          onInputFocused: onInputFocused,
-                          onSend: onSend,
-                          onPasteClipboard: onPasteClipboard,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-
-                      // 右侧：发送/语音/停止按钮（高质感圆形药丸图标）
-                      ValueListenableBuilder<TextEditingValue>(
-                        valueListenable: controller,
-                        builder: (context, value, _) {
-                          final canSend =
-                              value.text.trim().isNotEmpty || hasAttachments;
-                          return _NovaInputIcon(
-                            icon: showStop
-                                ? Icons.stop_rounded
-                                : canSend
-                                ? Icons.arrow_upward_rounded
-                                : Icons.graphic_eq_rounded,
-                            onTap: showStop
-                                ? onStop
-                                : (locked
-                                      ? null
-                                      : (canSend ? onSend : onToggleVoice)),
-                            filled: showStop || canSend,
-                            accentBlue: canSend && !showStop,
-                          );
-                        },
+                      const SizedBox(height: 6),
+                      // 第二行：轻量高频胶囊 + 更多(+) / 发送按钮
+                      Row(
+                        children: [
+                          Expanded(
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              physics: const BouncingScrollPhysics(),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  _NovaCapabilitySwitch(
+                                    capability: capability,
+                                    onChanged: locked
+                                        ? null
+                                        : onCapabilityChanged,
+                                  ),
+                                  if (onOpenKb != null) ...[
+                                    const SizedBox(width: 6),
+                                    _NovaToolbarChip(
+                                      icon: Icons.menu_book_rounded,
+                                      label: '知识库',
+                                      onTap: locked ? null : onOpenKb,
+                                    ),
+                                  ],
+                                  if (onOpenMeeting != null) ...[
+                                    const SizedBox(width: 6),
+                                    _NovaToolbarChip(
+                                      icon: Icons.groups_2_rounded,
+                                      label: '会议',
+                                      onTap: locked ? null : onOpenMeeting,
+                                    ),
+                                  ],
+                                  if (onPickSkill != null) ...[
+                                    const SizedBox(width: 6),
+                                    _NovaToolbarChip(
+                                      icon: Icons.slideshow_rounded,
+                                      label: 'PPT技能',
+                                      active: skillActive,
+                                      onTap: locked ? null : onPickSkill,
+                                    ),
+                                  ],
+                                  if (onNewChat != null) ...[
+                                    const SizedBox(width: 6),
+                                    _NovaToolbarChip(
+                                      icon: Icons.add_comment_outlined,
+                                      label: '新对话',
+                                      onTap: locked ? null : onNewChat,
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ),
+                          if (_hasQuickActions) ...[
+                            const SizedBox(width: 6),
+                            _NovaInputIcon(
+                              icon: quickActionsOpen
+                                  ? Icons.close_rounded
+                                  : Icons.add_rounded,
+                              onTap: locked ? null : onToggleQuickActions,
+                            ),
+                          ],
+                          const SizedBox(width: 6),
+                          ValueListenableBuilder<TextEditingValue>(
+                            valueListenable: controller,
+                            builder: (context, value, _) {
+                              final canSend =
+                                  value.text.trim().isNotEmpty ||
+                                  hasAttachments;
+                              return _NovaInputIcon(
+                                icon: showStop
+                                    ? Icons.stop_rounded
+                                    : canSend
+                                    ? Icons.arrow_upward_rounded
+                                    : Icons.graphic_eq_rounded,
+                                onTap: showStop
+                                    ? onStop
+                                    : (locked
+                                          ? null
+                                          : (canSend ? onSend : onToggleVoice)),
+                                filled: showStop || canSend,
+                                accentBlue: canSend && !showStop,
+                              );
+                            },
+                          ),
+                        ],
                       ),
                     ],
                   ),
               ),
-          const SizedBox(height: 10),
-          _NovaShortcutStrip(
-            locked: locked,
-            expanded: quickActionsOpen,
-            swipeExpand: !isDesktopCommOnly,
-            onToggleMore: onToggleQuickActions,
-            onNewChat: onNewChat,
-            onOpenKb: onOpenKb,
-            onOpenMeeting: onOpenMeeting,
-            onPickSkill: onPickSkill,
-            skillActive: skillActive,
-          ),
           AnimatedSize(
             duration: const Duration(milliseconds: 240),
             curve: Curves.easeOutCubic,
@@ -3690,125 +3758,73 @@ class _NovaShortcutItem {
   final bool active;
 }
 
-class _NovaShortcutStrip extends StatelessWidget {
-  const _NovaShortcutStrip({
-    required this.locked,
-    required this.expanded,
-    required this.onToggleMore,
-    this.swipeExpand = false,
-    this.onNewChat,
-    this.onOpenKb,
-    this.onOpenMeeting,
-    this.onPickSkill,
-    this.skillActive = false,
+class _NovaToolbarChip extends StatelessWidget {
+  const _NovaToolbarChip({
+    required this.icon,
+    required this.label,
+    this.onTap,
+    this.active = false,
   });
 
-  final bool locked;
-  final bool expanded;
-  final bool swipeExpand;
-  final VoidCallback onToggleMore;
-  final VoidCallback? onNewChat;
-  final VoidCallback? onOpenKb;
-  final VoidCallback? onOpenMeeting;
-  final VoidCallback? onPickSkill;
-  final bool skillActive;
-
-  void _onVerticalDragEnd(DragEndDetails details) {
-    if (locked || !swipeExpand) return;
-    final velocity = details.primaryVelocity ?? 0;
-    if (!expanded && velocity < -220) {
-      HapticFeedback.selectionClick();
-      onToggleMore();
-      return;
-    }
-    if (expanded && velocity > 220) {
-      HapticFeedback.selectionClick();
-      onToggleMore();
-    }
-  }
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+  final bool active;
 
   @override
   Widget build(BuildContext context) {
-    final items = <_NovaShortcutItem>[
-      if (onNewChat != null)
-        _NovaShortcutItem(
-          icon: Icons.add_comment_rounded,
-          label: '新对话',
-          color: DunesColors.brandPurple,
-          onTap: locked ? null : onNewChat,
-        ),
-      if (onOpenKb != null)
-        _NovaShortcutItem(
-          icon: Icons.menu_book_rounded,
-          label: '知识库',
-          color: DunesColors.blue,
-          onTap: locked ? null : onOpenKb,
-        ),
-      if (onOpenMeeting != null)
-        _NovaShortcutItem(
-          icon: Icons.groups_2_rounded,
-          label: '会议',
-          color: DunesColors.accent,
-          onTap: locked ? null : onOpenMeeting,
-        ),
-      if (onPickSkill != null)
-        _NovaShortcutItem(
-          icon: Icons.slideshow_rounded,
-          label: 'PPT技能',
-          color: const Color(0xFFEA580C),
-          active: skillActive,
-          onTap: locked ? null : onPickSkill,
-        ),
-      _NovaShortcutItem(
-        icon: expanded ? Icons.expand_less_rounded : Icons.apps_rounded,
-        label: expanded ? '收起' : '更多',
-        color: expanded ? DunesColors.brandPurple : DunesColors.amber,
-        onTap: locked ? null : onToggleMore,
-        active: expanded,
-      ),
-    ];
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final enabled = onTap != null;
+    final accent = DunesColors.resolve(context, DunesColors.brandPurple);
+    final bg = active
+        ? accent.withValues(alpha: isDark ? 0.22 : 0.12)
+        : (isDark
+              ? Colors.white.withValues(alpha: 0.06)
+              : const Color(0xFFF4F4F7));
+    final fg = active
+        ? accent
+        : DunesColors.resolve(context, DunesColors.text2);
 
-    return GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onVerticalDragEnd: swipeExpand ? _onVerticalDragEnd : null,
-      child: Column(
-        children: [
-          Row(
-            children: [
-              for (final item in items)
-                Expanded(
-                  child: _NovaCircleAction(
-                    icon: item.icon,
-                    label: item.label,
-                    color: item.color,
-                    onTap: item.onTap,
-                    active: item.active,
+    return Opacity(
+      opacity: enabled ? 1.0 : 0.45,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap == null
+              ? null
+              : () {
+                  HapticFeedback.selectionClick();
+                  onTap!();
+                },
+          borderRadius: BorderRadius.circular(14),
+          child: Container(
+            height: 28,
+            padding: const EdgeInsets.symmetric(horizontal: 9),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(14),
+              border: active
+                  ? Border.all(color: accent.withValues(alpha: 0.35), width: 0.8)
+                  : null,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 13.5, color: fg),
+                const SizedBox(width: 4),
+                Text(
+                  label,
+                  style: DunesTypography.sans(
+                    fontSize: 11.5,
+                    fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                    color: fg,
+                    context: context,
                   ),
                 ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Center(
-            child: Container(
-              width: expanded ? 46 : 36,
-              height: 4,
-              decoration: BoxDecoration(
-                color: expanded
-                    ? DunesColors.resolve(
-                        context,
-                        DunesColors.brandPurpleLine,
-                        role: DunesColorRole.surface,
-                      )
-                    : DunesColors.resolve(
-                        context,
-                        const Color(0xFFD1D1D6),
-                        role: DunesColorRole.surface,
-                      ),
-                borderRadius: BorderRadius.circular(2),
-              ),
+              ],
             ),
           ),
-        ],
+        ),
       ),
     );
   }
@@ -3838,13 +3854,12 @@ class _NovaCircleActionState extends State<_NovaCircleAction> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final enabled = widget.onTap != null;
     final baseColor = DunesColors.resolve(
       context,
       widget.color ?? DunesColors.brandPurple,
     );
-    final topColor = Color.lerp(baseColor, Colors.white, 0.24) ?? baseColor;
-    final bottomColor = Color.lerp(baseColor, Colors.black, 0.14) ?? baseColor;
 
     return Opacity(
       opacity: enabled ? 1.0 : 0.48,
@@ -3875,53 +3890,19 @@ class _NovaCircleActionState extends State<_NovaCircleAction> {
                   curve: Curves.easeOutCubic,
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 180),
-                    width: 46,
-                    height: 46,
+                    width: 44,
+                    height: 44,
                     decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [topColor, baseColor, bottomColor],
-                        stops: const [0.0, 0.55, 1.0],
-                      ),
-                      borderRadius: BorderRadius.circular(14),
+                      color: baseColor.withValues(alpha: isDark ? 0.16 : 0.10),
+                      borderRadius: BorderRadius.circular(13),
                       border: Border.all(
-                        color: widget.active
-                            ? Colors.white.withValues(alpha: 0.65)
-                            : Colors.white.withValues(alpha: 0.22),
-                        width: widget.active ? 1.2 : 0.6,
+                        color: baseColor.withValues(
+                          alpha: widget.active ? 0.45 : (isDark ? 0.22 : 0.14),
+                        ),
+                        width: widget.active ? 1.2 : 0.8,
                       ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: baseColor.withValues(
-                            alpha: widget.active ? 0.34 : 0.22,
-                          ),
-                          blurRadius: widget.active ? 12 : 8,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
                     ),
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        Positioned.fill(
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(14),
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.center,
-                                colors: [
-                                  Colors.white.withValues(alpha: 0.28),
-                                  Colors.white.withValues(alpha: 0.0),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                        Icon(widget.icon, size: 22, color: Colors.white),
-                      ],
-                    ),
+                    child: Icon(widget.icon, size: 21, color: baseColor),
                   ),
                 ),
                 const SizedBox(height: 6),

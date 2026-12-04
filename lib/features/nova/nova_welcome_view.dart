@@ -197,10 +197,12 @@ class _NovaAiPartnerWelcomeViewState extends State<NovaAiPartnerWelcomeView>
                     offsetY: 14.0,
                     child: Column(
                       children: [
-                        const SizedBox(
-                          width: 98,
-                          height: 98,
-                          child: Center(child: NovaBlinkingAvatar(size: 82)),
+                        SizedBox(
+                          width: isWide ? 98 : 84,
+                          height: isWide ? 98 : 84,
+                          child: Center(
+                            child: NovaBlinkingAvatar(size: isWide ? 82 : 72),
+                          ),
                         ),
                         const SizedBox(height: 6),
                         Text(

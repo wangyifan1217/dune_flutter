@@ -2538,10 +2538,18 @@ class _NativeNovaPageState extends State<NativeNovaPage>
       setState(() => _pendingSkillChoice = null);
     }
 
+    final replyingToFormatPrompt =
+        _messages.isNotEmpty &&
+        _messages.last.role == 'assistant' &&
+        _messages.last.text.contains('请选择生成格式') &&
+        RegExp(
+          r'^(?:选|用|生成)?\s*pptx?\s*$',
+          caseSensitive: false,
+        ).hasMatch(userText.trim());
     if (_selectedSkill == null &&
         _taskPreview == null &&
         _personalMode == null &&
-        novaShouldOfferPptSkillChoice(userText)) {
+        (novaShouldOfferPptSkillChoice(userText) || replyingToFormatPrompt)) {
       final drafts = [..._drafts];
       if (!_ensureVisionModelForDrafts(drafts)) return;
       final displayQuestion = novaSourceDisplayQuestion(
@@ -5538,6 +5546,7 @@ class _NativeNovaPageState extends State<NativeNovaPage>
             child: NovaInlineSkillChoiceCard(
               skills: _pptSkills,
               lastUsedSkillId: _lastUsedSkillId,
+              queryText: _pendingSkillChoice?.text ?? '',
               onPick: (skill) => unawaited(_commitInlineSkillChoice(skill)),
               onUseDefault: () => unawaited(_commitInlineSkillChoice(null)),
               onDismiss: () => setState(() => _pendingSkillChoice = null),

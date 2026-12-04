@@ -15,6 +15,7 @@ class NovaSkillItem {
     required this.badge,
     required this.accentHex,
     this.recommended = false,
+    this.triggers = const <String>[],
   });
 
   final String id;
@@ -26,6 +27,7 @@ class NovaSkillItem {
   final String badge;
   final String accentHex;
   final bool recommended;
+  final List<String> triggers;
 
   Color get accentColor {
     final raw = accentHex.trim().replaceFirst('#', '');
@@ -45,6 +47,12 @@ class NovaSkillItem {
       badge: (json['badge'] ?? '').toString().trim(),
       accentHex: (json['accentHex'] ?? '#6D28D9').toString().trim(),
       recommended: json['recommended'] == true,
+      triggers: (json['triggers'] is List)
+          ? (json['triggers'] as List)
+                .map((e) => e.toString().trim())
+                .where((e) => e.isNotEmpty)
+                .toList(growable: false)
+          : const <String>[],
     );
   }
 
@@ -209,7 +217,7 @@ class NovaSelectedSkillChip extends StatelessWidget {
 }
 
 final RegExp _pptChoiceIntentRe = RegExp(
-  r'(?:写|做|生成|制作|输出|整理|起草|来一?[份个套]|帮我做|给我做|帮我写).{0,18}(?:\bpptx?\b|幻灯片|演示文稿)|\bbp\s*ppt\b',
+  r'(?:写|做|生成|制作|输出|整理|起草|来一?[份个套]|帮我做|给我做|帮我写|帮我生成).{0,24}(?:\bpptx?\b|幻灯片|演示文稿|\bbp\b|商业计划书|路演)|\bbp\s*ppt\b',
   caseSensitive: false,
 );
 final RegExp _pptChoiceExcludeRe = RegExp(
@@ -233,6 +241,7 @@ class NovaInlineSkillChoiceCard extends StatelessWidget {
     required this.onUseDefault,
     required this.onDismiss,
     this.lastUsedSkillId = '',
+    this.queryText = '',
   });
 
   final List<NovaSkillItem> skills;
@@ -240,16 +249,35 @@ class NovaInlineSkillChoiceCard extends StatelessWidget {
   final VoidCallback onUseDefault;
   final VoidCallback onDismiss;
   final String lastUsedSkillId;
+  final String queryText;
+
+  int _matchScore(NovaSkillItem item, String lowerQuery) {
+    var score = 0;
+    if (lastUsedSkillId.trim().isNotEmpty && item.id == lastUsedSkillId) {
+      score += 100;
+    }
+    if (lowerQuery.isNotEmpty) {
+      for (final t in item.triggers) {
+        if (lowerQuery.contains(t.toLowerCase())) {
+          score += 20;
+        }
+      }
+      if ((lowerQuery.contains('bp') || lowerQuery.contains('商业计划书')) &&
+          item.id == 'ppt-master') {
+        score += 30;
+      }
+    }
+    if (item.recommended) score += 5;
+    return score;
+  }
 
   List<NovaSkillItem> get _orderedSkills {
     final base = skills.isNotEmpty ? skills : NovaSkillItem.fallbackPptSkills;
-    if (lastUsedSkillId.trim().isEmpty) return base;
+    final lowerQuery = queryText.trim().toLowerCase();
     final list = [...base];
-    list.sort((a, b) {
-      if (a.id == lastUsedSkillId) return -1;
-      if (b.id == lastUsedSkillId) return 1;
-      return 0;
-    });
+    list.sort(
+      (a, b) => _matchScore(b, lowerQuery).compareTo(_matchScore(a, lowerQuery)),
+    );
     return list;
   }
 

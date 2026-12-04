@@ -29,6 +29,13 @@ import 'funding_proposal_models.dart';
 import 'funding_proposal_opener.dart';
 import 'funding_proposal_service.dart';
 
+SettlementCatalogService fundingProposalCatalog(AuthSession session, {http.Client? client}) =>
+    SettlementCatalogService(
+      client: client,
+      assetBase: '${session.apiBase.replaceAll(RegExp(r'/+$'), '')}/proposal-catalog',
+      authToken: session.token,
+    );
+
 // 分段条三色：净收益 / 利息 / 服务费+杂费。跑过色弱校验，相邻两段可区分。
 const _kListAccent = Color(0xFF4A3A9A);
 const _kListPage = Color(0xFFF7F6FB);
@@ -104,11 +111,12 @@ class _NativeFundingProposalPageState extends State<NativeFundingProposalPage> {
   late final ProposalIntakeService _intake = ProposalIntakeService(
     session: widget.session,
   );
-  final SettlementCatalogService _catalog = SettlementCatalogService();
+  late final SettlementCatalogService _catalog = fundingProposalCatalog(widget.session);
   final _keyword = TextEditingController();
   Timer? _searchDebounce;
   bool _disposed = false;
   bool _lookupsStarted = false;
+  bool _ourEntitiesLoading = false;
 
   FundingAccess _access = const FundingAccess();
   FundingOptions _options = const FundingOptions();
@@ -208,11 +216,11 @@ class _NativeFundingProposalPageState extends State<NativeFundingProposalPage> {
       }
     }
 
+    unawaited(_reloadOurEntities());
     final people = await safe(
       () => _intake.fetchPeople(client: _http),
       const <ProposalPerson>[],
     );
-    final ours = await safe(_catalog.fetchOurEntities, const <CatalogRef>[]);
     final theirs = await safe(
       _catalog.fetchCounterpartyEntities,
       const <CatalogRef>[],
@@ -232,9 +240,21 @@ class _NativeFundingProposalPageState extends State<NativeFundingProposalPage> {
     setState(() {
       _sectors = sectors;
       _people = people;
-      _ourEntities = ours;
       _counterparties = theirs;
     });
+  }
+
+  Future<void> _reloadOurEntities() async {
+    if (_ourEntitiesLoading || !_alive) return;
+    _ourEntitiesLoading = true;
+    try {
+      final items = await _catalog.fetchOurEntities();
+      if (_alive) setState(() => _ourEntities = items);
+    } catch (_) {
+      // Keep the empty state so the user can retry.
+    } finally {
+      _ourEntitiesLoading = false;
+    }
   }
 
   /// 人员和组织字典只在打开某一条提案时用，列表页不拉，避免返回后还在解析。
@@ -369,6 +389,7 @@ class _NativeFundingProposalPageState extends State<NativeFundingProposalPage> {
         options: _options,
         people: _people,
         ourEntities: _ourEntities,
+        onReloadLookups: () => unawaited(_reloadOurEntities()),
         counterparties: _counterparties,
         sectors: _sectors,
         onBack: _closeEditor,
@@ -941,6 +962,7 @@ class FundingProposalEditor extends StatefulWidget {
     required this.options,
     required this.people,
     required this.ourEntities,
+    this.onReloadLookups,
     required this.counterparties,
     this.sectors = const [],
     required this.onBack,
@@ -954,6 +976,7 @@ class FundingProposalEditor extends StatefulWidget {
   final FundingOptions options;
   final List<ProposalPerson> people;
   final List<CatalogRef> ourEntities;
+  final VoidCallback? onReloadLookups;
   final List<CatalogRef> counterparties;
   final List<CatalogRef> sectors;
   final VoidCallback onBack;
@@ -2293,6 +2316,7 @@ class _FundingEditorState extends State<FundingProposalEditor> {
                 child: _entitySelect(
                   context,
                   catalog: widget.ourEntities,
+                  retryOur: true,
                   code: _text('ourParty'),
                   name: _text('ourPartyName'),
                   hint: '选择我方主体',
@@ -2635,6 +2659,7 @@ class _FundingEditorState extends State<FundingProposalEditor> {
                 child: _entitySelect(
                   context,
                   catalog: widget.ourEntities,
+                  retryOur: true,
                   code: _text('businessParty'),
                   name: _text('businessPartyName'),
                   hint: '选择业务所属主体',
@@ -2696,6 +2721,7 @@ class _FundingEditorState extends State<FundingProposalEditor> {
                   child: _entitySelect(
                     context,
                     catalog: widget.ourEntities,
+                    retryOur: true,
                     code: _text('ourParty'),
                     name: _text('ourPartyName'),
                     hint: '选择我方主体',
@@ -2769,6 +2795,7 @@ class _FundingEditorState extends State<FundingProposalEditor> {
                   child: _entitySelect(
                     context,
                     catalog: widget.ourEntities,
+                    retryOur: true,
                     code: _text('ourParty'),
                     name: _text('ourPartyName'),
                     hint: '选择我方主体',
@@ -3626,6 +3653,7 @@ class _FundingEditorState extends State<FundingProposalEditor> {
     required String code,
     required String name,
     required String hint,
+    bool retryOur = false,
     required void Function(String code, String name) onPick,
   }) {
     if (!_editable) return _readText(context, name.isNotEmpty ? name : code);
@@ -3656,6 +3684,7 @@ class _FundingEditorState extends State<FundingProposalEditor> {
       hint: hint,
       searchable: true,
       emptyText: catalog.isEmpty ? '主体字典还没加载出来' : null,
+      onQueryChanged: retryOur && catalog.isEmpty ? (_) => widget.onReloadLookups?.call() : null,
       onSelected: (value) {
         if (value == null || value.isEmpty) {
           onPick('', '');

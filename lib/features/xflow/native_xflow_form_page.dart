@@ -1191,7 +1191,28 @@ class _NativeXflowFormPageState extends State<NativeXflowFormPage>
   List<String> _missingRequired() {
     final template = _template;
     if (template == null) return const [];
-    return xflowMissingRequiredLabels(template.fields, _values);
+    return xflowMissingRequiredLabels(_effectiveFields, _values);
+  }
+
+  List<XflowField> get _effectiveFields {
+    final fields = _template?.fields ?? const <XflowField>[];
+    if (widget.templateKey != 'finance-contract-payment' ||
+        !linkedProposalOpensFunding(
+          parseLinkedProposalSource(_values['linkedProposal']),
+        )) {
+      return fields;
+    }
+    return fields.map((field) {
+      if (field.key != 'respNational' && field.key != 'respProvince') {
+        return field;
+      }
+      return XflowField.fromJson({
+        ...field.raw,
+        'required': false,
+        'isRequired': false,
+        'requiredWhen': '',
+      });
+    }).toList();
   }
 
   String get _submitLabel => '提交审批';
@@ -1377,7 +1398,7 @@ class _NativeXflowFormPageState extends State<NativeXflowFormPage>
                             if (_proposalLinkRequired) _proposalReferenceCard(),
                             XflowFormRenderer(
                               fields: _isDelegatedPendingInitiate
-                                  ? _template!.fields
+                                  ? _effectiveFields
                                         .where((f) {
                                           if (f.type != 'action') return true;
                                           final kind =
@@ -1388,7 +1409,7 @@ class _NativeXflowFormPageState extends State<NativeXflowFormPage>
                                           );
                                         })
                                         .toList(growable: false)
-                                  : _template!.fields
+                                  : _effectiveFields
                                         .where(
                                           (f) =>
                                               !_proposalLinkRequired ||

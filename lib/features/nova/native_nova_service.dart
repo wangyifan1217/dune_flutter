@@ -1980,7 +1980,7 @@ class NativeNovaService {
     if (msg.contains('rag_not_ready') || msg.contains('知识库账号')) {
       return '';
     }
-    if (msg.contains('HTTP 400')) return 'NOVA会话初始化异常，请发送一条消息或稍后重试';
+    if (msg.contains('HTTP 400')) return '请求未被服务接受，请稍后重试；如持续出现请联系管理员';
     if (msg.contains('HTTP 503')) return 'NOVA服务暂不可用，请稍后再试';
     if (msg.contains('凭证') || msg.contains('api_key'))
       return 'NOVA账号尚未就绪，请重新登录后再试';

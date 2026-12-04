@@ -49,6 +49,7 @@ import 'nova_model_utils.dart';
 import 'nova_models_service.dart';
 import 'nova_personal_query.dart';
 import 'nova_side_drawer.dart';
+import 'nova_skill.dart';
 import 'nova_source_picker.dart';
 import 'nova_source_scope.dart';
 import 'nova_stream_parser.dart';
@@ -144,6 +145,7 @@ class _NativeNovaPageState extends State<NativeNovaPage>
   NovaInsight? _insight;
   int _loadToken = 0;
   bool _startingNewChat = false;
+  Completer<void>? _newChatReady;
   bool _initialPromptConsumed = false;
   bool _scrollJumpQueued = false;
 
@@ -168,6 +170,11 @@ class _NativeNovaPageState extends State<NativeNovaPage>
   List<NovaModelCatalogEntry> _modelCatalog = const <NovaModelCatalogEntry>[];
   List<NovaDraftAttachment> _drafts = const <NovaDraftAttachment>[];
   List<NovaAnalysisSource> _analysisSources = const <NovaAnalysisSource>[];
+  List<NovaSkillItem> _pptSkills = NovaSkillItem.fallbackPptSkills;
+  NovaSkillItem? _selectedSkill;
+  String _lastUsedSkillId = '';
+  ({String text, List<NovaDraftAttachment> drafts, int userMsgId})?
+  _pendingSkillChoice;
   int _draftSeq = 0;
   bool _prdResumeInFlight = false;
   bool _prdNovaSendStarted = false;
@@ -208,6 +215,7 @@ class _NativeNovaPageState extends State<NativeNovaPage>
     userAvatarRefresh.addListener(_onSelfAvatarUpdated);
     _load();
     unawaited(_loadInsight());
+    unawaited(_loadPptSkills());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       Tooltip.dismissAllToolTips();
     });
@@ -1615,6 +1623,11 @@ class _NativeNovaPageState extends State<NativeNovaPage>
   }
 
   Future<void> _ensureConversationId({int? requestToken}) async {
+    final pendingNew = _newChatReady;
+    if (pendingNew != null && !pendingNew.isCompleted) {
+      await pendingNew.future;
+    }
+    if (requestToken != null && requestToken != _loadToken) return;
     if (_conversationId > 0) return;
     final conversationId = await _service.ensureConversation();
     if (requestToken != null && requestToken != _loadToken) return;
@@ -2521,8 +2534,56 @@ class _NativeNovaPageState extends State<NativeNovaPage>
       return;
     }
 
-    if (_drafts.isEmpty && _analysisSources.isEmpty && userText.isNotEmpty) {
-      // 未选定板块：服务端在同一个请求里判断走灯塔、任务还是普通对话并接着查询。
+    if (_pendingSkillChoice != null) {
+      setState(() => _pendingSkillChoice = null);
+    }
+
+    if (_selectedSkill == null &&
+        _taskPreview == null &&
+        _personalMode == null &&
+        novaShouldOfferPptSkillChoice(userText)) {
+      final drafts = [..._drafts];
+      if (!_ensureVisionModelForDrafts(drafts)) return;
+      final displayQuestion = novaSourceDisplayQuestion(
+        userText: userText,
+        sources: _analysisSources,
+      );
+      final userMsgId = DateTime.now().millisecondsSinceEpoch;
+      final draftAttachments = _attachmentsFromDrafts(drafts);
+      HapticFeedback.lightImpact();
+      _inputController.clear();
+      setState(() {
+        _autoPersonalMode = null;
+        _drafts = const <NovaDraftAttachment>[];
+        _quickActionsOpen = false;
+        _stickToBottom = true;
+        _showJumpToLatest = false;
+        _messages = [
+          ..._messages,
+          NativeNovaMessage(
+            id: userMsgId,
+            role: 'user',
+            text: displayQuestion,
+            createdAt: DateTime.now(),
+            attachments: draftAttachments,
+            kind: 'TEXT',
+          ),
+        ];
+        _pendingSkillChoice = (
+          text: displayQuestion,
+          drafts: drafts,
+          userMsgId: userMsgId,
+        );
+      });
+      _scrollBottom(force: true);
+      return;
+    }
+
+    if (_drafts.isEmpty &&
+        _analysisSources.isEmpty &&
+        _selectedSkill == null &&
+        userText.isNotEmpty) {
+      // 未选定板块与技能：服务端在同一个请求里判断走灯塔、任务还是普通对话并接着查询。
       // 提问立即上屏；判断为普通对话时用这一轮继续走普通对话（_continueAsChat）。
       await _runPersonalCapability(null, userText);
       return;
@@ -2942,6 +3003,7 @@ class _NativeNovaPageState extends State<NativeNovaPage>
     String? assistantThinkStatus,
     int? existingUserMsgId,
     int? existingAssistantMsgId,
+    String? overrideSkillId,
     // 复用已显示的一轮时是否视为 PRD 续发。普通对话复用（_continueAsChat）传 false，
     // 避免把待续发的 PRD 任务误标为「已发出」。
     bool markPrdSendStarted = true,
@@ -3359,6 +3421,7 @@ class _NativeNovaPageState extends State<NativeNovaPage>
         displayText: displayText,
         userMetadata: effectiveMetadata,
         attachmentIds: novaAttachmentIds,
+        skillId: (overrideSkillId ?? _selectedSkill?.id ?? '').trim(),
         userMessageId: userMsgId,
         skipUserPersist: userPersistedToServer,
         onServerMessageIds: (serverUserId, serverAssistantId) {
@@ -3658,6 +3721,8 @@ class _NativeNovaPageState extends State<NativeNovaPage>
     _showNovaChatTab();
     if (_startingNewChat) return;
     _startingNewChat = true;
+    final newChatCompleter = Completer<void>();
+    _newChatReady = newChatCompleter;
     // 先让旧请求失效，再取消流，避免旧回复写入新会话。
     final token = ++_loadToken;
     final wasGenerating =
@@ -3722,26 +3787,17 @@ class _NativeNovaPageState extends State<NativeNovaPage>
         );
         await _service.novaChatSessionId(convId);
         if (!mounted || token != _loadToken) return;
-        setState(() => _conversationId = convId);
+        setState(() {
+          _conversationId = convId;
+          _drawerRefreshSeq++;
+        });
         unawaited(_persistAnalysisSources());
-      } else if (prevConvId > 0 &&
-          await _service.validateNovaConversationId(prevConvId)) {
-        final recovered = await _service.applyNewChatLocalFallback(
-          userId: uid,
-          previousConversationId: prevConvId,
-        );
-        if (!mounted || token != _loadToken) return;
-        if (recovered > 0) {
-          setState(() => _conversationId = recovered);
-          unawaited(_persistAnalysisSources());
-        }
-        await NovaWebStorage.removeKeys(uid, ['dunes_nova_view_since']);
       } else {
         if (uid > 0) {
           await NovaWebStorage.removeKeys(uid, ['dunes_nova_view_since']);
         }
         if (mounted && token == _loadToken) {
-          setState(() => _banner = '新对话已就绪，首次发送时会自动创建会话');
+          setState(() => _banner = '新对话创建较慢，请稍候重试');
         }
       }
       if (announce && mounted && token == _loadToken) {
@@ -3753,6 +3809,12 @@ class _NativeNovaPageState extends State<NativeNovaPage>
       }
     } finally {
       _startingNewChat = false;
+      if (!newChatCompleter.isCompleted) {
+        newChatCompleter.complete();
+      }
+      if (identical(_newChatReady, newChatCompleter)) {
+        _newChatReady = null;
+      }
       if (mounted) setState(() {});
     }
   }
@@ -4407,6 +4469,63 @@ class _NativeNovaPageState extends State<NativeNovaPage>
     await _enterScopedConversation(source);
   }
 
+  Future<void> _loadPptSkills() async {
+    final skills = await _service.fetchAssistantSkills(category: 'ppt');
+    final storage = await NovaWebStorage.load(widget.session.userId);
+    final lastUsed = (storage['dunes_nova_last_ppt_skill'] ?? '').trim();
+    if (!mounted) return;
+    setState(() {
+      if (skills.isNotEmpty) _pptSkills = skills;
+      if (lastUsed.isNotEmpty) _lastUsedSkillId = lastUsed;
+    });
+  }
+
+  Future<void> _commitInlineSkillChoice(NovaSkillItem? skill) async {
+    final pending = _pendingSkillChoice;
+    if (pending == null) return;
+    setState(() {
+      _pendingSkillChoice = null;
+      if (skill != null) _lastUsedSkillId = skill.id;
+    });
+    if (skill != null) {
+      unawaited(
+        NovaWebStorage.merge(widget.session.userId, {
+          'dunes_nova_last_ppt_skill': skill.id,
+        }),
+      );
+    }
+    await _sendMessage(
+      text: pending.text,
+      drafts: pending.drafts,
+      skipUserBubble: true,
+      existingUserMsgId: pending.userMsgId,
+      overrideSkillId: skill?.id ?? '',
+      assistantThinkStatus: skill != null
+          ? '正在按「${skill.name}」生成 PPT 演示稿…'
+          : '正在构思并生成 PPT 演示文稿…',
+    );
+  }
+
+  Future<void> _openSkillPicker() async {
+    if (!_novaReady || _isGenerating || _sending) return;
+    FocusScope.of(context).unfocus();
+    final picked = await showNovaSkillPickerSheet(
+      context,
+      skills: _pptSkills,
+      selected: _selectedSkill,
+      onClearSelection: () {
+        if (mounted) setState(() => _selectedSkill = null);
+      },
+    );
+    if (!mounted || picked == null) return;
+    setState(() {
+      _selectedSkill = picked;
+      _quickActionsOpen = false;
+    });
+    _inputFocusNode.requestFocus();
+    _toast('已启用「${picked.name}」，直接说出或输入主题即可生成');
+  }
+
   Future<void> _openMeetingSourcePicker() async {
     if (!_novaReady || _isGenerating || _sending) return;
     FocusScope.of(context).unfocus();
@@ -4421,10 +4540,7 @@ class _NativeNovaPageState extends State<NativeNovaPage>
 
   Future<void> _enterScopedConversation(NovaAnalysisSource source) async {
     _showNovaChatTab();
-    if (_messages.any((m) => !m.isWelcome)) {
-      await _startNewChat(scopedSource: source, announce: false);
-      return;
-    }
+    // 保留当前会话上下文，不再静默重开新会话清空历史对话。
     _replaceAnalysisSources(mergeNovaAnalysisSources(_analysisSources, source));
   }
 
@@ -4883,6 +4999,12 @@ class _NativeNovaPageState extends State<NativeNovaPage>
                             onDismiss: _dismissInsight,
                           ),
                         ),
+                      if (_selectedSkill != null)
+                        NovaSelectedSkillChip(
+                          skill: _selectedSkill!,
+                          onTapChange: _openSkillPicker,
+                          onClear: () => setState(() => _selectedSkill = null),
+                        ),
                       NovaSourceChipTray(
                         sources: _analysisSources,
                         onRemove: _removeAnalysisSource,
@@ -4940,6 +5062,8 @@ class _NativeNovaPageState extends State<NativeNovaPage>
                             onOpenMeeting: _openMeetingSourcePicker,
                             onMeetingPrd: _openMeetingPrdFlow,
                             onOpenKb: _openKbSourcePicker,
+                            onPickSkill: _novaReady ? _openSkillPicker : null,
+                            skillActive: _selectedSkill != null,
                             onVoiceCall: _novaReady ? _openTauVoiceCall : null,
                             onNewChat: _novaReady ? _startNewChat : null,
                             onHistory: widget.onHistory,
@@ -5395,16 +5519,30 @@ class _NativeNovaPageState extends State<NativeNovaPage>
         ? _suggestionsOf(m)
         : const <String>[];
     final showPreview = _taskPreview != null && m.id == _previewMessageId;
+    final showSkillChoice =
+        _pendingSkillChoice != null && m.id == _pendingSkillChoice!.userMsgId;
     if (chart == null &&
         lighthouseQuestion == null &&
         suggestions.isEmpty &&
-        !showPreview) {
+        !showPreview &&
+        !showSkillChoice) {
       return row;
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         row,
+        if (showSkillChoice)
+          Padding(
+            padding: const EdgeInsets.only(left: 48, right: 16, bottom: 8),
+            child: NovaInlineSkillChoiceCard(
+              skills: _pptSkills,
+              lastUsedSkillId: _lastUsedSkillId,
+              onPick: (skill) => unawaited(_commitInlineSkillChoice(skill)),
+              onUseDefault: () => unawaited(_commitInlineSkillChoice(null)),
+              onDismiss: () => setState(() => _pendingSkillChoice = null),
+            ),
+          ),
         if (chart != null)
           Padding(
             padding: const EdgeInsets.only(left: 48, right: 16, bottom: 8),

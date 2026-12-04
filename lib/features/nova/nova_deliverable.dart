@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
-import 'nova_file_utils.dart';
 import 'nova_stream_parser.dart';
 import 'nova_reply_presentation.dart';
 
@@ -178,7 +177,10 @@ bool novaIsImageFile(NovaDeliverableItem file) {
 }
 
 bool novaShouldRenderLinkAsFileCard(String label, String url) {
-  if (!RegExp(r'^https?:', caseSensitive: false).hasMatch(url)) return false;
+  if (!RegExp(r'^https?:', caseSensitive: false).hasMatch(url) &&
+      !RegExp(r'^/ai/assistant/artifacts/\d+$').hasMatch(url)) {
+    return false;
+  }
   final ext = novaFileExt(label).isNotEmpty
       ? novaFileExt(label)
       : novaFileExt(url.split('?').first);
@@ -275,7 +277,9 @@ NovaDeliverableItem? tryParseHermesFileJson(String text) {
 
 NovaDeliverableItem? tryParseMarkdownFileLink(String text) {
   final raw = normalizeNovaBodyText(text);
-  final m = RegExp(r'^\[([^\]]+)\]\((https?:[^)\s]+)\)\s*$').firstMatch(raw);
+  final m = RegExp(
+    r'^\[([^\]]+)\]\((https?:[^)\s]+|/ai/assistant/artifacts/\d+)\)\s*$',
+  ).firstMatch(raw);
   if (m == null) return null;
   return NovaDeliverableItem(
     url: m.group(2)!,
@@ -299,7 +303,10 @@ RegExp novaGeneratedFilePathRe() {
 List<NovaDeliverableItem> extractNovaMarkdownFileLinks(String text) {
   final files = <NovaDeliverableItem>[];
   final seen = <String>{};
-  final re = RegExp(r'\[([^\]]+)\]\((https?:[^)\s]+)\)', caseSensitive: false);
+  final re = RegExp(
+    r'\[([^\]]+)\]\((https?:[^)\s]+|/ai/assistant/artifacts/\d+)\)',
+    caseSensitive: false,
+  );
   for (final m in re.allMatches(text)) {
     final name = m.group(1)?.trim() ?? '文件';
     final url = m.group(2)?.trim() ?? '';
@@ -337,7 +344,8 @@ List<NovaDeliverableItem> extractNovaBareFileUrls(String text) {
     final hostAndPath = (m.group(2) ?? '').trim();
     final query = (m.group(3) ?? '').trim();
     if (hostAndPath.isEmpty) continue;
-    final fullUrl = '${scheme.isNotEmpty ? scheme : 'https://'}$hostAndPath$query';
+    final fullUrl =
+        '${scheme.isNotEmpty ? scheme : 'https://'}$hostAndPath$query';
     if (seenUrl.contains(fullUrl)) continue;
     var name = hostAndPath.split('/').last;
     try {

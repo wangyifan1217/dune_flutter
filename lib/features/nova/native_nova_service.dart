@@ -22,6 +22,7 @@ import 'nova_inbox_preview.dart';
 import 'nova_model_utils.dart';
 import 'nova_personal_plan.dart';
 import 'nova_personal_query.dart';
+import 'nova_skill.dart';
 import 'nova_stream_parser.dart';
 import 'nova_web_storage.dart';
 
@@ -1404,6 +1405,7 @@ class NativeNovaService {
         ..headers.addAll(_dunesHeaders)
         ..headers['Accept'] = 'text/event-stream, application/json'
         ..body = jsonEncode(<String, dynamic>{
+          if (conversationId > 0) 'conversationId': conversationId,
           'capability': capability,
           'text': trimmed,
           if (capability == 'auto') 'afterLighthouse': afterLighthouse,
@@ -1888,6 +1890,18 @@ class NativeNovaService {
     final newDraftKey = novaStreamDraftStorageKey(newId);
     if (storage[oldDraftKey] != null && storage[newDraftKey] == null) {
       patch[newDraftKey] = storage[oldDraftKey];
+    }
+
+    final oldSessionKey = _chatSessionStorageKey(oldId);
+    final newSessionKey = _chatSessionStorageKey(newId);
+    if (storage[oldSessionKey] != null && storage[newSessionKey] == null) {
+      patch[newSessionKey] = storage[oldSessionKey];
+    }
+
+    final oldSummaryKey = _summaryStorageKey(oldId);
+    final newSummaryKey = _summaryStorageKey(newId);
+    if (storage[oldSummaryKey] != null && storage[newSummaryKey] == null) {
+      patch[newSummaryKey] = storage[oldSummaryKey];
     }
 
     try {
@@ -3499,15 +3513,13 @@ class NativeNovaService {
       userPayload: payloadForHistory,
     );
 
-    // 直连 completions / PRD 等场景 IM 不会自动落库；统一补写一轮，
-    // 避免回看只剩审计表或本地气泡。
-    unawaited(
-      persistImAssistantTurn(
-        conversationId: activeConvId,
-        userMessage: effectiveUser,
-        assistantMessage: reply,
-        userPayload: payloadForHistory,
-      ),
+    // 直连 completions / 个人能力 / PRD 等场景 IM 不会自动落库；同步等待补写完成，
+    // 避免下一句纯文本追问立刻查库时看不到上一轮上下文。
+    await persistImAssistantTurn(
+      conversationId: activeConvId,
+      userMessage: effectiveUser,
+      assistantMessage: reply,
+      userPayload: payloadForHistory,
     );
   }
 
@@ -4159,14 +4171,24 @@ class NativeNovaService {
   String _summaryStorageKey(int conversationId) =>
       'dunes_nova_summary_$conversationId';
 
-  /// 每个聊天窗口都有独立、持久化的 Nova 会话 UUID。不能使用用户级
-  /// `profile-*`，否则不同窗口会被 Nova 服务端视为同一个上下文。
+  /// 每个聊天窗口都有独立、持久化的 Nova 会话 UUID，优先从 im-go 同步服务端绑定的
+  /// `conversation.nova_session_id`，确保纯文本与多模态通道共享同一个上游会话。
   Future<String> novaChatSessionId(int conversationId) async {
     if (conversationId <= 0) return '';
     final storage = await NovaWebStorage.load(session.userId);
     final key = _chatSessionStorageKey(conversationId);
     final existing = (storage[key] ?? '').trim();
     if (existing.isNotEmpty) return 'chat-$existing';
+
+    // 优先拉取服务端权威 novaSessionId，避免客户端自造 UUID 与 im-go 脑裂。
+    try {
+      final ensured = await sessionEnsure(legacyConversationId: conversationId);
+      final serverSid = ensured.novaSessionId.trim();
+      if (serverSid.startsWith('chat-')) {
+        await persistNovaChatSessionId(conversationId, serverSid);
+        return serverSid;
+      }
+    } catch (_) {}
 
     final random = Random.secure();
     final groups = <String>[
@@ -4476,6 +4498,7 @@ class NativeNovaService {
   Future<List<Map<String, dynamic>>> buildNovaChatMessages({
     required int conversationId,
     required dynamic latestContent,
+    String? latestDisplayText,
   }) async {
     final out = <Map<String, dynamic>>[];
     final sys = _buildNovaUserSystemMessage();
@@ -4485,12 +4508,16 @@ class NativeNovaService {
     final previous = [...cached];
     final latestText = _extractUserPromptText(
       latestContent,
-      displayText: latestContent is String ? latestContent : '',
+      displayText: latestDisplayText ??
+          (latestContent is String ? latestContent : ''),
     );
-    if (previous.isNotEmpty &&
-        previous.last.role == 'user' &&
-        previous.last.text.trim() == latestText.trim()) {
-      previous.removeLast();
+    if (previous.isNotEmpty && previous.last.role == 'user') {
+      final lastText = previous.last.text.trim();
+      final disp = (latestDisplayText ?? '').trim();
+      if (lastText == latestText.trim() ||
+          (disp.isNotEmpty && lastText == disp)) {
+        previous.removeLast();
+      }
     }
 
     final contextMessageLimit = _contextTurnLimit * 2;
@@ -4526,7 +4553,19 @@ class NativeNovaService {
         ? previous.sublist(previous.length - contextMessageLimit)
         : previous;
     for (final message in recent) {
-      final text = message.text.trim();
+      var text = message.text.trim();
+      if (message.attachments.isNotEmpty) {
+        final names = message.attachments
+            .map((a) => a.fileName.trim())
+            .where((n) => n.isNotEmpty)
+            .toList(growable: false);
+        if (names.isNotEmpty) {
+          final attNote = '[附带附件：${names.join('、')}]';
+          text = text.isEmpty
+              ? attNote
+              : (text.contains(attNote) ? text : '$text\n$attNote');
+        }
+      }
       if (text.isEmpty) continue;
       out.add(<String, dynamic>{
         'role': message.role == 'assistant' ? 'assistant' : 'user',
@@ -4604,12 +4643,43 @@ class NativeNovaService {
         '重点用 `**加粗**`，保持段落和列表换行，不要把所有内容挤成一段。';
   }
 
+  /// 拉取服务端启用的小饕技能列表（如 PPT 风格 Skill）。
+  Future<List<NovaSkillItem>> fetchAssistantSkills({
+    String category = 'ppt',
+  }) async {
+    try {
+      final path = category.trim().isEmpty
+          ? '/ai/assistant/skills'
+          : '/ai/assistant/skills?category=${Uri.encodeQueryComponent(category.trim())}';
+      final resp = await _client
+          .get(_dunesUri(path), headers: _dunesHeaders)
+          .timeout(const Duration(seconds: 6));
+      if (resp.statusCode >= 200 && resp.statusCode < 300) {
+        final decoded = _decode(resp.body);
+        final data = decoded['data'];
+        final rawItems = data is Map ? data['items'] : null;
+        if (rawItems is List) {
+          final items = rawItems
+              .whereType<Map>()
+              .map(
+                (m) => NovaSkillItem.fromJson(Map<String, dynamic>.from(m)),
+              )
+              .where((s) => s.id.isNotEmpty)
+              .toList(growable: false);
+          if (items.isNotEmpty) return items;
+        }
+      }
+    } catch (_) {}
+    return NovaSkillItem.fallbackPptSkills;
+  }
+
   Future<String> sendAndReplyStream({
     required int conversationId,
     required dynamic userContent,
     String? displayText,
     Map<String, dynamic>? userMetadata,
     List<String> attachmentIds = const <String>[],
+    String skillId = '',
     int? userMessageId,
     bool skipUserPersist = false,
     bool stream = true,
@@ -4835,6 +4905,7 @@ class NativeNovaService {
         'kind': 'TEXT',
         'content': userPrompt,
         'bodyText': contentLabel,
+        if (skillId.trim().isNotEmpty) 'skillId': skillId.trim(),
         if (userMetadata != null && userMetadata.isNotEmpty)
           'payload': userMetadata,
       };
@@ -5123,6 +5194,7 @@ class NativeNovaService {
     final requestMessages = await buildNovaChatMessages(
       conversationId: activeConvId,
       latestContent: userContent,
+      latestDisplayText: displayText,
     );
     final headers = novaHeaders(<String, String>{
       'Content-Type': 'application/json',

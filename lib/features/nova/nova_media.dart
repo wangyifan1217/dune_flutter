@@ -15,6 +15,7 @@ import '../conversation/conversation_service.dart';
 import 'native_nova_service.dart';
 import 'nova_deliverable.dart';
 import 'nova_file_utils.dart';
+import 'nova_html_preview.dart';
 import 'nova_markdown_preview.dart';
 
 import '../shell/dunes_toast.dart';
@@ -456,7 +457,8 @@ class NovaMediaResolver {
     List<String> agentPathCandidates = const <String>[],
     String fileName = '',
   }) async {
-    final cacheKey = 'nova|${url.trim()}|${agentPath.trim()}|${fileName.trim()}';
+    final cacheKey =
+        'nova|${url.trim()}|${agentPath.trim()}|${fileName.trim()}';
     final cached = _getCachedImageBytes(cacheKey);
     if (cached != null) return cached;
     final candidates = <String>[];
@@ -602,6 +604,16 @@ Future<void> openNovaDeliverableDownloadOnly(
             ? novaFileExt(file.name)
             : novaFileExt(url.split('?').first));
   final saveName = _ensureNovaFileExt(file.name, resolvedExt);
+  if (RegExp(r'^/ai/assistant/artifacts/\d+$').hasMatch(url)) {
+    await _openDownloadUrl(
+      context,
+      url,
+      saveName,
+      resolver: resolver,
+      openAfterDownload: openAfterDownload,
+    );
+    return;
+  }
   final isPublicHttp =
       isDirectHttpUrl(url) &&
       !RegExp(r'/v1/files/download', caseSensitive: false).hasMatch(url) &&
@@ -666,6 +678,10 @@ Future<void> openNovaDeliverableDownload(
   required NovaMediaResolver resolver,
   required NovaDeliverableItem file,
 }) async {
+  if (novaIsHtmlPresentationFile(file.name, ext: file.ext)) {
+    await openNovaHtmlSlidePreview(context, resolver: resolver, file: file);
+    return;
+  }
   if (novaIsPreviewableDocument(file.name)) {
     await openNovaDeliverablePreview(context, resolver: resolver, file: file);
     return;
@@ -866,7 +882,12 @@ Future<void> _openDownloadUrl(
     _novaToast(context, '下载链接无效', error: true);
     return;
   }
-  final absolute = resolver != null
+  final isPrivateArtifact = RegExp(
+    r'^/ai/assistant/artifacts/\d+$',
+  ).hasMatch(trimmed);
+  final absolute = isPrivateArtifact && resolver != null
+      ? '${resolver.session.apiBase.replaceAll(RegExp(r"/$"), "")}$trimmed'
+      : resolver != null
       ? _resolveNovaAbsoluteUrl(trimmed, resolver.novaBase)
       : trimmed;
   final isNovaApiDownload =
@@ -878,7 +899,11 @@ Future<void> _openDownloadUrl(
   ).hasMatch(absolute);
   Map<String, String>? headers;
   if (resolver != null) {
-    if (isNovaApiDownload) {
+    if (isPrivateArtifact && resolver.session.token.isNotEmpty) {
+      headers = <String, String>{
+        'Authorization': 'Bearer ${resolver.session.token}',
+      };
+    } else if (isNovaApiDownload) {
       headers = resolver.novaDownloadHeaders();
     } else if (isStorageProxy && resolver.session.token.isNotEmpty) {
       headers = <String, String>{
@@ -1417,8 +1442,13 @@ class NovaC4DeliverableFileCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final ext = file.ext.isNotEmpty ? file.ext : novaFileExt(file.name);
     final badge = _novaFileBadgeStyle(ext, context);
-    final canPreview = novaIsPreviewableDocument(file.name);
-    final subtitle = canPreview
+    final isHtml = novaIsHtmlPresentationFile(file.name, ext: ext);
+    final canPreview = !isHtml && novaIsPreviewableDocument(file.name);
+    final subtitle = isHtml
+        ? (isDesktopCommOnly
+              ? 'HTML 演示 · 点击浏览器全屏演示'
+              : 'HTML 演示 · 点击端内全屏演示')
+        : canPreview
         ? '${badge.label} · 点击预览正文'
         : kIsWeb
         ? '${badge.label} · 点击下载'
@@ -1534,13 +1564,19 @@ class NovaC4DeliverableFileCard extends StatelessWidget {
                             file: file,
                           ),
                           icon: Icon(
-                            canPreview
+                            isHtml
+                                ? Icons.slideshow_rounded
+                                : canPreview
                                 ? Icons.visibility_outlined
                                 : Icons.open_in_new_rounded,
                             size: 14,
                           ),
                           label: Text(
-                            canPreview ? '预览' : '打开',
+                            isHtml
+                                ? '演示'
+                                : canPreview
+                                ? '预览'
+                                : '打开',
                             style: DunesTypography.sans(
                               fontSize: 12,
                               fontWeight: FontWeight.w600,

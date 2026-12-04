@@ -3378,6 +3378,8 @@ class NovaC4InputBar extends StatelessWidget {
     this.onOpenMeeting,
     this.onMeetingPrd,
     this.onOpenKb,
+    this.onPickSkill,
+    this.skillActive = false,
     this.onVoiceCall,
     this.onNewChat,
     this.onHistory,
@@ -3415,6 +3417,8 @@ class NovaC4InputBar extends StatelessWidget {
   final VoidCallback? onOpenMeeting;
   final VoidCallback? onMeetingPrd;
   final VoidCallback? onOpenKb;
+  final VoidCallback? onPickSkill;
+  final bool skillActive;
   final VoidCallback? onVoiceCall;
   final VoidCallback? onNewChat;
   final VoidCallback? onHistory;
@@ -3614,6 +3618,8 @@ class NovaC4InputBar extends StatelessWidget {
             onNewChat: onNewChat,
             onOpenKb: onOpenKb,
             onOpenMeeting: onOpenMeeting,
+            onPickSkill: onPickSkill,
+            skillActive: skillActive,
           ),
           AnimatedSize(
             duration: const Duration(milliseconds: 240),
@@ -3693,6 +3699,8 @@ class _NovaShortcutStrip extends StatelessWidget {
     this.onNewChat,
     this.onOpenKb,
     this.onOpenMeeting,
+    this.onPickSkill,
+    this.skillActive = false,
   });
 
   final bool locked;
@@ -3702,6 +3710,8 @@ class _NovaShortcutStrip extends StatelessWidget {
   final VoidCallback? onNewChat;
   final VoidCallback? onOpenKb;
   final VoidCallback? onOpenMeeting;
+  final VoidCallback? onPickSkill;
+  final bool skillActive;
 
   void _onVerticalDragEnd(DragEndDetails details) {
     if (locked || !swipeExpand) return;
@@ -3740,6 +3750,14 @@ class _NovaShortcutStrip extends StatelessWidget {
           label: '会议',
           color: DunesColors.accent,
           onTap: locked ? null : onOpenMeeting,
+        ),
+      if (onPickSkill != null)
+        _NovaShortcutItem(
+          icon: Icons.slideshow_rounded,
+          label: 'PPT技能',
+          color: const Color(0xFFEA580C),
+          active: skillActive,
+          onTap: locked ? null : onPickSkill,
         ),
       _NovaShortcutItem(
         icon: expanded ? Icons.expand_less_rounded : Icons.apps_rounded,

@@ -15,15 +15,53 @@ import 'native_meeting_models.dart';
 import 'native_meeting_service.dart';
 
 bool meetingUploadAccepted(MeetingUploadJob job, NativeMeetingDetail detail) {
-  if (detail.meetingId != job.meetingId || detail.audioObjectKey.trim().isEmpty) {
+  if (detail.meetingId != job.meetingId ||
+      detail.audioObjectKey.trim().isEmpty) {
     return false;
   }
   final status = detail.status.trim().toUpperCase();
   if (job.generate) {
-    return const {'TRANSCRIBING', 'GENERATING', 'GENERATED', 'COMPLETED', 'DONE', 'SUCCESS', 'FAILED'}.contains(status);
+    return const {
+      'TRANSCRIBING',
+      'GENERATING',
+      'GENERATED',
+      'COMPLETED',
+      'DONE',
+      'SUCCESS',
+      'FAILED',
+    }.contains(status);
   }
-  return const {'DRAFT', 'TRANSCRIBING', 'GENERATING', 'GENERATED', 'COMPLETED', 'DONE', 'SUCCESS', 'FAILED'}.contains(status);
+  return const {
+    'DRAFT',
+    'TRANSCRIBING',
+    'GENERATING',
+    'GENERATED',
+    'COMPLETED',
+    'DONE',
+    'SUCCESS',
+    'FAILED',
+  }.contains(status);
 }
+
+@visibleForTesting
+bool meetingShouldCheckServerAcceptance(MeetingUploadJob job) =>
+    job.meetingId > 0 &&
+    (job.phase == MeetingUploadPhase.uploading ||
+        job.phase == MeetingUploadPhase.attaching);
+
+/// The global island represents a running transfer, not a queued/offline job.
+@visibleForTesting
+bool meetingHasRunningUploads(
+  Iterable<MeetingUploadJob> jobs,
+  Set<int> runningMeetingIds,
+  int userId,
+) => jobs.any(
+  (job) =>
+      (job.userId == userId || job.userId <= 0) &&
+      runningMeetingIds.contains(job.meetingId) &&
+      (job.phase == MeetingUploadPhase.uploading ||
+          job.phase == MeetingUploadPhase.attaching),
+);
 
 /// 创建会议或上传因断网失败时，录音应留在本机等待重试。
 bool meetingSaveFailureIsOffline(Object error) {
@@ -117,7 +155,11 @@ class MeetingUploadCoordinator extends ChangeNotifier {
     return job?.isActive ?? false;
   }
 
-  bool get hasActiveUploads => _jobs.any((job) => job.isActive);
+  bool get hasActiveUploads => meetingHasRunningUploads(
+    _jobs,
+    _runningMeetingIds,
+    _effectiveUserId(_session?.userId ?? 0),
+  );
 
   Future<void> resumePending() async {
     await _reloadJobs();
@@ -274,6 +316,7 @@ class MeetingUploadCoordinator extends ChangeNotifier {
     } finally {
       _runningMeetingIds.remove(meetingId);
       _scheduleRetryTimer();
+      notifyListeners();
     }
   }
 
@@ -452,6 +495,9 @@ class MeetingUploadCoordinator extends ChangeNotifier {
       _jobs = List<MeetingUploadJob>.from(_jobs)..[index] = job;
       await _persistJobs();
       notifyListeners();
+      // The server may have accepted a previous attempt even if its response
+      // was lost. Reconcile while the current transfer is still in progress too.
+      _scheduleServerAcceptanceCheck(job.meetingId, svc);
 
       final uploadPath = await _prepareJobUploadPath(index, job);
       final latestIdx = _indexOfJob(job.meetingId);
@@ -487,24 +533,27 @@ class MeetingUploadCoordinator extends ChangeNotifier {
       _jobs = List<MeetingUploadJob>.from(_jobs)..[attachIdx] = job;
       await _persistJobs();
       notifyListeners();
-      _scheduleAttachStatusCheck(job.meetingId, svc);
 
       if (job.generate) {
-        await svc.confirmUpload(
-          meetingId: job.meetingId,
-          audioObjectKey: audioObjectKey,
-          audioUrl: audioUrl,
-          contentType: contentType,
-          durationSeconds: durationSeconds,
-        ).timeout(const Duration(seconds: 45));
+        await svc
+            .confirmUpload(
+              meetingId: job.meetingId,
+              audioObjectKey: audioObjectKey,
+              audioUrl: audioUrl,
+              contentType: contentType,
+              durationSeconds: durationSeconds,
+            )
+            .timeout(const Duration(seconds: 45));
       } else {
-        await svc.saveDraftAudio(
-          meetingId: job.meetingId,
-          audioObjectKey: audioObjectKey,
-          audioUrl: audioUrl,
-          contentType: contentType,
-          durationSeconds: durationSeconds,
-        ).timeout(const Duration(seconds: 45));
+        await svc
+            .saveDraftAudio(
+              meetingId: job.meetingId,
+              audioObjectKey: audioObjectKey,
+              audioUrl: audioUrl,
+              contentType: contentType,
+              durationSeconds: durationSeconds,
+            )
+            .timeout(const Duration(seconds: 45));
       }
 
       // 上传成功后保留 App 本地录音，仅清掉后台上传任务。
@@ -525,14 +574,19 @@ class MeetingUploadCoordinator extends ChangeNotifier {
     if (index < 0) return;
     _retiredMeetingIds.add(meetingId);
     _jobs = List<MeetingUploadJob>.from(_jobs)..removeAt(index);
-    await _persistJobs();
     notifyListeners();
+    await _persistJobs();
   }
 
-  Future<bool> _retireIfAccepted(MeetingUploadJob job, NativeMeetingService service) async {
+  Future<bool> _retireIfAccepted(
+    MeetingUploadJob job,
+    NativeMeetingService service,
+  ) async {
     if (job.meetingId <= 0) return false;
     try {
-      final detail = await service.fetchDetail(job.meetingId).timeout(const Duration(seconds: 10));
+      final detail = await service
+          .fetchDetail(job.meetingId)
+          .timeout(const Duration(seconds: 10));
       if (!meetingUploadAccepted(job, detail)) return false;
       if (_session?.userId != job.userId && job.userId > 0) return false;
       await _retireJob(job.meetingId);
@@ -542,14 +596,17 @@ class MeetingUploadCoordinator extends ChangeNotifier {
     }
   }
 
-  void _scheduleAttachStatusCheck(int meetingId, NativeMeetingService service) {
+  void _scheduleServerAcceptanceCheck(
+    int meetingId,
+    NativeMeetingService service,
+  ) {
     Future<void>.delayed(const Duration(seconds: 10), () async {
       final index = _indexOfJob(meetingId);
       if (index < 0 || _service != service) return;
       final job = _jobs[index];
-      if (job.phase != MeetingUploadPhase.attaching) return;
+      if (!meetingShouldCheckServerAcceptance(job)) return;
       if (!await _retireIfAccepted(job, service)) {
-        _scheduleAttachStatusCheck(meetingId, service);
+        _scheduleServerAcceptanceCheck(meetingId, service);
       }
     });
   }

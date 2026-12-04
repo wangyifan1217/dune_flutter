@@ -2318,6 +2318,7 @@ class _FundingEditorState extends State<FundingProposalEditor> {
                   catalog: widget.ourEntities,
                   retryOur: true,
                   code: _text('ourParty'),
+                  allowManual: true,
                   name: _text('ourPartyName'),
                   hint: '选择我方主体',
                   onPick: (code, name) {
@@ -2723,6 +2724,7 @@ class _FundingEditorState extends State<FundingProposalEditor> {
                     catalog: widget.ourEntities,
                     retryOur: true,
                     code: _text('ourParty'),
+                    allowManual: true,
                     name: _text('ourPartyName'),
                     hint: '选择我方主体',
                     onPick: (code, name) {
@@ -2797,6 +2799,7 @@ class _FundingEditorState extends State<FundingProposalEditor> {
                     catalog: widget.ourEntities,
                     retryOur: true,
                     code: _text('ourParty'),
+                    allowManual: true,
                     name: _text('ourPartyName'),
                     hint: '选择我方主体',
                     onPick: (code, name) {
@@ -3654,6 +3657,7 @@ class _FundingEditorState extends State<FundingProposalEditor> {
     required String name,
     required String hint,
     bool retryOur = false,
+    bool allowManual = false,
     required void Function(String code, String name) onPick,
   }) {
     if (!_editable) return _readText(context, name.isNotEmpty ? name : code);
@@ -3685,6 +3689,30 @@ class _FundingEditorState extends State<FundingProposalEditor> {
       searchable: true,
       emptyText: catalog.isEmpty ? '主体字典还没加载出来' : null,
       onQueryChanged: retryOur && catalog.isEmpty ? (_) => widget.onReloadLookups?.call() : null,
+      addLabel: allowManual ? '手动填写我方主体' : null,
+      onAdd: allowManual ? () async {
+        var input = '';
+        final value = await showDialog<String>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('手动填写我方主体'),
+            content: TextField(
+              autofocus: true,
+              decoration: const InputDecoration(hintText: '请输入我方主体名称'),
+              onChanged: (text) => input = text,
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('取消')),
+              TextButton(onPressed: () {
+                final name = input.trim();
+                if (name.isEmpty) return;
+                Navigator.pop(dialogContext, name);
+              }, child: const Text('确定')),
+            ],
+          ),
+        );
+        if (mounted && value != null) onPick(value, value);
+      } : null,
       onSelected: (value) {
         if (value == null || value.isEmpty) {
           onPick('', '');

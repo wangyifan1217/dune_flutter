@@ -12,6 +12,51 @@ import 'package:http/testing.dart';
 import 'funding_proposal_carrier_test.dart' as fixture;
 
 void main() {
+  testWidgets('没有匹配主体时可手动填写并保存', (tester) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final service = fixture.FakeService();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: FundingProposalEditor(
+            initial: fixture.row({'proposalType': 'credit'}),
+            service: service,
+            intake: ProposalIntakeService(session: fixture.session),
+            options: const FundingOptions(),
+            people: const [],
+            ourEntities: const [],
+            counterparties: const [],
+            onBack: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextField, '选择我方主体'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('+ 手动填写我方主体'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      ),
+      ' 新主体有限公司 ',
+    );
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    expect(find.text('新主体有限公司'), findsOneWidget);
+    await tester.tap(find.text('保存').first);
+    await tester.pumpAndSettle();
+    expect(service.saved?['ourParty'], '新主体有限公司');
+    expect(service.saved?['ourPartyName'], '新主体有限公司');
+  });
   testWidgets('主体首次加载失败后重新点击可重试并选择', (tester) async {
     tester.view.physicalSize = const Size(1200, 900);
     tester.view.devicePixelRatio = 1;

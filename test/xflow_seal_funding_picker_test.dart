@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class SealService extends XflowService {
+  bool failFunding = false;
   SealService()
     : super(
         session: const AuthSession(
@@ -30,17 +31,20 @@ class SealService extends XflowService {
     String query = '',
     int page = 1,
     int pageSize = 20,
-  }) async => {
-    'items': [
-      {
-        'id': 2,
-        'code': 'ZJ-2',
-        'title': '资金提案',
-        'kind': 'funding',
-        'source': 'funding_proposal',
-      },
-    ],
-  };
+  }) async {
+    if (failFunding) throw Exception('funding unavailable');
+    return {
+      'items': [
+        {
+          'id': 2,
+          'code': 'ZJ-2',
+          'title': '资金提案',
+          'kind': 'funding',
+          'source': 'funding_proposal',
+        },
+      ],
+    };
+  }
 
   @override
   Future<List<Map<String, dynamic>>> searchOrgUsers(
@@ -56,6 +60,34 @@ class SealService extends XflowService {
 }
 
 void main() {
+  testWidgets('资金提案服务暂时不可用时仍可选择销售提案', (tester) async {
+    final service = SealService()..failFunding = true;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: XflowFormRenderer(
+            fields: [
+              XflowField.fromJson({
+                'key': 'linkedProposal',
+                'label': '关联提案',
+                'type': 'proposal',
+                'includeFunding': true,
+              }),
+            ],
+            values: const {},
+            layout: const {},
+            service: service,
+            showProgressCard: false,
+            showActionBar: false,
+            onChanged: (_, _) {},
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byType(TextField).first);
+    await tester.pumpAndSettle();
+    expect(find.text('[销售] TA-1 · 销售提案'), findsOneWidget);
+  });
   testWidgets('非合同用印可选择资金提案及多名协助人员', (tester) async {
     final values = <String, dynamic>{};
     final fields = [

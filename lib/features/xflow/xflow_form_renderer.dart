@@ -3203,13 +3203,19 @@ class _XflowProposalPickerState extends State<_XflowProposalPicker> {
             )
           : await widget.service!.searchCompletedProposalIntakes(q))];
       if (widget.includeFunding && !widget.mineApproved) {
-        final funding = await widget.service!.fetchApprovedFundingProposals(
-          query: q,
-          pageSize: 100,
-        );
-        final items = funding['items'];
-        if (items is List) {
-          rows.addAll(items.whereType<Map>().map(Map<String, dynamic>.from));
+        try {
+          final funding = await widget.service!.fetchApprovedFundingProposals(
+            query: q,
+            pageSize: 100,
+          );
+          final items = funding['items'];
+          if (items is List) {
+            rows.addAll(items.whereType<Map>().map(Map<String, dynamic>.from));
+          }
+        } catch (_) {
+          if (mounted && _controller.text.trim() == q.trim()) {
+            showDunesToast(context, '资金提案加载失败，请重试', kind: DunesToastKind.error);
+          }
         }
       }
       if (!mounted || _controller.text.trim() != q.trim()) {

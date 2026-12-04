@@ -1026,11 +1026,11 @@ class _ProposalHorizontalTopologySectionState
                     ),
                   ),
                   const SizedBox(width: 10),
-                  Column(
+                  Flexible(child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
+                      Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           Text(
                             '提案推进路线图',
@@ -1147,7 +1147,7 @@ class _ProposalHorizontalTopologySectionState
                         ],
                       ),
                     ],
-                  ),
+                  )),
                 ],
               ),
               Row(

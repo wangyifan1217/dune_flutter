@@ -402,18 +402,21 @@ class _NativeFundingProposalPageState extends State<NativeFundingProposalPage> {
   }
 
   List<ProposalListStep> _fundingSteps(FundingProposal row) {
-    final nodes = _isNewFunding(row.form)
+    final nodes = fundingUsesStandardApproval(row)
         ? const [
             ('direct', '直属主管'),
             ('division', '部门主管'),
             ('finance_director', '财务总监'),
             ('president', '总裁'),
           ]
-        : const [
-            ('funding', '资金'),
-            ('finance', '财务'),
-            ('risk', '风控'),
-            ('gm', '总经理'),
+        : [
+            for (final node in fundingLegacyDisplayNodes(row))
+              (node, switch (node) {
+                'funding' => '资金',
+                'finance' => '财务',
+                'risk' => '风控',
+                _ => '总经理',
+              }),
           ];
     if (row.status == kFundingStatusApproved) {
       return [
@@ -990,6 +993,7 @@ class _FundingEditorState extends State<FundingProposalEditor> {
   Offset? _backSwipeStart;
   int _estimateSeq = 0;
   final _bizKey = GlobalKey();
+  final _approvalKey = GlobalKey();
 
   FundingOptions get _opts => widget.options;
   FundingPermissions get _perm => _row.permissions;
@@ -1334,6 +1338,16 @@ class _FundingEditorState extends State<FundingProposalEditor> {
     );
   }
 
+  void _scrollToApproval() {
+    final target = _approvalKey.currentContext;
+    if (target == null) return;
+    Scrollable.ensureVisible(
+      target,
+      duration: const Duration(milliseconds: 280),
+      alignment: 0.08,
+    );
+  }
+
   // ---- 材料 ----
 
   Future<void> _pickFiles(String key) async {
@@ -1464,7 +1478,7 @@ class _FundingEditorState extends State<FundingProposalEditor> {
                 ],
                 _noteSection(context),
                 if (_row.events.isNotEmpty || _perm.canDecide)
-                  _historySection(context),
+                  KeyedSubtree(key: _approvalKey, child: _historySection(context)),
               ],
             );
             return Column(
@@ -1689,6 +1703,7 @@ class _FundingEditorState extends State<FundingProposalEditor> {
     }
     if (perm.canWithdraw) add('撤回', _busy ? null : _withdraw);
     if (perm.canDelete) add('删除', _busy ? null : _delete);
+    if (perm.canDecide && !_presidentReview) add('去审批', _scrollToApproval);
     if (_row.id > 0) {
       add('转发', _forwarding ? null : _forward, loading: _forwarding);
     }
@@ -3308,18 +3323,22 @@ class _FundingEditorState extends State<FundingProposalEditor> {
 
   Widget _approversSection(BuildContext context) {
     final approvers = _approvers;
+    final standard = fundingUsesStandardApproval(_row);
+    final nodes = standard ? kFundingStandardNodeOrder : fundingLegacyDisplayNodes(_row);
     return _Section(
       index: _carrier ? '3' : '4',
       title: '审批人',
       child: _FieldGrid(
         minColumnWidth: 200,
         children: [
-          for (final node in kFundingNodeOrder)
+          for (final node in nodes)
             _Field(
               label:
-                  '${kFundingNodeOrder.indexOf(node) + 1} · ${_opts.nodeLabel(node)}',
+                  '${nodes.indexOf(node) + 1} · ${_opts.nodeLabel(node)}',
               required: true,
-              child: _personSelect(
+              child: standard ? Text(
+                '${approvers[node] is Map ? (approvers[node] as Map)['name'] ?? '提交时自动确定' : '提交时自动确定'}',
+              ) : _personSelect(
                 context,
                 current: approvers[node] is Map
                     ? Map<String, dynamic>.from(approvers[node] as Map)
@@ -4073,9 +4092,9 @@ class _ApprovalPath extends StatelessWidget {
       }
     }
     final items = <Widget>[];
-    final nodes = _isNewFunding(row.form)
+    final nodes = fundingUsesStandardApproval(row)
         ? _newFundingNodes
-        : kFundingNodeOrder;
+        : fundingLegacyDisplayNodes(row);
     for (var i = 0; i < nodes.length; i++) {
       final node = nodes[i];
       final ap = approvers[node] is Map

@@ -26,7 +26,39 @@ const kFundingStatusRejected = 'rejected';
 const kFundingStatusApproved = 'approved';
 
 /// 审批节点顺序与后端 fundingNodeOrder 一致，只用来排版，不决定流程。
-const kFundingNodeOrder = ['funding', 'finance', 'risk', 'gm'];
+const kFundingNodeOrder = ['funding', 'finance', 'gm'];
+const kFundingStandardNodeOrder = [
+  'direct',
+  'division',
+  'finance_director',
+  'president',
+];
+
+bool fundingUsesStandardApproval(FundingProposal row) =>
+    row.status == kFundingStatusDraft ||
+    row.status == kFundingStatusRejected ||
+    row.form['_approvalFlow'] == 'standard' ||
+    const [
+      'factoring',
+      'credit',
+      'mortgage',
+      'pledge',
+    ].contains(row.form['proposalType']);
+
+/// 已进入或已经审批过的旧风控节点仍需如实显示。
+List<String> fundingLegacyDisplayNodes(FundingProposal row) {
+  final hasRisk =
+      row.currentNode == 'risk' ||
+      row.events.any(
+        (event) =>
+            event.round == row.round &&
+            event.node == 'risk' &&
+            (event.action == 'approve' || event.action == 'reject'),
+      );
+  return hasRisk
+      ? const ['funding', 'finance', 'risk', 'gm']
+      : kFundingNodeOrder;
+}
 
 String fundingStatusLabel(String status) => switch (status) {
   kFundingStatusDraft => '草稿',
@@ -171,6 +203,7 @@ class FundingOptions {
       "division": "部门主管",
       "finance_director": "财务总监",
       "president": "总裁",
+      "risk": "风控负责人",
     };
     if (fixed.containsKey(key)) return fixed[key]!;
     for (final n in approvalNodes) {

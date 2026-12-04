@@ -875,6 +875,7 @@ class _XflowFormRendererState extends State<XflowFormRenderer> {
         placeholder: hint,
         readonly: field.readonly,
         multiple: field.raw['multiple'] == true,
+        includeFunding: field.raw['includeFunding'] == true,
         mineApproved:
             field.raw['dataSource']?.toString() == kApprovedMineDataSource,
         meta: meta is Map ? Map<String, dynamic>.from(meta) : null,
@@ -2859,6 +2860,7 @@ class _XflowProposalPicker extends StatefulWidget {
     required this.readonly,
     required this.onChanged,
     this.multiple = false,
+    this.includeFunding = false,
     this.mineApproved = false,
     this.meta,
     this.fill = const {},
@@ -2873,6 +2875,7 @@ class _XflowProposalPicker extends StatefulWidget {
   final bool readonly;
   final void Function(dynamic value) onChanged;
   final bool multiple;
+  final bool includeFunding;
   final bool mineApproved;
   final Map<String, dynamic>? meta;
   final Map<String, String> fill;
@@ -2984,7 +2987,14 @@ class _XflowProposalPickerState extends State<_XflowProposalPicker> {
       unawaited(_selectApprovedMine(row, id: id, code: code, title: title));
       return;
     }
-    final payload = linkedProposalIntakePayload(
+    final payload = row['source'] == linkedProposalSourceFunding
+        ? linkedProposalFundingPayload(
+            id: id,
+            code: code,
+            title: title,
+            projectName: linkedProposalProjectName(row),
+          )
+        : linkedProposalIntakePayload(
       id: id,
       code: code,
       title: title,
@@ -3186,12 +3196,22 @@ class _XflowProposalPickerState extends State<_XflowProposalPicker> {
     }
     setState(() => _loading = true);
     try {
-      final rows = widget.mineApproved
+      final rows = <Map<String, dynamic>>[...(widget.mineApproved
           ? await widget.service!.searchMyApprovedDocs(
               query: q,
               meta: widget.meta,
             )
-          : await widget.service!.searchCompletedProposalIntakes(q);
+          : await widget.service!.searchCompletedProposalIntakes(q))];
+      if (widget.includeFunding && !widget.mineApproved) {
+        final funding = await widget.service!.fetchApprovedFundingProposals(
+          query: q,
+          pageSize: 100,
+        );
+        final items = funding['items'];
+        if (items is List) {
+          rows.addAll(items.whereType<Map>().map(Map<String, dynamic>.from));
+        }
+      }
       if (!mounted || _controller.text.trim() != q.trim()) {
         return;
       }
@@ -3281,7 +3301,9 @@ class _XflowProposalPickerState extends State<_XflowProposalPicker> {
                     .toString()
                     .trim();
                 if (code.isNotEmpty && title.isNotEmpty) {
-                  final kind = row['kind'] == 'purchase' ? '采购' : '销售';
+                  final kind = row['kind'] == 'funding'
+                      ? '资金'
+                      : row['kind'] == 'purchase' ? '采购' : '销售';
                   return '${widget.mineApproved ? '' : '[$kind] '}$code · $title';
                 }
                 return code.isNotEmpty ? code : title;

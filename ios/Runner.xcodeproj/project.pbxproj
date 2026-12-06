@@ -384,6 +384,8 @@
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
+					"-force_load",
+					"\"$(PODS_CONFIGURATION_BUILD_DIR)/super_native_extensions/libsuper_native_extensions.a\"",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = nova.dunes.dunes-app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -568,6 +570,8 @@
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
+					"-force_load",
+					"\"$(PODS_CONFIGURATION_BUILD_DIR)/super_native_extensions/libsuper_native_extensions.a\"",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = nova.dunes.dunes-app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -595,6 +599,8 @@
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
+					"-force_load",
+					"\"$(PODS_CONFIGURATION_BUILD_DIR)/super_native_extensions/libsuper_native_extensions.a\"",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = nova.dunes.dunes-app;
 				PRODUCT_NAME = "$(TARGET_NAME)";

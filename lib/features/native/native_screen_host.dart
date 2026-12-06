@@ -31,6 +31,7 @@ import '../task_assistant/native_task_assistant_page.dart';
 import '../kpi_assistant/native_kpi_assistant_page.dart';
 import '../reconciliation/native_reconciliation_assistant_page.dart';
 import '../auth/auth_session.dart';
+import '../ai_workspace/kelivo_host.dart';
 import '../auth/invite_qr_page.dart';
 import '../auth/qr_login_scan_page.dart';
 import '../chat/native_broadcast_page.dart';
@@ -436,6 +437,9 @@ class _NativeScreenHostState extends State<NativeScreenHost>
   bool _desktopReleaseHistoryOpen = false;
   bool _desktopReleaseHistoryFromSettings = false;
   bool _desktopQrLoginOpening = false;
+  /// Turtle AI 工作区保活覆盖层：返回沙丘时仅隐藏，不中断后台流式回答与工具执行。
+  bool _turtleMounted = false;
+  bool _turtleVisible = false;
 
   void _markUserEnteredChat() {
     _userActivelyInChat = true;
@@ -2046,6 +2050,25 @@ class _NativeScreenHostState extends State<NativeScreenHost>
       _novaInitialPrompt = prompt.trim();
     });
     widget.navigation.go('C4');
+  }
+
+  void _openAiWorkspace() {
+    if (widget.session.isExternalUser) return;
+    if (!widget.session.effectiveTurtleAccess) {
+      showDunesToast(context, '暂未授权访问');
+      return;
+    }
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _turtleMounted = true;
+      _turtleVisible = true;
+    });
+  }
+
+  void _closeAiWorkspace() {
+    if (!_turtleVisible) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _turtleVisible = false);
   }
 
   void _openTaskFromSearch(int taskId) {
@@ -3941,6 +3964,7 @@ class _NativeScreenHostState extends State<NativeScreenHost>
         chatOnlyMode: widget.session.isExternalUser,
         onSwitchMainTab: _switchMainTab,
         onOpenAi: () => _openNovaWithPrompt(''),
+        onOpenAiWorkspace: null,
         onDesktopSettingsTap: _openDesktopSettings,
       ),
     );
@@ -4119,6 +4143,7 @@ class _NativeScreenHostState extends State<NativeScreenHost>
       onOpenB14: _goB14,
       onOpenB3: _goB3,
       onOpenXflowForm: _openXflowFormFromB2,
+      onOpenTurtle: widget.session.isExternalUser ? null : _openAiWorkspace,
       onOpenWorkbench: !isDesktopCommOnly && !widget.session.isExternalUser
           ? () => widget.navigation.go('QJA')
           : null,
@@ -5648,10 +5673,38 @@ class _NativeScreenHostState extends State<NativeScreenHost>
         !isDesktopCommOnly &&
         (screen == 'Z4' ||
             (isWideChatLayout(context) && _isDualPaneChatRoute(screen)));
-    return MeetingRecordingLayout(
+    final body = MeetingRecordingLayout(
       visible: separateChrome,
       onOpen: () => openCurrentMeeting(widget.navigation),
       child: _buildScreenContent(context),
+    );
+    return PopScope(
+      canPop: !_turtleVisible,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _turtleVisible) {
+          _closeAiWorkspace();
+        }
+      },
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          body,
+          if (_turtleMounted && !widget.session.isExternalUser)
+            Offstage(
+              offstage: !_turtleVisible,
+              child: TickerMode(
+                enabled: _turtleVisible,
+                child: KelivoHostPage(
+                  key: ValueKey<String>(
+                    'turtle-host-${widget.session.userId}-${widget.session.apiBase}',
+                  ),
+                  session: widget.session,
+                  onReturn: _closeAiWorkspace,
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -6279,6 +6332,7 @@ class _NativeScreenHostState extends State<NativeScreenHost>
       chatOnlyMode: widget.session.isExternalUser,
       onSwitchMainTab: _switchMainTab,
       onOpenAi: () => _openNovaWithPrompt(''),
+      onOpenAiWorkspace: null,
       onDesktopSettingsTap: isDesktopCommOnly ? _openDesktopSettings : null,
     );
 
@@ -8063,9 +8117,7 @@ class _NativeB2PageState extends State<_NativeB2Page> {
           DunesColors.bgApp,
           role: DunesColorRole.surface,
         ),
-        border: Border(
-          bottom: DunesColors.topBarHairline(context),
-        ),
+        border: Border(bottom: DunesColors.topBarHairline(context)),
       ),
       child: Row(
         children: [
@@ -8786,9 +8838,7 @@ class _NativeB2PageState extends State<_NativeB2Page> {
     );
     final withBorder = Container(
       decoration: BoxDecoration(
-        border: Border(
-          bottom: DunesColors.topBarHairline(context),
-        ),
+        border: Border(bottom: DunesColors.topBarHairline(context)),
       ),
       child: row,
     );

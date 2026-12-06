@@ -16,7 +16,9 @@ $env:CI = "true"
 $env:FLUTTER_SUPPRESS_ANALYTICS = "true"
 
 . .\scripts\resolve-dart-defines.ps1
+. .\scripts\resolve-flutter.ps1
+$flutterCommand = Get-DunesFlutterCommand
 $d = Get-DunesDartDefines
 Write-Host "Running flutter run -d windows --debug --no-pub with defines:"
 $d | ForEach-Object { Write-Host "  $_" }
-flutter run -d windows --debug --no-pub @d
+& $flutterCommand run -d windows --debug --no-pub @d

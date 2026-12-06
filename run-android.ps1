@@ -21,10 +21,12 @@ $env:PUB_CACHE = "D:\pubcache"
 
 # Move to the script dir (Flutter project root, contains pubspec.yaml)
 Set-Location -Path $PSScriptRoot
+. (Join-Path $PSScriptRoot 'scripts\resolve-flutter.ps1')
+$flutterCommand = Get-DunesFlutterCommand
 
 # When no device is given, auto-pick a non-web device
 if (-not $Device) {
-  $json = flutter devices --machine | Out-String
+  $json = & $flutterCommand devices --machine | Out-String
   try {
     $devices = $json | ConvertFrom-Json
     $picked = $devices | Where-Object { $_.targetPlatform -like "android*" } | Select-Object -First 1
@@ -37,7 +39,7 @@ if (-not $Device) {
 
 if (-not $Device) {
   Write-Host "No usable device found. Connect an Android device or start an emulator first." -ForegroundColor Red
-  flutter devices
+  & $flutterCommand devices
   exit 1
 }
 
@@ -47,4 +49,4 @@ $dartDefines = Get-DunesDartDefines -FlutterRoot $PSScriptRoot
 Write-Host "PUB_CACHE = $env:PUB_CACHE" -ForegroundColor DarkGray
 Write-Host "Launching: device=$Device mode=$mode" -ForegroundColor Cyan
 
-flutter run -d $Device $mode @dartDefines
+& $flutterCommand run -d $Device $mode @dartDefines

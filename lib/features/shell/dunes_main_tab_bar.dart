@@ -113,6 +113,7 @@ class DunesMainTabBar extends StatefulWidget {
     this.axis = Axis.horizontal,
     this.onSwitchMainTab,
     this.onOpenAi,
+    this.onOpenAiWorkspace,
     this.onDesktopSettingsTap,
   });
 
@@ -133,6 +134,9 @@ class DunesMainTabBar extends StatefulWidget {
 
   /// APP 左侧 AI：与消息页左上角的小眼睛使用同一入口。
   final VoidCallback? onOpenAi;
+
+  /// PC 独立 AI 工作区入口。
+  final VoidCallback? onOpenAiWorkspace;
 
   /// PC 侧栏底部：打开桌面设置页。
   final VoidCallback? onDesktopSettingsTap;
@@ -194,6 +198,7 @@ class _DunesMainTabBarState extends State<DunesMainTabBar> {
   List<String> get _mobileTabScreens => [
     'C1',
     if (!_hideWorkbenchTabs) ...['QJ', 'LH'],
+    if (!_hideWorkbenchTabs && widget.onOpenAiWorkspace != null) '__ai_workspace__',
     'B2',
   ];
 
@@ -218,6 +223,13 @@ class _DunesMainTabBarState extends State<DunesMainTabBar> {
       ),
     if (!_hideWorkbenchTabs && _isVertical)
       _tab(icon: Icons.apps_rounded, label: '工作台', screen: 'QJA'),
+    if (!_hideWorkbenchTabs && !_isVertical && widget.onOpenAiWorkspace != null)
+      _tab(
+        icon: Icons.auto_awesome_outlined,
+        label: 'AI',
+        screen: '__ai_workspace__',
+        onTap: widget.onOpenAiWorkspace,
+      ),
     if (!_isVertical) _myTab,
   ];
 
@@ -538,6 +550,9 @@ class _DunesMainTabBarState extends State<DunesMainTabBar> {
     final index = screens.indexOf(widget.activeScreen);
     final showRailNova = !widget.chatOnlyMode;
     final novaSlot = showRailNova ? 64.0 : 0.0;
+    final workspaceSlot = isDesktopCommOnly && widget.onOpenAiWorkspace != null
+        ? 64.0
+        : 0.0;
     final settingsSlot = settingsTap == null ? 0.0 : 64.0;
     return Stack(
       children: [
@@ -596,7 +611,7 @@ class _DunesMainTabBarState extends State<DunesMainTabBar> {
           Positioned(
             left: 16,
             right: 16,
-            bottom: 10 + 64.0 + settingsSlot + novaSlot,
+            bottom: 10 + 64.0 + settingsSlot + novaSlot + workspaceSlot,
             child: IgnorePointer(
               child: Divider(height: 1, color: palette.borderSubtle),
             ),
@@ -606,6 +621,13 @@ class _DunesMainTabBarState extends State<DunesMainTabBar> {
             const SizedBox(height: 12),
             ...tabs,
             const Spacer(),
+            if (isDesktopCommOnly && widget.onOpenAiWorkspace != null)
+              _tab(
+                icon: Icons.forum_outlined,
+                screen: '__ai_workspace__',
+                label: 'AI 工作区',
+                onTap: widget.onOpenAiWorkspace,
+              ),
             if (showRailNova) _novaRailButton(),
             _myTab,
             if (settingsTap != null)

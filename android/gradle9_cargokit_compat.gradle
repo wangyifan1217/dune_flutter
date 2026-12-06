@@ -1,0 +1,31 @@
+import org.gradle.api.Action
+import org.gradle.process.ExecOperations
+import org.gradle.process.ExecSpec
+
+// Gradle 9 removed Project.exec(Closure), which legacy cargokit plugins
+// (irondash_engine_context, super_native_extensions) still call.
+interface Gradle9ExecOpsHelper {
+    @javax.inject.Inject
+    ExecOperations getExecOperations()
+}
+
+subprojects { Project sub ->
+    if (sub.name == 'irondash_engine_context' || sub.name == 'super_native_extensions') {
+        def helper = sub.objects.newInstance(Gradle9ExecOpsHelper)
+        sub.metaClass.exec = { Closure closure ->
+            helper.execOperations.exec({ ExecSpec spec ->
+                closure.delegate = spec
+                closure.resolveStrategy = Closure.DELEGATE_FIRST
+                closure.call()
+            } as Action<ExecSpec>)
+        }
+        sub.pluginManager.withPlugin('com.android.library') {
+            def androidComponents = sub.extensions.findByName('androidComponents')
+            if (androidComponents != null) {
+                androidComponents.finalizeDsl { ext ->
+                    ext.compileSdk = 36
+                }
+            }
+        }
+    }
+}

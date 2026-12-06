@@ -13,6 +13,8 @@ class NativeKbDocument {
     this.ragflowDocId = '',
     this.fileSizeBytes = 0,
     this.folderId,
+    this.ownerUserId = 0,
+    this.ownerName = '',
   });
 
   final String id;
@@ -28,6 +30,8 @@ class NativeKbDocument {
   final String ragflowDocId;
   final int fileSizeBytes;
   final int? folderId;
+  final int ownerUserId;
+  final String ownerName;
 
   /// kb-go 本地文档 ID（数字），用于 GET /api/v1/kb/documents/{id}。
   String get dunesDocumentId {
@@ -147,6 +151,18 @@ class NativeKbDocument {
       folderId: _readOptionalInt(
         json['folderId'] ?? json['folder_id'] ?? json['orgFolderId'] ?? json['org_folder_id'],
       ),
+      ownerUserId:
+          _readOptionalInt(
+            json['ownerUserId'] ?? json['owner_user_id'] ?? json['userId'],
+          ) ??
+          0,
+      ownerName:
+          (json['ownerName'] ??
+                  json['owner_name'] ??
+                  json['creatorName'] ??
+                  '')
+              .toString()
+              .trim(),
     );
   }
 
@@ -356,11 +372,13 @@ class NativeKbChunk {
     required this.docId,
     required this.title,
     required this.chunk,
+    this.ownerName = '',
   });
 
   final int docId;
   final String title;
   final String chunk;
+  final String ownerName;
 
   factory NativeKbChunk.fromJson(Map<String, dynamic> json) {
     return NativeKbChunk(
@@ -378,6 +396,9 @@ class NativeKbChunk {
               json['content'] ??
               json['chunkText'] ??
               '')
+          .toString()
+          .trim(),
+      ownerName: (json['ownerName'] ?? json['owner_name'] ?? '')
           .toString()
           .trim(),
     );

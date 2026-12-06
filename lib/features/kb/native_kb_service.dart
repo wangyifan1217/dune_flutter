@@ -129,11 +129,12 @@ class NativeKbService {
   }
 
   /// 分页列出当前用户知识库文档。keyword 为空时返回全部。
-  Future<List<OrgFolderItem>> listFolders() async {
-    final resp = await _client.get(
-      _dunesUri('/kb/folders'),
-      headers: _dunesHeaders,
-    );
+  Future<List<OrgFolderItem>> listFolders({String? scope}) async {
+    final normalizedScope = scope?.trim() ?? '';
+    final path = normalizedScope.isEmpty
+        ? '/kb/folders'
+        : '/kb/folders?scope=${Uri.encodeQueryComponent(normalizedScope)}';
+    final resp = await _client.get(_dunesUri(path), headers: _dunesHeaders);
     final data = _asDataMap(_unwrap(resp));
     final content =
         (data['content'] as List?) ?? (data['items'] as List?) ?? const [];
@@ -203,12 +204,14 @@ class NativeKbService {
     int page = 0,
     int size = 20,
     String? folderId,
+    String? scope,
   }) async {
     final query = <String, String>{
       'q': keyword.trim(),
       'page': page.toString(),
       'size': size.toString(),
       if (folderId != null && folderId.trim().isNotEmpty) 'folderId': folderId,
+      if (scope != null && scope.trim().isNotEmpty) 'scope': scope.trim(),
     };
     final resp = await _client.get(
       _dunesUri('/kb/documents?${Uri(queryParameters: query).query}'),
@@ -233,21 +236,26 @@ class NativeKbService {
     );
   }
 
-  /// 只在指定本地文档 ID 范围内检索，不会搜整库。
+  /// 只在指定本地文档 ID 范围内检索；传入 scope='accessible' 时由后端按组织权限检索本人及有权访问的他人的知识库。
   Future<List<NativeKbChunk>> retrieveScoped({
     required String query,
-    required List<int> documentIds,
+    List<int> documentIds = const <int>[],
     int topK = 12,
+    String? scope,
   }) async {
     final ids = documentIds.where((id) => id > 0).toSet().toList();
-    if (query.trim().isEmpty || ids.isEmpty) return const [];
+    final normalizedScope = scope?.trim() ?? '';
+    if (query.trim().isEmpty || (ids.isEmpty && normalizedScope.isEmpty)) {
+      return const [];
+    }
     final resp = await _client.post(
       _dunesUri('/kb/retrieve'),
       headers: {..._dunesHeaders, 'Content-Type': 'application/json'},
       body: jsonEncode({
         'query': query.trim(),
-        'documentIds': ids,
+        if (ids.isNotEmpty) 'documentIds': ids,
         'topK': topK,
+        if (normalizedScope.isNotEmpty) 'scope': normalizedScope,
       }),
     );
     final body = _decode(resp.body);

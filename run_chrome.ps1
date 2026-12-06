@@ -26,6 +26,8 @@ Remove-Item Env:PUB_HOSTED_URL -ErrorAction SilentlyContinue
 Remove-Item Env:FLUTTER_STORAGE_BASE_URL -ErrorAction SilentlyContinue
 
 Set-Location $PSScriptRoot
+. (Join-Path $PSScriptRoot 'scripts\resolve-flutter.ps1')
+$flutterCommand = Get-DunesFlutterCommand
 
 if (-not (Test-Path "$PSScriptRoot\pubspec.lock")) {
   Write-Host "错误: 缺少 pubspec.lock" -ForegroundColor Red
@@ -33,11 +35,11 @@ if (-not (Test-Path "$PSScriptRoot\pubspec.lock")) {
 }
 
 Write-Host ">>> 4/4 离线校验依赖并启动 Chrome..."
-dart pub get --offline --enforce-lockfile
+& $flutterCommand pub get --offline --enforce-lockfile
 if ($LASTEXITCODE -ne 0) {
   Write-Host "离线依赖校验失败，请检查网络后执行: flutter pub get" -ForegroundColor Yellow
   exit $LASTEXITCODE
 }
 
 Write-Host "    首次编译约 30–60 秒，出现 Launching... 后请等待 Chrome 打开..."
-flutter run -d chrome --no-pub
+& $flutterCommand run -d chrome --no-pub

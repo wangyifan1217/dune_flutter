@@ -22,6 +22,7 @@ class AuthSession {
     this.netTaAccess = false,
     this.hideSensitiveFinance = false,
     this.qianjiAccess = false,
+    this.turtleAccess = false,
     this.novaVoiceCallAccess = false,
     this.novaVoiceCallLang = 'zh',
     this.novaVoiceCallVoice = 'female',
@@ -80,6 +81,7 @@ class AuthSession {
   /// 灯塔隐藏账款 / 人效 / 净TA / 资金。按手机号在后端拦截，前端用来藏「资金」页签。
   final bool hideSensitiveFinance;
   final bool qianjiAccess;
+  final bool turtleAccess;
   final bool novaVoiceCallAccess;
   final String novaVoiceCallLang;
   final String novaVoiceCallVoice;
@@ -182,6 +184,9 @@ class AuthSession {
   bool get effectiveQianjiAccess =>
       qianjiAccess || DunesDefaults.localLighthouseAccessBypass;
 
+  bool get effectiveTurtleAccess =>
+      turtleAccess || DunesDefaults.localLighthouseAccessBypass;
+
   bool get effectiveNovaVoiceCallAccess =>
       novaVoiceCallAccess || DunesDefaults.localLighthouseAccessBypass;
 
@@ -267,6 +272,9 @@ class AuthSession {
       if (!next.qianjiAccess) {
         next = next.copyWith(qianjiAccess: true);
       }
+      if (!next.turtleAccess) {
+        next = next.copyWith(turtleAccess: true);
+      }
       if (!next.qianjiAdminAccess) {
         next = next.copyWith(qianjiAdminAccess: true);
       }
@@ -341,6 +349,7 @@ class AuthSession {
     bool? netTaAccess,
     bool? hideSensitiveFinance,
     bool? qianjiAccess,
+    bool? turtleAccess,
     bool? novaVoiceCallAccess,
     String? novaVoiceCallLang,
     String? novaVoiceCallVoice,
@@ -397,6 +406,7 @@ class AuthSession {
       netTaAccess: netTaAccess ?? this.netTaAccess,
       hideSensitiveFinance: hideSensitiveFinance ?? this.hideSensitiveFinance,
       qianjiAccess: qianjiAccess ?? this.qianjiAccess,
+      turtleAccess: turtleAccess ?? this.turtleAccess,
       novaVoiceCallAccess: novaVoiceCallAccess ?? this.novaVoiceCallAccess,
       novaVoiceCallLang: novaVoiceCallLang ?? this.novaVoiceCallLang,
       novaVoiceCallVoice: novaVoiceCallVoice ?? this.novaVoiceCallVoice,
@@ -502,6 +512,7 @@ class AuthSession {
       netTaAccess: data['netTaAccess'] == true,
       hideSensitiveFinance: data['hideSensitiveFinance'] == true,
       qianjiAccess: data['qianjiAccess'] == true,
+      turtleAccess: data['turtleAccess'] == true,
       novaVoiceCallAccess: data['novaVoiceCallAccess'] == true,
       novaVoiceCallLang: (data['novaVoiceCallLang'] ?? 'zh').toString(),
       novaVoiceCallVoice: (data['novaVoiceCallVoice'] ?? 'female').toString(),
@@ -574,6 +585,7 @@ class AuthSession {
       netTaAccess: claims['netTaAccess'] == true,
       hideSensitiveFinance: claims['hideSensitiveFinance'] == true,
       qianjiAccess: claims['qianjiAccess'] == true,
+      turtleAccess: claims['turtleAccess'] == true,
       novaVoiceCallAccess: claims['novaVoiceCallAccess'] == true,
       novaVoiceCallLang: (claims['novaVoiceCallLang'] ?? 'zh').toString(),
       novaVoiceCallVoice: (claims['novaVoiceCallVoice'] ?? 'female').toString(),
@@ -649,6 +661,7 @@ class AuthSession {
       'netTaAccess': netTaAccess,
       'hideSensitiveFinance': hideSensitiveFinance,
       'qianjiAccess': qianjiAccess,
+      'turtleAccess': turtleAccess,
       'novaVoiceCallAccess': novaVoiceCallAccess,
       'novaVoiceCallLang': novaVoiceCallLang,
       'novaVoiceCallVoice': novaVoiceCallVoice,
@@ -711,6 +724,7 @@ class AuthSession {
       netTaAccess: json['netTaAccess'] == true,
       hideSensitiveFinance: json['hideSensitiveFinance'] == true,
       qianjiAccess: json['qianjiAccess'] == true,
+      turtleAccess: json['turtleAccess'] == true,
       novaVoiceCallAccess: json['novaVoiceCallAccess'] == true,
       novaVoiceCallLang: (json['novaVoiceCallLang'] ?? 'zh').toString(),
       novaVoiceCallVoice: (json['novaVoiceCallVoice'] ?? 'female').toString(),

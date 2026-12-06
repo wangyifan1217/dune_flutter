@@ -11,6 +11,7 @@ import '../../core/theme/app_text_scale.dart';
 import '../../core/theme/dunes_theme.dart';
 import '../../core/widgets/dunes_month_picker.dart';
 import '../../core/widgets/cached_network_image.dart';
+import '../ai_workspace/turtle_entry_card.dart';
 import '../auth/auth_session.dart';
 import '../auth/qr_login_scan_page.dart';
 import '../attendance/native_attendance_page.dart';
@@ -61,6 +62,7 @@ class NativeMyWorkProfileCenterPage extends StatefulWidget {
     required this.onOpenXflowForm,
     this.onOpenWorkbench,
     this.onOpenReleaseHistory,
+    this.onOpenTurtle,
     this.onLogout,
     this.onOpenWorkRhythmMonth,
     this.onOpenCollaborationMonth,
@@ -81,6 +83,7 @@ class NativeMyWorkProfileCenterPage extends StatefulWidget {
   final void Function(String templateKey) onOpenXflowForm;
   final VoidCallback? onOpenWorkbench;
   final VoidCallback? onOpenReleaseHistory;
+  final VoidCallback? onOpenTurtle;
   final VoidCallback? onLogout;
 
   final ValueChanged<DateTime>? onOpenWorkRhythmMonth;
@@ -1559,6 +1562,18 @@ class _NativeMyWorkProfileCenterPageState
                                     onOpenProposalDetail: _openDesktopProposal,
                                   ),
                                 ),
+                                if (widget.onOpenTurtle != null)
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      kMinePageGutter,
+                                      14,
+                                      kMinePageGutter,
+                                      24,
+                                    ),
+                                    child: TurtleEntryCard(
+                                      onTap: widget.onOpenTurtle!,
+                                    ),
+                                  ),
                               ],
                             ),
                           ),

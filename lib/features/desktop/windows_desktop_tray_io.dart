@@ -4,6 +4,7 @@ import 'dart:io' show Platform, exit;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:bitsdojo_window/bitsdojo_window.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -191,6 +192,9 @@ class WindowsDesktopTray with WindowListener, TrayListener {
           windowButtonVisibility: false,
         ),
         () async {
+          // bitsdojo handles WM_GETMINMAXINFO before window_manager on Windows.
+          appWindow.minSize = kDesktopWindowMinSize;
+          await windowManager.setMinimumSize(kDesktopWindowMinSize);
           await windowManager.setPreventClose(true);
           await windowManager.show();
           await windowManager.focus();

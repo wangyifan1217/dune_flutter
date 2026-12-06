@@ -15,7 +15,7 @@ jobs:
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.44.3'
+          flutter-version: '3.47.9'
           channel: 'stable'
 
       # TPNS-iOS 仅支持 CocoaPods，关闭 SPM 才能正确链接 XGPush（与 pubspec.yaml 中配置保持一致）

@@ -22,6 +22,9 @@ const lighthouseLedgerCardV2Enabled = true;
 //   │ 收入   │         详情 →                                │
 //   └─────────────────────────────────────────────────────────┘
 //   细分子卡用同一个组件（isChild）：没有序号，名字小一档。
+//   2026-12-08 · 日 · 产品列表：利润 / 毛利率下面是近7天（利润格不再画小走势）；
+//   大图 [weekChart] 同大数卡那张图：每点写数，日期下写环比 vs 上月同日。
+//   默认是一条紧凑数字条（[weekStrip]，细分子卡不给）；点利润格才换成大图，整页只开一张。
 //
 //   利润 / 毛利率与标题领读，金额和单位区分字重，所有数字使用等宽数字。
 //   涨跌 |x| < 5% 灰色，超过才上红（涨）/ 绿（跌）。
@@ -73,6 +76,7 @@ class LhCardKpi {
     this.caption,
     this.spark = const <double>[],
     this.sparkLabel,
+    this.hint,
     this.onTap,
     this.active = false,
     this.missing = false,
@@ -90,6 +94,10 @@ class LhCardKpi {
   /// 利润下面的小走势（旧 → 新）。空就不画。
   final List<double> spark;
   final String? sparkLabel;
+
+  /// 2026-12-08 · 标签右边紫色小字（「走势 ›」/「收起 ⌃」）：告诉人这一格能点开近7天大图。
+  /// 有它时不写 [sparkLabel]。
+  final String? hint;
   final VoidCallback? onTap;
   final bool active;
   final bool missing;
@@ -128,6 +136,8 @@ class LighthouseLedgerCardV2 extends StatelessWidget {
     this.linkText = '产品详情',
     this.isChild = false,
     this.showHeader = true,
+    this.weekChart,
+    this.weekStrip,
   });
 
   /// 01 / 02…；细分子卡为 null。
@@ -159,6 +169,14 @@ class LighthouseLedgerCardV2 extends StatelessWidget {
   final String linkText;
   final bool isChild;
   final bool showHeader;
+
+  /// 2026-12-08 · 利润 / 毛利率下面整宽的「近7天 · 每日利润」（同大数卡那张图）。
+  /// 有它时页面不再给利润格传小走势。
+  final Widget? weekChart;
+
+  /// 近7天没展开大图时：利润 / 毛利率下面一条紧凑数字条（7 格「日期 / 当天数 / 环比」）。
+  /// 有 [weekChart] 时不画。
+  final Widget? weekStrip;
 
   @override
   Widget build(BuildContext context) {
@@ -339,6 +357,16 @@ class LighthouseLedgerCardV2 extends StatelessWidget {
             ),
           ),
         ),
+        if (weekChart != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(13, 12, 13, 0),
+            child: weekChart!,
+          )
+        else if (weekStrip != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(13, 9, 13, 0),
+            child: weekStrip!,
+          ),
         Padding(
           padding: const EdgeInsets.fromLTRB(13, 11, 13, 3),
           child: _CellGrid(
@@ -429,7 +457,17 @@ class _KpiTile extends StatelessWidget {
                       ),
                     ),
                   ),
-                  if (kpi.sparkLabel != null && kpi.spark.length >= 2)
+                  if (kpi.hint != null)
+                    Text(
+                      kpi.hint!,
+                      style: LhTypography.sans(
+                        context: context,
+                        size: 10.5,
+                        weight: FontWeight.w600,
+                        color: c(_kPurple),
+                      ),
+                    )
+                  else if (kpi.sparkLabel != null && kpi.spark.length >= 2)
                     Text(
                       kpi.sparkLabel!,
                       style: LhTypography.sans(

@@ -175,6 +175,38 @@ double _typicalShare(int minute) {
   return acc / total;
 }
 
+/// 2026-12-08 · 今天全天大概多少（今日异动还没出来时，小卡先放这个）。
+/// 有昨天的真快照：今天现在 × 昨天全天 ÷ 昨天同一时刻（按昨天的节奏放大）；
+/// 没有就按典型日内节奏。太早（典型节奏不到 15%）、今天还是亏的 → null，不硬推。
+({double full, bool fromSnapshot})? lhProjectFullDay({
+  required double value,
+  required int asOfMinute,
+  LhIntradayData? data,
+  String metric = 'profit',
+}) {
+  if (!value.isFinite || value <= 0 || asOfMinute <= 0) return null;
+  if (_typicalShare(asOfMinute) < 0.15) return null;
+  if (data != null && data.prev.isNotEmpty) {
+    final last = data.prev.last;
+    final prevFull = last.valueOf(metric);
+    final at = data.last?.minute ?? asOfMinute;
+    final prevSame = data.prevAt(at)?.valueOf(metric);
+    if (last.minute >= 1380 &&
+        prevFull != null &&
+        prevSame != null &&
+        prevFull > 0 &&
+        prevSame > 0) {
+      final ratio = prevFull / prevSame;
+      if (ratio >= 1 && ratio <= 8) {
+        return (full: value * ratio, fromSnapshot: true);
+      }
+    }
+  }
+  final share = _typicalShare(asOfMinute);
+  if (share >= 0.999) return null;
+  return (full: value / share, fromSnapshot: false);
+}
+
 String _hhmm(int m) =>
     '${(m ~/ 60).toString().padLeft(2, '0')}:${(m % 60).toString().padLeft(2, '0')}';
 
@@ -2086,7 +2118,16 @@ class _WeekPainter extends CustomPainter {
     required this.grid,
     required this.halo,
     required this.textScale,
+    this.dense = false,
+    this.precise = false,
   });
+
+  /// 2026-12-08 · 列表卡：不到 10 万的数写两位小数（4.54，不写成 4.5），和卡上大数对得上。
+  final bool precise;
+
+  /// 2026-12-08 · 列表卡近 14 天：一格只有二十来 px —— 日期只写几号（跨月 / 第一格写月/日）、
+  /// 环比不留小数，数和环比放不下就跳过（浮层里都有）。大数卡不用。
+  final bool dense;
 
   final _WeekGeom geom;
   final List<LhIntradayDay> days;
@@ -2113,14 +2154,21 @@ class _WeekPainter extends CustomPainter {
   final Color halo;
   final TextScaler textScale;
 
-  String _short(double v) => isRate ? v.toStringAsFixed(1) : (v / 10000).toStringAsFixed(1);
-
-  String _axis(double v) {
-    if (v.abs() < 1e-9) return '0';
-    if (isRate) return '${v.toStringAsFixed(0)}%';
+  String _short(double v) {
+    if (isRate) return v.toStringAsFixed(1);
     final wan = v / 10000;
+    return wan.toStringAsFixed(precise && wan.abs() < 10 ? 2 : 1);
+  }
+
+  /// 刻度：小数位跟着刻度间隔走 —— 间隔 0.05 万时写 0.05 / 0.10，不再两格都写成「0.1万」。
+  String _axis(double v, double step) {
+    if (v.abs() < 1e-9) return '0';
+    if (isRate) return '${v.toStringAsFixed(step < 1 ? 1 : 0)}%';
+    final wan = v / 10000;
+    final stepWan = step / 10000;
     final whole = (wan - wan.roundToDouble()).abs() < 1e-6;
-    return '${_lhWan(v, digits: whole ? 0 : 1)}万';
+    final digits = stepWan >= 1 ? (whole ? 0 : 1) : (stepWan >= 0.1 ? 1 : 2);
+    return '${_lhWan(v, digits: digits)}万';
   }
 
   @override
@@ -2159,19 +2207,22 @@ class _WeekPainter extends CustomPainter {
       final ty = g.y(v);
       canvas.drawLine(Offset(_WeekGeom.l, ty), Offset(w - _WeekGeom.r, ty), gp);
       if (avg != null && (ty - g.y(avg)).abs() <= 11) continue;
-      final tp = _tp(textScale, _axis(v), 10, mute);
+      final tp = _tp(textScale, _axis(v, g.step), 10, mute);
       tp.paint(canvas, Offset(_WeekGeom.l - 6 - tp.width, ty - tp.height / 2));
     }
 
     // 横轴日期
+    var momRight = double.negativeInfinity;
     for (var i = 0; i < days.length; i++) {
       final today = i == todayIndex;
+      final d = days[i].date;
+      final denseLabel = i == 0 || d.month != days[i - 1].date.month ? _md(d) : '${d.day}';
       final tp = _tp(
         textScale,
         monthly
-            ? (today ? '本月' : '${days[i].date.month}月')
-            : (today ? '今天' : _md(days[i].date)),
-        10.5,
+            ? (today ? '本月' : '${d.month}月')
+            : (today ? '今天' : (dense ? denseLabel : _md(d))),
+        dense ? 9.5 : 10.5,
         today ? red : mute,
         weight: today ? FontWeight.w600 : FontWeight.w400,
       );
@@ -2182,12 +2233,17 @@ class _WeekPainter extends CustomPainter {
         final m = days[i].mom;
         final mp = _tp(
           textScale,
-          m == null ? '—' : lhMomText(m, pp: isRate),
-          9.5,
+          m == null ? '—' : lhMomText(m, pp: isRate, digits: dense ? 0 : null),
+          dense ? 8.5 : 9.5,
           m == null ? mute : (m >= 0 ? red : green),
           weight: FontWeight.w600,
         );
-        mp.paint(canvas, Offset(g.x(i) - mp.width / 2, dateY + tp.height + 1));
+        final left = g.x(i) - mp.width / 2;
+        // 密的时候挨着上一个就跳过这格（今天那格总写）。
+        if (!dense || today || left >= momRight + 2) {
+          mp.paint(canvas, Offset(left, dateY + tp.height + 1));
+          momRight = left + mp.width;
+        }
       }
     }
 
@@ -2287,7 +2343,8 @@ class _WeekPainter extends CustomPainter {
       );
     }
 
-    // 完整日的点 + 数
+    // 完整日的点 + 数（密的时候数和已写的数撞了就只画点）
+    final placed = <Rect>[];
     for (var i = 0; i < values.length; i++) {
       final v = values[i];
       if (v == null || i == todayIndex) continue;
@@ -2304,6 +2361,7 @@ class _WeekPainter extends CustomPainter {
           Paint()..color = purpleDeep.withAlpha(a(255)),
         );
         tp.paint(canvas, Offset(px + 7, c.dy - 27 + (18 - tp.height) / 2));
+        placed.add(Rect.fromLTWH(px, c.dy - 27, pw, 18));
       } else {
         canvas.drawCircle(c, 3.6, Paint()..color = halo.withAlpha(a(255)));
         canvas.drawCircle(
@@ -2314,10 +2372,15 @@ class _WeekPainter extends CustomPainter {
             ..style = PaintingStyle.stroke
             ..strokeWidth = 2,
         );
-        final tp = _tp(textScale, _short(v), 10, (isMin ? mute : ink2).withAlpha(a(255)));
-        tp.paint(canvas, Offset(c.dx - tp.width / 2, lhWeekValueLabelTop(
+        final tp = _tp(textScale, _short(v), dense ? 9 : 10, (isMin ? mute : ink2).withAlpha(a(255)));
+        final at = Offset(c.dx - tp.width / 2, lhWeekValueLabelTop(
           pointY: c.dy, labelHeight: tp.height, plotBottom: base, isMin: isMin,
-        )));
+        ));
+        final rect = Rect.fromLTWH(at.dx - 1, at.dy, tp.width + 2, tp.height);
+        if (!dense || !placed.any((p) => p.overlaps(rect))) {
+          tp.paint(canvas, at);
+          placed.add(rect);
+        }
       }
     }
 
@@ -2358,5 +2421,534 @@ class _WeekPainter extends CustomPainter {
       old.geom.values != geom.values ||
       old.geom.size != geom.size ||
       old.geom.momRow != geom.momRow ||
+      old.dense != dense ||
+      old.precise != precise ||
       old.red != red;
+}
+
+// ════════════════════════════════════════════════════════════════════════
+// 2026-12-08 · 产品列表卡里的近7天
+//
+//   默认：一条紧凑数字条 [LighthouseWeekStrip]（7 格，每格「日期 / 当天数 / 环比」，约 50px）；
+//   点利润格（或数字条）才换成大图 [LighthouseWeekTrendChart]，整页同一时间只开一张。
+//   说明文字写在列表顶部一次，卡片里不重复。
+//   环比 = vs 上月同日；上月同日不足 [kLhWeekMomMinBase] 元不算（写「—」），免得小基数乱跳。
+//
+//   大图和上面大数卡的近7天是同一张图（共用 _WeekGeom / _WeekPainter）：
+//     · 每个点写当天的数，最高点紫签，前 6 日日均虚线；
+//     · 日期下面一行环比（vs 上月同日，涨红跌绿，没有对照写「—」）；
+//     · 今天单独一列「进行中」（空心红点，不和完整日连成往下掉的线）。
+//   卡片里不要日期条 / 统计三格 / 分时；点一天出浮层：
+//     当天的数 + 较日均、较前一天（今天写「已达前一天 x%」）、环比上月同日。
+//   数据由页面组好（native_lighthouse_page 的 _ledgerWeekDays），这里纯展示。
+// ════════════════════════════════════════════════════════════════════════
+class LighthouseWeekTrendChart extends StatefulWidget {
+  const LighthouseWeekTrendChart({
+    super.key,
+    required this.days,
+    this.isRate = false,
+    this.title,
+    this.subtitle,
+    this.animationKey,
+    this.onCollapse,
+    this.longDays,
+    this.initialTipIndex,
+    this.reveal = false,
+  });
+
+  /// 打开时直接弹浮层的那一天（点数字条某一格进来时）；null = 不弹。
+  final int? initialTipIndex;
+
+  /// 刚被点开：挂上后滚到整张图露出来。只在点开那一下为 true ——
+  /// 账本滚出屏幕被回收、再滚回来重新挂上时不能再拽一次滚动位置。
+  final bool reveal;
+
+  /// 小标题右边「收起 ⌃」；null 不画（需要有 [title]）。
+  final VoidCallback? onCollapse;
+
+  /// 2026-12-08 · 近 14 天（旧 → 新）。给了就在小标题旁画「7天 | 14天」切换；14 天按密排画。
+  final List<LhIntradayDay>? longDays;
+
+  /// 近 7 天（旧 → 新）；[LhIntradayDay.offset] = 0 的那天按「进行中」画。
+  final List<LhIntradayDay> days;
+  final bool isRate;
+
+  /// 「每日利润」；小标题写成「近7天 · 每日利润」（天数跟着切换）。null 不画小标题。
+  final String? title;
+
+  /// 小标题下面一行灰字。
+  final String? subtitle;
+
+  /// 换了这个 key 才重播入场动画（列表滚动重建不重播）。
+  final Object? animationKey;
+
+  @override
+  State<LighthouseWeekTrendChart> createState() => _LighthouseWeekTrendChartState();
+}
+
+class _LighthouseWeekTrendChartState extends State<LighthouseWeekTrendChart> {
+  int? _tipIndex;
+
+  /// 正在看 14 天。
+  bool _long = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final i = widget.initialTipIndex;
+    if (i != null && i >= 0 && i < widget.days.length && widget.days[i].value != null) {
+      _tipIndex = i;
+    }
+    // 打开时保证整张图露出来：上面那张卡收起会把这张顶走，图也可能伸到屏幕下面。
+    if (!widget.reveal) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      await Scrollable.ensureVisible(
+        context,
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+        alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+      );
+      if (!mounted) return;
+      await Scrollable.ensureVisible(
+        context,
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOutCubic,
+        alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+      );
+    });
+  }
+
+  Color _c(Color x, {DunesColorRole role = DunesColorRole.foreground}) =>
+      DunesColors.resolve(context, x, role: role);
+
+  String _withUnit(double v) => widget.isRate ? '${v.toStringAsFixed(1)}%' : '${_lhWan(v)}万';
+  String _diff(double d) => widget.isRate ? '${d.abs().toStringAsFixed(1)}pt' : '${_lhWan(d.abs())}万';
+
+  @override
+  void didUpdateWidget(covariant LighthouseWeekTrendChart old) {
+    super.didUpdateWidget(old);
+    if (widget.longDays == null) _long = false;
+    final shown = _long ? widget.longDays! : widget.days;
+    final tip = _tipIndex;
+    if (tip != null && (tip >= shown.length || shown[tip].value == null)) {
+      _tipIndex = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final long = widget.longDays;
+    final days = _long && long != null ? long : widget.days;
+    if (days.isEmpty) return const SizedBox.shrink();
+    final dense = days.length > 7;
+    final red = _c(_kIntradayRed);
+    final ink = _c(LhColors.ink);
+    final mute = _c(LhColors.mute2);
+    final purple = _c(_kLinePurple);
+
+    final todayI = days.lastIndexWhere((d) => d.isToday);
+    final values = [for (final d in days) d.value];
+    // 今天不计入日均 / 最高 / 最低（同大数卡）。
+    final done = [
+      for (var i = 0; i < days.length; i++)
+        if (i != todayI && values[i] != null) i,
+    ];
+    final avg = done.isEmpty ? null : done.fold<double>(0, (a, i) => a + values[i]!) / done.length;
+    int? maxI, minI;
+    for (final i in done) {
+      if (maxI == null || values[i]! > values[maxI]!) maxI = i;
+      if (minI == null || values[i]! < values[minI]!) minI = i;
+    }
+
+    final momRow = days.any((d) => d.mom != null);
+    final chartH = momRow ? 210.0 : 196.0;
+    final chart = SizedBox(
+      height: chartH,
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final size = Size(box.maxWidth, chartH);
+          final g = _WeekGeom(size, values, avg: avg, prevSame: null, momRow: momRow);
+          final tip = _tipIndex;
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapUp: (e) {
+              final i = g.indexAt(e.localPosition.dx);
+              setState(() {
+                _tipIndex = (i == null || values[i] == null || _tipIndex == i) ? null : i;
+              });
+            },
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Positioned.fill(
+                  child: TweenAnimationBuilder<double>(
+                    key: ValueKey('card-week|${widget.animationKey}|${days.length}'),
+                    tween: Tween(begin: 0, end: 1),
+                    duration: const Duration(milliseconds: 900),
+                    curve: Curves.easeOutCubic,
+                    builder: (context, t, _) => CustomPaint(
+                      painter: _WeekPainter(
+                        geom: g,
+                        days: days,
+                        todayIndex: todayI,
+                        selectedIndex: -1,
+                        maxIndex: maxI,
+                        minIndex: minI,
+                        tipIndex: tip,
+                        progress: t,
+                        isRate: widget.isRate,
+                        monthly: false,
+                        red: red,
+                        green: _c(LhColors.pos),
+                        redSoft: _c(const Color(0xFFFDF1EF), role: DunesColorRole.surface),
+                        purple: purple,
+                        purpleDeep: _c(_kLinePurpleDeep),
+                        purpleLight: _c(_kLinePurpleLight),
+                        selFill: _c(const Color(0xFFF5F2FC), role: DunesColorRole.surface),
+                        ink2: _c(LhColors.ink2),
+                        mute: _c(const Color(0xFF9A95AA)),
+                        connector: _c(const Color(0xFFC9C4D6)),
+                        tick: _c(const Color(0xFFA9A3BA)),
+                        grid: _c(const Color(0xFFF0EDF6), role: DunesColorRole.border),
+                        halo: _c(Colors.white, role: DunesColorRole.surface),
+                        textScale: MediaQuery.textScalerOf(context),
+                        dense: dense,
+                        precise: true,
+                      ),
+                    ),
+                  ),
+                ),
+                if (tip != null && tip < days.length && values[tip] != null)
+                  _tip(g, days, values, tip, avg),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (widget.title != null) ...[
+          Row(
+            children: [
+              Icon(Icons.bar_chart_rounded, size: 14, color: purple),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  '近${days.length}天 · ${widget.title}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: LhTypography.sans(context: context, size: 12, weight: FontWeight.w700, color: ink),
+                ),
+              ),
+              if (long != null && long.isNotEmpty) ...[
+                const SizedBox(width: 6),
+                _rangeToggle(purple, mute),
+              ],
+              const Spacer(),
+              if (widget.onCollapse != null)
+                Semantics(
+                  button: true,
+                  label: '收起近7天',
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      setState(() => _tipIndex = null);
+                      widget.onCollapse!();
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 10, top: 4, bottom: 4),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text('收起', style: LhTypography.sans(context: context, size: 11, weight: FontWeight.w600, color: purple)),
+                          Icon(Icons.keyboard_arrow_up_rounded, size: 15, color: purple),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          if (widget.subtitle != null) ...[
+            const SizedBox(height: 2),
+            Text(widget.subtitle!, style: LhTypography.sans(context: context, size: 10.5, color: mute)),
+          ],
+          const SizedBox(height: 4),
+        ],
+        LighthouseChartSemantics(label: '近${days.length}天趋势图', child: chart),
+      ],
+    );
+  }
+
+  /// 「7天 | 14天」小切换。
+  Widget _rangeToggle(Color purple, Color mute) {
+    Widget seg(String text, bool on, bool toLong) => Semantics(
+      button: true,
+      selected: on,
+      label: '看$text走势',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: on
+            ? null
+            : () => setState(() {
+                _long = toLong;
+                _tipIndex = null;
+              }),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          decoration: BoxDecoration(
+            color: on ? _c(Colors.white, role: DunesColorRole.surface) : Colors.transparent,
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Text(
+            text,
+            style: LhTypography.sans(
+              context: context,
+              size: 10.5,
+              weight: on ? FontWeight.w700 : FontWeight.w500,
+              color: on ? purple : mute,
+            ),
+          ),
+        ),
+      ),
+    );
+    return Container(
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: _c(const Color(0xFFF1EDF8), role: DunesColorRole.surface),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [seg('7天', !_long, false), seg('14天', _long, true)],
+      ),
+    );
+  }
+
+  Widget _tip(_WeekGeom g, List<LhIntradayDay> days, List<double?> values, int i, double? avg) {
+    final day = days[i];
+    final v = values[i]!;
+    final red = _c(_kIntradayRed);
+    final green = _c(LhColors.pos);
+    final ink = _c(LhColors.ink);
+    final ink2 = _c(LhColors.ink2);
+    TextStyle s(double size, Color c, {FontWeight w = FontWeight.w500}) =>
+        LhTypography.sans(context: context, size: size, weight: w, color: c);
+    Color tone(double x) => x >= 0 ? red : green;
+
+    final lines = <Widget>[
+      Text(
+        day.isToday ? '今天 · 周${_weekday(day.date)} · 进行中' : '${_md(day.date)} 周${_weekday(day.date)}',
+        style: s(11, ink2),
+      ),
+    ];
+    final extra = <InlineSpan>[];
+    if (!day.isToday && avg != null) {
+      final diff = v - avg;
+      extra.add(TextSpan(text: '  较日均 ${_signed(_diff(diff), diff)}', style: s(11, tone(diff), w: FontWeight.w600)));
+    }
+    lines.add(
+      Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(
+              text: _withUnit(v),
+              style: LhTypography.number(context: context, size: 14, color: ink).copyWith(fontWeight: FontWeight.w700),
+            ),
+            ...extra,
+          ],
+        ),
+      ),
+    );
+
+    // 较前一天：完整日比前一天；今天还在累计，写「已达前一天 x%」，不拿半天比整天。
+    final prev = i > 0 ? values[i - 1] : null;
+    if (prev != null && (widget.isRate ? prev.abs() > 1e-9 : prev.abs() >= kLhWeekMomMinBase)) {
+      if (day.isToday) {
+        if (!widget.isRate) {
+          lines.add(Text.rich(TextSpan(children: [
+            TextSpan(text: '已达前一天 ', style: s(11, ink2)),
+            TextSpan(text: '${(v / prev * 100).toStringAsFixed(0)}%', style: s(11, red, w: FontWeight.w600)),
+          ])));
+        }
+      } else {
+        final d = widget.isRate ? v - prev : (v - prev) / prev.abs() * 100;
+        lines.add(Text.rich(TextSpan(children: [
+          TextSpan(text: '较前一天 ', style: s(11, ink2)),
+          TextSpan(text: lhMomText(d, pp: widget.isRate, digits: 1), style: s(11, tone(d), w: FontWeight.w600)),
+        ])));
+      }
+    }
+
+    final mom = day.mom;
+    lines.add(Text.rich(TextSpan(children: [
+      TextSpan(text: '环比 上月同日 ', style: s(11, ink2)),
+      TextSpan(
+        text: mom == null ? '暂无' : lhMomText(mom, pp: widget.isRate, digits: 1),
+        style: s(11, mom == null ? ink2 : tone(mom), w: FontWeight.w600),
+      ),
+    ])));
+
+    final anchorX = math.min(math.max(g.x(i), 72.0), math.max(72.0, g.size.width - 72));
+    // 浮层最多四行字，约 100 高；上面放不下（会盖住小标题和 7/14 切换）就放点下面。
+    const tipH = 104.0;
+    final pointY = g.y(v);
+    final above = pointY - 14 - tipH >= 0;
+    return Positioned(
+      left: anchorX,
+      top: above ? pointY - 14 : pointY + 16,
+      child: FractionalTranslation(
+        translation: Offset(-0.5, above ? -1 : 0),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => setState(() => _tipIndex = null),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: _c(Colors.white, role: DunesColorRole.surface),
+              borderRadius: BorderRadius.circular(12),
+              boxShadow: const [BoxShadow(color: Color(0x2E28185A), blurRadius: 24, offset: Offset(0, 8))],
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: lines,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+
+/// 列表卡带近7天（数字条 + 点利润开大图）的一级维度（日 · 一级列表）。
+const Set<String> lighthouseLedgerWeekTabs = {'product', 'supply'};
+
+/// 产品卡近7天：对照（上月同日 / 前一天）不足这么多元就不算环比，写「—」。
+const double kLhWeekMomMinBase = 1000;
+
+/// 数字条里的数（万）：不到 10 万两位小数（4.54，和卡上大数一致）、10～100 万一位、再大取整。
+String _lhStripWan(double yuan) {
+  final wan = yuan.abs() / 10000;
+  final digits = wan >= 100 ? 0 : (wan >= 10 ? 1 : 2);
+  final s = (yuan < 0 ? '-' : '') + wan.toStringAsFixed(digits);
+  return RegExp(r'^-0(\.0+)?$').hasMatch(s) ? s.substring(1) : s;
+}
+
+/// 2026-12-08 · 产品卡默认的近7天数字条：7 格「日期 / 当天数（万）/ 环比」，
+/// 样子同大数卡底下「选择日期查看分时」那一排；今天那格浅红底、红字。
+/// 点某一格 = [onTapDay]（页面拿来展开大图并直接弹那一天的浮层）。
+class LighthouseWeekStrip extends StatelessWidget {
+  const LighthouseWeekStrip({
+    super.key,
+    required this.days,
+    this.isRate = false,
+    this.onTapDay,
+  });
+
+  final List<LhIntradayDay> days;
+  final bool isRate;
+  final ValueChanged<int>? onTapDay;
+
+  @override
+  Widget build(BuildContext context) {
+    Color c(Color x, {DunesColorRole role = DunesColorRole.foreground}) =>
+        DunesColors.resolve(context, x, role: role);
+    final ink = c(LhColors.ink);
+    final mute = c(const Color(0xFF9A95AA));
+    final red = c(_kIntradayRed);
+    final green = c(LhColors.pos);
+    final row = Row(
+      children: [
+        for (var i = 0; i < days.length; i++) ...[
+          if (i > 0) const SizedBox(width: 4),
+          Expanded(
+            child: Builder(
+              builder: (context) {
+                final day = days[i];
+                final v = day.value;
+                final m = day.mom;
+                final cell = Container(
+                  padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 2),
+                  decoration: BoxDecoration(
+                    color: c(
+                      day.isToday ? const Color(0xFFFDF1EF) : const Color(0xFFF8F7FA),
+                      role: DunesColorRole.surface,
+                    ),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        day.isToday ? '今天' : _md(day.date),
+                        textAlign: TextAlign.center,
+                        maxLines: 1,
+                        style: LhTypography.sans(
+                          context: context,
+                          size: 10,
+                          color: day.isToday ? red : mute,
+                          weight: day.isToday ? FontWeight.w600 : FontWeight.w400,
+                        ),
+                      ),
+                      const SizedBox(height: 1),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          v == null ? '—' : (isRate ? v.toStringAsFixed(1) : _lhStripWan(v)),
+                          maxLines: 1,
+                          style: LhTypography.number(
+                            context: context,
+                            size: 13,
+                            color: v == null ? mute : (day.isToday ? red : ink),
+                          ).copyWith(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      const SizedBox(height: 1),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          m == null ? '—' : lhMomText(m, pp: isRate),
+                          maxLines: 1,
+                          style: LhTypography.sans(
+                            context: context,
+                            size: 9.5,
+                            weight: FontWeight.w600,
+                            color: m == null ? mute : (m >= 0 ? red : green),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+                final tap = onTapDay;
+                if (tap == null) return cell;
+                return Semantics(
+                  button: true,
+                  label: '${day.isToday ? '今天' : _md(day.date)} 利润，点开看走势',
+                  child: LhPressScale(
+                    scale: 0.94,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => tap(i),
+                      child: cell,
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ],
+    );
+    return row;
+  }
 }

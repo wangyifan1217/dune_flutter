@@ -374,6 +374,19 @@ const double kLhMoversChipWidth = 112;
 LhMovers? lhMoversForDisplay(LhMovers? result) =>
     result?.restricted == true ? null : (result ?? const LhMovers());
 
+/// 今日异动还没出来时，小卡里先放的东西（「预计全天 ≈ 9.65万 · 按昨日节奏」）。
+class LhMoversFallback {
+  const LhMoversFallback({
+    required this.title,
+    required this.value,
+    required this.note,
+  });
+
+  final String title;
+  final String value;
+  final String note;
+}
+
 class LhMoversChip extends StatelessWidget {
   const LhMoversChip({
     super.key,
@@ -381,6 +394,7 @@ class LhMoversChip extends StatelessWidget {
     required this.open,
     required this.onTap,
     this.loadFailed = false,
+    this.fallback,
   });
 
   final LhMovers movers;
@@ -388,11 +402,71 @@ class LhMoversChip extends StatelessWidget {
   final VoidCallback onTap;
   final bool loadFailed;
 
+  /// 异动还在准备 / 基准不足 / 数据太少时用它填小卡，不留一块灰的「数据准备中」。
+  final LhMoversFallback? fallback;
+
+  Widget _fallbackChip(BuildContext context, LhMoversFallback f) {
+    return Container(
+      width: kLhMoversChipWidth,
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+      decoration: BoxDecoration(
+        color: _surface(context, const Color(0xFFFAF9FD)),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: _border(context, const Color(0xFFECE8F4))),
+      ),
+      child: Semantics(
+        label: '${f.title} ${f.value}，${f.note}',
+        excludeSemantics: true,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.schedule_rounded, size: 13, color: DunesColors.resolve(context, _kPurple)),
+                const SizedBox(width: 5),
+                Flexible(
+                  child: Text(
+                    f.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: _sans(context, 11.5, weight: FontWeight.w700, color: _kInk),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 5),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                f.value,
+                maxLines: 1,
+                style: _sans(context, 15, weight: FontWeight.w800, color: _kUp, tabular: true),
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              f.note,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: _sans(context, 10, color: _kSoftMute),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final m = movers;
     final o = m.overall;
     if (!m.hasMovers) {
+      // 还拿不出异动结论（准备中 / 基准不足 / 太早）：有预计全天就先放它。
+      final notReady = !m.available || m.baselineDays == 0 || m.early;
+      final f = fallback;
+      if (notReady && f != null) return _fallbackChip(context, f);
       final pct = (o.pct.abs() * 100).round();
       final title = m.usable && !m.early ? '今日平稳' : '今日异动';
       final message = switch ((m.available, m.baselineDays, m.early)) {

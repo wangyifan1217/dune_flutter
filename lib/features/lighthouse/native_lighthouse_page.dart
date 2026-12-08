@@ -49,6 +49,7 @@ import 'lighthouse_intraday_hero.dart';
 import 'lighthouse_movers.dart';
 import 'lighthouse_oil_price.dart';
 import 'lighthouse_ledger_card_v2.dart';
+import 'lighthouse_product_radar.dart';
 import 'lighthouse_press.dart';
 import 'lighthouse_period_bar.dart';
 import 'partner_sinopec_page.dart';
@@ -15301,6 +15302,19 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
   bool _supplyMoreFiltersOpen = false;
   String _anomalyFilter = '全部'; // 亏损 / ROI低于目标 / 成本异常 / 利差倒挂
   final Set<String> _expandedTrends = {}; // 列表行折线默认收起；点「走势」加入此集后展开
+  /// 2026-12-08 · 产品卡近7天大图：整页同一时间只开一张（key 同行走势 trendKey）。
+  /// 没开的卡是紧凑数字条（细分子卡连数字条也不给）。
+  String? _ledgerWeekOpenKey;
+
+  /// 点数字条某一格打开大图时，大图一出来就弹那一天的浮层（数字条里的下标）。
+  int? _ledgerWeekTip;
+
+  /// 刚点开大图（下一帧消费掉）：只有这一下滚到图、弹浮层。
+  bool _ledgerWeekReveal = false;
+
+  /// 行走势「日期 → 利润」按走势里那条利润序列（同一个 List 对象）记住，
+  /// 每张卡每次重建不再重新解析 40 天日期。
+  final Expando<Map<String, double>> _ledgerWeekByDate = Expando();
   /// 账本行点指标格时，只展开那一条走势。key 同 [_expandedTrends]。
   /// 可点集合与主 Hero 格子对齐（利润 / 成本合计 / 收入等）。
   final Map<String, String> _expandedLedgerSolo = {};
@@ -15515,8 +15529,10 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
 
   /// 预览是在哪一页点的（一级 / 某个详情页）；换了页面就作废。
   String _intradayPreviewScope = '';
-  String get _intradayScope =>
-      _detailKey == null ? 'l1' : '$_detailType|$_detailKey';
+  String get _intradayScope => _detailKey == null
+      // 一级按维度 + 筛选分开记，免得「能源」的往日数串到「全部」。
+      ? 'l1|$_tab|$_groupFilter|$_hunFilter|$_tradeTypeFilter|$_anomalyFilter'
+      : '$_detailType|$_detailKey';
 
   /// 'min' = 分时，'week' = 近7天（2026-11-23 · 默认近7天）。
   String _intradayView = 'week';
@@ -15783,24 +15799,40 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     final now = _nowCST();
     final today = DateTime(now.year, now.month, now.day);
     final byDate = <String, double>{};
-    Object? raw = _heroSeriesMetrics['heroSeriesKeys'];
+    String dayKey(DateTime d) => '${d.year.toString().padLeft(4, '0')}-'
+        '${d.month.toString().padLeft(2, '0')}-'
+        '${d.day.toString().padLeft(2, '0')}';
+    // 2026-12-08 · 二级 / 三级的实体走势常常只有 labels（「12.02」），没有 keys：
+    //   原来只认 keys，近7天就只剩今天一根。keys 没有就用 labels，统一解析成日期再对。
+    Object? pickAxis(Map<String, dynamic>? m, String keysField, String labelsField) {
+      if (m == null) return null;
+      final k = m[keysField];
+      if (k is List && k.isNotEmpty) return k;
+      final l = m[labelsField];
+      return l is List && l.isNotEmpty ? l : null;
+    }
+    Object? raw = pickAxis(_heroSeriesMetrics, 'heroSeriesKeys', 'heroSeriesLabels');
     if (_detailKey != null) {
       final detail = _currentDetailSummaryForTrend();
-      raw = detail == null ? null : _resolvedDetailTrend(detail)?['keys'];
+      raw = pickAxis(
+        detail == null ? null : _resolvedDetailTrend(detail),
+        'keys',
+        'labels',
+      );
     }
     final series = _seriesForMetric(metric);
     if (raw is List && series.isNotEmpty) {
       final keys = [for (final k in raw) k.toString()];
+      final dates = lighthouseDayAxisDates(keys, latestYear: today.year);
       final n = math.min(keys.length, series.length);
       for (var j = 1; j <= n; j++) {
-        byDate[keys[keys.length - j]] = series[series.length - j];
+        final d = dates[dates.length - j];
+        byDate[d == null ? keys[keys.length - j] : dayKey(d)] =
+            series[series.length - j];
       }
     }
     // 一级 / 各个详情页各记各的，免得往前某天的数串到别的页面。
     final scope = _intradayScope;
-    String dayKey(DateTime d) => '${d.year.toString().padLeft(4, '0')}-'
-        '${d.month.toString().padLeft(2, '0')}-'
-        '${d.day.toString().padLeft(2, '0')}';
     final out = <LhIntradayDay>[];
     for (var k = -6; k <= 0; k++) {
       final key = _intradayDateKey(k);
@@ -15838,14 +15870,15 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     return out;
   }
 
-  /// 「今日」上下排的共同条件：一级产品 / 供给 / 渠道、没筛分类、不是受限账号。
+  /// 「今日」上下排的共同条件：一级产品 / 供给 / 渠道、不是受限账号。
+  /// 2026-12-08 · 筛了分类（能源 / 运营商…）也保持首页同款 Hero：大数、近7天跟分类走，
+  ///   分时快照只有全公司合计，筛分类时按日内节奏推算（同详情页），不拿公司快照冒充。
   bool _stackedHeroBase(Map<String, double>? totalsOverride) =>
       _intradayPeriod &&
       totalsOverride == null &&
       !_inTopic &&
       widget.sharedCard == null &&
       const {'product', 'supply', 'channel'}.contains(_tab) &&
-      !_heroFilterActive &&
       _intraday?.restricted != true;
 
   /// 底下七格点了哪个指标（核销额 / 销售额 / 收入 / GMV / 成本合计 / ROI…），卡就换成哪个；
@@ -16198,7 +16231,10 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     final asOf = _lastSyncedAt ?? _nowCST();
     final movers = lhMoversForDisplay(_movers);
     // 交给外面的 [_profitSplitHost]：它在画这张卡之后执行（卡是它的参数）。
+    // 筛了分类：分时快照 / 今日异动都是全公司口径，改按节奏推算、不出异动。
+    final estimateOnly = _detailKey != null || _heroFilterActive;
     final showMovers = _detailKey == null &&
+        !_heroFilterActive &&
         widget.sharedCard == null &&
         committed == 0 &&
         selected == committed &&
@@ -16214,14 +16250,14 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       selectedOffset: selected,
       committedOffset: committed,
       value: shown,
-      // 详情页：给一份「有、但没有快照」的空数据，卡上按节奏推算曲线、写明推算。
-      data: _detailKey != null
+      // 详情页 / 筛了分类：给一份「有、但没有快照」的空数据，卡上按节奏推算曲线、写明推算。
+      data: estimateOnly
           ? LhIntradayData.fromJson({
               'available': true,
               'date': _intradayDateKey(selected),
             })
           : _intradayByDate[_intradayDateKey(selected)],
-      todayData: _detailKey != null ? null : _intraday,
+      todayData: estimateOnly ? null : _intraday,
       view: _intradayView,
       onViewChanged: (v) {
         if (v == _intradayView) return;
@@ -16238,12 +16274,33 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       toggle: paged && !_heroQuickActionsVisible ? _stackedHeroToggle(0) : null,
       // 今日异动：只在一级、看的就是今天、大数是利润时出（异动按全公司利润算）。
       summaryTrailing: showMovers
-          ? LhMoversChip(movers: movers, open: _moversOpen, onTap: _toggleMovers, loadFailed: _moversFailed)
+          ? LhMoversChip(
+              movers: movers,
+              open: _moversOpen,
+              onTap: _toggleMovers,
+              loadFailed: _moversFailed,
+              fallback: _moversFallback(shown, asOf),
+            )
           : null,
       // 点开不再在大数下面就地展开：由 [_profitSplitHost] 画圆盖满主 Hero（同利润分布）。
       // 「数据分析」是一级的入口，详情页不放。
       footer: _detailKey != null ? null : _stackedHeroBiButton(),
       asOfMinute: asOf.hour * 60 + asOf.minute,
+    );
+  }
+
+  /// 今日异动没出来时小卡先放「预计全天」：按昨天真快照的节奏放大，没有快照按典型节奏。
+  LhMoversFallback? _moversFallback(double value, DateTime asOf) {
+    final p = lhProjectFullDay(
+      value: value,
+      asOfMinute: asOf.hour * 60 + asOf.minute,
+      data: _intraday,
+    );
+    if (p == null) return null;
+    return LhMoversFallback(
+      title: '预计全天',
+      value: '≈${_fmtAmountWithUnit(p.full)}',
+      note: p.fromSnapshot ? '按昨日节奏推算' : '按日内节奏推算',
     );
   }
 
@@ -24017,6 +24074,14 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       _detailKey == null &&
       _tab != 'netTa';
 
+  /// 二级 / 三级（产品 / 供给 / 渠道详情）的「今日 | 本月」快切，和首页同一行。
+  bool get _detailHeroQuickRowVisible =>
+      _hasAccess &&
+      widget.sharedCard == null &&
+      !widget.financeOnly &&
+      _detailKey != null &&
+      const {'product', 'supply', 'channel'}.contains(_detailType);
+
   /// 汇总卡顶上那一行：左「利润 | 资金」（[segment] 为 false 时不画），右「今日 | 本月」
   /// 和「利润分布」，三样同一条中线、右边和下面内容的右缘对齐。
   /// 不用 OverflowBar：「利润 | 资金」外面包着 Align，在 OverflowBar 里会占满整行，
@@ -24287,7 +24352,29 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     required int active,
     bool withMovers = false,
   }) {
-    if (!_heroQuickActionsVisible) return hero;
+    if (!_heroQuickActionsVisible) {
+      // 2026-12-08 · 二级 / 三级跟首页同款：卡顶也有「今日 | 本月」。
+      //   利润 | 资金、利润分布、今日异动都是全公司口径，详情页不挂。
+      if (!_detailHeroQuickRowVisible) return hero;
+      return Padding(
+        padding: const EdgeInsets.only(top: 3),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Align(
+              alignment: Alignment.centerRight,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerRight,
+                child: _buildHeroPeriodQuick(),
+              ),
+            ),
+            const SizedBox(height: 7),
+            hero,
+          ],
+        ),
+      );
+    }
     // 今日异动：只有「今日」分时卡带（见 _buildIntradayHero 里的 _moversShown）。
     final movers = withMovers ? _moversShown : null;
     // 不跟 Hero 走势上点中的那一天走：这块说的是选中的整期。
@@ -57226,9 +57313,20 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
           cellHeight: summaryCellH,
         );
 
+        // 2026-12-08 · 产品 / 供给卡近7天数字条的读法写在列表顶部一次，卡里不重复。
+        final weekNote = lighthouseLedgerCardV2Enabled &&
+            lighthouseLedgerWeekTabs.contains(tab) &&
+            _period == 'day' &&
+            !_isCustomRange &&
+            _detailKey == null &&
+            trendKeyPrefix == null &&
+            indexOffset == 0 &&
+            visible.isNotEmpty;
+
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (weekNote) _ledgerWeekNote(),
             for (int i = 0; i < visible.length; i++)
               ..._buildLedgerRowGroup(
                 visible[i],
@@ -57246,6 +57344,148 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
           ],
         );
       },
+    );
+  }
+
+  // ── 产品八边形 ────────────────────────────────────────────────────────
+
+  Widget _productRadarButton(Map<String, dynamic> r, String title) {
+    return SizedBox(
+      width: 24,
+      height: 24,
+      child: IconButton(
+        tooltip: '看八边形',
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints(),
+        color: DunesColors.resolve(context, const Color(0xFF6750A4)),
+        onPressed: () => _openProductRadar(r, title),
+        icon: const Icon(Icons.hexagon_outlined, size: 15),
+      ),
+    );
+  }
+
+  /// 八维原始值（金额元，比率 / 环比 %）。口径见 lighthouse_product_radar.dart。
+  Map<String, double?> _productRadarValues(Map<String, dynamic> r) {
+    final profit = _rowMetricValueOrNull(r, 'profit');
+    final sales = _rowMetricValueOrNull(r, 'sales');
+    final revenue = _rowMetricValueOrNull(r, 'revenue');
+    final cost = _rowMetricValueOrNull(r, 'costTotal');
+
+    // 稳定性：近 7 期利润的波动（标准差 ÷ 均值）。当期还没走完就不算当期。
+    double? stability;
+    final trend = _resolvedRowTrend(r);
+    if (trend != null) {
+      var series = _seriesFromTrendMap(trend, 'profit');
+      if (_periodOffset == 0 && !_isCustomRange && series.isNotEmpty) {
+        series = series.sublist(0, series.length - 1);
+      }
+      if (series.length > 7) series = series.sublist(series.length - 7);
+      if (series.length >= 4) {
+        final mean = series.reduce((a, b) => a + b) / series.length;
+        if (mean > 1e-9) {
+          final variance =
+              series.fold<double>(0, (a, v) => a + (v - mean) * (v - mean)) /
+              series.length;
+          stability = math.sqrt(variance) / mean * 100;
+        }
+      }
+    }
+
+    return {
+      'profit': profit,
+      'sales': sales,
+      'grossMargin': _rowMetricValueOrNull(r, 'grossMargin'),
+      'takeRate': sales != null && sales.abs() > 1e-9 && revenue != null
+          ? revenue / sales * 100
+          : null,
+      'costRate': revenue != null && revenue > 1e-9 && cost != null
+          ? cost / revenue * 100
+          : null,
+      'profitGrowth': _ledgerDelta(r, 'profit'),
+      'salesGrowth': _ledgerDelta(r, 'sales'),
+      'stability': stability,
+    };
+  }
+
+  void _openProductRadar(Map<String, dynamic> r, String title) {
+    final name = r['name']?.toString() ?? '';
+    final group = r['group']?.toString() ?? '';
+    final rows = [
+      for (final x in _bundle?.rowsOf('product') ?? const <Map<String, dynamic>>[])
+        if ((x['name']?.toString() ?? '').isNotEmpty && x['isChild'] != true) x,
+    ];
+    final same = group.isEmpty
+        ? const <Map<String, dynamic>>[]
+        : [for (final x in rows) if ((x['group']?.toString() ?? '') == group) x];
+    // 同分类不足 3 个（含自己）就和全部产品比。
+    final useGroup = same.length >= 3;
+    final peers = useGroup ? same : rows;
+    // 同名产品可能挂在不同分类下：按「名字::分类」认自己，别把同名的别人也剔掉。
+    String keyOf(Map<String, dynamic> x) =>
+        '${x['name'] ?? ''}::${x['group'] ?? ''}';
+    final result = lighthouseProductRadar(
+      self: LhRadarInput(keyOf(r), _productRadarValues(r)),
+      peers: [
+        for (final x in peers) LhRadarInput(keyOf(x), _productRadarValues(x)),
+      ],
+      peerLabel: useGroup ? '同分类（$group）均值' : '全部产品均值',
+    );
+    if (result == null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('产品太少，还画不出八边形')));
+      return;
+    }
+    LighthouseFeedback.instance.play(LighthouseFeedbackKind.expand);
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: DunesColors.resolve(
+        context,
+        Colors.white,
+        role: DunesColorRole.surface,
+      ),
+      constraints: const BoxConstraints(maxWidth: 560),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (sheetContext) => ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.88,
+        ),
+        child: LighthouseProductRadarSheet(
+          name: title,
+          result: result,
+          rangeLabel: _selectedRangeLabel,
+        ),
+      ),
+    );
+  }
+
+  /// 产品 / 供给方列表顶部一行：卡片里近7天数字条怎么读。
+  Widget _ledgerWeekNote() {
+    final mute = DunesColors.resolve(context, LhColors.mute2);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 2, 4, 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 1),
+            child: Icon(Icons.info_outline_rounded, size: 13, color: mute),
+          ),
+          const SizedBox(width: 5),
+          Expanded(
+            child: Text(
+              '每张卡的近7天：日期 / 当天利润（万）/ 环比 vs 上月同日；'
+              '上月同日不足 ${kLhWeekMomMinBase.toStringAsFixed(0)} 元不算环比（—）。'
+              '今天仍在累计，点利润看走势。',
+              style: LhTypography.sans(context: context, size: 11, color: mute),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -59075,6 +59315,48 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
         ? const <double>[]
         : _seriesFromTrendMap(trend, 'profit');
     if (spark.length > 7) spark = spark.sublist(spark.length - 7);
+    // 2026-12-08 · 日 · 产品列表的近7天（每天的数 + 环比 vs 上月同日）：
+    //   一级卡默认一条紧凑数字条；点利润格（或数字条）换成大图，整页只开一张，再点收起。
+    //   细分子卡不给数字条，点利润格同样能开大图。有数字条 / 大图时利润格不再画小走势。
+    final weekDays = _ledgerWeekDays(
+      r,
+      trend,
+      tab: tab,
+      showHeader: showHeader,
+      committedProfit: profit,
+    );
+    final weekKey = trendKey ?? '$tab::$name::$group';
+    final weekOpen = weekDays != null && _ledgerWeekOpenKey == weekKey;
+    final showWeekStrip = weekDays != null && !weekOpen && !isChild;
+    void toggleWeek([int? tipAt]) {
+      LighthouseFeedback.instance.play(
+        weekOpen
+            ? LighthouseFeedbackKind.collapse
+            : LighthouseFeedbackKind.expand,
+      );
+      setState(() {
+        if (weekOpen) {
+          _ledgerWeekOpenKey = null;
+          _ledgerWeekTip = null;
+        } else {
+          _ledgerWeekOpenKey = weekKey;
+          _ledgerWeekTip = tipAt;
+          _ledgerWeekReveal = true;
+          // 原来点利润格展开的行内走势让给大图，不两处一起开。
+          _expandedLedgerSolo.remove(weekKey);
+          _expandedTrends.remove(weekKey);
+        }
+      });
+    }
+
+    if (weekOpen || showWeekStrip) spark = const <double>[];
+    final weekReveal = weekOpen && _ledgerWeekReveal;
+    if (weekReveal) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _ledgerWeekReveal = false;
+        _ledgerWeekTip = null;
+      });
+    }
     if (trend == null &&
         !isChild &&
         _detailKey == null &&
@@ -59152,6 +59434,11 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     ];
 
     final detailDim = _detailKey == null ? tab : _detailSubTab;
+    // 2026-12-08 · 一级产品卡右上角「八边形」：点了弹底部面板（同分类均值对照）。
+    final radarButton =
+        tab == 'product' && !isChild && showHeader && _detailKey == null
+        ? _productRadarButton(r, title)
+        : null;
     return LighthouseLedgerCardV2(
       rank: isChild || idx == null ? null : (idx + 1).toString().padLeft(2, '0'),
       rankTop: !isChild && idx == 0,
@@ -59159,7 +59446,12 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       kind: kind,
       meta: meta,
       groupColor: groupColor,
-      actions: actions,
+      actions: radarButton == null
+          ? actions
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [radarButton, if (actions != null) actions],
+            ),
       onOpenDetail: onOpenDetail,
       detailButtonKey: trendKey == null
           ? null
@@ -59180,9 +59472,15 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
         delta: profitDelta.text,
         tone: profitDelta.tone,
         spark: spark,
-        sparkLabel: sparkLabel,
-        onTap: metricTapFor?.call('profit'),
-        active: lighthouseLedgerMetricKeysMatch(activeMetricKey, 'profit'),
+        sparkLabel: weekOpen || showWeekStrip ? null : sparkLabel,
+        // 有近7天时：点利润格开 / 收大图（接替原来的利润行内走势）。
+        hint: weekDays == null ? null : (weekOpen ? '收起 ⌃' : '走势 ›'),
+        onTap: weekDays != null
+            ? () => toggleWeek()
+            : metricTapFor?.call('profit'),
+        active: weekDays != null
+            ? weekOpen
+            : lighthouseLedgerMetricKeysMatch(activeMetricKey, 'profit'),
       ),
       margin: LhCardKpi(
         label: '毛利率',
@@ -59196,7 +59494,110 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
         active: lighthouseLedgerMetricKeysMatch(activeMetricKey, 'grossMargin'),
       ),
       cells: cells,
+      weekStrip: !showWeekStrip || weekDays == null
+          ? null
+          : LighthouseWeekStrip(
+              days: weekDays,
+              onTapDay: (i) => toggleWeek(i),
+            ),
+      weekChart: !weekOpen || weekDays == null
+          ? null
+          : LighthouseWeekTrendChart(
+              days: weekDays,
+              // 14 天只在大图开着时才组（数字条只要 7 天）。
+              longDays: _ledgerWeekDays(
+                r,
+                trend,
+                tab: tab,
+                showHeader: showHeader,
+                committedProfit: profit,
+                count: 14,
+              ),
+              initialTipIndex: weekReveal ? _ledgerWeekTip : null,
+              reveal: weekReveal,
+              onCollapse: toggleWeek,
+              title: '每日利润',
+              animationKey: '$tab|$name|$group|$_periodOffset',
+            ),
     );
+  }
+
+  /// 2026-12-08 · 产品列表卡的近 [count] 天（默认 7；大图可切 14）：行走势按日期对上，
+  /// 每天带环比（vs 上月同日，口径同 [_intradayDays] / lighthouse_day_compare.dart）。
+  ///   · 走势截到整页那天（往前翻某天就是那天往前 7 天）；
+  ///   · 整页那天：数用卡上的大数，环比用卡上的环比（后端算的），三处对得上；
+  ///   · 其余天：走势里找上月同日（日走势带 40 天逐日历史，见 lighthouse-go period.go）；
+  ///     找不到 → null（图上写「—」），不拿前一天顶；
+  ///   · 上月同日不足 [kLhWeekMomMinBase]（1000 元）也写「—」：小基数的环比动不动 >999%，没意义；
+  ///     整页那天例外（跟卡上的环比走）。
+  /// 只做「日 · 产品 / 供给方列表」（产品含细分子卡）；周 / 月 / 自定义区间、详情摘要卡仍是小走势。
+  /// 细分子卡的走势来自产品二级详情的 productL3（点开细分时已在拉），没到就先不给。
+  List<LhIntradayDay>? _ledgerWeekDays(
+    Map<String, dynamic> r,
+    Map<String, dynamic>? trend, {
+    required String tab,
+    required bool showHeader,
+    double? committedProfit,
+    int count = 7,
+  }) {
+    if (_period != 'day' || _isCustomRange) return null;
+    if (!lighthouseLedgerWeekTabs.contains(tab) ||
+        !showHeader ||
+        _detailKey != null) {
+      return null;
+    }
+    if (trend == null) return null;
+    final rawKeys = trend['keys'];
+    final series = _seriesFromTrendMap(trend, 'profit');
+    if (rawKeys is! List || rawKeys.isEmpty || series.isEmpty) return null;
+    String dayKey(DateTime d) => '${d.year.toString().padLeft(4, '0')}-'
+        '${d.month.toString().padLeft(2, '0')}-'
+        '${d.day.toString().padLeft(2, '0')}';
+    // 走势 Map 每次取都是浅拷贝，里面的 List 还是同一个：按利润那条 List 记住解析结果。
+    final rawSeries = trend['profit'] is List ? trend['profit'] : trend['points'];
+    var byDate = rawSeries is List ? _ledgerWeekByDate[rawSeries] : null;
+    if (byDate == null) {
+      final dates = lighthouseDayAxisDates([for (final k in rawKeys) '$k']);
+      final parsed = <String, double>{};
+      final n = math.min(dates.length, series.length);
+      for (var j = 1; j <= n; j++) {
+        final d = dates[dates.length - j];
+        final v = series[series.length - j];
+        if (d != null && v.isFinite) parsed[dayKey(d)] = v;
+      }
+      byDate = parsed;
+      if (rawSeries is List) _ledgerWeekByDate[rawSeries] = parsed;
+    }
+    if (byDate.isEmpty) return null;
+
+    final now = _nowCST();
+    final today = DateTime(now.year, now.month, now.day);
+    final end = DateTime(today.year, today.month, today.day + _periodOffset);
+    final rowDelta = _ledgerDelta(r, 'profit');
+    final out = <LhIntradayDay>[];
+    for (var k = 1 - count; k <= 0; k++) {
+      final date = DateTime(end.year, end.month, end.day + k);
+      final useCommitted = k == 0 && committedProfit != null;
+      final v = useCommitted ? committedProfit : byDate[dayKey(date)];
+      final base = byDate[dayKey(lighthouseSameDayPrevMonth(date))];
+      double? mom;
+      if (useCommitted) {
+        // 整页那天跟卡上大数旁的环比一字不差（不再套小基数规则，免得一处 ↓27% 一处「—」）。
+        mom = rowDelta != null && rowDelta.isFinite ? rowDelta : null;
+      } else if (v != null && base != null && base.abs() >= kLhWeekMomMinBase) {
+        mom = (v - base) / base.abs() * 100;
+      }
+      out.add(
+        LhIntradayDay(
+          date: date,
+          offset: (date.difference(today).inHours / 24).round(),
+          value: v,
+          mom: mom,
+        ),
+      );
+    }
+    if (out.where((d) => d.value != null).length < 2) return null;
+    return out;
   }
 
   Widget _buildLedgerDetailSummaryCard(Map<String, dynamic> row, String tab) {
@@ -59462,6 +59863,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       setState(() {
         _expandedLedgerSolo.remove(trendKey);
         _expandedTrends.remove(trendKey);
+        if (_ledgerWeekOpenKey == trendKey) _ledgerWeekOpenKey = null;
         if (!isExpanded) {
           _expandedProductL3.remove(l3Key);
           _expandedTrends.add(trendKey);
@@ -59485,6 +59887,8 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
         _ensureTrendLoaded(lookup);
         setState(() {
           _expandedTrends.remove(trendKey);
+          // 行内走势和卡里的近7天大图不两处一起开。
+          if (_ledgerWeekOpenKey == trendKey) _ledgerWeekOpenKey = null;
           final next = lighthouseLedgerSoloTrendAfterTap(soloMetricKey, key);
           if (next == null) {
             _expandedLedgerSolo.remove(trendKey);

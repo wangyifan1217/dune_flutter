@@ -1281,7 +1281,10 @@ class _ScopeEditState extends State<_ScopeEdit> {
             ),
           ),
           const SizedBox(height: 8),
-          const Text('修改从本月生效', style: TextStyle(color: _muted, fontSize: 10)),
+          const Text(
+            '按有效期与生效状态生效，重跑后立即更新',
+            style: TextStyle(color: _muted, fontSize: 10),
+          ),
           const SizedBox(height: 8),
           Row(
             mainAxisAlignment: MainAxisAlignment.end,

@@ -51,6 +51,7 @@ void main() {
     await tester.tap(find.text('编辑'));
     await tester.pumpAndSettle();
     expect(find.text('编辑绩效任务'), findsOneWidget);
+    expect(find.text('按有效期与生效状态生效，重跑后立即更新'), findsOneWidget);
     expect(find.text('保存修改'), findsOneWidget);
     expect(find.text('具体业务'), findsOneWidget);
     final business = find.byType(DropdownButtonFormField<String>).at(1);

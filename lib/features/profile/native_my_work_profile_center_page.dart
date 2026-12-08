@@ -42,6 +42,8 @@ import 'mine_hub_modules.dart';
 import 'native_user_work_profile_page.dart';
 import 'work_profile_chat_share.dart';
 import 'work_profile_controls.dart';
+import 'tag4/tag4_entry_card.dart';
+import 'tag4/tag4_models.dart';
 
 /// 全新高奢个人工作画像与办公中心主页
 ///
@@ -1494,6 +1496,27 @@ class _NativeMyWorkProfileCenterPageState
                                         widget.onOpenReleaseHistory,
                                   ),
                                 ),
+                                if (widget.session.effectiveTag4Scope != 'none')
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      kMinePageGutter,
+                                      4,
+                                      kMinePageGutter,
+                                      14,
+                                    ),
+                                    child: Tag4EntryCard(
+                                      session: widget.session,
+                                      userName:
+                                          (widget.session.displayName ?? '')
+                                              .trim()
+                                              .isNotEmpty
+                                          ? widget.session.displayName!.trim()
+                                          : widget.session.phone,
+                                      onTap: () => widget.navigation.go(
+                                        tag4CenterScreenId,
+                                      ),
+                                    ),
+                                  ),
                                 if (widget.session.isExternalUser &&
                                     widget.session.phone.trim() ==
                                         '18127906706')

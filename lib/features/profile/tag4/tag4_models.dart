@@ -4,6 +4,33 @@ const String tag4CenterScreenId = 'B2TAG4';
 
 enum Tag4Perspective { personal, manager, executive }
 
+/// 标签四三视角访问权限（基于沙丘 AuthSession、HR 绩效权限与工作画像团队权限综合判定）。
+class Tag4Access {
+  const Tag4Access({
+    this.canViewPersonal = true,
+    this.canViewManager = false,
+    this.canViewExecutive = false,
+    this.canViewPayrollReport = false,
+  });
+
+  final bool canViewPersonal;
+  final bool canViewManager;
+  final bool canViewExecutive;
+  final bool canViewPayrollReport;
+
+  List<Tag4Perspective> get allowedPerspectives => <Tag4Perspective>[
+    if (canViewPersonal) Tag4Perspective.personal,
+    if (canViewManager) Tag4Perspective.manager,
+    if (canViewExecutive) Tag4Perspective.executive,
+  ];
+
+  bool allows(Tag4Perspective perspective) => switch (perspective) {
+    Tag4Perspective.personal => canViewPersonal,
+    Tag4Perspective.manager => canViewManager,
+    Tag4Perspective.executive => canViewExecutive,
+  };
+}
+
 enum RewardPenaltyKind { reward, penalty }
 
 class Tag4DimensionScore {
@@ -63,8 +90,10 @@ class Tag4RewardPenaltyRecord {
 class Tag4TeamMember {
   const Tag4TeamMember({
     required this.id,
+    this.userId = 0,
     required this.name,
     required this.role,
+    this.department = '数字化研发中心',
     required this.grade,
     required this.coefficient,
     required this.netSalary,
@@ -74,11 +103,16 @@ class Tag4TeamMember {
     required this.highlight,
     required this.needsAttention,
     required this.recentRecord,
+    this.avatarPreset,
+    this.avatarObjectKey,
+    this.avatarUrl,
   });
 
   final String id;
+  final int userId;
   final String name;
   final String role;
+  final String department;
   final String grade;
   final double coefficient;
   final double netSalary;
@@ -88,6 +122,9 @@ class Tag4TeamMember {
   final String highlight;
   final bool needsAttention;
   final String recentRecord;
+  final String? avatarPreset;
+  final String? avatarObjectKey;
+  final String? avatarUrl;
 }
 
 class Tag4PendingDecision {
@@ -164,10 +201,72 @@ class Tag4CompanyAlert {
   final String amountLabel;
 }
 
+enum Tag4GanttStatus {
+  completed('已完成', Color(0xFF2F8F7E)),
+  inProgress('推进中', Color(0xFF7B5CD8)),
+  delayed('风险预警', Color(0xFFC2453A)),
+  upcoming('待启动', Color(0xFF7D8596));
+
+  const Tag4GanttStatus(this.label, this.color);
+
+  final String label;
+  final Color color;
+}
+
+class Tag4GanttMilestone {
+  const Tag4GanttMilestone({
+    required this.day,
+    required this.label,
+    required this.isReward,
+    required this.amountText,
+  });
+
+  final int day;
+  final String label;
+  final bool isReward;
+  final String amountText;
+}
+
+class Tag4GanttItem {
+  const Tag4GanttItem({
+    required this.id,
+    required this.title,
+    required this.ownerLabel,
+    required this.detail,
+    required this.startDay,
+    required this.endDay,
+    required this.progress,
+    required this.status,
+    required this.color,
+    this.milestone,
+    this.category = '',
+    this.department = '',
+  });
+
+  final String id;
+  final String title;
+  final String ownerLabel;
+  final String detail;
+  final int startDay;
+  final int endDay;
+  final double progress;
+  final Tag4GanttStatus status;
+  final Color color;
+  final Tag4GanttMilestone? milestone;
+  final String category;
+  final String department;
+}
+
 class Tag4MonthSnapshot {
   const Tag4MonthSnapshot({
     required this.monthKey,
     required this.monthLabel,
+    required this.totalDays,
+    required this.todayDay,
+    this.isLiveData = false,
+    this.hasPayrollData = true,
+    this.loadedSources = const <String>[],
+    this.access = const Tag4Access(),
     required this.userName,
     required this.userTitle,
     required this.grade,
@@ -176,16 +275,17 @@ class Tag4MonthSnapshot {
     required this.netSalary,
     required this.rewardPenaltyNet,
     required this.payrollStatus,
-    required this.attendanceRate,
     required this.taskOnTimeRate,
     required this.personalTags,
     required this.dimensions,
     required this.salaryItems,
     required this.rewardPenaltyRecords,
+    required this.personalGantt,
     required this.teamName,
     required this.teamBudgetUsage,
     required this.teamMembers,
     required this.pendingDecisions,
+    required this.teamGantt,
     required this.companyTotalPayroll,
     required this.companyPayrollMom,
     required this.companyHeadcount,
@@ -195,10 +295,18 @@ class Tag4MonthSnapshot {
     required this.departments,
     required this.gradeDistribution,
     required this.companyAlerts,
+    required this.companyGantt,
+    required this.companyDirectory,
   });
 
   final String monthKey;
   final String monthLabel;
+  final int totalDays;
+  final int todayDay;
+  final bool isLiveData;
+  final bool hasPayrollData;
+  final List<String> loadedSources;
+  final Tag4Access access;
 
   // 员工本人视角
   final String userName;
@@ -209,18 +317,19 @@ class Tag4MonthSnapshot {
   final double netSalary;
   final double rewardPenaltyNet;
   final String payrollStatus;
-  final int attendanceRate;
   final int taskOnTimeRate;
   final List<String> personalTags;
   final List<Tag4DimensionScore> dimensions;
   final List<Tag4SalaryItem> salaryItems;
   final List<Tag4RewardPenaltyRecord> rewardPenaltyRecords;
+  final List<Tag4GanttItem> personalGantt;
 
   // 主管团队视角
   final String teamName;
   final double teamBudgetUsage;
   final List<Tag4TeamMember> teamMembers;
   final List<Tag4PendingDecision> pendingDecisions;
+  final List<Tag4GanttItem> teamGantt;
 
   // 老板 / HR 全局视角
   final double companyTotalPayroll;
@@ -232,6 +341,8 @@ class Tag4MonthSnapshot {
   final List<Tag4DepartmentSummary> departments;
   final List<Tag4GradeBucket> gradeDistribution;
   final List<Tag4CompanyAlert> companyAlerts;
+  final List<Tag4GanttItem> companyGantt;
+  final List<Tag4TeamMember> companyDirectory;
 }
 
 /// 生成结合沙丘当前业务口径的高保真多月份示例数据（后续可直接替换为后端 API）。
@@ -274,9 +385,15 @@ abstract final class Tag4MockRepository {
     final gross = baseSalary + perfSalary + allowance + bonus;
     final net = gross - socialInsurance - tax - penalty;
 
+    final totalDays = monthKey == '2026-11' ? 30 : 31;
+    final todayDay = monthKey == '2026-12' ? 18 : totalDays;
+    final isCurrentMonth = monthKey == '2026-12';
+
     return Tag4MonthSnapshot(
       monthKey: monthKey,
       monthLabel: monthLabel,
+      totalDays: totalDays,
+      todayDay: todayDay,
       userName: safeName,
       userTitle: '核心业务骨干 · 数字化研发中心',
       grade: grade,
@@ -285,7 +402,6 @@ abstract final class Tag4MockRepository {
       netSalary: net,
       rewardPenaltyNet: bonus - penalty,
       payrollStatus: payrollStatus,
-      attendanceRate: monthKey == '2026-12' ? 99 : 100,
       taskOnTimeRate: monthKey == '2026-10' ? 93 : 96,
       personalTags: const <String>[
         '交付稳健',
@@ -296,25 +412,25 @@ abstract final class Tag4MockRepository {
       dimensions: <Tag4DimensionScore>[
         Tag4DimensionScore(
           name: '任务交付力',
-          score: monthKey == '2026-10' ? 91 : 96,
+          score: monthKey == '2026-12' ? 96 : (monthKey == '2026-11' ? 92 : 87),
           hint: '主任务按期完成率 96% · 0 严重逾期',
           color: const Color(0xFF7B5CD8),
         ),
         Tag4DimensionScore(
           name: '协同响应力',
-          score: 94,
+          score: monthKey == '2026-12' ? 94 : (monthKey == '2026-11' ? 89 : 91),
           hint: '审批平均响应 1.2h · IM 协作高效',
           color: const Color(0xFF3B6E96),
         ),
         Tag4DimensionScore(
           name: '知识沉淀力',
-          score: 89,
+          score: monthKey == '2026-12' ? 89 : (monthKey == '2026-11' ? 84 : 78),
           hint: '本月沉淀 4 篇知识文档 · 会议闭环 100%',
           color: const Color(0xFF2F8F7E),
         ),
         Tag4DimensionScore(
           name: 'AI 提效力',
-          score: 93,
+          score: monthKey == '2026-12' ? 95 : (monthKey == '2026-11' ? 88 : 82),
           hint: 'Turtle 深度辅助分析 28 次 · 提效显著',
           color: const Color(0xFFB07A2B),
         ),
@@ -400,6 +516,93 @@ abstract final class Tag4MockRepository {
             issuer: '效能督办 · 自动核验',
           ),
       ],
+      personalGantt: <Tag4GanttItem>[
+        Tag4GanttItem(
+          id: 'pg-1',
+          title: 'Turtle AI 工作区上线攻坚',
+          ownerLabel: '核心项目 · PRJ-1206',
+          detail: '提前 3 天完成核心能力交付并保障全员平稳切换，触发专项现金嘉奖。',
+          startDay: 1,
+          endDay: 10,
+          progress: 1.0,
+          status: Tag4GanttStatus.completed,
+          color: const Color(0xFF2F8F7E),
+          milestone: Tag4GanttMilestone(
+            day: 9,
+            label: '专项嘉奖',
+            isReward: true,
+            amountText: isCurrentMonth ? '+¥1,500' : '+¥800',
+          ),
+        ),
+        Tag4GanttItem(
+          id: 'pg-2',
+          title: '跨部门采购审批 SLA 治理',
+          ownerLabel: '协同流程 · APV-8841',
+          detail: '1 笔采购提案初审超时触发提醒扣罚，后续已补齐自动提醒规则。',
+          startDay: 2,
+          endDay: 13,
+          progress: 1.0,
+          status: penalty > 0
+              ? Tag4GanttStatus.delayed
+              : Tag4GanttStatus.completed,
+          color: penalty > 0
+              ? const Color(0xFFC2453A)
+              : const Color(0xFF3B6E96),
+          milestone: penalty > 0
+              ? Tag4GanttMilestone(
+                  day: 6,
+                  label: 'SLA 超时扣罚',
+                  isReward: false,
+                  amountText: '-¥${penalty.toStringAsFixed(0)}',
+                )
+              : null,
+        ),
+        Tag4GanttItem(
+          id: 'pg-3',
+          title: '沙丘知识库最佳实践沉淀',
+          ownerLabel: '知识贡献 · KB-1182',
+          detail: '输出 4 篇高频复用文档并被引用 34 次，入选月度知识激励榜单。',
+          startDay: 7,
+          endDay: 19,
+          progress: isCurrentMonth ? 0.88 : 1.0,
+          status: isCurrentMonth
+              ? Tag4GanttStatus.inProgress
+              : Tag4GanttStatus.completed,
+          color: const Color(0xFF7B5CD8),
+          milestone: Tag4GanttMilestone(
+            day: 14,
+            label: '知识之星',
+            isReward: true,
+            amountText: isCurrentMonth ? '+¥500' : '+¥400',
+          ),
+        ),
+        Tag4GanttItem(
+          id: 'pg-4',
+          title: '标签四 · 薪酬奖惩三视角驾驶舱',
+          ownerLabel: '重点需求 · TAG4-01',
+          detail: '打通个人、主管、老板/HR 三视角联动视图与甘特可视化体验。',
+          startDay: 13,
+          endDay: 26,
+          progress: isCurrentMonth ? 0.68 : 1.0,
+          status: isCurrentMonth
+              ? Tag4GanttStatus.inProgress
+              : Tag4GanttStatus.completed,
+          color: const Color(0xFF3B6E96),
+        ),
+        Tag4GanttItem(
+          id: 'pg-5',
+          title: '年度效能复盘与 Q1 预算对齐',
+          ownerLabel: '规划排期 · OKR-Q1',
+          detail: '面向新季度目标拆解人效指标、AI 提效口径与激励池建议。',
+          startDay: 22,
+          endDay: totalDays,
+          progress: isCurrentMonth ? 0.15 : 1.0,
+          status: isCurrentMonth
+              ? Tag4GanttStatus.upcoming
+              : Tag4GanttStatus.completed,
+          color: const Color(0xFFB07A2B),
+        ),
+      ],
       teamName: '数字化产品与研发组（12人）',
       teamBudgetUsage: monthKey == '2026-12' ? 0.942 : 0.915,
       teamMembers: <Tag4TeamMember>[
@@ -441,7 +644,7 @@ abstract final class Tag4MockRepository {
           rewardPenaltyNet: 1000,
           onTimeRate: 94,
           tags: ['系统稳定', '架构担当'],
-          highlight: '完成推送与高并发缓存改造，线上 0 P1 故障。',
+          highlight: '完成消息推送与核心服务架构升级，本月服务可用率 99.98%。',
           needsAttention: false,
           recentRecord: '稳定性保障奖 +¥1,000',
         ),
@@ -492,7 +695,7 @@ abstract final class Tag4MockRepository {
         Tag4PendingDecision(
           id: 'pd-1',
           memberName: '林知夏',
-          title: 'PC 端性能瘦身专项激励',
+          title: '桌面端流畅体验专项激励',
           kind: RewardPenaltyKind.reward,
           amount: 1000,
           reason: '独立定位并修复桌面端水印重绘与内存占用瓶颈，显著改善全员客户端体验。',
@@ -625,6 +828,444 @@ abstract final class Tag4MockRepository {
           summary: '连续 3 个月获评 S / A+ 且具备「跨部门协同」「AI 先锋」标签共 11 人。',
           isPositive: true,
           amountLabel: '11 位高潜',
+        ),
+      ],
+      teamGantt: <Tag4GanttItem>[
+        Tag4GanttItem(
+          id: 'tg-1',
+          title: '沙丘智能工作区桌面端体验升级',
+          ownerLabel: '$safeName · 负荷 92%',
+          detail: '完成核心交互体验升级与响应提速，助力全员日常协作更顺畅。',
+          startDay: 2,
+          endDay: 21,
+          progress: isCurrentMonth ? 0.86 : 1.0,
+          status: isCurrentMonth
+              ? Tag4GanttStatus.inProgress
+              : Tag4GanttStatus.completed,
+          color: const Color(0xFF7B5CD8),
+          milestone: const Tag4GanttMilestone(
+            day: 12,
+            label: '里程碑嘉奖',
+            isReward: true,
+            amountText: '+¥1,500',
+          ),
+        ),
+        Tag4GanttItem(
+          id: 'tg-2',
+          title: '灯塔数据看板 & 交互动效升级',
+          ownerLabel: '林知夏 · 负荷 88%',
+          detail: '重构图表动效与多端适配，获业务侧 5 星体验反馈。',
+          startDay: 1,
+          endDay: 17,
+          progress: 1.0,
+          status: Tag4GanttStatus.completed,
+          color: const Color(0xFF2F8F7E),
+          milestone: const Tag4GanttMilestone(
+            day: 16,
+            label: '体验之星',
+            isReward: true,
+            amountText: '+¥1,200',
+          ),
+        ),
+        Tag4GanttItem(
+          id: 'tg-3',
+          title: '高并发消息推送与服务容量提升',
+          ownerLabel: '周明远 · 负荷 90%',
+          detail: '峰值消息吞吐提升 2.4 倍，全月稳定运行达标。',
+          startDay: 4,
+          endDay: 24,
+          progress: isCurrentMonth ? 0.78 : 1.0,
+          status: isCurrentMonth
+              ? Tag4GanttStatus.inProgress
+              : Tag4GanttStatus.completed,
+          color: const Color(0xFF3B6E96),
+        ),
+        Tag4GanttItem(
+          id: 'tg-4',
+          title: '双十二大促业务链路全量验收',
+          ownerLabel: '陈语安 · 负荷 82%',
+          detail: '梳理 180 条核心业务验收场景，保障大促节点平稳落地。',
+          startDay: 6,
+          endDay: 22,
+          progress: isCurrentMonth ? 0.72 : 1.0,
+          status: isCurrentMonth
+              ? Tag4GanttStatus.inProgress
+              : Tag4GanttStatus.completed,
+          color: const Color(0xFF5A458F),
+        ),
+        Tag4GanttItem(
+          id: 'tg-5',
+          title: '采购提案表单升级与流程协同',
+          ownerLabel: '许嘉禾 · 负荷 108% 需关注',
+          detail: '并行 4 条旧链路且出现 2 次进度延期，建议主管协助拆解排期。',
+          startDay: 3,
+          endDay: 26,
+          progress: isCurrentMonth ? 0.48 : 0.92,
+          status: Tag4GanttStatus.delayed,
+          color: const Color(0xFFC2453A),
+          milestone: const Tag4GanttMilestone(
+            day: 15,
+            label: '进度提醒',
+            isReward: false,
+            amountText: '-¥300',
+          ),
+        ),
+      ],
+      companyGantt: <Tag4GanttItem>[
+        // ── 经营战略 ──
+        Tag4GanttItem(
+          id: 'cg-s1',
+          category: '经营战略',
+          department: '业务增长部',
+          title: '双十二全渠道业绩攻坚与大单签约',
+          ownerLabel: '业务增长部 · 沈清川牵头',
+          detail: '本月销售额超额达成 118%，大客户签约转化率同比提升 14%，已批复团队专项激励池。',
+          startDay: 1,
+          endDay: 18,
+          progress: 1.0,
+          status: Tag4GanttStatus.completed,
+          color: const Color(0xFF7B5CD8),
+          milestone: const Tag4GanttMilestone(
+            day: 14,
+            label: '大促增量嘉奖',
+            isReward: true,
+            amountText: '+¥28,500',
+          ),
+        ),
+        Tag4GanttItem(
+          id: 'cg-s2',
+          category: '经营战略',
+          department: '客户成功部',
+          title: '核心客户年度续约与应收回款闭环',
+          ownerLabel: '客户成功部 · 程知微牵头',
+          detail: '核心客户续费率达 97.5%，应收回款周期缩短 4 天，现金流回笼进度超预期。',
+          startDay: 3,
+          endDay: 25,
+          progress: isCurrentMonth ? 0.84 : 1.0,
+          status: isCurrentMonth
+              ? Tag4GanttStatus.inProgress
+              : Tag4GanttStatus.completed,
+          color: const Color(0xFF2F8F7E),
+          milestone: const Tag4GanttMilestone(
+            day: 19,
+            label: '续约标杆奖',
+            isReward: true,
+            amountText: '+¥9,600',
+          ),
+        ),
+        Tag4GanttItem(
+          id: 'cg-s3',
+          category: '经营战略',
+          department: '供应链运营部',
+          title: '华东仓配成本优化与供应商比价提效',
+          ownerLabel: '供应链运营部 · 顾承泽牵头',
+          detail: '单票履约成本下降 6.4%，但 2 笔大宗采购比价审批临期，需重点关注交付节奏。',
+          startDay: 4,
+          endDay: 27,
+          progress: isCurrentMonth ? 0.62 : 0.96,
+          status: isCurrentMonth
+              ? Tag4GanttStatus.delayed
+              : Tag4GanttStatus.completed,
+          color: const Color(0xFFC2453A),
+          milestone: const Tag4GanttMilestone(
+            day: 17,
+            label: '审批时效提醒',
+            isReward: false,
+            amountText: '-¥2,400',
+          ),
+        ),
+        // ── 部门交付 ──
+        Tag4GanttItem(
+          id: 'cg-d1',
+          category: '部门交付',
+          department: '数字化研发中心',
+          title: '数字化研发中心 · 标签四与智能工作区交付',
+          ownerLabel: '28人 · 均系 1.12',
+          detail: '完成沙丘智能工作区、灯塔数据看板及标签四三视角原型交付，按期率 95%。',
+          startDay: 2,
+          endDay: 24,
+          progress: isCurrentMonth ? 0.86 : 1.0,
+          status: isCurrentMonth
+              ? Tag4GanttStatus.inProgress
+              : Tag4GanttStatus.completed,
+          color: const Color(0xFF5A458F),
+          milestone: const Tag4GanttMilestone(
+            day: 12,
+            label: '版本攻坚奖',
+            isReward: true,
+            amountText: '+¥18,200',
+          ),
+        ),
+        Tag4GanttItem(
+          id: 'cg-d2',
+          category: '部门交付',
+          department: '业务增长部',
+          title: '业务增长部 · 销售提案履约与渠道拓展',
+          ownerLabel: '32人 · 均系 1.14',
+          detail: '本月共闭环 48 份销售提案，新拓华南渠道 6 家，人效产出居全公司第一。',
+          startDay: 1,
+          endDay: 28,
+          progress: isCurrentMonth ? 0.88 : 1.0,
+          status: isCurrentMonth
+              ? Tag4GanttStatus.inProgress
+              : Tag4GanttStatus.completed,
+          color: const Color(0xFF3B6E96),
+        ),
+        Tag4GanttItem(
+          id: 'cg-d3',
+          category: '部门交付',
+          department: '财务法务部',
+          title: '财务法务部 · 月度发票勾稽与合同归档',
+          ownerLabel: '16人 · 均系 1.08',
+          detail: '发票 OCR 勾稽自动化率达 94%，合同用印审批平均耗时缩短至 1.8 小时。',
+          startDay: 2,
+          endDay: 22,
+          progress: isCurrentMonth ? 0.91 : 1.0,
+          status: isCurrentMonth
+              ? Tag4GanttStatus.inProgress
+              : Tag4GanttStatus.completed,
+          color: const Color(0xFF2F8F7E),
+        ),
+        Tag4GanttItem(
+          id: 'cg-d4',
+          category: '部门交付',
+          department: '行政人事部',
+          title: '行政人事部 · 组织绩效校准与高潜盘点',
+          ownerLabel: '14人 · 均系 1.05',
+          detail: '完成 6 大部门绩效正态校准与 11 名年度高潜调薪候选人盘点。',
+          startDay: 5,
+          endDay: 21,
+          progress: isCurrentMonth ? 0.92 : 1.0,
+          status: isCurrentMonth
+              ? Tag4GanttStatus.inProgress
+              : Tag4GanttStatus.completed,
+          color: const Color(0xFFB07A2B),
+        ),
+        // ── 薪酬结算 ──
+        Tag4GanttItem(
+          id: 'cg-p1',
+          category: '薪酬结算',
+          department: '行政人事部',
+          title: '全员考勤冻结与主管绩效系数锁定',
+          ownerLabel: '结算 1/3 · HRSSC',
+          detail: '146 名在职员工考勤、请假与 6 大部门绩效系数已全部复核锁定。',
+          startDay: 1,
+          endDay: 10,
+          progress: 1.0,
+          status: Tag4GanttStatus.completed,
+          color: const Color(0xFF2F8F7E),
+        ),
+        Tag4GanttItem(
+          id: 'cg-p2',
+          category: '薪酬结算',
+          department: '行政人事部',
+          title: '专项奖惩终审入账与薪酬个税试算',
+          ownerLabel: '结算 2/3 · 老板 / 薪酬组',
+          detail: '累计批复正向激励 ¥84,500、流程扣罚 ¥6,800，146 份工资单试算差异率 < 0.02%。',
+          startDay: 10,
+          endDay: 22,
+          progress: isCurrentMonth ? 0.78 : 1.0,
+          status: isCurrentMonth
+              ? Tag4GanttStatus.inProgress
+              : Tag4GanttStatus.completed,
+          color: const Color(0xFF7B5CD8),
+        ),
+        Tag4GanttItem(
+          id: 'cg-p3',
+          category: '薪酬结算',
+          department: '财务法务部',
+          title: '财务复核、银行代发与电子工资条推送',
+          ownerLabel: '结算 3/3 · 财务中心',
+          detail: '终审通过后触发银行代发，并在沙丘「标签四」同步推送本月电子工资条。',
+          startDay: 22,
+          endDay: totalDays,
+          progress: isCurrentMonth ? 0.0 : 1.0,
+          status: isCurrentMonth
+              ? Tag4GanttStatus.upcoming
+              : Tag4GanttStatus.completed,
+          color: const Color(0xFF5A458F),
+        ),
+      ],
+      companyDirectory: <Tag4TeamMember>[
+        Tag4TeamMember(
+          id: 'm1',
+          name: safeName,
+          role: '核心负责人',
+          department: '数字化研发中心',
+          grade: grade,
+          coefficient: coef,
+          netSalary: net,
+          rewardPenaltyNet: bonus - penalty,
+          onTimeRate: 96,
+          tags: const ['交付稳健', 'AI 先锋', '跨部门协同'],
+          highlight: '本月主导重点版本上线，任务闭环率团队第 1。',
+          needsAttention: false,
+          recentRecord: '专项嘉奖 +¥${bonus.toStringAsFixed(0)}',
+        ),
+        const Tag4TeamMember(
+          id: 'm2',
+          name: '林知夏',
+          role: '高级前端工程师',
+          department: '数字化研发中心',
+          grade: 'A+',
+          coefficient: 1.15,
+          netSalary: 17420,
+          rewardPenaltyNet: 1200,
+          onTimeRate: 95,
+          tags: ['体验极致', '响应迅速'],
+          highlight: '灯塔与桌面端体验优化收获多条业务好评。',
+          needsAttention: false,
+          recentRecord: '季度体验之星 +¥1,200',
+        ),
+        const Tag4TeamMember(
+          id: 'm3',
+          name: '周明远',
+          role: '后端架构师',
+          department: '数字化研发中心',
+          grade: 'A+',
+          coefficient: 1.15,
+          netSalary: 19850,
+          rewardPenaltyNet: 1000,
+          onTimeRate: 94,
+          tags: ['系统稳定', '架构担当'],
+          highlight: '完成消息推送与核心服务架构升级，本月服务可用率 99.98%。',
+          needsAttention: false,
+          recentRecord: '稳定性保障奖 +¥1,000',
+        ),
+        const Tag4TeamMember(
+          id: 'm4',
+          name: '陈语安',
+          role: '业务产品经理',
+          department: '数字化研发中心',
+          grade: 'A',
+          coefficient: 1.05,
+          netSalary: 15200,
+          rewardPenaltyNet: 500,
+          onTimeRate: 91,
+          tags: ['需求清晰', '文档规范'],
+          highlight: '梳理人事标签四与审批闭环方案，推进顺畅。',
+          needsAttention: false,
+          recentRecord: '知识沉淀奖 +¥500',
+        ),
+        const Tag4TeamMember(
+          id: 'm6',
+          name: '许嘉禾',
+          role: '初级工程师',
+          department: '数字化研发中心',
+          grade: 'C',
+          coefficient: 0.85,
+          netSalary: 10120,
+          rewardPenaltyNet: -300,
+          onTimeRate: 76,
+          tags: ['需辅导跟进', '进度提醒'],
+          highlight: '连续两周有 2 项任务延期，建议本周安排 1v1 辅导。',
+          needsAttention: true,
+          recentRecord: '任务逾期扣罚 -¥300',
+        ),
+        const Tag4TeamMember(
+          id: 'd-bg-1',
+          name: '沈清川',
+          role: '大客户销售总监',
+          department: '业务增长部',
+          grade: 'S',
+          coefficient: 1.25,
+          netSalary: 26800,
+          rewardPenaltyNet: 6500,
+          onTimeRate: 98,
+          tags: ['业绩领跑', '大单攻坚'],
+          highlight: '双十二重点客户签约达成率 126%，带动部门超额完成季度目标。',
+          needsAttention: false,
+          recentRecord: '大促增量团队嘉奖 +¥6,500',
+        ),
+        const Tag4TeamMember(
+          id: 'd-bg-2',
+          name: '陆思涵',
+          role: '渠道增长经理',
+          department: '业务增长部',
+          grade: 'A+',
+          coefficient: 1.15,
+          netSalary: 16900,
+          rewardPenaltyNet: 2200,
+          onTimeRate: 94,
+          tags: ['提案高效', '客户口碑'],
+          highlight: '本月发起 14 份销售提案全部按期闭环，回款周期缩短 4 天。',
+          needsAttention: false,
+          recentRecord: '回款标杆奖 +¥2,200',
+        ),
+        const Tag4TeamMember(
+          id: 'd-sc-1',
+          name: '顾承泽',
+          role: '供应链运营主管',
+          department: '供应链运营部',
+          grade: 'A',
+          coefficient: 1.08,
+          netSalary: 15800,
+          rewardPenaltyNet: 1200,
+          onTimeRate: 92,
+          tags: ['履约稳健', '成本优化'],
+          highlight: '完成华东仓配成本优化，单票履约成本下降 6.4%。',
+          needsAttention: false,
+          recentRecord: '降本增效激励 +¥1,200',
+        ),
+        const Tag4TeamMember(
+          id: 'd-sc-2',
+          name: '宋晚舟',
+          role: '采购专员',
+          department: '供应链运营部',
+          grade: 'B',
+          coefficient: 0.92,
+          netSalary: 11200,
+          rewardPenaltyNet: -400,
+          onTimeRate: 79,
+          tags: ['需关注时效'],
+          highlight: '2 笔供应商比价单审批临期，已纳入本周效率复盘。',
+          needsAttention: true,
+          recentRecord: '审批超时提醒 -¥400',
+        ),
+        const Tag4TeamMember(
+          id: 'd-fn-1',
+          name: '苏南乔',
+          role: '高级财务经理',
+          department: '财务法务部',
+          grade: 'A+',
+          coefficient: 1.15,
+          netSalary: 19400,
+          rewardPenaltyNet: 1500,
+          onTimeRate: 99,
+          tags: ['零差错核算', '合规标杆'],
+          highlight: '主导月度发票勾稽与薪酬复核自动化，核对耗时压缩 40%。',
+          needsAttention: false,
+          recentRecord: '内控卓越奖 +¥1,500',
+        ),
+        const Tag4TeamMember(
+          id: 'd-cs-1',
+          name: '程知微',
+          role: '客户成功负责人',
+          department: '客户成功部',
+          grade: 'A+',
+          coefficient: 1.12,
+          netSalary: 15400,
+          rewardPenaltyNet: 1800,
+          onTimeRate: 96,
+          tags: ['续费专家', '服务满星'],
+          highlight: '核心客户续费率达 97.5%，收获 6 封客户表扬信。',
+          needsAttention: false,
+          recentRecord: '客户表扬专项奖 +¥1,800',
+        ),
+        const Tag4TeamMember(
+          id: 'd-hr-1',
+          name: '唐若琳',
+          role: '高级 HRBP',
+          department: '行政人事部',
+          grade: 'A',
+          coefficient: 1.08,
+          netSalary: 14800,
+          rewardPenaltyNet: 800,
+          onTimeRate: 97,
+          tags: ['组织赋能', '制度落地'],
+          highlight: '牵头绩效校准与标签四口径对齐，6 部门校准 100% 按期收口。',
+          needsAttention: false,
+          recentRecord: '组织协同奖 +¥800',
         ),
       ],
     );

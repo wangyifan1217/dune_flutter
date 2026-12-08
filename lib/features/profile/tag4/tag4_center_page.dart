@@ -1,13 +1,16 @@
-import 'dart:ui' show FontFeature;
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/theme/dunes_island.dart';
 import '../../../core/theme/dunes_theme.dart';
+import '../../../core/widgets/dunes_month_picker.dart';
 import '../../auth/auth_session.dart';
+import '../../chat/user_avatar_widget.dart';
+import '../../conversation/conversation_service.dart';
 import '../../shell/dunes_toast.dart';
 import 'tag4_models.dart';
+import 'tag4_service.dart';
+import 'tag4_visualizations.dart';
 
 const List<FontFeature> _kTnum = <FontFeature>[FontFeature.tabularFigures()];
 
@@ -28,26 +31,197 @@ class Tag4CenterPage extends StatefulWidget {
 }
 
 class _Tag4CenterPageState extends State<Tag4CenterPage> {
+  late final Tag4Service _service;
+  late final ConversationService _avatarService;
   Tag4Perspective _perspective = Tag4Perspective.personal;
-  String _monthKey = Tag4MockRepository.availableMonths.first;
-  bool _masked = false;
+  late String _monthKey;
+  bool _masked = true;
+  bool _loading = true;
+  Tag4MonthSnapshot? _liveSnapshot;
 
   // 员工视角状态
   bool _salaryExpanded = true;
   int _rpFilter = 0; // 0=全部 1=奖励 2=惩戒
-  final Set<String> _expandedRpIds = <String>{'rp-1'};
+  final Set<String> _expandedRpIds = <String>{};
 
   // 主管视角状态
   int _teamFilter = 0; // 0=全部 1=高潜激励 2=需关注
   final Map<String, String> _decisionStates = <String, String>{};
 
-  // 老板视角状态
+  // 老板 / 主管通用搜索与聚焦状态
   String? _selectedDeptName;
+  final TextEditingController _searchController = TextEditingController();
+  String _searchQuery = '';
 
-  Tag4MonthSnapshot get _data => Tag4MockRepository.load(
-    monthKey: _monthKey,
-    userName: widget.session.displayName ?? widget.session.phone,
-  );
+  @override
+  void initState() {
+    super.initState();
+    _service = Tag4Service(widget.session);
+    _avatarService = ConversationService(session: widget.session);
+    final now = DateTime.now();
+    _monthKey = _formatMonthKey(DateTime(now.year, now.month));
+    _loadMonth(_monthKey);
+  }
+
+  static String _formatMonthKey(DateTime dt) =>
+      '${dt.year}-${dt.month.toString().padLeft(2, '0')}';
+
+  DateTime _currentMonthDate() {
+    final parts = _monthKey.split('-');
+    if (parts.length == 2) {
+      final y = int.tryParse(parts[0]);
+      final m = int.tryParse(parts[1]);
+      if (y != null && m != null && m >= 1 && m <= 12) {
+        return DateTime(y, m);
+      }
+    }
+    final now = DateTime.now();
+    return DateTime(now.year, now.month);
+  }
+
+  bool get _canStepNextMonth {
+    final cur = _currentMonthDate();
+    final now = DateTime.now();
+    return cur.year < now.year ||
+        (cur.year == now.year && cur.month < now.month);
+  }
+
+  void _stepMonth(int delta) {
+    final cur = _currentMonthDate();
+    final next = DateTime(cur.year, cur.month + delta);
+    final now = DateTime.now();
+    final maxMonth = DateTime(now.year, now.month);
+    final minMonth = DateTime(2023, 1);
+    if (next.isAfter(maxMonth) || next.isBefore(minMonth)) return;
+    HapticFeedback.selectionClick();
+    _loadMonth(_formatMonthKey(next));
+  }
+
+  Future<void> _openMonthPicker() async {
+    final now = DateTime.now();
+    final picked = await showDunesMonthPicker(
+      context: context,
+      initialMonth: _currentMonthDate(),
+      firstMonth: DateTime(2023, 1),
+      lastMonth: DateTime(now.year, now.month),
+      title: '选择标签四月份',
+      accent: DunesColors.brandPurple,
+    );
+    if (picked == null || !mounted) return;
+    final nextKey = _formatMonthKey(picked);
+    if (nextKey == _monthKey) return;
+    HapticFeedback.selectionClick();
+    _loadMonth(nextKey);
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadMonth(String monthKey, {bool showToast = false}) async {
+    setState(() {
+      _monthKey = monthKey;
+      _loading = true;
+    });
+    try {
+      final snap = await _service.loadMonth(monthKey: monthKey);
+      if (!mounted || _monthKey != monthKey) return;
+      setState(() {
+        _liveSnapshot = snap;
+        _loading = false;
+        if (!snap.access.allows(_perspective)) {
+          _perspective = snap.access.allowedPerspectives.isNotEmpty
+              ? snap.access.allowedPerspectives.first
+              : Tag4Perspective.personal;
+        }
+      });
+      if (showToast) {
+        showDunesToast(context, '已刷新 ${snap.monthLabel} 实时数据');
+      }
+    } catch (_) {
+      if (!mounted || _monthKey != monthKey) return;
+      setState(() => _loading = false);
+      if (showToast) {
+        showDunesToast(context, '刷新失败，请稍后重试');
+      }
+    }
+  }
+
+  Tag4MonthSnapshot get _data =>
+      _liveSnapshot ??
+      Tag4MonthSnapshot(
+        monthKey: _monthKey,
+        monthLabel: _monthKey,
+        totalDays: 30,
+        todayDay: DateTime.now().day.clamp(1, 30),
+        isLiveData: true,
+        hasPayrollData: false,
+        loadedSources: const <String>[],
+        userName: (widget.session.displayName ?? '').trim().isNotEmpty
+            ? widget.session.displayName!.trim()
+            : widget.session.phone,
+        userTitle: widget.session.departmentName.isNotEmpty
+            ? widget.session.departmentName
+            : '沙丘组织成员',
+        grade: '待评',
+        coefficient: 1.0,
+        grossSalary: 0,
+        netSalary: 0,
+        rewardPenaltyNet: 0,
+        payrollStatus: '正在同步沙丘实时数据...',
+        taskOnTimeRate: 100,
+        personalTags: const <String>['同步中'],
+        dimensions: const <Tag4DimensionScore>[
+          Tag4DimensionScore(
+            name: '任务交付力',
+            score: 80,
+            hint: '正在拉取千机任务数据...',
+            color: Color(0xFF7B5CD8),
+          ),
+          Tag4DimensionScore(
+            name: '协同响应力',
+            score: 80,
+            hint: '正在拉取审批协同数据...',
+            color: Color(0xFF3B6E96),
+          ),
+          Tag4DimensionScore(
+            name: '知识沉淀力',
+            score: 80,
+            hint: '正在拉取知识库数据...',
+            color: Color(0xFF2F8F7E),
+          ),
+          Tag4DimensionScore(
+            name: 'AI 提效力',
+            score: 80,
+            hint: '正在拉取会议与 AI 数据...',
+            color: Color(0xFFB07A2B),
+          ),
+        ],
+        salaryItems: const <Tag4SalaryItem>[],
+        rewardPenaltyRecords: const <Tag4RewardPenaltyRecord>[],
+        personalGantt: const <Tag4GanttItem>[],
+        teamName: '我的团队',
+        teamBudgetUsage: 0,
+        teamMembers: const <Tag4TeamMember>[],
+        pendingDecisions: const <Tag4PendingDecision>[],
+        teamGantt: const <Tag4GanttItem>[],
+        companyTotalPayroll: 0,
+        companyPayrollMom: 0,
+        companyHeadcount: 0,
+        companyRewardTotal: 0,
+        companyPenaltyTotal: 0,
+        companyEfficiencyRatio: '--',
+        departments: const <Tag4DepartmentSummary>[],
+        gradeDistribution: const <Tag4GradeBucket>[],
+        companyAlerts: const <Tag4CompanyAlert>[],
+        companyGantt: const <Tag4GanttItem>[],
+        companyDirectory: const <Tag4TeamMember>[],
+      );
+
+  Tag4Access get _access =>
+      _liveSnapshot?.access ?? Tag4Service.resolveSessionAccess(widget.session);
 
   void _toggleMask() {
     HapticFeedback.selectionClick();
@@ -55,7 +229,7 @@ class _Tag4CenterPageState extends State<Tag4CenterPage> {
   }
 
   void _selectPerspective(Tag4Perspective next) {
-    if (_perspective == next) return;
+    if (_perspective == next || !_access.allows(next)) return;
     HapticFeedback.selectionClick();
     setState(() => _perspective = next);
   }
@@ -85,6 +259,7 @@ class _Tag4CenterPageState extends State<Tag4CenterPage> {
       member: member,
       masked: _masked,
       monthLabel: _data.monthLabel,
+      avatarService: _avatarService,
       onClose: () => Navigator.of(context).pop(),
     );
     if (isWide) {
@@ -163,95 +338,132 @@ class _Tag4CenterPageState extends State<Tag4CenterPage> {
                       ),
                       const SizedBox(width: 2),
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '标签四',
-                              style: TextStyle(
-                                fontSize: 16.5,
-                                fontWeight: FontWeight.w700,
-                                color: ink,
-                                height: 1.15,
+                        child: Text(
+                          '标签四',
+                          style: TextStyle(
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w700,
+                            color: ink,
+                            height: 1.15,
+                          ),
+                        ),
+                      ),
+                      // 月份步进与原生年月选择器（对齐沙丘全局 DunesMonthPicker）
+                      Container(
+                        height: 32,
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.08)
+                              : DunesColors.brandPurpleSoft,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            InkWell(
+                              borderRadius: const BorderRadius.horizontal(
+                                left: Radius.circular(10),
+                              ),
+                              onTap: () => _stepMonth(-1),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 6,
+                                ),
+                                child: Icon(
+                                  Icons.chevron_left_rounded,
+                                  size: 16,
+                                  color: isDark
+                                      ? Colors.white70
+                                      : DunesColors.brandPurple,
+                                ),
                               ),
                             ),
-                            Text(
-                              '人才标签 · 工资核算 · 奖惩全景',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                color: sub,
-                                height: 1.2,
+                            InkWell(
+                              onTap: _openMonthPicker,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 4,
+                                  vertical: 6,
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    Icon(
+                                      Icons.calendar_today_rounded,
+                                      size: 12.5,
+                                      color: isDark
+                                          ? const Color(0xFFD2C2FF)
+                                          : DunesColors.brandPurple,
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      _monthKey,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: isDark
+                                            ? Colors.white
+                                            : DunesColors.brandPurpleDeep,
+                                        fontFeatures: _kTnum,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            InkWell(
+                              borderRadius: const BorderRadius.horizontal(
+                                right: Radius.circular(10),
+                              ),
+                              onTap: _canStepNextMonth
+                                  ? () => _stepMonth(1)
+                                  : null,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 6,
+                                ),
+                                child: Icon(
+                                  Icons.chevron_right_rounded,
+                                  size: 16,
+                                  color: _canStepNextMonth
+                                      ? (isDark
+                                            ? Colors.white70
+                                            : DunesColors.brandPurple)
+                                      : sub.withValues(alpha: 0.35),
+                                ),
                               ),
                             ),
                           ],
                         ),
                       ),
-                      // 月份切换胶囊
-                      PopupMenuButton<String>(
-                        tooltip: '切换月份',
-                        onSelected: (m) {
-                          HapticFeedback.selectionClick();
-                          setState(() => _monthKey = m);
-                        },
-                        itemBuilder: (_) => <PopupMenuEntry<String>>[
-                          for (final m in Tag4MockRepository.availableMonths)
-                            PopupMenuItem<String>(
-                              value: m,
-                              child: Row(
-                                children: [
-                                  Text(m),
-                                  if (m == _monthKey) ...[
-                                    const Spacer(),
-                                    const Icon(
-                                      Icons.check_rounded,
-                                      size: 16,
-                                      color: DunesColors.brandPurple,
-                                    ),
-                                  ],
-                                ],
-                              ),
+                      const SizedBox(width: 8),
+                      Tooltip(
+                        message: '刷新实时数据',
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: _loading
+                              ? null
+                              : () {
+                                  HapticFeedback.selectionClick();
+                                  _loadMonth(_monthKey, showToast: true);
+                                },
+                          child: Container(
+                            width: 32,
+                            height: 32,
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? Colors.white.withValues(alpha: 0.08)
+                                  : const Color(0xFFF1EEF8),
+                              borderRadius: BorderRadius.circular(10),
                             ),
-                        ],
-                        child: Container(
-                          height: 32,
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          decoration: BoxDecoration(
-                            color: isDark
-                                ? Colors.white.withValues(alpha: 0.08)
-                                : DunesColors.brandPurpleSoft,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.calendar_today_rounded,
-                                size: 13,
-                                color: isDark
-                                    ? const Color(0xFFD2C2FF)
-                                    : DunesColors.brandPurple,
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                _monthKey,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: isDark
-                                      ? Colors.white
-                                      : DunesColors.brandPurpleDeep,
-                                  fontFeatures: _kTnum,
-                                ),
-                              ),
-                              const SizedBox(width: 2),
-                              Icon(
-                                Icons.keyboard_arrow_down_rounded,
-                                size: 16,
-                                color: isDark
-                                    ? Colors.white70
-                                    : DunesColors.brandPurple,
-                              ),
-                            ],
+                            alignment: Alignment.center,
+                            child: Icon(
+                              Icons.refresh_rounded,
+                              size: 16,
+                              color: _loading ? sub : ink,
+                            ),
                           ),
                         ),
                       ),
@@ -283,20 +495,29 @@ class _Tag4CenterPageState extends State<Tag4CenterPage> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 10),
-                  // 三视角浮岛分段切换器
-                  Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 560),
-                      child: _PerspectiveSegmentedBar(
-                        current: _perspective,
-                        onSelect: _selectPerspective,
+                  if (_access.allowedPerspectives.length > 1) ...[
+                    const SizedBox(height: 10),
+                    // 按权限动态展示视角浮岛分段切换器（普通员工仅看本人时自动隐藏）
+                    Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 560),
+                        child: _PerspectiveSegmentedBar(
+                          current: _perspective,
+                          allowedPerspectives: _access.allowedPerspectives,
+                          onSelect: _selectPerspective,
+                        ),
                       ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),
+            if (_loading)
+              const LinearProgressIndicator(
+                minHeight: 2,
+                color: DunesColors.brandPurple,
+                backgroundColor: Color(0xFFEDE7FA),
+              ),
             // 主内容滚动区
             Expanded(
               child: LayoutBuilder(
@@ -318,9 +539,11 @@ class _Tag4CenterPageState extends State<Tag4CenterPage> {
                           switchOutCurve: Curves.easeInCubic,
                           child: KeyedSubtree(
                             key: ValueKey<String>(
-                              '${_perspective.name}-$_monthKey',
+                              '${(_access.allows(_perspective) ? _perspective : Tag4Perspective.personal).name}-$_monthKey',
                             ),
-                            child: switch (_perspective) {
+                            child: switch (_access.allows(_perspective)
+                                ? _perspective
+                                : Tag4Perspective.personal) {
                               Tag4Perspective.personal => _buildPersonalView(
                                 data,
                                 isWide: isWide,
@@ -352,7 +575,12 @@ class _Tag4CenterPageState extends State<Tag4CenterPage> {
   // 视角一：员工本人视角
   // ═══════════════════════════════════════════════════════════════════════════
   Widget _buildPersonalView(Tag4MonthSnapshot data, {required bool isWide}) {
-    final hero = _PersonalHeroCard(data: data, masked: _masked);
+    final hero = _PersonalHeroCard(
+      data: data,
+      masked: _masked,
+      session: widget.session,
+      avatarService: _avatarService,
+    );
     final dimensions = _DimensionsCard(dimensions: data.dimensions);
     final salary = _SalaryBreakdownCard(
       data: data,
@@ -374,35 +602,53 @@ class _Tag4CenterPageState extends State<Tag4CenterPage> {
       },
     );
 
+    final gantt = Tag4GanttChart(
+      title: '本月交付与奖惩甘特轴',
+      subtitle: '结合沙丘任务周期与奖惩触发节点，点击任意甘特条查看关联依据',
+      items: data.personalGantt,
+      totalDays: data.totalDays,
+      todayDay: data.todayDay,
+      masked: _masked,
+    );
+
     if (!isWide) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          hero,
+          Tag4StaggerReveal(index: 0, child: hero),
           const SizedBox(height: 14),
-          dimensions,
+          Tag4StaggerReveal(index: 1, child: gantt),
           const SizedBox(height: 14),
-          salary,
+          Tag4StaggerReveal(index: 2, child: dimensions),
           const SizedBox(height: 14),
-          rewards,
+          Tag4StaggerReveal(index: 3, child: salary),
+          const SizedBox(height: 14),
+          Tag4StaggerReveal(index: 4, child: rewards),
         ],
       );
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        hero,
+        Tag4StaggerReveal(index: 0, child: hero),
         const SizedBox(height: 16),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Expanded(flex: 5, child: dimensions),
-            const SizedBox(width: 16),
-            Expanded(flex: 6, child: salary),
-          ],
+        Tag4StaggerReveal(index: 1, child: gantt),
+        const SizedBox(height: 16),
+        Tag4StaggerReveal(
+          index: 2,
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Expanded(flex: 5, child: dimensions),
+                const SizedBox(width: 16),
+                Expanded(flex: 6, child: salary),
+              ],
+            ),
+          ),
         ),
         const SizedBox(height: 16),
-        rewards,
+        Tag4StaggerReveal(index: 3, child: rewards),
       ],
     );
   }
@@ -411,6 +657,7 @@ class _Tag4CenterPageState extends State<Tag4CenterPage> {
   // 视角二：主管团队视角
   // ═══════════════════════════════════════════════════════════════════════════
   Widget _buildManagerView(Tag4MonthSnapshot data, {required bool isWide}) {
+    final q = _searchQuery.trim().toLowerCase();
     final avgCoef = data.teamMembers.isEmpty
         ? 0.0
         : data.teamMembers.fold<double>(0, (s, m) => s + m.coefficient) /
@@ -420,51 +667,112 @@ class _Tag4CenterPageState extends State<Tag4CenterPage> {
       (s, m) => s + m.rewardPenaltyNet,
     );
     final filteredMembers = data.teamMembers.where((m) {
-      if (_teamFilter == 1) return m.coefficient >= 1.15;
-      if (_teamFilter == 2) return m.needsAttention;
+      if (_teamFilter == 1 && m.coefficient < 1.15) return false;
+      if (_teamFilter == 2 && !m.needsAttention) return false;
+      if (q.isNotEmpty) {
+        final hay =
+            '${m.name} ${m.role} ${m.department} ${m.grade} ${m.tags.join(' ')}'
+                .toLowerCase();
+        if (!hay.contains(q)) return false;
+      }
       return true;
     }).toList(growable: false);
+    final filteredGantt = q.isEmpty
+        ? data.teamGantt
+        : data.teamGantt.where((g) {
+            final hay = '${g.title} ${g.ownerLabel} ${g.detail}'.toLowerCase();
+            return hay.contains(q);
+          }).toList(growable: false);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
+        // 高阶检索栏：按成员姓名 / 岗位 / 标签 / 部门即时定位
+        Tag4StaggerReveal(
+          index: 0,
+          child: _Tag4SpotlightSearchBar(
+            controller: _searchController,
+            query: _searchQuery,
+            placeholder: _access.canViewExecutive
+                ? '搜索团队成员姓名、岗位、标签，或跨部门检索人员...'
+                : '搜索团队成员姓名、岗位或标签...',
+            departments: _access.canViewExecutive
+                ? data.departments
+                : const <Tag4DepartmentSummary>[],
+            allMembers: _access.canViewExecutive
+                ? data.companyDirectory
+                : data.teamMembers,
+            selectedDeptName: _selectedDeptName,
+            masked: _masked,
+            avatarService: _avatarService,
+            showDepartmentChips: false,
+            onQueryChanged: (v) => setState(() => _searchQuery = v),
+            onSelectDept: (name) {
+              if (!_access.canViewExecutive) return;
+              setState(() {
+                _selectedDeptName = name;
+                _perspective = Tag4Perspective.executive;
+              });
+            },
+            onSelectMember: _showMemberDetail,
+          ),
+        ),
+        const SizedBox(height: 14),
         // 团队 KPI 四格
-        _KpiStrip(
-          isWide: isWide,
-          items: <_KpiTileData>[
-            _KpiTileData(
-              label: '团队人数',
-              value: '${data.teamMembers.length} 人',
-              sub: data.teamName,
-              accent: DunesColors.brandPurple,
-            ),
-            _KpiTileData(
-              label: '平均绩效系数',
-              value: avgCoef.toStringAsFixed(2),
-              sub: '高潜占比 50%',
-              accent: const Color(0xFF3B6E96),
-            ),
-            _KpiTileData(
-              label: '薪酬预算执行',
-              value: '${(data.teamBudgetUsage * 100).toStringAsFixed(1)}%',
-              sub: '处于健康区间',
-              accent: const Color(0xFF2F8F7E),
-            ),
-            _KpiTileData(
-              label: '团队奖惩净额',
-              value: formatTag4Currency(
-                teamRpNet,
-                masked: _masked,
-                showSign: true,
+        Tag4StaggerReveal(
+          index: 0,
+          child: _KpiStrip(
+            isWide: isWide,
+            items: <_KpiTileData>[
+              _KpiTileData(
+                label: '团队人数',
+                value: '${data.teamMembers.length} 人',
+                sub: data.teamName,
+                accent: DunesColors.brandPurple,
               ),
-              sub: '激励占比 93%',
-              accent: const Color(0xFFB07A2B),
-            ),
-          ],
+              _KpiTileData(
+                label: '平均绩效系数',
+                value: avgCoef.toStringAsFixed(2),
+                sub: '高潜占比 50%',
+                accent: const Color(0xFF3B6E96),
+              ),
+              _KpiTileData(
+                label: '薪酬预算执行',
+                value: '${(data.teamBudgetUsage * 100).toStringAsFixed(1)}%',
+                sub: '处于健康区间',
+                accent: const Color(0xFF2F8F7E),
+              ),
+              _KpiTileData(
+                label: '团队奖惩净额',
+                value: formatTag4Currency(
+                  teamRpNet,
+                  masked: _masked,
+                  showSign: true,
+                ),
+                sub: '激励占比 93%',
+                accent: const Color(0xFFB07A2B),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        // 团队排期与负荷甘特图
+        Tag4StaggerReveal(
+          index: 1,
+          child: Tag4GanttChart(
+            title: q.isEmpty ? '团队排期与负荷甘特图' : '团队排期甘特图 · 已筛选 "${_searchQuery.trim()}"',
+            subtitle: '按成员并行展示当月主线任务、负荷率与奖惩节点，便于及时平衡资源',
+            items: filteredGantt.isEmpty ? data.teamGantt : filteredGantt,
+            totalDays: data.totalDays,
+            todayDay: data.todayDay,
+            masked: _masked,
+          ),
         ),
         const SizedBox(height: 16),
         // 待主管确认的奖惩提报
-        _SectionCard(
+        Tag4StaggerReveal(
+          index: 2,
+          child: _SectionCard(
           title: '待主管确认 · 奖惩提报',
           subtitle: '审批通过后自动计入当月标签四薪酬核算',
           trailing: _CountBadge(count: data.pendingDecisions.length),
@@ -505,27 +813,27 @@ class _Tag4CenterPageState extends State<Tag4CenterPage> {
             ],
           ),
         ),
+        ),
         const SizedBox(height: 16),
-        // 团队成员标签与奖惩排行榜
-        _SectionCard(
-          title: '成员标签与奖惩画像',
-          subtitle: '点击任意成员查看四维标签、工资与奖惩详情',
-          trailing: _FilterChipRow(
-            labels: const <String>['全部', '高潜激励', '需关注'],
-            selectedIndex: _teamFilter,
-            onSelect: (v) => setState(() => _teamFilter = v),
-          ),
-          child: Column(
-            children: <Widget>[
-              for (var i = 0; i < filteredMembers.length; i++) ...[
-                if (i > 0) const SizedBox(height: 10),
-                _TeamMemberRow(
-                  member: filteredMembers[i],
-                  masked: _masked,
-                  onTap: () => _showMemberDetail(filteredMembers[i]),
-                ),
-              ],
-            ],
+        // 团队成员标签与奖惩排行榜（分页紧凑网格 + 真实头像）
+        Tag4StaggerReveal(
+          index: 3,
+          child: _SectionCard(
+            title: '成员标签与奖惩画像',
+            subtitle: '点击任意成员查看四维雷达、工资与奖惩详情',
+            trailing: _FilterChipRow(
+              labels: const <String>['全部', '高潜激励', '需关注'],
+              selectedIndex: _teamFilter,
+              onSelect: (v) => setState(() => _teamFilter = v),
+            ),
+            child: _PaginatedMemberDirectory(
+              members: filteredMembers,
+              masked: _masked,
+              isWide: isWide,
+              avatarService: _avatarService,
+              emptyText: '暂无符合条件的团队成员',
+              onTapMember: _showMemberDetail,
+            ),
           ),
         ),
       ],
@@ -545,45 +853,106 @@ class _Tag4CenterPageState extends State<Tag4CenterPage> {
         : data.departments
               .where((d) => d.name == _selectedDeptName)
               .firstOrNull;
+    final q = _searchQuery.trim().toLowerCase();
+    final scopedMembers = data.companyDirectory.where((m) {
+      if (selectedDept != null && m.department != selectedDept.name) {
+        return false;
+      }
+      if (q.isNotEmpty) {
+        final hay =
+            '${m.name} ${m.role} ${m.department} ${m.grade} ${m.tags.join(' ')}'
+                .toLowerCase();
+        if (!hay.contains(q)) return false;
+      }
+      return true;
+    }).toList(growable: false);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        _ExecutiveHeroCard(
-          data: data,
-          masked: _masked,
-          onCopySummary: () => _copyExecutiveSummary(data),
+        // 老板 / HR 组织全局搜索与部门聚焦栏
+        Tag4StaggerReveal(
+          index: 0,
+          child: _Tag4SpotlightSearchBar(
+            controller: _searchController,
+            query: _searchQuery,
+            placeholder: '搜索任意部门或员工姓名、岗位、绩效档位...',
+            departments: data.departments,
+            allMembers: data.companyDirectory,
+            selectedDeptName: _selectedDeptName,
+            masked: _masked,
+            avatarService: _avatarService,
+            showDepartmentChips: true,
+            onQueryChanged: (v) => setState(() => _searchQuery = v),
+            onSelectDept: (name) => setState(() => _selectedDeptName = name),
+            onSelectMember: _showMemberDetail,
+          ),
+        ),
+        const SizedBox(height: 14),
+        if (selectedDept != null) ...[
+          _DepartmentFocusBanner(
+            dept: selectedDept,
+            masked: _masked,
+            onClear: () => setState(() => _selectedDeptName = null),
+          ),
+          const SizedBox(height: 14),
+        ],
+        Tag4StaggerReveal(
+          index: 1,
+          child: _ExecutiveHeroCard(
+            data: data,
+            masked: _masked,
+            onCopySummary: () => _copyExecutiveSummary(data),
+          ),
+        ),
+        const SizedBox(height: 16),
+        Tag4StaggerReveal(
+          index: 2,
+          child: Tag4GanttChart(
+            title: selectedDept == null
+                ? '全公司战略、部门交付与薪酬结算全景甘特图'
+                : '${selectedDept.name} · 专项与交付甘特图',
+            subtitle: '按「经营战略 / 部门交付 / 薪酬结算」多维泳道全景监控公司执行进度、奖惩节点与发薪节奏',
+            items: data.companyGantt,
+            totalDays: data.totalDays,
+            todayDay: data.todayDay,
+            masked: _masked,
+            enableCategoryFilter: true,
+            focusDepartment: _selectedDeptName,
+          ),
         ),
         const SizedBox(height: 16),
         if (isWide)
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Expanded(
-                flex: 6,
-                child: _DepartmentPayrollCard(
-                  departments: data.departments,
-                  maxPayroll: maxDeptPayroll,
-                  selectedName: _selectedDeptName,
-                  masked: _masked,
-                  onSelect: (name) => setState(
-                    () =>
-                        _selectedDeptName = _selectedDeptName == name
-                            ? null
-                            : name,
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Expanded(
+                  flex: 6,
+                  child: _DepartmentPayrollCard(
+                    departments: data.departments,
+                    maxPayroll: maxDeptPayroll,
+                    selectedName: _selectedDeptName,
+                    masked: _masked,
+                    onSelect: (name) => setState(
+                      () =>
+                          _selectedDeptName = _selectedDeptName == name
+                              ? null
+                              : name,
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                flex: 5,
-                child: _GradeDistributionCard(
-                  buckets: data.gradeDistribution,
-                  selectedDept: selectedDept,
-                  masked: _masked,
+                const SizedBox(width: 16),
+                Expanded(
+                  flex: 5,
+                  child: _GradeDistributionCard(
+                    buckets: data.gradeDistribution,
+                    selectedDept: selectedDept,
+                    masked: _masked,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           )
         else ...[
           _DepartmentPayrollCard(
@@ -603,6 +972,22 @@ class _Tag4CenterPageState extends State<Tag4CenterPage> {
             masked: _masked,
           ),
         ],
+        const SizedBox(height: 16),
+        _SectionCard(
+          title: selectedDept == null
+              ? '组织成员标签与薪酬速查'
+              : '${selectedDept.name} · 成员标签与薪酬明细',
+          subtitle: '点击任意成员查看四维雷达画像、本月实发与奖惩明细',
+          trailing: _CountBadge(count: scopedMembers.length, suffix: '人'),
+          child: _PaginatedMemberDirectory(
+            members: scopedMembers,
+            masked: _masked,
+            isWide: isWide,
+            avatarService: _avatarService,
+            emptyText: '未找到匹配的成员，请尝试更换部门或关键词',
+            onTapMember: _showMemberDetail,
+          ),
+        ),
         const SizedBox(height: 16),
         _SectionCard(
           title: '公司级奖惩通报与风险预警',
@@ -627,10 +1012,12 @@ class _Tag4CenterPageState extends State<Tag4CenterPage> {
 class _PerspectiveSegmentedBar extends StatelessWidget {
   const _PerspectiveSegmentedBar({
     required this.current,
+    required this.allowedPerspectives,
     required this.onSelect,
   });
 
   final Tag4Perspective current;
+  final List<Tag4Perspective> allowedPerspectives;
   final ValueChanged<Tag4Perspective> onSelect;
 
   static const _tabs = <(Tag4Perspective, String, IconData)>[
@@ -642,6 +1029,10 @@ class _PerspectiveSegmentedBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final visibleTabs = _tabs
+        .where((t) => allowedPerspectives.contains(t.$1))
+        .toList(growable: false);
+    if (visibleTabs.length <= 1) return const SizedBox.shrink();
     return Container(
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
@@ -652,7 +1043,7 @@ class _PerspectiveSegmentedBar extends StatelessWidget {
       ),
       child: Row(
         children: <Widget>[
-          for (final (tab, label, icon) in _tabs)
+          for (final (tab, label, icon) in visibleTabs)
             Expanded(
               child: GestureDetector(
                 onTap: () => onSelect(tab),
@@ -714,10 +1105,17 @@ class _PerspectiveSegmentedBar extends StatelessWidget {
 // 员工视角组件
 // ═════════════════════════════════════════════════════════════════════════════
 class _PersonalHeroCard extends StatelessWidget {
-  const _PersonalHeroCard({required this.data, required this.masked});
+  const _PersonalHeroCard({
+    required this.data,
+    required this.masked,
+    required this.session,
+    required this.avatarService,
+  });
 
   final Tag4MonthSnapshot data;
   final bool masked;
+  final AuthSession session;
+  final ConversationService avatarService;
 
   @override
   Widget build(BuildContext context) {
@@ -748,17 +1146,15 @@ class _PersonalHeroCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              CircleAvatar(
-                radius: 20,
-                backgroundColor: Colors.white.withValues(alpha: 0.16),
-                child: Text(
-                  data.userName.characters.first,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.white,
-                  ),
-                ),
+              ImUserAvatar(
+                initial: data.userName.characters.first,
+                seed: session.userId,
+                size: 42,
+                avatarPreset: session.avatarPreset,
+                avatarUrl: session.avatarUrl,
+                avatarService: avatarService,
+                fallbackBackground: Colors.white.withValues(alpha: 0.16),
+                fallbackForeground: Colors.white,
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -815,7 +1211,23 @@ class _PersonalHeroCard extends StatelessWidget {
             children: <Widget>[
               _HeroStat(
                 label: '${data.monthLabel} 实发薪资',
-                value: formatTag4Currency(data.netSalary, masked: masked),
+                value: masked
+                    ? '¥****'
+                    : (data.hasPayrollData
+                          ? formatTag4Currency(data.netSalary, masked: false)
+                          : '待同步'),
+                valueWidget: !masked && data.hasPayrollData
+                    ? Tag4AnimatedCurrency(
+                        value: data.netSalary,
+                        masked: false,
+                        style: const TextStyle(
+                          fontSize: 26,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                          height: 1.15,
+                        ),
+                      )
+                    : null,
                 large: true,
               ),
               _HeroStat(
@@ -825,15 +1237,22 @@ class _PersonalHeroCard extends StatelessWidget {
                   masked: masked,
                   showSign: true,
                 ),
+                valueWidget: Tag4AnimatedCurrency(
+                  value: data.rewardPenaltyNet,
+                  masked: masked,
+                  showSign: true,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF7CE8AE),
+                    height: 1.15,
+                  ),
+                ),
                 valueColor: const Color(0xFF7CE8AE),
               ),
               _HeroStat(
                 label: '任务按期率',
                 value: '${data.taskOnTimeRate}%',
-              ),
-              _HeroStat(
-                label: '全勤出勤率',
-                value: '${data.attendanceRate}%',
               ),
             ],
           ),
@@ -873,12 +1292,14 @@ class _HeroStat extends StatelessWidget {
   const _HeroStat({
     required this.label,
     required this.value,
+    this.valueWidget,
     this.large = false,
     this.valueColor = Colors.white,
   });
 
   final String label;
   final String value;
+  final Widget? valueWidget;
   final bool large;
   final Color valueColor;
 
@@ -895,16 +1316,17 @@ class _HeroStat extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 3),
-        Text(
-          value,
-          style: TextStyle(
-            fontSize: large ? 26 : 18,
-            fontWeight: FontWeight.w700,
-            color: valueColor,
-            fontFeatures: _kTnum,
-            height: 1.15,
-          ),
-        ),
+        valueWidget ??
+            Text(
+              value,
+              style: TextStyle(
+                fontSize: large ? 26 : 18,
+                fontWeight: FontWeight.w700,
+                color: valueColor,
+                fontFeatures: _kTnum,
+                height: 1.15,
+              ),
+            ),
       ],
     );
   }
@@ -925,11 +1347,13 @@ class _DimensionsCard extends StatelessWidget {
 
     return _SectionCard(
       title: '沙丘四维标签画像',
-      subtitle: '结合任务交付、协同审批、知识沉淀与 AI 提效自动聚合',
+      subtitle: '动态雷达形变对比 · 点击顶点可高亮查看各维度依据',
       child: Column(
         children: <Widget>[
+          Center(child: Tag4RadarChart(dimensions: dimensions, size: 196)),
+          const SizedBox(height: 16),
           for (var i = 0; i < dimensions.length; i++) ...[
-            if (i > 0) const SizedBox(height: 14),
+            if (i > 0) const SizedBox(height: 12),
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -958,15 +1382,25 @@ class _DimensionsCard extends StatelessWidget {
                 const SizedBox(height: 6),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(99),
-                  child: LinearProgressIndicator(
-                    value: (dimensions[i].score / 100).clamp(0.0, 1.0),
-                    minHeight: 7,
-                    backgroundColor: dimensions[i].color.withValues(
-                      alpha: isDark ? 0.18 : 0.12,
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween<double>(
+                      begin: 0,
+                      end: (dimensions[i].score / 100).clamp(0.0, 1.0),
                     ),
-                    valueColor: AlwaysStoppedAnimation<Color>(
-                      dimensions[i].color,
-                    ),
+                    duration: Duration(milliseconds: 480 + i * 70),
+                    curve: Curves.easeOutCubic,
+                    builder: (context, v, _) {
+                      return LinearProgressIndicator(
+                        value: v,
+                        minHeight: 7,
+                        backgroundColor: dimensions[i].color.withValues(
+                          alpha: isDark ? 0.18 : 0.12,
+                        ),
+                        valueColor: AlwaysStoppedAnimation<Color>(
+                          dimensions[i].color,
+                        ),
+                      );
+                    },
                   ),
                 ),
                 const SizedBox(height: 4),
@@ -1029,10 +1463,20 @@ class _SalaryBreakdownCard extends StatelessWidget {
           textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
         ),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // 堆叠结构比例条
+      child: data.salaryItems.isEmpty
+          ? Padding(
+              padding: const EdgeInsets.symmetric(vertical: 18),
+              child: Center(
+                child: Text(
+                  data.payrollStatus,
+                  style: TextStyle(fontSize: 12.5, color: sub),
+                ),
+              ),
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // 堆叠结构比例条
           if (totalIncome > 0) ...[
             ClipRRect(
               borderRadius: BorderRadius.circular(99),
@@ -1529,11 +1973,13 @@ class _TeamMemberRow extends StatelessWidget {
   const _TeamMemberRow({
     required this.member,
     required this.masked,
+    required this.avatarService,
     required this.onTap,
   });
 
   final Tag4TeamMember member;
   final bool masked;
+  final ConversationService avatarService;
   final VoidCallback onTap;
 
   @override
@@ -1568,23 +2014,22 @@ class _TeamMemberRow extends StatelessWidget {
         ),
         child: Row(
           children: [
-            CircleAvatar(
-              radius: 19,
-              backgroundColor: member.needsAttention
+            ImUserAvatar(
+              initial: member.name.characters.first,
+              seed: member.userId != 0 ? member.userId : member.name.hashCode,
+              size: 38,
+              avatarPreset: member.avatarPreset,
+              avatarObjectKey: member.avatarObjectKey,
+              avatarUrl: member.avatarUrl,
+              avatarService: avatarService,
+              fallbackBackground: member.needsAttention
                   ? const Color(0xFFC2453A).withValues(alpha: 0.14)
                   : DunesColors.brandPurple.withValues(alpha: 0.14),
-              child: Text(
-                member.name.characters.first,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: member.needsAttention
-                      ? const Color(0xFFC2453A)
-                      : DunesColors.brandPurple,
-                ),
-              ),
+              fallbackForeground: member.needsAttention
+                  ? const Color(0xFFC2453A)
+                  : DunesColors.brandPurple,
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 11),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1600,9 +2045,13 @@ class _TeamMemberRow extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(width: 6),
-                      Text(
-                        member.role,
-                        style: TextStyle(fontSize: 11.5, color: sub),
+                      Flexible(
+                        child: Text(
+                          member.role,
+                          style: TextStyle(fontSize: 11.5, color: sub),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ],
                   ),
@@ -1682,12 +2131,14 @@ class _MemberDetailCard extends StatelessWidget {
     required this.member,
     required this.masked,
     required this.monthLabel,
+    required this.avatarService,
     required this.onClose,
   });
 
   final Tag4TeamMember member;
   final bool masked;
   final String monthLabel;
+  final ConversationService avatarService;
   final VoidCallback onClose;
 
   @override
@@ -1703,7 +2154,7 @@ class _MemberDetailCard extends StatelessWidget {
       color: bg,
       borderRadius: BorderRadius.circular(20),
       clipBehavior: Clip.antiAlias,
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1711,19 +2162,20 @@ class _MemberDetailCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                CircleAvatar(
-                  radius: 20,
-                  backgroundColor: DunesColors.brandPurple.withValues(
+                ImUserAvatar(
+                  initial: member.name.characters.first,
+                  seed: member.userId != 0
+                      ? member.userId
+                      : member.name.hashCode,
+                  size: 42,
+                  avatarPreset: member.avatarPreset,
+                  avatarObjectKey: member.avatarObjectKey,
+                  avatarUrl: member.avatarUrl,
+                  avatarService: avatarService,
+                  fallbackBackground: DunesColors.brandPurple.withValues(
                     alpha: 0.16,
                   ),
-                  child: Text(
-                    member.name.characters.first,
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: DunesColors.brandPurple,
-                    ),
-                  ),
+                  fallbackForeground: DunesColors.brandPurple,
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -1739,7 +2191,7 @@ class _MemberDetailCard extends StatelessWidget {
                         ),
                       ),
                       Text(
-                        '$monthLabel 个人标签四详情',
+                        '${member.department} · $monthLabel 个人标签四详情',
                         style: TextStyle(fontSize: 12, color: sub),
                       ),
                     ],
@@ -1750,6 +2202,38 @@ class _MemberDetailCard extends StatelessWidget {
                   icon: Icon(Icons.close_rounded, size: 19, color: sub),
                 ),
               ],
+            ),
+            const SizedBox(height: 12),
+            Center(
+              child: Tag4RadarChart(
+                size: 164,
+                dimensions: <Tag4DimensionScore>[
+                  Tag4DimensionScore(
+                    name: '任务交付力',
+                    score: member.onTimeRate.clamp(68, 99),
+                    hint: '主任务按期完成率 ${member.onTimeRate}%',
+                    color: const Color(0xFF7B5CD8),
+                  ),
+                  Tag4DimensionScore(
+                    name: '协同响应力',
+                    score: (member.onTimeRate - 2).clamp(72, 98),
+                    hint: '审批响应与跨部门协同效率稳定',
+                    color: const Color(0xFF3B6E96),
+                  ),
+                  Tag4DimensionScore(
+                    name: '知识沉淀力',
+                    score: ((member.coefficient * 76).round()).clamp(70, 96),
+                    hint: '知识库文档贡献与会议复盘闭环',
+                    color: const Color(0xFF2F8F7E),
+                  ),
+                  Tag4DimensionScore(
+                    name: 'AI 提效力',
+                    score: ((member.coefficient * 79).round()).clamp(72, 98),
+                    hint: '结合沙丘 AI 工具提升日常产出效率',
+                    color: const Color(0xFFB07A2B),
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: 14),
             Row(
@@ -1946,6 +2430,16 @@ class _ExecutiveHeroCard extends StatelessWidget {
                   data.companyTotalPayroll,
                   masked: masked,
                 ),
+                valueWidget: Tag4AnimatedCurrency(
+                  value: data.companyTotalPayroll,
+                  masked: masked,
+                  style: const TextStyle(
+                    fontSize: 26,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                    height: 1.15,
+                  ),
+                ),
                 large: true,
               ),
               _HeroStat(
@@ -1972,7 +2466,7 @@ class _ExecutiveHeroCard extends StatelessWidget {
   }
 }
 
-class _DepartmentPayrollCard extends StatelessWidget {
+class _DepartmentPayrollCard extends StatefulWidget {
   const _DepartmentPayrollCard({
     required this.departments,
     required this.maxPayroll,
@@ -1988,7 +2482,22 @@ class _DepartmentPayrollCard extends StatelessWidget {
   final ValueChanged<String> onSelect;
 
   @override
+  State<_DepartmentPayrollCard> createState() => _DepartmentPayrollCardState();
+}
+
+class _DepartmentPayrollCardState extends State<_DepartmentPayrollCard> {
+  bool _expanded = false;
+
+  @override
   Widget build(BuildContext context) {
+    final departments = widget.departments;
+    final maxPayroll = widget.maxPayroll;
+    final selectedName = widget.selectedName;
+    final masked = widget.masked;
+    final onSelect = widget.onSelect;
+    final visible = _expanded || departments.length <= 5
+        ? departments
+        : departments.take(5).toList(growable: false);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final ink = isDark ? Colors.white : const Color(0xFF1D1B29);
     final sub = isDark
@@ -1998,24 +2507,40 @@ class _DepartmentPayrollCard extends StatelessWidget {
     return _SectionCard(
       title: '各部门薪酬与奖惩对比',
       subtitle: '点击部门可高亮查看右侧对应摘要',
+      trailing: departments.length > 5
+          ? TextButton(
+              onPressed: () => setState(() => _expanded = !_expanded),
+              style: TextButton.styleFrom(
+                foregroundColor: DunesColors.brandPurple,
+                visualDensity: VisualDensity.compact,
+                textStyle: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              child: Text(
+                _expanded ? '收起' : '全部 ${departments.length} 部门',
+              ),
+            )
+          : null,
       child: Column(
         children: <Widget>[
-          for (var i = 0; i < departments.length; i++) ...[
+          for (var i = 0; i < visible.length; i++) ...[
             if (i > 0) const SizedBox(height: 10),
             InkWell(
               borderRadius: BorderRadius.circular(12),
-              onTap: () => onSelect(departments[i].name),
+              onTap: () => onSelect(visible[i].name),
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 160),
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: selectedName == departments[i].name
-                      ? departments[i].color.withValues(alpha: 0.12)
+                  color: selectedName == visible[i].name
+                      ? visible[i].color.withValues(alpha: 0.12)
                       : Colors.transparent,
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(
-                    color: selectedName == departments[i].name
-                        ? departments[i].color.withValues(alpha: 0.45)
+                    color: selectedName == visible[i].name
+                        ? visible[i].color.withValues(alpha: 0.45)
                         : Colors.transparent,
                   ),
                 ),
@@ -2025,7 +2550,7 @@ class _DepartmentPayrollCard extends StatelessWidget {
                     Row(
                       children: [
                         Text(
-                          departments[i].name,
+                          visible[i].name,
                           style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w600,
@@ -2034,7 +2559,7 @@ class _DepartmentPayrollCard extends StatelessWidget {
                         ),
                         const SizedBox(width: 6),
                         Text(
-                          '${departments[i].headcount}人 · 均系 ${departments[i].avgCoefficient.toStringAsFixed(2)}',
+                          '${visible[i].headcount}人 · 均系 ${visible[i].avgCoefficient.toStringAsFixed(2)}',
                           style: TextStyle(
                             fontSize: 11,
                             color: sub,
@@ -2044,7 +2569,7 @@ class _DepartmentPayrollCard extends StatelessWidget {
                         const Spacer(),
                         Text(
                           formatTag4Currency(
-                            departments[i].totalPayroll,
+                            visible[i].totalPayroll,
                             masked: masked,
                           ),
                           style: TextStyle(
@@ -2060,16 +2585,16 @@ class _DepartmentPayrollCard extends StatelessWidget {
                     ClipRRect(
                       borderRadius: BorderRadius.circular(99),
                       child: LinearProgressIndicator(
-                        value: (departments[i].totalPayroll / maxPayroll).clamp(
+                        value: (visible[i].totalPayroll / maxPayroll).clamp(
                           0.05,
                           1.0,
                         ),
                         minHeight: 7,
-                        backgroundColor: departments[i].color.withValues(
+                        backgroundColor: visible[i].color.withValues(
                           alpha: 0.12,
                         ),
                         valueColor: AlwaysStoppedAnimation<Color>(
-                          departments[i].color,
+                          visible[i].color,
                         ),
                       ),
                     ),
@@ -2077,12 +2602,12 @@ class _DepartmentPayrollCard extends StatelessWidget {
                     Row(
                       children: [
                         Text(
-                          '标签：#${departments[i].topTag}',
+                          '标签：#${visible[i].topTag}',
                           style: TextStyle(fontSize: 11, color: sub),
                         ),
                         const Spacer(),
                         Text(
-                          '奖惩净额 ${formatTag4Currency(departments[i].netRewardPenalty, masked: masked, showSign: true)}',
+                          '奖惩净额 ${formatTag4Currency(visible[i].netRewardPenalty, masked: masked, showSign: true)}',
                           style: const TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w600,
@@ -2509,9 +3034,10 @@ class _FilterChipRow extends StatelessWidget {
 }
 
 class _CountBadge extends StatelessWidget {
-  const _CountBadge({required this.count});
+  const _CountBadge({required this.count, this.suffix = '项待处理'});
 
   final int count;
+  final String suffix;
 
   @override
   Widget build(BuildContext context) {
@@ -2522,7 +3048,7 @@ class _CountBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(99),
       ),
       child: Text(
-        '$count 项待处理',
+        '$count $suffix',
         style: const TextStyle(
           fontSize: 11,
           fontWeight: FontWeight.w700,
@@ -2554,6 +3080,743 @@ class _StatusPill extends StatelessWidget {
           fontWeight: FontWeight.w700,
           color: color,
           fontFeatures: _kTnum,
+        ),
+      ),
+    );
+  }
+}
+
+/// 高阶 Spotlight 风格部门 / 成员即时检索与范围切换栏。
+class _Tag4SpotlightSearchBar extends StatelessWidget {
+  const _Tag4SpotlightSearchBar({
+    required this.controller,
+    required this.query,
+    required this.placeholder,
+    required this.departments,
+    required this.allMembers,
+    required this.selectedDeptName,
+    required this.masked,
+    required this.avatarService,
+    required this.showDepartmentChips,
+    required this.onQueryChanged,
+    required this.onSelectDept,
+    required this.onSelectMember,
+  });
+
+  final TextEditingController controller;
+  final String query;
+  final String placeholder;
+  final List<Tag4DepartmentSummary> departments;
+  final List<Tag4TeamMember> allMembers;
+  final String? selectedDeptName;
+  final bool masked;
+  final ConversationService avatarService;
+  final bool showDepartmentChips;
+  final ValueChanged<String> onQueryChanged;
+  final ValueChanged<String?> onSelectDept;
+  final ValueChanged<Tag4TeamMember> onSelectMember;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final surface = isDark ? const Color(0xFF1A1728) : Colors.white;
+    final ink = isDark ? Colors.white : const Color(0xFF1D1B29);
+    final sub = isDark
+        ? Colors.white.withValues(alpha: 0.62)
+        : const Color(0xFF6B6680);
+    final q = query.trim().toLowerCase();
+
+    final matchedDepts = q.isEmpty
+        ? const <Tag4DepartmentSummary>[]
+        : departments
+              .where((d) => d.name.toLowerCase().contains(q))
+              .toList(growable: false);
+    final matchedMembers = q.isEmpty
+        ? const <Tag4TeamMember>[]
+        : allMembers
+              .where((m) {
+                final hay =
+                    '${m.name} ${m.role} ${m.department} ${m.grade} ${m.tags.join(' ')}'
+                        .toLowerCase();
+                return hay.contains(q);
+              })
+              .take(6)
+              .toList(growable: false);
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: q.isNotEmpty
+              ? DunesColors.brandPurple.withValues(alpha: 0.42)
+              : (isDark
+                    ? Colors.white.withValues(alpha: 0.08)
+                    : const Color(0xFFEAE5F5)),
+        ),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: DunesColors.brandPurple.withValues(
+              alpha: q.isNotEmpty ? 0.12 : 0.04,
+            ),
+            blurRadius: q.isNotEmpty ? 20 : 12,
+            offset: const Offset(0, 5),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: <Color>[Color(0xFF7B5CD8), Color(0xFF5A458F)],
+                  ),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(
+                  Icons.search_rounded,
+                  size: 18,
+                  color: Colors.white,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: TextField(
+                  controller: controller,
+                  onChanged: onQueryChanged,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w500,
+                    color: ink,
+                  ),
+                  decoration: InputDecoration(
+                    hintText: placeholder,
+                    hintStyle: TextStyle(fontSize: 13, color: sub),
+                    isDense: true,
+                    border: InputBorder.none,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 6),
+                  ),
+                ),
+              ),
+              if (q.isNotEmpty) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: DunesColors.brandPurple.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                  child: Text(
+                    '命中 ${matchedDepts.length + matchedMembers.length}',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: DunesColors.brandPurple,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                IconButton(
+                  onPressed: () {
+                    controller.clear();
+                    onQueryChanged('');
+                  },
+                  icon: Icon(Icons.close_rounded, size: 17, color: sub),
+                  visualDensity: VisualDensity.compact,
+                  tooltip: '清空搜索',
+                ),
+              ],
+            ],
+          ),
+          if (showDepartmentChips) ...[
+            const SizedBox(height: 10),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: <Widget>[
+                  _DeptFilterPill(
+                    label: '全部部门',
+                    selected: selectedDeptName == null,
+                    onTap: () => onSelectDept(null),
+                  ),
+                  for (final dept in departments) ...[
+                    const SizedBox(width: 7),
+                    _DeptFilterPill(
+                      label: '${dept.name} (${dept.headcount})',
+                      selected: selectedDeptName == dept.name,
+                      onTap: () => onSelectDept(
+                        selectedDeptName == dept.name ? null : dept.name,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+          // 即时匹配浮层（部门 + 人员）
+          AnimatedSize(
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOutCubic,
+            child: q.isEmpty
+                ? const SizedBox.shrink()
+                : Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Divider(
+                          height: 1,
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.08)
+                              : const Color(0xFFEEEAF7),
+                        ),
+                        const SizedBox(height: 10),
+                        if (matchedDepts.isEmpty && matchedMembers.isEmpty)
+                          Text(
+                            '未找到匹配「$query」的部门或成员，试试搜索“研发”、“增长”、“林知夏”或“S”。',
+                            style: TextStyle(fontSize: 12, color: sub),
+                          )
+                        else ...[
+                          if (matchedDepts.isNotEmpty) ...[
+                            Text(
+                              '匹配部门（点击聚焦全视角）',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: sub,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: <Widget>[
+                                for (final d in matchedDepts)
+                                  ActionChip(
+                                    avatar: const Icon(
+                                      Icons.apartment_rounded,
+                                      size: 15,
+                                      color: DunesColors.brandPurple,
+                                    ),
+                                    label: Text(
+                                      '${d.name} · ${d.headcount}人 · 均系 ${d.avgCoefficient.toStringAsFixed(2)}',
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    onPressed: () => onSelectDept(d.name),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                          ],
+                          if (matchedMembers.isNotEmpty) ...[
+                            Text(
+                              '匹配成员（点击查看个人 360° 雷达与薪酬详情）',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: sub,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            for (var i = 0; i < matchedMembers.length; i++) ...[
+                              if (i > 0) const SizedBox(height: 6),
+                              InkWell(
+                                borderRadius: BorderRadius.circular(12),
+                                onTap: () => onSelectMember(matchedMembers[i]),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 8,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: isDark
+                                        ? Colors.white.withValues(alpha: 0.04)
+                                        : const Color(0xFFF8F6FD),
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Row(
+                                    children: <Widget>[
+                                      ImUserAvatar(
+                                        initial: matchedMembers[i]
+                                            .name
+                                            .characters
+                                            .first,
+                                        seed: matchedMembers[i].userId != 0
+                                            ? matchedMembers[i].userId
+                                            : matchedMembers[i].name.hashCode,
+                                        size: 30,
+                                        avatarPreset:
+                                            matchedMembers[i].avatarPreset,
+                                        avatarObjectKey:
+                                            matchedMembers[i].avatarObjectKey,
+                                        avatarUrl: matchedMembers[i].avatarUrl,
+                                        avatarService: avatarService,
+                                        fallbackBackground: DunesColors
+                                            .brandPurple
+                                            .withValues(alpha: 0.14),
+                                        fallbackForeground:
+                                            DunesColors.brandPurple,
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: <Widget>[
+                                            Row(
+                                              children: <Widget>[
+                                                Text(
+                                                  matchedMembers[i].name,
+                                                  style: TextStyle(
+                                                    fontSize: 13,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: ink,
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 6),
+                                                Container(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        horizontal: 6,
+                                                        vertical: 1,
+                                                      ),
+                                                  decoration: BoxDecoration(
+                                                    color: DunesColors
+                                                        .brandPurple
+                                                        .withValues(
+                                                          alpha: 0.12,
+                                                        ),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          6,
+                                                        ),
+                                                  ),
+                                                  child: Text(
+                                                    matchedMembers[i]
+                                                        .department,
+                                                    style: const TextStyle(
+                                                      fontSize: 10.5,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                      color: DunesColors
+                                                          .brandPurple,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                            Text(
+                                              '${matchedMembers[i].role} · ${matchedMembers[i].grade}档 · ${matchedMembers[i].recentRecord}',
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                color: sub,
+                                              ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        formatTag4Currency(
+                                          matchedMembers[i].netSalary,
+                                          masked: masked,
+                                        ),
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: ink,
+                                          fontFeatures: _kTnum,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Icon(
+                                        Icons.chevron_right_rounded,
+                                        size: 16,
+                                        color: sub,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ],
+                      ],
+                    ),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DeptFilterPill extends StatelessWidget {
+  const _DeptFilterPill({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return GestureDetector(
+      onTap: () {
+        HapticFeedback.selectionClick();
+        onTap();
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+        decoration: BoxDecoration(
+          gradient: selected ? kDunesIslandPillGradient : null,
+          color: selected
+              ? null
+              : (isDark
+                    ? Colors.white.withValues(alpha: 0.06)
+                    : const Color(0xFFF3EFFB)),
+          borderRadius: BorderRadius.circular(999),
+          boxShadow: selected ? kDunesIslandPillShadow : null,
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+            color: selected
+                ? Colors.white
+                : (isDark ? Colors.white70 : const Color(0xFF5A5272)),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DepartmentFocusBanner extends StatelessWidget {
+  const _DepartmentFocusBanner({
+    required this.dept,
+    required this.masked,
+    required this.onClear,
+  });
+
+  final Tag4DepartmentSummary dept;
+  final bool masked;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: <Color>[
+            DunesColors.brandPurple.withValues(alpha: 0.14),
+            const Color(0xFF3B6E96).withValues(alpha: 0.10),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: DunesColors.brandPurple.withValues(alpha: 0.30),
+        ),
+      ),
+      child: Row(
+        children: <Widget>[
+          const Icon(
+            Icons.filter_center_focus_rounded,
+            size: 18,
+            color: DunesColors.brandPurple,
+          ),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text(
+              '当前聚焦部门：${dept.name}（${dept.headcount}人 · 实发 ${formatTag4Currency(dept.totalPayroll, masked: masked)} · 平均系数 ${dept.avgCoefficient.toStringAsFixed(2)}）',
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF2B204B),
+              ),
+            ),
+          ),
+          TextButton.icon(
+            onPressed: onClear,
+            icon: const Icon(Icons.close_rounded, size: 15),
+            label: const Text('返回全公司'),
+            style: TextButton.styleFrom(
+              foregroundColor: DunesColors.brandPurple,
+              visualDensity: VisualDensity.compact,
+              textStyle: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+
+/// 分页紧凑成员名录：宽屏自动 2 列卡片网格（每页 8 人、仅 4 行高），窄屏每页 6 人，
+/// 彻底避免数十人列表无限拉长页面，同时全部展示真实通讯录头像。
+class _PaginatedMemberDirectory extends StatefulWidget {
+  const _PaginatedMemberDirectory({
+    required this.members,
+    required this.masked,
+    required this.isWide,
+    required this.avatarService,
+    required this.emptyText,
+    required this.onTapMember,
+  });
+
+  final List<Tag4TeamMember> members;
+  final bool masked;
+  final bool isWide;
+  final ConversationService avatarService;
+  final String emptyText;
+  final ValueChanged<Tag4TeamMember> onTapMember;
+
+  @override
+  State<_PaginatedMemberDirectory> createState() =>
+      _PaginatedMemberDirectoryState();
+}
+
+class _PaginatedMemberDirectoryState extends State<_PaginatedMemberDirectory> {
+  int _page = 0;
+
+  int get _pageSize => widget.isWide ? 8 : 6;
+
+  @override
+  void didUpdateWidget(covariant _PaginatedMemberDirectory oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final totalPages = _totalPages;
+    if (_page >= totalPages) {
+      _page = totalPages > 0 ? totalPages - 1 : 0;
+    }
+  }
+
+  int get _totalPages => widget.members.isEmpty
+      ? 1
+      : ((widget.members.length - 1) ~/ _pageSize) + 1;
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.members.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 20),
+        child: Center(
+          child: Text(
+            widget.emptyText,
+            style: const TextStyle(fontSize: 12.5, color: Color(0xFF6B6680)),
+          ),
+        ),
+      );
+    }
+
+    final totalPages = _totalPages;
+    final safePage = _page.clamp(0, totalPages - 1);
+    final start = safePage * _pageSize;
+    final end = (start + _pageSize).clamp(0, widget.members.length);
+    final slice = widget.members.sublist(start, end);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final sub = isDark
+        ? Colors.white.withValues(alpha: 0.62)
+        : const Color(0xFF6B6680);
+
+    Widget grid;
+    if (widget.isWide && slice.length > 1) {
+      final rows = <Widget>[];
+      for (var i = 0; i < slice.length; i += 2) {
+        if (i > 0) rows.add(const SizedBox(height: 10));
+        final left = slice[i];
+        final right = i + 1 < slice.length ? slice[i + 1] : null;
+        rows.add(
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Expanded(
+                child: _TeamMemberRow(
+                  member: left,
+                  masked: widget.masked,
+                  avatarService: widget.avatarService,
+                  onTap: () => widget.onTapMember(left),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: right == null
+                    ? const SizedBox.shrink()
+                    : _TeamMemberRow(
+                        member: right,
+                        masked: widget.masked,
+                        avatarService: widget.avatarService,
+                        onTap: () => widget.onTapMember(right),
+                      ),
+              ),
+            ],
+          ),
+        );
+      }
+      grid = Column(children: rows);
+    } else {
+      grid = Column(
+        children: <Widget>[
+          for (var i = 0; i < slice.length; i++) ...[
+            if (i > 0) const SizedBox(height: 10),
+            _TeamMemberRow(
+              member: slice[i],
+              masked: widget.masked,
+              avatarService: widget.avatarService,
+              onTap: () => widget.onTapMember(slice[i]),
+            ),
+          ],
+        ],
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 180),
+          child: KeyedSubtree(
+            key: ValueKey<String>('page-$safePage-${slice.length}'),
+            child: grid,
+          ),
+        ),
+        if (totalPages > 1) ...[
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.04)
+                  : const Color(0xFFF6F3FC),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: Text(
+                    widget.isWide
+                        ? '第 ${start + 1}–$end 人 · 共 ${widget.members.length} 人'
+                        : '${start + 1}–$end / 共 ${widget.members.length} 人',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: sub,
+                      fontFeatures: _kTnum,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                _PageNavButton(
+                  icon: Icons.chevron_left_rounded,
+                  label: widget.isWide ? '上一页' : '',
+                  enabled: safePage > 0,
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    setState(() => _page = safePage - 1);
+                  },
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Text(
+                    '${safePage + 1} / $totalPages',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: DunesColors.brandPurple,
+                      fontFeatures: _kTnum,
+                    ),
+                  ),
+                ),
+                _PageNavButton(
+                  icon: Icons.chevron_right_rounded,
+                  label: widget.isWide ? '下一页' : '',
+                  iconAfter: true,
+                  enabled: safePage < totalPages - 1,
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    setState(() => _page = safePage + 1);
+                  },
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _PageNavButton extends StatelessWidget {
+  const _PageNavButton({
+    required this.icon,
+    required this.label,
+    required this.enabled,
+    required this.onTap,
+    this.iconAfter = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool enabled;
+  final VoidCallback onTap;
+  final bool iconAfter;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = enabled
+        ? DunesColors.brandPurple
+        : const Color(0xFF6B6680).withValues(alpha: 0.38);
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: enabled ? onTap : null,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: enabled
+              ? DunesColors.brandPurple.withValues(alpha: 0.10)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            if (!iconAfter) Icon(icon, size: 16, color: color),
+            if (label.isNotEmpty)
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: color,
+                ),
+              ),
+            if (iconAfter) Icon(icon, size: 16, color: color),
+          ],
         ),
       ),
     );

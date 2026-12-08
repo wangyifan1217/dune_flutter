@@ -58,6 +58,7 @@ class AuthSession {
     this.hrPerformanceFollowupAccess = false,
     this.payrollReportAccess = false,
     this.paymentInvoiceAccess = false,
+    this.tag4Scope = '',
   });
 
   final String phone;
@@ -164,6 +165,18 @@ class AuthSession {
 
   /// 工作台协作「付款发票审批」。
   final bool paymentInvoiceAccess;
+
+  /// 「标签四」视角范围：none（隐藏）/ self（仅本人，默认）/ team（本人+主管团队）/ all（全局三视角）。
+  final String tag4Scope;
+
+  String get effectiveTag4Scope {
+    if (isExternalUser) return 'none';
+    final normalized = tag4Scope.trim().toLowerCase();
+    if (const <String>{'none', 'self', 'team', 'all'}.contains(normalized)) {
+      return normalized;
+    }
+    return 'self';
+  }
 
   /// 后端下发的「任务汇总」能力开关；未下发时工作台会走接口探测。
   final bool hrbpAccess;
@@ -385,6 +398,7 @@ class AuthSession {
     bool? hrPerformanceFollowupAccess,
     bool? payrollReportAccess,
     bool? paymentInvoiceAccess,
+    String? tag4Scope,
   }) {
     return AuthSession(
       phone: phone ?? this.phone,
@@ -452,6 +466,7 @@ class AuthSession {
           hrPerformanceFollowupAccess ?? this.hrPerformanceFollowupAccess,
       payrollReportAccess: payrollReportAccess ?? this.payrollReportAccess,
       paymentInvoiceAccess: paymentInvoiceAccess ?? this.paymentInvoiceAccess,
+      tag4Scope: tag4Scope ?? this.tag4Scope,
     );
   }
 
@@ -550,6 +565,7 @@ class AuthSession {
       hrPerformanceFollowupAccess: data['hrPerformanceFollowupAccess'] == true,
       payrollReportAccess: data['payrollReportAccess'] == true,
       paymentInvoiceAccess: data['paymentInvoiceAccess'] == true,
+      tag4Scope: (data['tag4Scope'] ?? data['tag4_scope'] ?? '').toString(),
     );
   }
 
@@ -621,6 +637,7 @@ class AuthSession {
           claims['hrPerformanceFollowupAccess'] == true,
       payrollReportAccess: claims['payrollReportAccess'] == true,
       paymentInvoiceAccess: claims['paymentInvoiceAccess'] == true,
+      tag4Scope: (claims['tag4Scope'] ?? claims['tag4_scope'] ?? '').toString(),
     );
   }
 
@@ -697,6 +714,7 @@ class AuthSession {
       'hrPerformanceFollowupAccess': hrPerformanceFollowupAccess,
       'payrollReportAccess': payrollReportAccess,
       'paymentInvoiceAccess': paymentInvoiceAccess,
+      'tag4Scope': tag4Scope,
     };
   }
 
@@ -762,6 +780,7 @@ class AuthSession {
       hrPerformanceFollowupAccess: json['hrPerformanceFollowupAccess'] == true,
       payrollReportAccess: json['payrollReportAccess'] == true,
       paymentInvoiceAccess: json['paymentInvoiceAccess'] == true,
+      tag4Scope: (json['tag4Scope'] ?? json['tag4_scope'] ?? '').toString(),
     );
   }
 

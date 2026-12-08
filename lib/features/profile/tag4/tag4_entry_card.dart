@@ -1,10 +1,10 @@
-import 'dart:ui' show FontFeature;
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/theme/dunes_theme.dart';
+import '../../auth/auth_session.dart';
 import 'tag4_models.dart';
+import 'tag4_service.dart';
 
 /// 「我的」板块中的「标签四」高级入口卡片：
 /// 深紫微光质感 + 悬停/按压缩放微动效 + 工资/绩效/奖惩实时摘要 + 一键隐私脱敏。
@@ -13,10 +13,12 @@ class Tag4EntryCard extends StatefulWidget {
     super.key,
     required this.userName,
     required this.onTap,
+    this.session,
   });
 
   final String userName;
   final VoidCallback onTap;
+  final AuthSession? session;
 
   @override
   State<Tag4EntryCard> createState() => _Tag4EntryCardState();
@@ -25,14 +27,55 @@ class Tag4EntryCard extends StatefulWidget {
 class _Tag4EntryCardState extends State<Tag4EntryCard> {
   bool _hovered = false;
   bool _pressed = false;
-  bool _masked = false;
+  bool _masked = true;
+  Tag4EntrySummary? _summary;
+  bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadLiveSummary();
+  }
+
+  Future<void> _loadLiveSummary() async {
+    final session = widget.session;
+    if (session == null) return;
+    setState(() => _loading = true);
+    try {
+      final summary = await Tag4Service(session).loadEntrySummary();
+      if (!mounted) return;
+      setState(() {
+        _summary = summary;
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final snapshot = Tag4MockRepository.load(
-      monthKey: Tag4MockRepository.availableMonths.first,
-      userName: widget.userName,
-    );
+    final summary = _summary;
+    final netText = _masked
+        ? '¥****'
+        : (summary == null
+              ? (_loading ? '同步中...' : '待同步')
+              : (summary.hasPayrollData
+                    ? formatTag4Currency(summary.netSalary, masked: false)
+                    : '待同步'));
+    final gradeText = summary == null
+        ? (_loading ? '同步中...' : '待评')
+        : '${summary.grade} (${summary.coefficient.toStringAsFixed(2)}x)';
+    final rpText = _masked
+        ? '¥****'
+        : (summary == null
+              ? (_loading ? '同步中...' : '¥0')
+              : formatTag4Currency(
+                  summary.rewardPenaltyNet,
+                  masked: false,
+                  showSign: true,
+                ));
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final scale = _pressed ? 0.985 : (_hovered ? 1.006 : 1.0);
     final borderColor = _hovered
@@ -286,25 +329,17 @@ class _Tag4EntryCardState extends State<Tag4EntryCard> {
                         children: <Widget>[
                           _MiniMetricPill(
                             label: '本月实发',
-                            value: formatTag4Currency(
-                              snapshot.netSalary,
-                              masked: _masked,
-                            ),
+                            value: netText,
                             valueColor: Colors.white,
                           ),
                           _MiniMetricPill(
                             label: '绩效等级',
-                            value:
-                                '${snapshot.grade} (${snapshot.coefficient.toStringAsFixed(2)}x)',
+                            value: gradeText,
                             valueColor: const Color(0xFFD6C4FF),
                           ),
                           _MiniMetricPill(
                             label: '奖惩净额',
-                            value: formatTag4Currency(
-                              snapshot.rewardPenaltyNet,
-                              masked: _masked,
-                              showSign: true,
-                            ),
+                            value: rpText,
                             valueColor: const Color(0xFF7CE8AE),
                           ),
                         ],

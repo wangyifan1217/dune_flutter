@@ -1,6 +1,8 @@
 import '../hr_performance/hr_performance_notice_page.dart';
 import '../hr_performance/hr_performance_screen.dart';
 import '../profile/performance_center_page.dart';
+import '../profile/tag4/tag4_center_page.dart';
+import '../profile/tag4/tag4_models.dart';
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
@@ -5246,6 +5248,11 @@ class _NativeScreenHostState extends State<NativeScreenHost>
           session: widget.session,
           onBack: widget.navigation.back,
         );
+      case tag4CenterScreenId:
+        return Tag4CenterPage(
+          session: widget.session,
+          onBack: widget.navigation.back,
+        );
       case 'B2PERF':
         return NativeWorkProfilePerfPage(
           session: widget.session,
@@ -6519,6 +6526,7 @@ class _NativeScreenHostState extends State<NativeScreenHost>
       'B2KNOWLEDGE',
       'B2BUSINESS',
       performanceCenterScreenId,
+      tag4CenterScreenId,
       'B2PERF',
       'B2HR',
       'B2SALES',

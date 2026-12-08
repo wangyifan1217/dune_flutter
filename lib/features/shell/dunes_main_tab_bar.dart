@@ -446,37 +446,34 @@ class _DunesMainTabBarState extends State<DunesMainTabBar> {
                 shape: BoxShape.circle,
                 boxShadow: orbShadows,
               ),
-              child: CustomPaint(
-                foregroundPainter: _AppAiOrbBorderPainter(isDark: isDark),
-                child: ClipOval(
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: orbGlassTint,
-                      ),
-                      child: Material(
-                        color: Colors.transparent,
-                        shape: const CircleBorder(),
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          customBorder: const CircleBorder(),
-                          onTap: () {
-                            FocusManager.instance.primaryFocus?.unfocus();
-                            widget.onOpenAi?.call();
-                          },
-                          child: SizedBox.square(
-                            dimension: kDunesMainTabBarHeight,
-                            child: ExcludeSemantics(
-                              child: Center(
-                                child: TurtleLogoMark(
-                                  width: 30,
-                                  height: 18,
-                                  color: isDark
-                                      ? Colors.white
-                                      : const Color(0xFF1D1D1F),
-                                ),
+              child: ClipOval(
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: orbGlassTint,
+                    ),
+                    child: Material(
+                      color: Colors.transparent,
+                      shape: const CircleBorder(),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: () {
+                          FocusManager.instance.primaryFocus?.unfocus();
+                          widget.onOpenAi?.call();
+                        },
+                        child: SizedBox.square(
+                          dimension: kDunesMainTabBarHeight,
+                          child: ExcludeSemantics(
+                            child: Center(
+                              child: TurtleLogoMark(
+                                width: 36,
+                                height: 22,
+                                color: isDark
+                                    ? Colors.white
+                                    : const Color(0xFF1D1D1F),
                               ),
                             ),
                           ),
@@ -1073,49 +1070,6 @@ class _AppTabCapsuleBorderPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _AppTabCapsuleBorderPainter oldDelegate) =>
-      oldDelegate.isDark != isDark;
-}
-
-/// AI 圆形入口的镜面高光描边，与主胶囊保持统一的苹果玻璃折光感。
-class _AppAiOrbBorderPainter extends CustomPainter {
-  const _AppAiOrbBorderPainter({required this.isDark});
-
-  final bool isDark;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final inset = _kAppTabCapsuleBorderWidth / 2;
-    final rect = Rect.fromLTWH(
-      inset,
-      inset,
-      size.width - _kAppTabCapsuleBorderWidth,
-      size.height - _kAppTabCapsuleBorderWidth,
-    );
-    final gradient = LinearGradient(
-      begin: Alignment.topLeft,
-      end: Alignment.bottomRight,
-      colors: isDark
-          ? [
-              Colors.white.withValues(alpha: 0.36),
-              const Color(0xFFB69BFF).withValues(alpha: 0.22),
-              Colors.white.withValues(alpha: 0.08),
-            ]
-          : [
-              Colors.white.withValues(alpha: 0.96),
-              Colors.white.withValues(alpha: 0.52),
-              DunesColors.brandPurple.withValues(alpha: 0.18),
-            ],
-      stops: const [0.0, 0.48, 1.0],
-    );
-    final paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = _kAppTabCapsuleBorderWidth
-      ..shader = gradient.createShader(Offset.zero & size);
-    canvas.drawOval(rect, paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant _AppAiOrbBorderPainter oldDelegate) =>
       oldDelegate.isDark != isDark;
 }
 

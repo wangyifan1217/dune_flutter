@@ -1494,29 +1494,26 @@ class _NativeMyWorkProfileCenterPageState
                                     onOpenSettings: _openAppSettingsSheet,
                                     onOpenReleaseHistory:
                                         widget.onOpenReleaseHistory,
+                                    belowFocusCard:
+                                        widget.session.effectiveTag4Scope !=
+                                            'none'
+                                        ? Tag4EntryCard(
+                                            session: widget.session,
+                                            userName:
+                                                (widget.session.displayName ??
+                                                        '')
+                                                    .trim()
+                                                    .isNotEmpty
+                                                ? widget.session.displayName!
+                                                      .trim()
+                                                : widget.session.phone,
+                                            onTap: () => widget.navigation.go(
+                                              tag4CenterScreenId,
+                                            ),
+                                          )
+                                        : null,
                                   ),
                                 ),
-                                if (widget.session.effectiveTag4Scope != 'none')
-                                  Padding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                      kMinePageGutter,
-                                      4,
-                                      kMinePageGutter,
-                                      14,
-                                    ),
-                                    child: Tag4EntryCard(
-                                      session: widget.session,
-                                      userName:
-                                          (widget.session.displayName ?? '')
-                                              .trim()
-                                              .isNotEmpty
-                                          ? widget.session.displayName!.trim()
-                                          : widget.session.phone,
-                                      onTap: () => widget.navigation.go(
-                                        tag4CenterScreenId,
-                                      ),
-                                    ),
-                                  ),
                                 if (widget.session.isExternalUser &&
                                     widget.session.phone.trim() ==
                                         '18127906706')

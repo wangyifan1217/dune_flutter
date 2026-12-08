@@ -33,7 +33,7 @@ import '../task_assistant/native_task_assistant_page.dart';
 import '../kpi_assistant/native_kpi_assistant_page.dart';
 import '../reconciliation/native_reconciliation_assistant_page.dart';
 import '../auth/auth_session.dart';
-import '../ai_workspace/kelivo_host.dart';
+import '../ai_workspace/kelivo_host_export.dart';
 import '../auth/invite_qr_page.dart';
 import '../auth/qr_login_scan_page.dart';
 import '../chat/native_broadcast_page.dart';

@@ -342,6 +342,56 @@ class _XflowFormRendererState extends State<XflowFormRenderer> {
             onChanged: (items) => widget.onChanged(field.key, items),
           ),
         );
+      case 'info':
+        return Container(
+          margin: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: DunesColors.brandPurple.withValues(alpha: 0.06),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: DunesColors.brandPurple.withValues(alpha: 0.22),
+            ),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(
+                Icons.info_outline_rounded,
+                size: 18,
+                color: DunesColors.brandPurple,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      field.label,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if ('${field.raw['hint'] ?? ''}'.trim().isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        '${field.raw['hint'] ?? ''}'.trim(),
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: DunesColors.resolve(
+                            context,
+                            DunesColors.text2,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
       case 'action':
         return const SizedBox.shrink();
       default:

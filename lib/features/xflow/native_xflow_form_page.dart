@@ -696,6 +696,9 @@ class _NativeXflowFormPageState extends State<NativeXflowFormPage>
       displayName: submitterName,
       profile: submitterId == actorId ? _submitterProfile(profile) : profile,
     );
+    if (widget.templateKey.startsWith('hr-')) {
+      fields = await _applyHrPrefillAndOptions(fields);
+    }
     XflowLinkage.recompute(fields, template.layout, _values);
     return XflowTemplateDetail(
       templateKey: template.templateKey,
@@ -705,6 +708,146 @@ class _NativeXflowFormPageState extends State<NativeXflowFormPage>
       layout: template.layout,
       raw: template.raw,
     );
+  }
+
+  Future<List<XflowField>> _applyHrPrefillAndOptions(
+    List<XflowField> fields,
+  ) async {
+    try {
+      final prefill = await _service.fetchHrPrefill();
+      for (final key in [
+        'initiatorName',
+        'departmentName',
+        'jobTitle',
+        'hireDate',
+        'postCategory',
+      ]) {
+        final existing = (_values[key] ?? '').toString().trim();
+        final incoming = (prefill[key] ?? '').toString().trim();
+        if (existing.isEmpty && incoming.isNotEmpty) {
+          _values[key] = incoming;
+        }
+      }
+      final deptOpts = (prefill['departments'] as List? ?? const [])
+          .whereType<Map>()
+          .map(
+            (e) => XflowFieldOption(
+              label: '${e['name'] ?? ''}',
+              value: '${e['id'] ?? ''}',
+            ),
+          )
+          .where((o) => o.label.isNotEmpty && o.value.isNotEmpty)
+          .toList(growable: false);
+      final posOpts = (prefill['positions'] as List? ?? const [])
+          .map((e) => '$e'.trim())
+          .where((s) => s.isNotEmpty)
+          .map((s) => XflowFieldOption(label: s, value: s))
+          .toList(growable: false);
+      final entityOpts = (prefill['entities'] as List? ?? const [])
+          .whereType<Map>()
+          .map(
+            (e) => XflowFieldOption(
+              label: '${e['name'] ?? ''}',
+              value: '${e['name'] ?? ''}',
+            ),
+          )
+          .where((o) => o.label.isNotEmpty)
+          .toList(growable: false);
+      final taskOpts = (prefill['myTasks'] as List? ?? const [])
+          .whereType<Map>()
+          .map(
+            (e) => XflowFieldOption(
+              label: '${e['title'] ?? ''}',
+              value: '${e['id'] ?? ''}',
+            ),
+          )
+          .where((o) => o.label.isNotEmpty && o.value.isNotEmpty)
+          .toList(growable: false);
+
+      return fields
+          .map((f) {
+            final ds = '${f.raw['dataSource'] ?? ''}';
+            final opts = switch (ds) {
+              'org_department' => deptOpts,
+              'org_position' => posOpts,
+              'org_entity' => entityOpts,
+              'my_tasks' => taskOpts,
+              _ => const <XflowFieldOption>[],
+            };
+            if (opts.isEmpty) return f;
+            return XflowField.fromJson({
+              ...f.raw,
+              'options': [
+                for (final o in opts) {'label': o.label, 'value': o.value},
+              ],
+            });
+          })
+          .toList(growable: false);
+    } catch (_) {
+      return fields;
+    }
+  }
+
+  void _applyHrDerivedValues(String changedKey) {
+    if (!widget.templateKey.startsWith('hr-')) return;
+    if (changedKey == 'departmentId') {
+      final deptField = _template?.fields
+          .where((f) => f.key == 'departmentId')
+          .firstOrNull;
+      final selected = '${_values['departmentId'] ?? ''}'.trim();
+      final opt = deptField?.options
+          .where((o) => o.value == selected)
+          .firstOrNull;
+      if (opt != null && opt.label.isNotEmpty) {
+        _values['departmentName'] = opt.label;
+      }
+    }
+    if (widget.templateKey == 'hr-onboarding') {
+      if (changedKey == 'hireDate' || changedKey == 'probationMonths') {
+        final rawHire = '${_values['hireDate'] ?? ''}'.trim();
+        final rawProb = '${_values['probationMonths'] ?? ''}'.trim();
+        final hire = DateTime.tryParse(rawHire);
+        final months = rawProb.contains('6')
+            ? 6
+            : (rawProb.contains('3') ? 3 : 0);
+        if (hire != null && months > 0) {
+          final targetFirst = DateTime(hire.year, hire.month + months, 1);
+          final lastDay = DateTime(
+            targetFirst.year,
+            targetFirst.month + 1,
+            0,
+          ).day;
+          final day = hire.day > lastDay ? lastDay : hire.day;
+          final confirm = DateTime(targetFirst.year, targetFirst.month, day);
+          _values['confirmationDate'] =
+              '${confirm.year}-${confirm.month.toString().padLeft(2, '0')}-${confirm.day.toString().padLeft(2, '0')}';
+        }
+      }
+      double numVal(String k) =>
+          double.tryParse('${_values[k] ?? ''}'.trim()) ?? 0;
+      if (changedKey == 'probationBaseSalary' ||
+          changedKey == 'probationPerfSalary' ||
+          changedKey == 'probationSocialSubsidy') {
+        final total =
+            numVal('probationBaseSalary') +
+            numVal('probationPerfSalary') +
+            numVal('probationSocialSubsidy');
+        _values['probationTotalSalary'] = total == total.roundToDouble()
+            ? '${total.round()}'
+            : total.toStringAsFixed(2);
+      }
+      if (changedKey == 'regularBaseSalary' ||
+          changedKey == 'regularPerfSalary' ||
+          changedKey == 'regularSocialSubsidy') {
+        final total =
+            numVal('regularBaseSalary') +
+            numVal('regularPerfSalary') +
+            numVal('regularSocialSubsidy');
+        _values['regularTotalSalary'] = total == total.roundToDouble()
+            ? '${total.round()}'
+            : total.toStringAsFixed(2);
+      }
+    }
   }
 
   void _applyApplicantProfile(Map<String, dynamic>? profile) {
@@ -1442,6 +1585,7 @@ class _NativeXflowFormPageState extends State<NativeXflowFormPage>
                                   if (key == 'linkedProposal') {
                                     applyLinkedProposalProject(_values);
                                   }
+                                  _applyHrDerivedValues(key);
                                   _recompute();
                                 });
                                 _scheduleAutosave();

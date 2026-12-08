@@ -350,21 +350,46 @@ class _XflowUploadFieldState extends State<XflowUploadField> {
     String fileName,
   ) async {
     try {
-      final data = await widget.service.uploadProposalFile(
-        bytes: bytes,
-        fileName: fileName,
-        onProgress: (pct) {
-          item['progress'] = pct;
-          if (mounted) setState(() {});
-          widget.onChanged(List<Map<String, dynamic>>.from(list));
-        },
-      );
-      item
-        ..['status'] = 'done'
-        ..['progress'] = 100
-        ..['url'] = data['url'] ?? ''
-        ..['objectKey'] = data['objectKey'] ?? data['url'] ?? ''
-        ..['backend'] = data['backend'] ?? '';
+      final isHrPrivate = widget.field.raw['hrPrivate'] == true;
+      final data = isHrPrivate
+          ? await widget.service.uploadHrPrivateAttachment(
+              bytes: bytes,
+              fileName: fileName,
+              onProgress: (pct) {
+                item['progress'] = pct;
+                if (mounted) setState(() {});
+                widget.onChanged(List<Map<String, dynamic>>.from(list));
+              },
+            )
+          : await widget.service.uploadProposalFile(
+              bytes: bytes,
+              fileName: fileName,
+              onProgress: (pct) {
+                item['progress'] = pct;
+                if (mounted) setState(() {});
+                widget.onChanged(List<Map<String, dynamic>>.from(list));
+              },
+            );
+      if (isHrPrivate) {
+        final id = '${data['id'] ?? ''}'.trim();
+        item
+          ..['status'] = 'done'
+          ..['progress'] = 100
+          ..['id'] = id
+          ..['hrPrivate'] = true
+          ..['url'] = id.isNotEmpty
+              ? widget.service.hrPrivateAttachmentUrl(id)
+              : ''
+          ..['objectKey'] = id
+          ..['backend'] = 'hr-private';
+      } else {
+        item
+          ..['status'] = 'done'
+          ..['progress'] = 100
+          ..['url'] = data['url'] ?? ''
+          ..['objectKey'] = data['objectKey'] ?? data['url'] ?? ''
+          ..['backend'] = data['backend'] ?? '';
+      }
     } catch (e) {
       item
         ..['status'] = 'error'

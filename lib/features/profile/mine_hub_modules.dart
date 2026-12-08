@@ -540,6 +540,7 @@ class MineHubOverviewSection extends StatefulWidget {
     required this.onOpenTextScale,
     required this.onOpenSettings,
     this.onOpenReleaseHistory,
+    this.belowFocusCard,
   });
 
   final AuthSession session;
@@ -563,6 +564,7 @@ class MineHubOverviewSection extends StatefulWidget {
   final VoidCallback onOpenTextScale;
   final VoidCallback onOpenSettings;
   final VoidCallback? onOpenReleaseHistory;
+  final Widget? belowFocusCard;
 
   @override
   State<MineHubOverviewSection> createState() => _MineHubOverviewSectionState();
@@ -656,6 +658,7 @@ class _MineHubOverviewSectionState extends State<MineHubOverviewSection> {
         final heroCard = _buildUnifiedHeroCard(context, isWide: isWide);
         final focusCard = _buildTodayFocusCard(context);
         final recentCard = _buildRecentActivityCard(context);
+        final belowFocus = widget.belowFocusCard;
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -669,7 +672,19 @@ class _MineHubOverviewSectionState extends State<MineHubOverviewSection> {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Expanded(flex: 11, child: focusCard),
+                    Expanded(
+                      flex: 11,
+                      child: belowFocus == null
+                          ? focusCard
+                          : Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Expanded(child: focusCard),
+                                const SizedBox(height: 12),
+                                belowFocus,
+                              ],
+                            ),
+                    ),
                     const SizedBox(width: 12),
                     Expanded(flex: 12, child: recentCard),
                   ],
@@ -677,6 +692,10 @@ class _MineHubOverviewSectionState extends State<MineHubOverviewSection> {
               )
             else ...[
               focusCard,
+              if (belowFocus != null) ...[
+                const SizedBox(height: 12),
+                belowFocus,
+              ],
               const SizedBox(height: 12),
               recentCard,
             ],

@@ -135,7 +135,7 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
       final payload = Map<String, dynamic>.from(res.payload);
       payload['dualTreeWeeklyReport'] = true;
       payload['periodType'] = payload['periodType'] ?? _periodType;
-      payload['startDate'] = payload['startDate'] ?? _dualTree?.period.start ?? _fmtDate(_anchor);
+      payload['startDate'] = payload['startDate'] ?? _dualTree?.period.startDate ?? _fmtDate(_anchor);
       if (_sectorFilter.isNotEmpty) {
         payload['sector'] = _sectorFilter;
       }
@@ -2619,7 +2619,7 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                                 Text(
                                   data.period.label.isNotEmpty
                                       ? data.period.label
-                                      : '${data.period.start} ~ ${data.period.end}',
+                                      : '${data.period.startDate} ~ ${data.period.endDate}',
                                   style: TextStyle(
                                     fontSize: 11.5,
                                     color: Colors.white.withValues(alpha: 0.72),

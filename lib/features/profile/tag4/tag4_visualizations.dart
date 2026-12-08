@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -501,9 +502,17 @@ class Tag4GanttChart extends StatefulWidget {
 }
 
 class _Tag4GanttChartState extends State<Tag4GanttChart> {
+  final ScrollController _horizontalController = ScrollController();
+  bool _isDragging = false;
   String? _selectedId;
   String? _hoveredId;
   String _selectedCategory = '全部';
+
+  @override
+  void dispose() {
+    _horizontalController.dispose();
+    super.dispose();
+  }
 
   @override
   void didUpdateWidget(covariant Tag4GanttChart oldWidget) {
@@ -685,8 +694,16 @@ class _Tag4GanttChartState extends State<Tag4GanttChart> {
               const rowPadH = 6.0;
               const colGap = 12.0;
               final isCompact = constraints.maxWidth < 560;
-              final canvasWidth = isCompact ? 580.0 : constraints.maxWidth;
               final labelWidth = isCompact ? 150.0 : 178.0;
+              final minTrackWidth = math.max(460.0, widget.totalDays * 22.0);
+              final minCanvasWidth =
+                  labelWidth + colGap + rowPadH * 2 + minTrackWidth;
+              final canvasWidth = math.max(
+                constraints.maxWidth,
+                minCanvasWidth,
+              );
+              final needsHorizontalScroll =
+                  canvasWidth > constraints.maxWidth + 1.0;
               final trackWidth = math.max(
                 180.0,
                 canvasWidth - labelWidth - colGap - rowPadH * 2,
@@ -751,10 +768,48 @@ class _Tag4GanttChartState extends State<Tag4GanttChart> {
                 ),
               );
 
-              if (!isCompact) return chart;
-              return SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: chart,
+              final scrollableChart = ScrollConfiguration(
+                behavior: ScrollConfiguration.of(context).copyWith(
+                  dragDevices: const <PointerDeviceKind>{
+                    PointerDeviceKind.touch,
+                    PointerDeviceKind.mouse,
+                    PointerDeviceKind.trackpad,
+                    PointerDeviceKind.stylus,
+                    PointerDeviceKind.unknown,
+                  },
+                ),
+                child: Scrollbar(
+                  controller: _horizontalController,
+                  thumbVisibility: needsHorizontalScroll,
+                  child: SingleChildScrollView(
+                    controller: _horizontalController,
+                    scrollDirection: Axis.horizontal,
+                    physics: const ClampingScrollPhysics(),
+                    padding: EdgeInsets.only(
+                      bottom: needsHorizontalScroll ? 10 : 0,
+                    ),
+                    child: chart,
+                  ),
+                ),
+              );
+
+              if (!needsHorizontalScroll) return scrollableChart;
+              return Listener(
+                onPointerDown: (_) {
+                  if (!_isDragging) setState(() => _isDragging = true);
+                },
+                onPointerUp: (_) {
+                  if (_isDragging) setState(() => _isDragging = false);
+                },
+                onPointerCancel: (_) {
+                  if (_isDragging) setState(() => _isDragging = false);
+                },
+                child: MouseRegion(
+                  cursor: _isDragging
+                      ? SystemMouseCursors.grabbing
+                      : SystemMouseCursors.grab,
+                  child: scrollableChart,
+                ),
               );
             },
           ),
@@ -775,11 +830,13 @@ class _Tag4GanttChartState extends State<Tag4GanttChart> {
                           ),
                         ),
                         const SizedBox(width: 6),
-                        const Text(
-                          '点击任意甘特条可展开周期进度与关联奖惩详情',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: _kTag4Sub,
+                        const Flexible(
+                          child: Text(
+                            '按住甘特图可左右拖动时间轴 · 点击甘特条展开周期进度与关联奖惩详情',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: _kTag4Sub,
+                            ),
                           ),
                         ),
                       ],

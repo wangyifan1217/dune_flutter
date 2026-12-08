@@ -5,6 +5,7 @@ import '../../core/theme/dunes_theme.dart';
 import '../../core/util/friendly_error.dart';
 import '../auth/auth_session.dart';
 import 'proposal_launch_config.dart';
+import 'hr_computer_subsidy_stats_page.dart';
 import 'xflow_approval_catalog.dart';
 import 'xflow_category_switcher.dart';
 import 'xflow_models.dart';
@@ -315,6 +316,95 @@ class _NativeB3PageState extends State<NativeB3Page> {
                                   : null,
                               onOpen: _openTemplate,
                             ),
+                          if (isAdm &&
+                              (selectedGroup?.id == 'adm-hr' ||
+                                  selectedGroup == null)) ...[
+                            const SizedBox(height: 12),
+                            InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: () {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (ctx) =>
+                                        HrComputerSubsidyStatsPage(
+                                          session: widget.session,
+                                          onBack: () =>
+                                              Navigator.of(ctx).pop(),
+                                        ),
+                                  ),
+                                );
+                              },
+                              child: Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 12,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: DunesColors.resolve(
+                                    context,
+                                    Colors.white,
+                                    role: DunesColorRole.surface,
+                                  ),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: DunesColors.resolve(
+                                      context,
+                                      XflowApprovalPalette.line,
+                                      role: DunesColorRole.border,
+                                    ),
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.laptop_mac_rounded,
+                                      size: 20,
+                                      color: DunesColors.brandPurple,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            '电脑补贴统计与定期核查',
+                                            style: TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: DunesColors.resolve(
+                                                context,
+                                                const Color(0xFF1D1B29),
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            '沙丘 / IPGUARD 监管台账、月补贴与暂停/恢复',
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              color: DunesColors.resolve(
+                                                context,
+                                                DunesColors.text3,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    Icon(
+                                      Icons.chevron_right_rounded,
+                                      color: DunesColors.resolve(
+                                        context,
+                                        DunesColors.text3,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),

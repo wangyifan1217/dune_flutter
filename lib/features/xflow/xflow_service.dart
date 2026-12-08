@@ -2684,6 +2684,69 @@ class XflowService {
     ];
   }
 
+  Future<Map<String, dynamic>> fetchHrPrefill() => _request('/hr/prefill');
+
+  String hrPrivateAttachmentUrl(String id) =>
+      _uri('/hr/private-attachments/${Uri.encodeComponent(id)}').toString();
+
+  Future<Map<String, dynamic>> uploadHrPrivateAttachment({
+    required Uint8List bytes,
+    required String fileName,
+    void Function(int progress)? onProgress,
+  }) async {
+    onProgress?.call(5);
+    final req = http.MultipartRequest('POST', _uri('/hr/private-attachments'));
+    req.headers['Authorization'] = 'Bearer ${session.token}';
+    req.files.add(
+      http.MultipartFile.fromBytes('file', bytes, filename: fileName),
+    );
+    onProgress?.call(35);
+    final streamed = await _client.send(req);
+    final bodyText = await streamed.stream.bytesToString();
+    onProgress?.call(85);
+    if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
+      throw Exception('人事附件上传失败: HTTP ${streamed.statusCode}');
+    }
+    final map = _decode(bodyText);
+    if (map['success'] == false) {
+      throw Exception(_apiMessage(map, '人事附件上传失败'));
+    }
+    final data = map['data'];
+    onProgress?.call(100);
+    if (data is Map<String, dynamic>) return data;
+    if (data is Map) return Map<String, dynamic>.from(data);
+    throw Exception('人事附件上传失败: 返回数据异常');
+  }
+
+  Future<Map<String, dynamic>> calculateComputerSubsidy({
+    required String category,
+    required double invoiceYuan,
+    required String purchaseDate,
+    required String startMonth,
+  }) => _request(
+    '/hr/computer-subsidies/calculate',
+    method: 'POST',
+    body: {
+      'category': category,
+      'invoiceYuan': invoiceYuan,
+      'purchaseDate': purchaseDate,
+      'startMonth': startMonth,
+    },
+  );
+
+  Future<Map<String, dynamic>> fetchComputerSubsidies() =>
+      _request('/hr/computer-subsidies');
+
+  Future<Map<String, dynamic>> updateComputerSubsidyStatus({
+    required int id,
+    required String status,
+    String reason = '',
+  }) => _request(
+    '/hr/computer-subsidies/$id/status',
+    method: 'POST',
+    body: {'status': status, 'reason': reason},
+  );
+
   /// 解析接口时间并转为本地时区（兼容 `+00` / 无时区按 UTC）。
   DateTime? _parseApiDateTime(dynamic value) {
     if (value == null) return null;

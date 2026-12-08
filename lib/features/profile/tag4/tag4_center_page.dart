@@ -1023,7 +1023,7 @@ class _PerspectiveSegmentedBar extends StatelessWidget {
   static const _tabs = <(Tag4Perspective, String, IconData)>[
     (Tag4Perspective.personal, '员工本人', Icons.person_outline_rounded),
     (Tag4Perspective.manager, '主管团队', Icons.groups_outlined),
-    (Tag4Perspective.executive, '老板 / HR 全局', Icons.public_rounded),
+    (Tag4Perspective.executive, '公司视角', Icons.public_rounded),
   ];
 
   @override
@@ -2394,7 +2394,7 @@ class _ExecutiveHeroCard extends StatelessWidget {
                     ),
                     SizedBox(height: 2),
                     Text(
-                      '老板 / HR 全局视角 · 人效、薪酬盘子与组织奖惩分布',
+                      '公司视角 · 人效、薪酬盘子与组织奖惩分布',
                       style: TextStyle(fontSize: 12, color: Color(0xFFC5BFE0)),
                     ),
                   ],

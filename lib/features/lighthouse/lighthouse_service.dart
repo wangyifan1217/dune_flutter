@@ -908,6 +908,7 @@ class LighthouseService {
     String chain = '',
     String priceType = '',
     String partnerId = '',
+    String created = '',
     int page = 1,
     int size = 20,
   }) {
@@ -922,6 +923,8 @@ class LighthouseService {
         if (chain.isNotEmpty) 'chain': chain,
         // 合作主体详情：只看该渠道 / 供应商名下的产品。
         if (partnerId.isNotEmpty) 'partnerId': partnerId,
+        // 建档时间：today / month，与总览 growth 同口径（本月不含批量导入日）。
+        if (created.isNotEmpty) 'created': created,
         'page': '$page',
         'size': '$size',
       },
@@ -956,7 +959,7 @@ class LighthouseService {
   }
 
   /// [kind] = channel / supplier / promoter。
-  Future<Map<String, dynamic>> fetchBizPartners({String kind = 'channel', String keyword = '', String subject = '', String priceType = '', String id = '', int page = 1, int size = 20}) {
+  Future<Map<String, dynamic>> fetchBizPartners({String kind = 'channel', String keyword = '', String subject = '', String priceType = '', String id = '', String created = '', int page = 1, int size = 20}) {
     return _getData(
       '/lighthouse/biz/partners',
       <String, String>{
@@ -965,6 +968,7 @@ class LighthouseService {
         if (keyword.isNotEmpty) 'keyword': keyword,
         if (subject.isNotEmpty) 'subject': subject,
         if (id.isNotEmpty) 'id': id,
+        if (created.isNotEmpty) 'created': created,
         'page': '$page',
         'size': '$size',
       },

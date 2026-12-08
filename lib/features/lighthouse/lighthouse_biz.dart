@@ -7,11 +7,14 @@ import 'package:flutter/material.dart';
 import '../../core/theme/dunes_theme.dart';
 import '../auth/auth_session.dart';
 import '../shell/dunes_main_tab_bar.dart';
+import 'lighthouse_card_share.dart';
 import 'lighthouse_discount_strip.dart';
 import 'lighthouse_service.dart';
+import 'lighthouse_shared_card_data.dart';
 import 'lighthouse_theme.dart';
 import 'lighthouse_visibility_sheet.dart';
 
+part 'lighthouse_biz_growth.dart';
 part 'lighthouse_biz_tier.dart';
 
 // ════════════════════════════════════════════════════════════════════════
@@ -19,6 +22,7 @@ part 'lighthouse_biz_tier.dart';
 //
 //   灯塔顶部「灯塔 | 资管 | 业务」的第三格：业务平台（资管业务库）的只读视图。
 //     · 上面「业务脉搏」：四格分段 + 横滑（阶梯 / 跨档进度 / 推送 / 到期），一屏一图，见文末「业务脉搏 · 方案 A」；
+//     · 中间「业务新增」：今日 / 本月新增的产品与渠道，折线同灯塔近 7 天（lighthouse_biz_growth.dart）；
 //     · 下面一张卡：下划线分段 + 筛选 + 卡片列表（同灯塔账本卡的样式）；
 //     · 点产品卡：详情页从右滑入（在业务自己的 Navigator 里推，底栏不动），左上返回 / 右滑返回。
 //   数据经 lighthouse-go /api/v1/lighthouse/biz/* 转发 business-go，权限是「谁能看到」里的 biz 板块。
@@ -463,6 +467,10 @@ class _BizHubState extends State<LighthouseBizHubPage> {
   String _proposalKind = '';
   String _linkView = 'push';
   String _platform = '';
+  // 建档时间筛选（产品 / 合作主体列表）：'' / today / month，与「业务新增」卡同口径。
+  String _created = '';
+  String _growthMode = 'today';
+  final GlobalKey _boardKey = GlobalKey();
   String _keyword = '';
   bool _searching = false;
   final TextEditingController _searchCtl = TextEditingController();
@@ -514,10 +522,11 @@ class _BizHubState extends State<LighthouseBizHubPage> {
         keyword: _keyword,
         syncSource: _platform,
         chain: _productSide == 'channel' ? _chain : '',
+        created: _created,
         page: page,
         size: _pageSize,
       ),
-      _BizTab.partner => s.fetchBizPartners(kind: _partnerKind, priceType: _partnerKind == 'promoter' ? '' : _priceType, keyword: _keyword, subject: _partnerKind != 'promoter' ? _subjectFilter : '', page: page, size: _pageSize),
+      _BizTab.partner => s.fetchBizPartners(kind: _partnerKind, priceType: _partnerKind == 'promoter' ? '' : _priceType, keyword: _keyword, subject: _partnerKind != 'promoter' ? _subjectFilter : '', created: _created, page: page, size: _pageSize),
       _BizTab.settlement => s.fetchBizSettlements(side: _settleSide, priceType: _priceType, configured: _settleConfigured, keyword: _keyword, page: page, size: _pageSize),
       _BizTab.proposal => s.fetchBizProposals(kind: _proposalKind, page: page, size: _pageSize),
       _BizTab.link => s.fetchBizIntegration(view: _linkView),
@@ -608,7 +617,18 @@ class _BizHubState extends State<LighthouseBizHubPage> {
           children: [
             _buildOverviewCard(context),
             const SizedBox(height: 12),
-            _buildBoardCard(context),
+            if (_map(_overview?['growth']).isNotEmpty) ...[
+              _BizGrowthCard(
+                growth: _map(_overview?['growth']),
+                today: _s(_overview?['today']),
+                mode: _growthMode,
+                onMode: (m) => setState(() => _growthMode = m),
+                onOpen: _openCreated,
+                onOpenItem: _openGrowthItem,
+              ),
+              const SizedBox(height: 12),
+            ],
+            KeyedSubtree(key: _boardKey, child: _buildBoardCard(context)),
           ],
         ),
       ),
@@ -619,91 +639,43 @@ class _BizHubState extends State<LighthouseBizHubPage> {
 
   Widget _buildOverviewCard(BuildContext context) {
     final o = _overview;
-    final synced = _s(o?['generatedAt']);
-    // 2026-11-10 · 灯塔风格：整页唯一一块有色面 = 这张 Hero（雾紫底 + 轻紫描边），
-    // 里面白色主图区 + 底部三组指标格，与灯塔「本期合计」Hero 同一套层级。
-    return Container(
-      padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
-      decoration: BoxDecoration(
-        color: _bg(context, _kHeroFill),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: _ln(context, _kHeroEdge), width: 1),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 28,
-                height: 28,
-                decoration: BoxDecoration(
-                  color: _bg(context, Colors.white),
-                  border: Border.all(color: _ln(context, _kHeroPanelEdge), width: 0.8),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Icon(Icons.monitor_heart_outlined, size: 16, color: _fg(context, _kDeep)),
-              ),
-              const SizedBox(width: 9),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('业务脉搏', style: _sans(context, size: 13.5, weight: FontWeight.w700, color: _kHeroNum)),
-                    const SizedBox(height: 2),
-                    Text(
-                      '阶梯 · 推送 · 结算',
-                      style: LhTypography.mono(context: context, size: 10, weight: FontWeight.w500, color: _fg(context, _kHeroMute), letterSpacing: 1.2),
-                    ),
-                  ],
-                ),
-              ),
-              if (synced.length >= 16) ...[
-                Container(
-                  padding: const EdgeInsets.fromLTRB(8, 3, 9, 3),
-                  decoration: BoxDecoration(
-                    color: _bg(context, Colors.white),
-                    border: Border.all(color: _ln(context, _kHeroPanelEdge), width: 0.8),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                _LiveDot(color: _fg(context, _kPurple)),
-                const SizedBox(width: 5),
-                      Text('同步于 ${synced.substring(11, 16)}', style: LhTypography.mono(context: context, size: 10.5, color: _fg(context, _kDeep))),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-              ],
-              LhVisibilityChip(
-                service: widget.service,
-                module: kLhBizModule,
-                onTap: () => showLighthouseVisibilitySheet(
-                  context,
-                  service: widget.service,
-                  session: widget.session,
-                  title: '业务 · 业务平台',
-                  module: kLhBizModule,
-                ),
-              ),
-            ],
+    return _BizPulseCard(
+      overview: o ?? const <String, dynamic>{},
+      loading: o == null,
+      service: widget.service,
+      error: _overviewError != null && o == null ? _overviewError : null,
+      onRetry: _loadOverview,
+      onOpenPush: _openPushLog,
+      onOpenExpiring: _openExpiringSettlements,
+      trailing: [
+        LhVisibilityChip(
+          service: widget.service,
+          module: kLhBizModule,
+          onTap: () => showLighthouseVisibilitySheet(
+            context,
+            service: widget.service,
+            session: widget.session,
+            title: '业务 · 业务平台',
+            module: kLhBizModule,
           ),
-          const SizedBox(height: 12),
-          if (_overviewError != null && o == null)
-            _inlineError(context, _overviewError!, _loadOverview)
-          else
-            // 数据没到也先出分段和骨架，到了再画图。
-            _BizPulseHero(
-              service: widget.service,
-              overview: o ?? const <String, dynamic>{},
-              loading: o == null,
-              onOpenPush: _openPushLog,
-              onOpenExpiring: _openExpiringSettlements,
-            ),
+        ),
+        // 转发到 IM：同灯塔一条通路（选会话 → 结构化卡片），接收端渲染同一个 _BizPulseCard。
+        if (o != null) ...[
+          const SizedBox(width: 6),
+          LighthouseShareableCard(
+            session: widget.session,
+            title: '业务脉搏',
+            rangeLabel: '',
+            compact: true,
+            dialogTitle: '转发业务脉搏',
+            confirmText: '发送这张卡片的快照：数据固定为现在看到的口径，接收人可以切换阶梯 / 推送 / 到期、查看规则进度，'
+                '但不能点进明细，也不会因此获得业务平台的查看权限。请确认数据适合所选会话。',
+            data: () => lhBizPulseShareData(_overview ?? const <String, dynamic>{}),
+            previewBuilder: (d) => LhBizSharedCardView(data: d),
+            builder: (icon) => icon,
+          ),
         ],
-      ),
+      ],
     );
   }
 
@@ -723,6 +695,126 @@ class _BizHubState extends State<LighthouseBizHubPage> {
       _resetSearch();
     });
     unawaited(_loadList());
+  }
+
+  /// 「业务新增」四格 / 查看全部 → 下面列表切到对应分段，带上「今日新增 / 本月新增」，并滚到列表。
+  /// 价格、平台、链路筛选清空，让列表条数与卡上的数字对得上。
+  void _openCreated(String kind, String range) {
+    setState(() {
+      if (kind == 'channels' || kind == 'suppliers') {
+        _tab = _BizTab.partner;
+        _partnerKind = kind == 'channels' ? 'channel' : 'supplier';
+        _subjectFilter = '';
+        _priceTypes.remove(_BizTab.partner);
+      } else {
+        _tab = _BizTab.product;
+        _productSide = kind == 'supplierProducts' ? 'supplier' : 'channel';
+        _priceTypes[_BizTab.product] = '';
+        _platform = '';
+        _chain = '';
+        _chainCounts = null;
+      }
+      _created = range;
+      _resetSearch();
+    });
+    unawaited(_loadList());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _boardKey.currentContext;
+      if (ctx != null && ctx.mounted) {
+        unawaited(Scrollable.ensureVisible(ctx, duration: const Duration(milliseconds: 320), curve: Curves.easeOutCubic));
+      }
+    });
+  }
+
+  /// 「最新建档」一行 → 产品详情 / 渠道、供应商详情。
+  void _openGrowthItem(Map<String, dynamic> r) {
+    final id = _s(r['id']), name = _s(r['name']);
+    switch (_s(r['kind'])) {
+      case 'channelProduct':
+        _openBizProduct(context, 'channel', id, name);
+      case 'supplierProduct':
+        _openBizProduct(context, 'supplier', id, name);
+      case 'channel':
+        _openBizPartner(context, 'channel', id, name: name);
+      case 'supplier':
+        _openBizPartner(context, 'supplier', id, name: name);
+    }
+  }
+
+  /// 列表上方的「建档时间」：全部时间 / 今日新增 N / 本月新增 N；选中时下面一行写清口径，可清除。
+  Widget _createdFilter(BuildContext context) {
+    final g = _map(_overview?['growth']);
+    final key = _growthKeyFor(_tab, _productSide, _partnerKind);
+    int? n(String range) => key == null ? null : _gTotal(_map(g[range]), key);
+    void pick(String v) {
+      if (_created == v) return;
+      setState(() {
+        _created = v;
+        if (_tab == _BizTab.product) _chainCounts = null;
+      });
+      unawaited(_loadList());
+    }
+
+    final chips = SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(children: [
+        _segChip(context, '全部时间', null, on: _created.isEmpty, onTap: () => pick(''), showCount: false),
+        const SizedBox(width: 6),
+        _segChip(context, '今日新增', n('today'), on: _created == 'today', onTap: () => pick('today'), showCount: key != null),
+        const SizedBox(width: 6),
+        _segChip(context, '本月新增', n('month'), on: _created == 'month', onTap: () => pick('month'), showCount: key != null),
+      ]),
+    );
+    if (_created.isEmpty) return chips;
+    final range = _created == 'today' ? 'today' : 'month';
+    final total = n(range);
+    final q = key == null ? null : _gQualified(_map(g[range]), key);
+    final what = switch (key) {
+      'channelProducts' => '渠道产品',
+      'supplierProducts' => '供应商产品',
+      'channels' => '渠道',
+      'suppliers' => '供应商',
+      _ => '推广商',
+    };
+    final qualName = key == 'channels' || key == 'suppliers' ? '已关联主体' : '已审核';
+    // 批量导入是按表判定的：只看当前列表对应那张表（推广商不在批量口径内）。
+    final batchByKind = _map(g['monthBatchByKind']);
+    final batch = _created != 'month' || key == null
+        ? 0
+        : (batchByKind.isNotEmpty
+            ? (_i(batchByKind[key]) ?? 0)
+            : (_i(g[_tab == _BizTab.product ? 'monthBatchProducts' : 'monthBatchPartners']) ?? 0));
+    final line = [
+      '${_created == 'today' ? '今日' : '本月'}新增${total == null ? '' : ' ${_count(total)} 个'}$what',
+      if (q != null) '$qualName ${_count(q)}',
+      '按建档时间倒序',
+      if (batch > 0) '不含批量导入日',
+    ].join(' · ');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        chips,
+        const SizedBox(height: 8),
+        Container(
+          padding: const EdgeInsets.fromLTRB(11, 6, 4, 6),
+          decoration: BoxDecoration(
+            color: _bg(context, _kHeroFill),
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(color: _ln(context, _kHeroEdge), width: 0.8),
+          ),
+          child: Row(
+            children: [
+              Expanded(child: Text(line, style: _sans(context, size: 11.5, weight: FontWeight.w600, color: _kHeroNum))),
+              TextButton(
+                onPressed: () => pick(''),
+                style: TextButton.styleFrom(minimumSize: const Size(44, 32), padding: const EdgeInsets.symmetric(horizontal: 8)),
+                child: Text('清除', style: _sans(context, size: 12, weight: FontWeight.w600, color: _kDeep)),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 
   /// 脉搏「推送」页 → 对接 › 推送日志。
@@ -750,6 +842,10 @@ class _BizHubState extends State<LighthouseBizHubPage> {
           if (_tab == _BizTab.product || _tab == _BizTab.settlement || (_tab == _BizTab.partner && _partnerKind != 'promoter')) ...[
             const SizedBox(height: 8),
             _priceFilter(context),
+          ],
+          if (_tab == _BizTab.product || _tab == _BizTab.partner) ...[
+            const SizedBox(height: 8),
+            _createdFilter(context),
           ],
           if (_tab == _BizTab.product && _productSide == 'channel') ...[
             const SizedBox(height: 10),
@@ -1079,7 +1175,14 @@ class _BizHubState extends State<LighthouseBizHubPage> {
     );
   }
 
-  String _emptyText() => switch (_tab) {
+  String _emptyText() {
+    if (_created.isNotEmpty && _keyword.isEmpty && (_tab == _BizTab.product || _tab == _BizTab.partner)) {
+      return '${_created == 'today' ? '今天' : '本月'}还没有新建档的${_tab == _BizTab.product ? '产品' : '记录'}';
+    }
+    return _emptyTextBase();
+  }
+
+  String _emptyTextBase() => switch (_tab) {
     _BizTab.product => _keyword.isNotEmpty
         ? '没有找到「$_keyword」'
         : (_productSide == 'channel' && _chain.isNotEmpty ? '「${_chainLabel(_chain)}」下没有产品' : '没有产品'),
@@ -1141,11 +1244,11 @@ class _BizHubState extends State<LighthouseBizHubPage> {
     );
   }
 
-  Widget _segChip(BuildContext context, String label, int? count, {required bool on, required VoidCallback onTap, Color? leakColor}) {
+  Widget _segChip(BuildContext context, String label, int? count, {required bool on, required VoidCallback onTap, Color? leakColor, bool showCount = true}) {
     return Semantics(
       button: true,
       selected: on,
-      label: '$label ${_count(count)}',
+      label: showCount ? '$label ${_count(count)}' : label,
       excludeSemantics: true,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -1166,8 +1269,10 @@ class _BizHubState extends State<LighthouseBizHubPage> {
                 const SizedBox(width: 5),
               ],
               Text(label, style: _sans(context, size: 12, weight: on ? FontWeight.w700 : FontWeight.w500, color: on ? _kDeep : _kInk2)),
-              const SizedBox(width: 5),
-              Text(_count(count), style: LhTypography.mono(context: context, size: 10.5, weight: FontWeight.w600, color: _fg(context, on ? _kDeep : _kInk))),
+              if (showCount) ...[
+                const SizedBox(width: 5),
+                Text(_count(count), style: LhTypography.mono(context: context, size: 10.5, weight: FontWeight.w600, color: _fg(context, on ? _kDeep : _kInk))),
+              ],
               if (leakColor != null) ...[
                 const SizedBox(width: 3),
                 Icon(Icons.close_rounded, size: 13, color: _fg(context, _kDeep)),
@@ -1180,7 +1285,7 @@ class _BizHubState extends State<LighthouseBizHubPage> {
   }
 
   Widget _productCard(BuildContext context, Map<String, dynamic> p, int index) =>
-      _bizProductCard(context, p, index, fallbackSide: _productSide);
+      _bizProductCard(context, p, index, fallbackSide: _productSide, showCreated: _created.isNotEmpty);
 
   Widget _settlementCard(BuildContext context, Map<String, dynamic> p, int index) =>
       _bizSettlementCard(context, p, index, fallbackSide: _settleSide);
@@ -2139,7 +2244,7 @@ Widget _bizCellGrid(BuildContext context, List<(String, String)> cells) {
 }
 
 /// 产品卡（业务首页与合作主体详情共用）：序号 / 名称 / 归属 + 迷你关系链（合作主体 › 供应商 › 结算），点标题进产品详情。
-Widget _bizProductCard(BuildContext context, Map<String, dynamic> p, int index, {required String fallbackSide}) {
+Widget _bizProductCard(BuildContext context, Map<String, dynamic> p, int index, {required String fallbackSide, bool showCreated = false}) {
   final side = _s(p['side']).isEmpty ? fallbackSide : _s(p['side']);
   final (submitLabel, submitTone) = _submitStatus(_s(p['submitStatus']));
   final sub = [_s(p['partner']), _s(p['project']), _s(p['syncSource'])].where((e) => e.isNotEmpty).join(' · ');
@@ -2174,7 +2279,15 @@ Widget _bizProductCard(BuildContext context, Map<String, dynamic> p, int index, 
             Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                if (_s(p['updateTime']).isNotEmpty) ...[
+                // 「今日 / 本月新增」筛选下写建档时间（列表也按它排），否则写更新时间。
+                if (showCreated && _s(p['createTime']).isNotEmpty) ...[
+                  Text(
+                    '建档 ${_when(p['createTime'], DateTime.now().toIso8601String().substring(0, 10))}',
+                    maxLines: 1,
+                    style: _sans(context, size: 10, weight: FontWeight.w600, color: _kDeep),
+                  ),
+                  const SizedBox(height: 4),
+                ] else if (_s(p['updateTime']).isNotEmpty) ...[
                   Text(
                     '更新于 ${_when(p['updateTime'], DateTime.now().toIso8601String().substring(0, 10))}',
                     maxLines: 1,
@@ -3338,10 +3451,172 @@ void _hatch(Canvas c, Rect r, Color color) {
   c.restore();
 }
 
+// ───────────── 业务脉搏整卡（首页与 IM 转发共用） ─────────────
+//   首页和聊天里是同一个 _BizPulseCard + _BizPulseHero，只换数据来源：首页是实时 overview，
+//   聊天里是转发那一刻的快照（lhBizPulseShareData 只拷 Hero 用到的字段）。shared = true 时
+//   切视角、选规则、长按看阶梯都照常可用，跳列表 / 账表 / 阶梯详情的入口收起（接收人不一定有业务权限）。
+
+/// Hero 用到的 overview 字段：转发只带这些，不带产品清单、平台列表、业务新增等。
+const _kBizPulseShareKeys = [
+  'tierBoard',
+  'pulse',
+  'settleExpiry',
+  'todayPushes',
+  'todayPushFailed',
+  'todayReturnBatches',
+  'todayReturnAbnormal',
+  'returnBatchesCapped',
+  'generatedAt',
+  'today',
+];
+
+/// 组一张「业务脉搏」转发卡片（kind = 'biz'）。
+LighthouseSharedCardData lhBizPulseShareData(Map<String, dynamic> overview) {
+  if (overview.isEmpty) throw StateError('业务脉搏还在加载，请稍后再转发');
+  final gen = _s(overview['generatedAt']);
+  return LighthouseSharedCardData.create({
+    'kind': 'biz',
+    'card': 'pulse',
+    'title': '业务脉搏',
+    'range': gen.length >= 16 ? '同步于 ${gen.substring(5, 16)}' : '业务平台',
+    'period': 'day',
+    'overview': {
+      for (final k in _kBizPulseShareKeys)
+        if (overview[k] != null) k: overview[k],
+    },
+    'capturedAt': DateTime.now().toIso8601String(),
+  });
+}
+
+/// 聊天里 / 转发预览里的业务卡片：与首页同一个组件，数据是转发时的快照。
+class LhBizSharedCardView extends StatelessWidget {
+  const LhBizSharedCardView({super.key, required this.data});
+
+  final LighthouseSharedCardData data;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    type: MaterialType.transparency,
+    child: _BizPulseCard(overview: data.bizOverview, loading: false, shared: true),
+  );
+}
+
+class _BizPulseCard extends StatelessWidget {
+  const _BizPulseCard({
+    required this.overview,
+    required this.loading,
+    this.service,
+    this.error,
+    this.onRetry,
+    this.onOpenPush,
+    this.onOpenExpiring,
+    this.trailing = const [],
+    this.shared = false,
+  });
+
+  final Map<String, dynamic> overview;
+  final bool loading;
+  final LighthouseService? service;
+  final String? error;
+  final Future<void> Function()? onRetry;
+  final VoidCallback? onOpenPush;
+  final VoidCallback? onOpenExpiring;
+  final List<Widget> trailing;
+  final bool shared;
+
+  @override
+  Widget build(BuildContext context) {
+    final synced = _s(overview['generatedAt']);
+    // 2026-11-10 · 灯塔风格：整页唯一一块有色面 = 这张 Hero（雾紫底 + 轻紫描边），
+    // 里面白色主图区 + 底部三组指标格，与灯塔「本期合计」Hero 同一套层级。
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+      decoration: BoxDecoration(
+        color: _bg(context, _kHeroFill),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: _ln(context, _kHeroEdge), width: 1),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: _bg(context, Colors.white),
+                  border: Border.all(color: _ln(context, _kHeroPanelEdge), width: 0.8),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(Icons.monitor_heart_outlined, size: 16, color: _fg(context, _kDeep)),
+              ),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('业务脉搏', maxLines: 1, overflow: TextOverflow.ellipsis, style: _sans(context, size: 13.5, weight: FontWeight.w700, color: _kHeroNum)),
+                    const SizedBox(height: 2),
+                    Text(
+                      '阶梯 · 推送 · 结算',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: LhTypography.mono(context: context, size: 10, weight: FontWeight.w500, color: _fg(context, _kHeroMute), letterSpacing: 1.2),
+                    ),
+                  ],
+                ),
+              ),
+              if (synced.length >= 16)
+                Container(
+                  padding: const EdgeInsets.fromLTRB(8, 3, 9, 3),
+                  decoration: BoxDecoration(
+                    color: _bg(context, Colors.white),
+                    border: Border.all(color: _ln(context, _kHeroPanelEdge), width: 0.8),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (shared)
+                        Container(width: 6, height: 6, decoration: BoxDecoration(color: _fg(context, _kPurple), shape: BoxShape.circle))
+                      else
+                        _LiveDot(color: _fg(context, _kPurple)),
+                      const SizedBox(width: 5),
+                      Text('同步于 ${synced.substring(11, 16)}', style: LhTypography.mono(context: context, size: 10.5, color: _fg(context, _kDeep))),
+                    ],
+                  ),
+                ),
+              if (trailing.isNotEmpty) ...[
+                if (synced.length >= 16) const SizedBox(width: 8),
+                ...trailing,
+              ],
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (error != null)
+            _inlineError(context, error!, onRetry ?? () async {})
+          else
+            // 数据没到也先出分段和骨架，到了再画图。
+            _BizPulseHero(
+              service: service,
+              overview: overview,
+              loading: loading,
+              shared: shared,
+              onOpenPush: onOpenPush,
+              onOpenExpiring: onOpenExpiring,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 class _BizPulseHero extends StatefulWidget {
   const _BizPulseHero({
     this.initialPage = 0,
     this.ruleOnly = false,
+    this.shared = false,
     required this.overview,
     required this.service,
     required this.loading,
@@ -3350,12 +3625,17 @@ class _BizPulseHero extends StatefulWidget {
   });
 
   final bool ruleOnly;
+
+  /// 转发到 IM 的快照：视角切换、选规则照常；跳列表 / 账表 / 阶梯详情的入口不出现。
+  final bool shared;
   final int initialPage;
-  final LighthouseService service;
+  final LighthouseService? service;
   final Map<String, dynamic> overview;
   final bool loading;
-  final VoidCallback onOpenPush;
-  final VoidCallback onOpenExpiring;
+
+  /// 为空（转发卡片）时，底部「推送 / 结算」两组改为切到对应视角，图上点按不跳转。
+  final VoidCallback? onOpenPush;
+  final VoidCallback? onOpenExpiring;
 
   @override
   State<_BizPulseHero> createState() => _BizPulseHeroState();
@@ -3452,12 +3732,12 @@ class _BizPulseHeroState extends State<_BizPulseHero> {
         ('本期可跨', n(board['periodCross']), '条', _kHeroNum),
         ('已满档', _count(full), '条', _kInk),
       ]),
-      ('推送', _kLensColors[2], widget.onOpenPush, [
+      ('推送', _kLensColors[2], widget.onOpenPush ?? () => _go(2), [
         ('今日推送', n(o['todayPushes']), '次', _kInk),
         ('失败', _count(failed), '次', failed > 0 ? _kCoral : _kInk),
         ('P95 耗时', p95 == null ? '—' : _count(p95), p95 == null ? '' : 'ms', _kInk),
       ]),
-      ('结算', _kLensColors[3], widget.onOpenExpiring, [
+      ('结算', _kLensColors[3], widget.onOpenExpiring ?? () => _go(3), [
         ('30 天到期', n(expiry['total']), '条', _kInk),
         ('本周到期', n(expiry['week']), '条', _kInk),
         ('回传异常', _count(abnormal), '批', abnormal > 0 ? _kCoral : _kInk),
@@ -4076,9 +4356,12 @@ class _BizPulseHeroState extends State<_BizPulseHero> {
               ]),
               Text(r.name, style: _sans(ctx, size: 14, weight: FontWeight.w600)),
               const SizedBox(height: 10),
-              FilledButton.icon(onPressed: () { Navigator.of(ctx).pop(); Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<void>(builder: (_) => LighthouseRuleLedgerPage(service: widget.service, rule: r.m))); }, icon: const Icon(Icons.table_chart_outlined, size: 18), label: const Text('查看关联日月年表')),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(onPressed: () { Navigator.of(ctx).pop(); Navigator.of(context).pushNamed('/tier', arguments: {'ruleId': r.id}); }, icon: const Icon(Icons.insights_outlined, size: 18), label: const Text('阶梯详情与灯塔经营')),
+              // 转发卡片里接收人不一定有业务权限，也没有业务自己的路由：只看规则本身。
+              if (!widget.shared && widget.service != null) ...[
+                FilledButton.icon(onPressed: () { Navigator.of(ctx).pop(); Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<void>(builder: (_) => LighthouseRuleLedgerPage(service: widget.service!, rule: r.m))); }, icon: const Icon(Icons.table_chart_outlined, size: 18), label: const Text('查看关联日月年表')),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(onPressed: () { Navigator.of(ctx).pop(); Navigator.of(context).pushNamed('/tier', arguments: {'ruleId': r.id}); }, icon: const Icon(Icons.insights_outlined, size: 18), label: const Text('阶梯详情与灯塔经营')),
+              ],
               const SizedBox(height: 10),
               SelectableText('规则编码：${r.code.isEmpty ? '—' : r.code}', style: _sans(ctx, size: 12, color: _kInk2)),
               const SizedBox(height: 6),
@@ -4171,12 +4454,18 @@ class _BizPulseHeroState extends State<_BizPulseHero> {
       for (final e in _list(pulse['events'])) (_hNum(e['minute']) ?? 0.0, _s(e['type']), _s(e['status']).toUpperCase(), _i(e['costMs'])),
     ];
     if (events.isEmpty) {
-      // 老版本服务端只给 10 分钟分档：每条按档位中点画，不带耗时。
-      events = [
-        for (final p in _list(pulse['pushes']))
-          for (var k = 0; k < (_i(p['count']) ?? 0); k++)
-            ((_i(p['minute']) ?? 0) + 5.0, '', k < (_i(p['failed']) ?? 0) ? 'FAILED' : 'SUCCESS', null),
-      ];
+      // 老版本服务端只给 10 分钟分档：每条按档位中点画，不带耗时；设总量上限防异常数据卡死。
+      const maxFallbackEvents = 2000;
+      events = [];
+      for (final p in _list(pulse['pushes'])) {
+        final count = (_i(p['count']) ?? 0).clamp(0, maxFallbackEvents - events.length);
+        final fail = _i(p['failed']) ?? 0;
+        final minute = (_i(p['minute']) ?? 0) + 5.0;
+        for (var k = 0; k < count; k++) {
+          events.add((minute, '', k < fail ? 'FAILED' : 'SUCCESS', null));
+        }
+        if (events.length >= maxFallbackEvents) break;
+      }
     }
     final returns = [for (final e in _list(pulse['returns'])) (_i(e['minute']) ?? 0, e['abnormal'] == true)];
     final total = _i(o['todayPushes']) ?? events.length;

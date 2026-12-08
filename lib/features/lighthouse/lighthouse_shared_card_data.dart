@@ -42,6 +42,7 @@ class LighthouseSharedCardData {
   static bool _valid(Map<String, dynamic> json) =>
       (json['version'] == 2 && json['kind'] == 'pk' && _validPk(json)) ||
       (json['version'] == 2 && json['kind'] == 'zg' && _validZg(json)) ||
+      (json['version'] == 2 && json['kind'] == 'biz' && _validBiz(json)) ||
       json['version'] == 2 &&
       _kinds.contains(json['kind']) &&
       _periods.contains(json['period']) &&
@@ -188,6 +189,48 @@ class LighthouseSharedCardData {
     return true;
   }
 
+  /// 业务脉搏卡片（kind = 'biz'，2026-12-08）：overview 是转发那一刻 Hero 用到的那几个字段，
+  /// 接收端用首页同一个组件渲染（LhBizSharedCardView）。组件取值全部容错（_map / _list / _i），
+  /// 这里只把结构卡住：顶层几个键是对象 / 数字 / 字符串，列表别太长。
+  static bool _validBiz(Map<String, dynamic> j) {
+    if (j['title'] is! String || j['range'] is! String || j['period'] is! String || j['card'] != 'pulse') return false;
+    final o = j['overview'];
+    if (o is! Map) return false;
+    for (final key in const ['tierBoard', 'pulse', 'settleExpiry']) {
+      if (o[key] != null && o[key] is! Map) return false;
+    }
+    for (final key in const ['todayPushes', 'todayPushFailed', 'todayReturnBatches', 'todayReturnAbnormal']) {
+      if (o[key] != null && (o[key] is! num || !(o[key] as num).isFinite)) return false;
+    }
+    for (final key in const ['generatedAt', 'today']) {
+      if (o[key] != null && o[key] is! String) return false;
+    }
+    final rules = o['tierBoard'] is Map ? (o['tierBoard'] as Map)['rules'] : null;
+    if (rules != null && (rules is! List || rules.length > 500)) return false;
+    final pulse = o['pulse'] is Map ? o['pulse'] as Map : null;
+    final events = pulse?['events'];
+    if (events != null && (events is! List || events.length > 2000)) return false;
+    final pushes = pulse?['pushes'];
+    if (pushes != null) {
+      if (pushes is! List || pushes.length > 200) return false;
+      var expanded = 0;
+      for (final p in pushes) {
+        if (p is! Map) return false;
+        final c = p['count'];
+        if (c != null) {
+          if (c is! num || !c.isFinite || c < 0 || c > 2000) return false;
+          expanded += c.toInt();
+          if (expanded > 2000) return false;
+        }
+      }
+    }
+    final returns = pulse?['returns'];
+    if (returns != null && (returns is! List || returns.length > 1000)) return false;
+    final days = o['settleExpiry'] is Map ? (o['settleExpiry'] as Map)['days'] : null;
+    if (days != null && (days is! List || days.length > 90)) return false;
+    return true;
+  }
+
   Map<String, dynamic> toJson() =>
       Map<String, dynamic>.from(jsonDecode(jsonEncode(_json)) as Map);
   String get kind => _json['kind'] as String;
@@ -224,6 +267,9 @@ class LighthouseSharedCardData {
   };
   bool get isPk => kind == 'pk';
   bool get isZg => kind == 'zg';
+  bool get isBiz => kind == 'biz';
+  Map<String, dynamic> get bizOverview =>
+      _json['overview'] is Map ? Map<String, dynamic>.from(_json['overview'] as Map) : const {};
   String get zgModule => _json['module']?.toString() ?? '';
   Map<String, String> get zgHead => _strMap(_json['head']);
   List<Map<String, String>> get zgCells => [for (final e in (_json['cells'] as List? ?? const [])) _strMap(e)];
@@ -255,6 +301,8 @@ class LighthouseSharedCardData {
       ? '灯塔 · $title · $range\n${pkNames.join(' vs ')}'
       : isZg
       ? '资管 · $title · $range\n${zgHead['l'] ?? ''} ${zgHead['v'] ?? ''}${zgHead['u'] ?? ''}'
+      : isBiz
+      ? '业务 · $title · $range\n阶梯 · 推送 · 结算'
       : '灯塔 · $title · $range\n可展开指标、查看趋势与细分';
 }
 

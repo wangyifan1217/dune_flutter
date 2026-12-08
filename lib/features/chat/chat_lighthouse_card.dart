@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../auth/auth_session.dart';
 import '../lighthouse/lighthouse_shared_card_data.dart';
+import '../lighthouse/lighthouse_biz.dart';
 import '../lighthouse/lighthouse_message_card_layout.dart';
 import '../lighthouse/lighthouse_pk_vs.dart';
 import '../lighthouse/lighthouse_zg_share.dart';
@@ -33,7 +34,7 @@ class ChatLighthouseCard extends StatelessWidget {
               ),
               const SizedBox(width: 5),
               Text(
-                '灯塔',
+                data.isBiz ? '灯塔 · 业务' : '灯塔',
                 style: TextStyle(
                   fontSize: 10,
                   color: DunesColors.resolveNullable(
@@ -65,6 +66,9 @@ class ChatLighthouseCard extends StatelessWidget {
           LhPkSharedCardView(data: data)
         else if (data.isZg)
           LhZgSharedCardView(data: data)
+        // 业务脉搏：与灯塔 › 业务首页同一个组件，数据是转发时的快照。
+        else if (data.isBiz)
+          LhBizSharedCardView(data: data)
         else
           LighthouseEmbeddedCard(session: session, data: data),
       ],

@@ -39,6 +39,7 @@ set -euo pipefail
 #   - meson and ninja (brew install meson ninja)
 #   - LLVM/Clang (brew install llvm) — required for the guest VDSO
 #   - lld (brew install lld; llvm 22+ ships it as a separate formula)
+#   - libarchive (brew install libarchive) — required for host fakefsify
 #
 # Usage:
 #   ios/sandbox/build_ish.sh [clean]
@@ -361,15 +362,51 @@ build_host_tools() {
     # the Mac, so both Meson's compiler probe and ninja must use the host SDK.
     local host_sdk
     host_sdk="$(xcrun --sdk macosx --show-sdk-path)"
+
+    # Homebrew's libarchive is keg-only, so Meson needs its pkgconfig/cmake
+    # paths explicitly to discover it and enable the tools/fakefsify target.
+    local libarchive_prefix=""
+    if command -v brew >/dev/null 2>&1; then
+        libarchive_prefix="$(brew --prefix libarchive 2>/dev/null || true)"
+    fi
+    if [ -z "$libarchive_prefix" ] || [ ! -d "$libarchive_prefix" ]; then
+        for candidate in /opt/homebrew/opt/libarchive /usr/local/opt/libarchive; do
+            if [ -d "$candidate" ]; then
+                libarchive_prefix="$candidate"
+                break
+            fi
+        done
+    fi
+    local pkg_config_path="${PKG_CONFIG_PATH:-}"
+    local cmake_prefix_path="${CMAKE_PREFIX_PATH:-}"
+    if [ -n "$libarchive_prefix" ] && [ -d "$libarchive_prefix" ]; then
+        pkg_config_path="$libarchive_prefix/lib/pkgconfig${pkg_config_path:+:$pkg_config_path}"
+        cmake_prefix_path="$libarchive_prefix${cmake_prefix_path:+:$cmake_prefix_path}"
+    fi
+
+    if [ -f "$BUILD_DIR/build.ninja" ] && \
+       ! ninja -C "$BUILD_DIR" -t targets all 2>/dev/null | grep -q '^tools/fakefsify:'; then
+        log_warning "Stale native meson dir missing tools/fakefsify; reconfiguring..."
+        rm -rf "$BUILD_DIR"
+        mkdir -p "$BUILD_DIR"
+    fi
+
     if [ ! -f "$BUILD_DIR/build.ninja" ]; then
         log_info "Configuring native meson build (host iSH tools)..."
-        env -u IPHONEOS_DEPLOYMENT_TARGET SDKROOT="$host_sdk" meson setup "$BUILD_DIR" \
+        env -u IPHONEOS_DEPLOYMENT_TARGET \
+            SDKROOT="$host_sdk" \
+            PKG_CONFIG_PATH="$pkg_config_path" \
+            CMAKE_PREFIX_PATH="$cmake_prefix_path" \
+            meson setup "$BUILD_DIR" \
             --buildtype=release \
             -Dlog="" \
             -Dkernel=ish \
             -Dengine=asbestos \
             -Djit=false \
             -Dguest_arch=arm64
+    fi
+    if ! ninja -C "$BUILD_DIR" -t targets all 2>/dev/null | grep -q '^tools/fakefsify:'; then
+        log_error "Meson did not configure 'tools/fakefsify' (libarchive not found). Install it with: brew install libarchive"
     fi
     log_info "Building host iSH tools..."
     env -u IPHONEOS_DEPLOYMENT_TARGET SDKROOT="$host_sdk" ninja -C "$BUILD_DIR" tools/fakefsify ish

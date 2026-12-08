@@ -151,7 +151,6 @@ class PhoneControlService : AccessibilityService() {
             complete(error("SERVICE_UNAVAILABLE", "Phone control has disconnected."))
             return
         }
-        (application as? KelivoApplication)?.backgroundRuntime?.phoneControlStarted()
         val epoch = generation.get()
         var finished = false // accessed only on the main thread
         lateinit var reply: (JSONObject) -> Unit

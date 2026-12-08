@@ -16,6 +16,7 @@ import '../shell/dunes_toast.dart';
 import '../tasks/native_task_detail_page.dart';
 import 'weekly_report_api.dart';
 import 'weekly_report_models.dart';
+import 'weekly_text_report_section.dart';
 
 /// 周报体系 + 三列双树汇报页：
 /// - 周期：周报（周日~周六）、月报、自然季报
@@ -130,7 +131,33 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
         groupBy: _groupBy,
       );
       if (!mounted) return;
-      if (res.markdown.trim().isEmpty) {
+      final textReports = _dualTree?.textReports ?? const <WeeklyTextReportModel>[];
+      final payload = Map<String, dynamic>.from(res.payload);
+      payload['dualTreeWeeklyReport'] = true;
+      payload['periodType'] = payload['periodType'] ?? _periodType;
+      payload['startDate'] = payload['startDate'] ?? _dualTree?.period.start ?? _fmtDate(_anchor);
+      if (_sectorFilter.isNotEmpty) {
+        payload['sector'] = _sectorFilter;
+      }
+      if (textReports.isNotEmpty) {
+        payload['textReports'] = serializeWeeklyTextReports(textReports);
+        final currentSubmitted = (payload['submittedCount'] as num?)?.toInt() ?? 0;
+        if (currentSubmitted < textReports.length) {
+          payload['submittedCount'] = _dualTree?.submittedCount ?? textReports.length;
+        }
+      }
+      var markdown = res.markdown.trim();
+      final textMd = buildWeeklyTextReportsMarkdown(textReports);
+      if (textMd.isNotEmpty) {
+        if (markdown.isEmpty) {
+          final periodLabel = _dualTree?.period.label ?? _fmtDate(_anchor);
+          markdown = '# 市场+研发双树周报\n$periodLabel\n\n$textMd';
+        } else if (!markdown.contains(textReports.first.sector.trim()) &&
+            !markdown.contains('工作总结')) {
+          markdown = '$markdown\n\n$textMd';
+        }
+      }
+      if (markdown.trim().isEmpty && textReports.isEmpty) {
         showDunesToast(context, '暂无可发送的周报内容');
         return;
       }
@@ -143,8 +170,8 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
       if (convId == null || convId <= 0 || !mounted) return;
       await service.sendText(
         convId,
-        res.markdown,
-        payload: res.payload,
+        markdown,
+        payload: payload,
       );
       if (mounted) showDunesToast(context, '已发送双树周报卡片到 IM');
     } catch (e) {
@@ -2534,7 +2561,237 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // 汇总条 + 视图/视角切换 + 发送 IM
+                // 顶部深紫高管英雄汇总卡 + 发送到 IM
+                Container(
+                  padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(20),
+                    gradient: const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: <Color>[
+                        Color(0xFF1E163B),
+                        Color(0xFF2F215E),
+                        Color(0xFF473188),
+                      ],
+                    ),
+                    boxShadow: <BoxShadow>[
+                      BoxShadow(
+                        color: const Color(0xFF341D96).withValues(alpha: 0.22),
+                        blurRadius: 22,
+                        spreadRadius: -6,
+                        offset: const Offset(0, 10),
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            width: 34,
+                            height: 34,
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            alignment: Alignment.center,
+                            child: const Icon(
+                              Icons.account_tree_rounded,
+                              size: 18,
+                              color: Colors.white,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  '三列双树周报汇总',
+                                  style: TextStyle(
+                                    fontSize: 15.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                                Text(
+                                  data.period.label.isNotEmpty
+                                      ? data.period.label
+                                      : '${data.period.start} ~ ${data.period.end}',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: Colors.white.withValues(alpha: 0.72),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          ImTapScale(
+                            onTap: _forwardingToIm ? null : _forwardDualTreeToIm,
+                            borderRadius: BorderRadius.circular(999),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 13,
+                                vertical: 7,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.26),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    Icons.reply_rounded,
+                                    size: 14,
+                                    textDirection: TextDirection.rtl,
+                                    color: Colors.white,
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    _forwardingToIm ? '发送中...' : '发送到 IM',
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 11,
+                                vertical: 9,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.10),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.12),
+                                ),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '已提交周报',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      color: Colors.white.withValues(alpha: 0.72),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '${data.submittedCount} 份',
+                                    style: const TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w800,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 11,
+                                vertical: 9,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.10),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.12),
+                                ),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    data.totalItems > 0 ? '结构化推进' : '板块文字周报',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      color: Colors.white.withValues(alpha: 0.72),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    data.totalItems > 0
+                                        ? '${data.totalItems} 项'
+                                        : '${data.textReports.length} 份',
+                                    style: const TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFF9CF2DF),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 11,
+                                vertical: 9,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.10),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.12),
+                                ),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    data.highlighted > 0 ? '重点高亮' : '覆盖板块',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      color: Colors.white.withValues(alpha: 0.72),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    data.highlighted > 0
+                                        ? '${data.highlighted} 项'
+                                        : '${sectors.isEmpty ? 1 : sectors.length} 个',
+                                    style: const TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFFFFD98A),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                // 清晰分组筛选栏
                 _card(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -2601,132 +2858,13 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                           ],
                         ),
                       ],
-                      const SizedBox(height: 10),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 8,
-                        ),
-                        decoration: BoxDecoration(
-                          color: dark
-                              ? Colors.white.withValues(alpha: 0.04)
-                              : const Color(0xFFF6F4FB),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                '已提交 ${data.submittedCount} 份 · 共 ${data.totalItems} 项 · 高亮 ${data.highlighted}',
-                                style: DunesTypography.sans(
-                                  context: context,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: DunesColors.resolve(
-                                    context,
-                                    DunesColors.text2,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            ImTapScale(
-                              onTap: _forwardingToIm ? null : _forwardDualTreeToIm,
-                              borderRadius: BorderRadius.circular(999),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 11,
-                                  vertical: 5,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: ImVisualTokens.accentSoftSurface(context),
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.reply_rounded,
-                                      size: 14,
-                                      textDirection: TextDirection.rtl,
-                                      color: accentText,
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      _forwardingToIm ? '发送中...' : '发送到 IM',
-                                      style: DunesTypography.sans(
-                                        context: context,
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w600,
-                                        color: accentText,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
                     ],
                   ),
                 ),
                 const SizedBox(height: 14),
                 if (data.textReports.isNotEmpty) ...[
-                  _card(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '文字周报（${data.textReports.length} 份）',
-                          style: DunesTypography.sans(
-                            context: context,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            color: DunesColors.resolve(
-                              context,
-                              DunesColors.text,
-                            ),
-                          ),
-                        ),
-                        for (final report in data.textReports)
-                          ExpansionTile(
-                            tilePadding: EdgeInsets.zero,
-                            childrenPadding: const EdgeInsets.only(bottom: 12),
-                            expandedCrossAxisAlignment:
-                                CrossAxisAlignment.start,
-                            title: Text(
-                              report.sector.isEmpty ? '未填写板块' : report.sector,
-                            ),
-                            subtitle: Text(
-                              '${report.periodStart} — ${report.periodEnd}',
-                            ),
-                            children: [
-                              for (final entry in report.sections.entries)
-                                if (entry.value.trim().isNotEmpty)
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 8),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          entry.key,
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 4),
-                                        SelectableText(entry.value.trim()),
-                                      ],
-                                    ),
-                                  ),
-                            ],
-                          ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
+                  WeeklyTextReportDeck(reports: data.textReports),
+                  const SizedBox(height: 14),
                 ],
                 if (data.rows.isEmpty && data.textReports.isEmpty)
                   _card(

@@ -11,6 +11,7 @@ import '../proposal_intake/proposal_intake_overlay.dart';
 import '../robots/robot_markdown.dart';
 import '../tasks/native_task_detail_page.dart';
 import 'native_weekly_report_page.dart';
+import 'weekly_text_report_section.dart';
 
 bool isDualTreeWeeklyReportPayload(Map<String, dynamic>? payload) =>
     payload?['dualTreeWeeklyReport'] == true;
@@ -268,6 +269,13 @@ class _DualTreeWeeklyReportCardState extends State<DualTreeWeeklyReportCard> {
               .where((g) => g.marketSector.contains(_sectorFilter))
               .toList(growable: false);
 
+    final textReports = parseWeeklyTextReportsFromPayload(widget.payload);
+    final textSectors = textReports
+        .map((r) => r.sector.trim())
+        .where((s) => s.isNotEmpty)
+        .toSet()
+        .toList(growable: false);
+    final isTextOnly = total == 0 && textReports.isNotEmpty;
     final border = DunesColors.resolve(
       context,
       const Color(0xFFE4E0F4),
@@ -386,32 +394,50 @@ class _DualTreeWeeklyReportCardState extends State<DualTreeWeeklyReportCard> {
                         Expanded(
                           child: _heroKpi(
                             '已交周报',
-                            '$submittedCount 份',
-                            '共 $total 项推进',
+                            '${submittedCount > 0 ? submittedCount : textReports.length} 份',
+                            isTextOnly
+                                ? '含 ${textReports.length} 份文字周报'
+                                : '共 $total 项推进',
                             const Color(0xFF9CF2DF),
                           ),
                         ),
                         const SizedBox(width: 7),
                         Expanded(
-                          child: _heroKpi(
-                            '高亮 / 成果',
-                            '$hl / $total',
-                            '★ 重点突破',
-                            const Color(0xFFFFD98A),
-                          ),
+                          child: isTextOnly
+                              ? _heroKpi(
+                                  '覆盖板块',
+                                  '${textSectors.isEmpty ? 1 : textSectors.length} 个',
+                                  textSectors.isEmpty
+                                      ? '综合板块'
+                                      : textSectors.take(2).join(' · '),
+                                  const Color(0xFFFFD98A),
+                                )
+                              : _heroKpi(
+                                  '高亮 / 成果',
+                                  '$hl / $total',
+                                  '★ 重点突破',
+                                  const Color(0xFFFFD98A),
+                                ),
                         ),
                         const SizedBox(width: 7),
                         Expanded(
-                          child: _heroKpi(
-                            '时效健康',
-                            '$onTrackPct%',
-                            overdue > 0 || dueSoon > 0
-                                ? '$overdue逾期 · $dueSoon临期'
-                                : '全部按期',
-                            overdue > 0
-                                ? const Color(0xFFFFB4BC)
-                                : const Color(0xFF9CF2DF),
-                          ),
+                          child: isTextOnly
+                              ? _heroKpi(
+                                  '汇报形态',
+                                  '文字周报',
+                                  '支持全文展开阅读',
+                                  const Color(0xFF9CF2DF),
+                                )
+                              : _heroKpi(
+                                  '时效健康',
+                                  '$onTrackPct%',
+                                  overdue > 0 || dueSoon > 0
+                                      ? '$overdue逾期 · $dueSoon临期'
+                                      : '全部按期',
+                                  overdue > 0
+                                      ? const Color(0xFFFFB4BC)
+                                      : const Color(0xFF9CF2DF),
+                                ),
                         ),
                       ],
                     ),
@@ -471,10 +497,24 @@ class _DualTreeWeeklyReportCardState extends State<DualTreeWeeklyReportCard> {
                   if (gi > 0) Divider(height: 1, color: border),
                   _buildMarketGroupRow(context, visibleGroups[gi], border),
                 ],
-              ] else
+              ] else if (textReports.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: WeeklyTextReportDeck(reports: textReports),
+                )
+              else
                 Padding(
                   padding: const EdgeInsets.all(12),
                   child: RobotMarkdown(markdown: widget.markdown),
+                ),
+
+              if (visibleGroups.isNotEmpty && textReports.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
+                  child: WeeklyTextReportDeck(
+                    reports: textReports,
+                    initiallyExpandFirst: false,
+                  ),
                 ),
 
               if (widget.onForward != null)
@@ -1363,6 +1403,17 @@ class DualTreeWeeklyReportShareTile extends StatelessWidget {
         : '查看双树周报';
     final hl = (payload?['highlighted'] as num?)?.toInt() ?? 0;
     final overdue = (payload?['overdueCount'] as num?)?.toInt() ?? 0;
+    final textReports = parseWeeklyTextReportsFromPayload(payload);
+    final textSectors = textReports
+        .map((r) => r.sector.trim())
+        .where((s) => s.isNotEmpty)
+        .toSet()
+        .take(3)
+        .toList(growable: false);
+    final textPreview = textReports
+        .expand((r) => r.sections.values)
+        .map((v) => v.trim().replaceAll(RegExp(r'\s+'), ' '))
+        .firstWhere((v) => v.isNotEmpty, orElse: () => '');
 
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 340),
@@ -1499,6 +1550,18 @@ class DualTreeWeeklyReportShareTile extends StatelessWidget {
                       spacing: 6,
                       runSpacing: 4,
                       children: [
+                        if (textReports.isNotEmpty)
+                          _miniTag(
+                            '文字周报 ${textReports.length} 份',
+                            const Color(0xFF4324C8),
+                            const Color(0xFFF1EDFF),
+                          ),
+                        for (final sec in textSectors)
+                          _miniTag(
+                            sec,
+                            const Color(0xFF2F6F8F),
+                            const Color(0xFFEAF4F9),
+                          ),
                         if (hl > 0)
                           _miniTag(
                             '★ 高亮 $hl 项',
@@ -1513,19 +1576,37 @@ class DualTreeWeeklyReportShareTile extends StatelessWidget {
                           ),
                       ],
                     ),
+                    if (textPreview.isNotEmpty) ...[
+                      const SizedBox(height: 7),
+                      Text(
+                        textPreview,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          height: 1.45,
+                          color: DunesColors.resolve(
+                            context,
+                            const Color(0xFF4B4763),
+                          ),
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 8),
-                    const Row(
+                    Row(
                       children: [
                         Text(
-                          '点击查看三列双树、起止时效与任务评价',
-                          style: TextStyle(
+                          textReports.isNotEmpty
+                              ? '点击展开完整板块周报内容'
+                              : '点击查看三列双树、起止时效与任务评价',
+                          style: const TextStyle(
                             fontSize: 10.5,
                             fontWeight: FontWeight.w700,
                             color: Color(0xFF4324C8),
                           ),
                         ),
-                        Spacer(),
-                        Icon(
+                        const Spacer(),
+                        const Icon(
                           Icons.chevron_right_rounded,
                           size: 16,
                           color: Color(0xFF4324C8),

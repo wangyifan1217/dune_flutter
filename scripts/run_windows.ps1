@@ -1,4 +1,12 @@
-Set-Location $PSScriptRoot\..
+﻿Set-Location $PSScriptRoot\..
+
+# 先关闭旧的 PC 端进程，避免编译链接时 dunes_app.exe 被占用
+$oldProcs = Get-Process dunes_app -ErrorAction SilentlyContinue
+if ($oldProcs) {
+    Write-Host "Stopping existing dunes_app process(es)..."
+    $oldProcs | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 300
+}
 
 # 导入 Visual Studio C++ 工具链环境变量（如果 cl.exe 不在 PATH 中）
 if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {

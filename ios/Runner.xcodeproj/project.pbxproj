@@ -17,6 +17,27 @@
 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
+		W5A0000000000000000000A1 /* WorkspacePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = W5A0000000000000000000B1 /* WorkspacePlugin.swift */; };
+		W5A0000000000000000000A2 /* RootfsInstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = W5A0000000000000000000B2 /* RootfsInstaller.swift */; };
+		W5A0000000000000000000A3 /* KelivoISHKernel.m in Sources */ = {isa = PBXBuildFile; fileRef = W5A0000000000000000000B4 /* KelivoISHKernel.m */; };
+		W5A0000000000000000000A4 /* KelivoISHExecutor.m in Sources */ = {isa = PBXBuildFile; fileRef = W5A0000000000000000000B6 /* KelivoISHExecutor.m */; };
+		W5A0000000000000000000A5 /* KelivoISHCrashGuards.c in Sources */ = {isa = PBXBuildFile; fileRef = W5A0000000000000000000B8 /* KelivoISHCrashGuards.c */; };
+		W5A0000000000000000000A6 /* alpine-rootfs.zip in Resources */ = {isa = PBXBuildFile; fileRef = W5A0000000000000000000BA /* alpine-rootfs.zip */; };
+		W5A0000000000000000000A7 /* overlay in Resources */ = {isa = PBXBuildFile; fileRef = W5A0000000000000000000BB /* overlay */; };
+		W5A0000000000000000000A8 /* VERSION in Resources */ = {isa = PBXBuildFile; fileRef = W5A0000000000000000000BC /* VERSION */; };
+		W5A0000000000000000000E1 /* RootfsPatch.bundle in Resources */ = {isa = PBXBuildFile; fileRef = W5A0000000000000000000E2 /* RootfsPatch.bundle */; };
+		W5A0000000000000000E001 /* KelivoISHEnvironment.m in Sources */ = {isa = PBXBuildFile; fileRef = W5A0000000000000000E003 /* KelivoISHEnvironment.m */; };
+		W5A0000000000000000F001 /* KelivoISHFilesystem.m in Sources */ = {isa = PBXBuildFile; fileRef = W5A0000000000000000F003 /* KelivoISHFilesystem.m */; };
+		W5D0000000000000000000A1 /* WorkspaceDirectoryAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = W5D0000000000000000000B1 /* WorkspaceDirectoryAccess.swift */; };
+		W5D0000000000000000F001 /* KelivoISHMountTarget.m in Sources */ = {isa = PBXBuildFile; fileRef = W5D0000000000000000F003 /* KelivoISHMountTarget.m */; };
+		D7E200000000000000000001 /* DeviceLocalToolsHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7E100000000000000000001 /* DeviceLocalToolsHandler.swift */; };
+		D7E200000000000000000002 /* LocationToolHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7E100000000000000000002 /* LocationToolHandler.swift */; };
+		D7E200000000000000000003 /* WeatherToolHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7E100000000000000000003 /* WeatherToolHandler.swift */; };
+		D7E200000000000000000004 /* HealthToolHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7E100000000000000000004 /* HealthToolHandler.swift */; };
+		D7E200000000000000000005 /* RemindersToolHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7E100000000000000000005 /* RemindersToolHandler.swift */; };
+		D7E200000000000000000006 /* DeviceToolsSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7E100000000000000000006 /* DeviceToolsSupport.swift */; };
+		D7E200000000000000000007 /* ScheduledTaskNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7E100000000000000000007 /* ScheduledTaskNotifications.swift */; };
+		D7E200000000000000000008 /* MobileBackgroundHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7E100000000000000000008 /* MobileBackgroundHandler.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -61,6 +82,35 @@
 		97C146FD1CF9000F007C117D /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		97C147001CF9000F007C117D /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		W5A0000000000000000000B1 /* WorkspacePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspacePlugin.swift; sourceTree = "<group>"; };
+		W5A0000000000000000000B2 /* RootfsInstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootfsInstaller.swift; sourceTree = "<group>"; };
+		W5A0000000000000000000B3 /* KelivoISHKernel.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = KelivoISHKernel.h; sourceTree = "<group>"; };
+		W5A0000000000000000000B4 /* KelivoISHKernel.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = KelivoISHKernel.m; sourceTree = "<group>"; };
+		W5A0000000000000000000B5 /* KelivoISHExecutor.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = KelivoISHExecutor.h; sourceTree = "<group>"; };
+		W5A0000000000000000000B6 /* KelivoISHExecutor.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = KelivoISHExecutor.m; sourceTree = "<group>"; };
+		W5A0000000000000000000B7 /* KelivoISHCrashGuards.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = KelivoISHCrashGuards.h; sourceTree = "<group>"; };
+		W5A0000000000000000000B8 /* KelivoISHCrashGuards.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = KelivoISHCrashGuards.c; sourceTree = "<group>"; };
+		W5A0000000000000000000B9 /* WorkspaceBridging.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WorkspaceBridging.h; sourceTree = "<group>"; };
+		W5A0000000000000000000BA /* alpine-rootfs.zip */ = {isa = PBXFileReference; lastKnownFileType = archive.zip; name = "alpine-rootfs.zip"; path = "../packages/kelivo/ios/sandbox/resources/alpine-rootfs.zip"; sourceTree = SOURCE_ROOT; };
+		W5A0000000000000000000BB /* overlay */ = {isa = PBXFileReference; lastKnownFileType = folder; name = overlay; path = "../packages/kelivo/ios/sandbox/overlay"; sourceTree = SOURCE_ROOT; };
+		W5A0000000000000000000BC /* VERSION */ = {isa = PBXFileReference; lastKnownFileType = text; name = VERSION; path = "../packages/kelivo/ios/sandbox/resources/VERSION"; sourceTree = SOURCE_ROOT; };
+		W5A0000000000000000000BD /* KelivoISHCompat.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = KelivoISHCompat.h; sourceTree = "<group>"; };
+		W5A0000000000000000000E2 /* RootfsPatch.bundle */ = {isa = PBXFileReference; lastKnownFileType = wrapper.cfbundle; name = RootfsPatch.bundle; path = "../packages/kelivo/ios/sandbox/resources/RootfsPatch.bundle"; sourceTree = SOURCE_ROOT; };
+		W5A0000000000000000E002 /* KelivoISHEnvironment.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = KelivoISHEnvironment.h; sourceTree = "<group>"; };
+		W5A0000000000000000E003 /* KelivoISHEnvironment.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = KelivoISHEnvironment.m; sourceTree = "<group>"; };
+		W5A0000000000000000F002 /* KelivoISHFilesystem.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = KelivoISHFilesystem.h; sourceTree = "<group>"; };
+		W5A0000000000000000F003 /* KelivoISHFilesystem.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = KelivoISHFilesystem.m; sourceTree = "<group>"; };
+		W5D0000000000000000000B1 /* WorkspaceDirectoryAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceDirectoryAccess.swift; sourceTree = "<group>"; };
+		W5D0000000000000000F002 /* KelivoISHMountTarget.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = KelivoISHMountTarget.h; sourceTree = "<group>"; };
+		W5D0000000000000000F003 /* KelivoISHMountTarget.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = KelivoISHMountTarget.m; sourceTree = "<group>"; };
+		D7E100000000000000000001 /* DeviceLocalToolsHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceLocalToolsHandler.swift; sourceTree = "<group>"; };
+		D7E100000000000000000002 /* LocationToolHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationToolHandler.swift; sourceTree = "<group>"; };
+		D7E100000000000000000003 /* WeatherToolHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherToolHandler.swift; sourceTree = "<group>"; };
+		D7E100000000000000000004 /* HealthToolHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthToolHandler.swift; sourceTree = "<group>"; };
+		D7E100000000000000000005 /* RemindersToolHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemindersToolHandler.swift; sourceTree = "<group>"; };
+		D7E100000000000000000006 /* DeviceToolsSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceToolsSupport.swift; sourceTree = "<group>"; };
+		D7E100000000000000000007 /* ScheduledTaskNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScheduledTaskNotifications.swift; sourceTree = "<group>"; };
+		D7E100000000000000000008 /* MobileBackgroundHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileBackgroundHandler.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -115,6 +165,8 @@
 		97C146F01CF9000F007C117D /* Runner */ = {
 			isa = PBXGroup;
 			children = (
+				D7E300000000000000000001 /* TurtleDeviceTools */,
+				W5A0000000000000000000C1 /* Workspace */,
 				97C146FA1CF9000F007C117D /* Main.storyboard */,
 				97C146FD1CF9000F007C117D /* Assets.xcassets */,
 				97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */,
@@ -128,6 +180,45 @@
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
 			path = Runner;
+			sourceTree = "<group>";
+		};
+		W5A0000000000000000000C1 /* Workspace */ = {
+			isa = PBXGroup;
+			children = (
+				W5A0000000000000000000B9 /* WorkspaceBridging.h */,
+				W5A0000000000000000000BD /* KelivoISHCompat.h */,
+				W5A0000000000000000E002 /* KelivoISHEnvironment.h */,
+				W5A0000000000000000F002 /* KelivoISHFilesystem.h */,
+				W5D0000000000000000F002 /* KelivoISHMountTarget.h */,
+				W5A0000000000000000E003 /* KelivoISHEnvironment.m */,
+				W5A0000000000000000F003 /* KelivoISHFilesystem.m */,
+				W5D0000000000000000F003 /* KelivoISHMountTarget.m */,
+				W5A0000000000000000000B1 /* WorkspacePlugin.swift */,
+				W5D0000000000000000000B1 /* WorkspaceDirectoryAccess.swift */,
+				W5A0000000000000000000B2 /* RootfsInstaller.swift */,
+				W5A0000000000000000000B3 /* KelivoISHKernel.h */,
+				W5A0000000000000000000B4 /* KelivoISHKernel.m */,
+				W5A0000000000000000000B5 /* KelivoISHExecutor.h */,
+				W5A0000000000000000000B6 /* KelivoISHExecutor.m */,
+				W5A0000000000000000000B7 /* KelivoISHCrashGuards.h */,
+				W5A0000000000000000000B8 /* KelivoISHCrashGuards.c */,
+			);
+			path = "../packages/kelivo/ios/Runner/Workspace";
+			sourceTree = SOURCE_ROOT;
+		};
+		D7E300000000000000000001 /* TurtleDeviceTools */ = {
+			isa = PBXGroup;
+			children = (
+				D7E100000000000000000001 /* DeviceLocalToolsHandler.swift */,
+				D7E100000000000000000002 /* LocationToolHandler.swift */,
+				D7E100000000000000000003 /* WeatherToolHandler.swift */,
+				D7E100000000000000000004 /* HealthToolHandler.swift */,
+				D7E100000000000000000005 /* RemindersToolHandler.swift */,
+				D7E100000000000000000006 /* DeviceToolsSupport.swift */,
+				D7E100000000000000000007 /* ScheduledTaskNotifications.swift */,
+				D7E100000000000000000008 /* MobileBackgroundHandler.swift */,
+			);
+			path = TurtleDeviceTools;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -154,6 +245,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 97C147051CF9000F007C117D /* Build configuration list for PBXNativeTarget "Runner" */;
 			buildPhases = (
+				W5A0000000000000000000D1 /* Ensure Workspace Sandbox Artifacts */,
 				9740EEB61CF901F6004384FC /* Run Script */,
 				97C146EA1CF9000F007C117D /* Sources */,
 				97C146EB1CF9000F007C117D /* Frameworks */,
@@ -221,6 +313,10 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				W5A0000000000000000000A6 /* alpine-rootfs.zip in Resources */,
+				W5A0000000000000000000A7 /* overlay in Resources */,
+				W5A0000000000000000000E1 /* RootfsPatch.bundle in Resources */,
+				W5A0000000000000000000A8 /* VERSION in Resources */,
 				97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */,
 				3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */,
 				97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */,
@@ -262,6 +358,25 @@
 			shellPath = /bin/sh;
 			shellScript = "/bin/sh \"$FLUTTER_ROOT/packages/flutter_tools/bin/xcode_backend.sh\" build";
 		};
+		W5A0000000000000000000D1 /* Ensure Workspace Sandbox Artifacts */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ( );
+			inputPaths = ( );
+			name = "Ensure Workspace Sandbox Artifacts";
+			outputPaths = (
+				"$(SRCROOT)/../packages/kelivo/ios/sandbox/build/$(PLATFORM_NAME)/libish.a",
+				"$(SRCROOT)/../packages/kelivo/ios/sandbox/build/$(PLATFORM_NAME)/libish_emu.a",
+				"$(SRCROOT)/../packages/kelivo/ios/sandbox/build/$(PLATFORM_NAME)/libfakefs.a",
+				"$(SRCROOT)/../packages/kelivo/ios/sandbox/build/include/ish/cpu-offsets.h",
+				"$(SRCROOT)/../packages/kelivo/ios/sandbox/resources/alpine-rootfs.zip",
+				"$(SRCROOT)/../packages/kelivo/ios/sandbox/resources/RootfsPatch.bundle",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "\"${SRCROOT}/../packages/kelivo/ios/sandbox/ensure_artifacts.sh\"\n";
+		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -277,6 +392,23 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				W5A0000000000000000000A1 /* WorkspacePlugin.swift in Sources */,
+				W5D0000000000000000000A1 /* WorkspaceDirectoryAccess.swift in Sources */,
+				W5A0000000000000000000A2 /* RootfsInstaller.swift in Sources */,
+				W5A0000000000000000000A3 /* KelivoISHKernel.m in Sources */,
+				W5A0000000000000000000A4 /* KelivoISHExecutor.m in Sources */,
+				W5A0000000000000000E001 /* KelivoISHEnvironment.m in Sources */,
+				W5A0000000000000000F001 /* KelivoISHFilesystem.m in Sources */,
+				W5D0000000000000000F001 /* KelivoISHMountTarget.m in Sources */,
+				W5A0000000000000000000A5 /* KelivoISHCrashGuards.c in Sources */,
+								D7E200000000000000000001 /* DeviceLocalToolsHandler.swift in Sources */,
+				D7E200000000000000000002 /* LocationToolHandler.swift in Sources */,
+				D7E200000000000000000003 /* WeatherToolHandler.swift in Sources */,
+				D7E200000000000000000004 /* HealthToolHandler.swift in Sources */,
+				D7E200000000000000000005 /* RemindersToolHandler.swift in Sources */,
+				D7E200000000000000000006 /* DeviceToolsSupport.swift in Sources */,
+				D7E200000000000000000007 /* ScheduledTaskNotifications.swift in Sources */,
+				D7E200000000000000000008 /* MobileBackgroundHandler.swift in Sources */,
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
@@ -381,8 +513,16 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				HEADER_SEARCH_PATHS = ("$(inherited)", "$(SRCROOT)/../packages/kelivo/ios/sandbox/build/include", "$(SRCROOT)/../packages/kelivo/ios/sandbox/build/include/ish");
+				LIBRARY_SEARCH_PATHS = ("$(inherited)", "$(SRCROOT)/../packages/kelivo/ios/sandbox/build/$(PLATFORM_NAME)");
+				GCC_PREPROCESSOR_DEFINITIONS = ("$(inherited)", "ISH_INTERNAL=1", "GUEST_ARM64=1");
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = "$(inherited) x86_64";
 				OTHER_LDFLAGS = (
 					"$(inherited)",
+					"-lish_emu",
+					"-lish",
+					"-lfakefs",
+					"-lsqlite3",
 					"-ObjC",
 					"-force_load",
 					"\"$(PODS_CONFIGURATION_BUILD_DIR)/super_native_extensions/libsuper_native_extensions.a\"",
@@ -567,8 +707,16 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				HEADER_SEARCH_PATHS = ("$(inherited)", "$(SRCROOT)/../packages/kelivo/ios/sandbox/build/include", "$(SRCROOT)/../packages/kelivo/ios/sandbox/build/include/ish");
+				LIBRARY_SEARCH_PATHS = ("$(inherited)", "$(SRCROOT)/../packages/kelivo/ios/sandbox/build/$(PLATFORM_NAME)");
+				GCC_PREPROCESSOR_DEFINITIONS = ("$(inherited)", "ISH_INTERNAL=1", "GUEST_ARM64=1");
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = "$(inherited) x86_64";
 				OTHER_LDFLAGS = (
 					"$(inherited)",
+					"-lish_emu",
+					"-lish",
+					"-lfakefs",
+					"-lsqlite3",
 					"-ObjC",
 					"-force_load",
 					"\"$(PODS_CONFIGURATION_BUILD_DIR)/super_native_extensions/libsuper_native_extensions.a\"",
@@ -596,8 +744,16 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				HEADER_SEARCH_PATHS = ("$(inherited)", "$(SRCROOT)/../packages/kelivo/ios/sandbox/build/include", "$(SRCROOT)/../packages/kelivo/ios/sandbox/build/include/ish");
+				LIBRARY_SEARCH_PATHS = ("$(inherited)", "$(SRCROOT)/../packages/kelivo/ios/sandbox/build/$(PLATFORM_NAME)");
+				GCC_PREPROCESSOR_DEFINITIONS = ("$(inherited)", "ISH_INTERNAL=1", "GUEST_ARM64=1");
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = "$(inherited) x86_64";
 				OTHER_LDFLAGS = (
 					"$(inherited)",
+					"-lish_emu",
+					"-lish",
+					"-lfakefs",
+					"-lsqlite3",
 					"-ObjC",
 					"-force_load",
 					"\"$(PODS_CONFIGURATION_BUILD_DIR)/super_native_extensions/libsuper_native_extensions.a\"",

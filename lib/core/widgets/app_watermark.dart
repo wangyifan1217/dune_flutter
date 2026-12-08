@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../features/auth/auth_session_coordinator.dart';
 
 /// 全局视觉水印：登录后平铺当前用户 [displayName]，不拦截触摸。
+/// 使用 RepaintBoundary + isComplex 缓存为静态光栅层，避免局部动画带动全屏水印重绘。
 class AppWatermark extends StatelessWidget {
   const AppWatermark({super.key, required this.child});
 
@@ -23,8 +24,12 @@ class AppWatermark extends StatelessWidget {
             child,
             Positioned.fill(
               child: IgnorePointer(
-                child: CustomPaint(
-                  painter: _AppWatermarkPainter(text: '$name.dune'),
+                child: RepaintBoundary(
+                  child: CustomPaint(
+                    isComplex: true,
+                    willChange: false,
+                    painter: _AppWatermarkPainter(text: '$name.dune'),
+                  ),
                 ),
               ),
             ),
@@ -40,13 +45,14 @@ class _AppWatermarkPainter extends CustomPainter {
 
   final String text;
 
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.save();
-    canvas.translate(size.width / 2, size.height / 2);
-    canvas.rotate(-0.5);
-    canvas.translate(-size.width, -size.height);
+  static String? _cachedText;
+  static TextPainter? _cachedPainter;
 
+  static TextPainter _painterFor(String text) {
+    if (_cachedText == text && _cachedPainter != null) {
+      return _cachedPainter!;
+    }
+    _cachedPainter?.dispose();
     final tp = TextPainter(
       text: TextSpan(
         text: text,
@@ -59,6 +65,20 @@ class _AppWatermarkPainter extends CustomPainter {
       ),
       textDirection: TextDirection.ltr,
     )..layout();
+    _cachedText = text;
+    _cachedPainter = tp;
+    return tp;
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    canvas.save();
+    canvas.translate(size.width / 2, size.height / 2);
+    canvas.rotate(-0.5);
+    canvas.translate(-size.width, -size.height);
+
+    final tp = _painterFor(text);
 
     const dx = 200.0;
     const dy = 120.0;

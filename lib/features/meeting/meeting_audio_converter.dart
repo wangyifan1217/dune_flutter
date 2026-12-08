@@ -37,7 +37,7 @@ abstract final class MeetingAudioConverter {
       final converted = await _channel.invokeMethod<String>('convertWavToM4a', {
         'inputPath': src,
         'outputPath': outPath,
-      });
+      }).timeout(const Duration(minutes: 5));
       final result = (converted ?? outPath).trim();
       if (result.isEmpty) return src;
       final outFile = File(result);

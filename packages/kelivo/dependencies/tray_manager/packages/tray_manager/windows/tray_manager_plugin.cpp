@@ -224,13 +224,25 @@ std::optional<LRESULT> TrayManagerPlugin::HandleWindowProc(HWND hWnd,
     channel->InvokeMethod("onTrayMenuItemClick",
                           std::make_unique<flutter::EncodableValue>(eventData));
   } else if (message == WM_MYMESSAGE) {
-    switch (lParam) {
+    const UINT event = LOWORD(lParam);
+    switch (event) {
       case WM_LBUTTONUP:
+      case NIN_SELECT:
+      case NIN_KEYSELECT:
         channel->InvokeMethod("onTrayIconMouseDown",
                               std::make_unique<flutter::EncodableValue>());
         break;
       case WM_RBUTTONUP:
+      case WM_CONTEXTMENU:
         channel->InvokeMethod("onTrayIconRightMouseDown",
+                              std::make_unique<flutter::EncodableValue>());
+        break;
+      case NIN_POPUPOPEN:
+        channel->InvokeMethod("onTrayIconHoverOpen",
+                              std::make_unique<flutter::EncodableValue>());
+        break;
+      case NIN_POPUPCLOSE:
+        channel->InvokeMethod("onTrayIconHoverClose",
                               std::make_unique<flutter::EncodableValue>());
         break;
       default:
@@ -286,10 +298,33 @@ void TrayManagerPlugin::SetIcon(
 
   std::wstring_convert<std::codecvt_utf8_utf16<wchar_t>> converter;
 
+  int iconExtent = GetSystemMetrics(SM_CXSMICON);
+  HWND mainWindow = GetMainWindow();
+  if (mainWindow != nullptr) {
+    using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
+    using GetSystemMetricsForDpiFn = int(WINAPI*)(int, UINT);
+    HMODULE user32 = GetModuleHandleW(L"user32.dll");
+    if (user32 != nullptr) {
+      auto getDpi = reinterpret_cast<GetDpiForWindowFn>(
+          GetProcAddress(user32, "GetDpiForWindow"));
+      auto getMetric = reinterpret_cast<GetSystemMetricsForDpiFn>(
+          GetProcAddress(user32, "GetSystemMetricsForDpi"));
+      if (getDpi != nullptr && getMetric != nullptr) {
+        UINT dpi = getDpi(mainWindow);
+        if (dpi == 0) {
+          dpi = 96;
+        }
+        iconExtent = getMetric(SM_CXSMICON, dpi);
+      }
+    }
+  }
+  if (iconExtent < 16) {
+    iconExtent = 16;
+  }
+
   const HICON icon = static_cast<HICON>(
       LoadImage(nullptr, (LPCWSTR)(converter.from_bytes(iconPath).c_str()),
-                IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
-                GetSystemMetrics(SM_CYSMICON), LR_LOADFROMFILE));
+                IMAGE_ICON, iconExtent, iconExtent, LR_LOADFROMFILE));
   if (icon == nullptr) {
     result->Error("tray_icon_load_failed", "Could not load the tray icon");
     return;
@@ -322,9 +357,11 @@ bool TrayManagerPlugin::_ApplyIcon() {
     nid.uCallbackMessage = WM_MYMESSAGE;
     nid.uFlags = NIF_MESSAGE | NIF_ICON;
     if (nid.szTip[0] != '\0') {
-      nid.uFlags |= NIF_TIP;
+      nid.uFlags |= NIF_TIP | NIF_SHOWTIP;
     }
     if (!Shell_NotifyIcon(NIM_ADD, &nid)) return false;
+    nid.uVersion = NOTIFYICON_VERSION_4;
+    Shell_NotifyIcon(NIM_SETVERSION, &nid);
   }
 
   niif.cbSize = sizeof(NOTIFYICONIDENTIFIER);
@@ -346,9 +383,12 @@ void TrayManagerPlugin::SetToolTip(
       std::get<std::string>(args.at(flutter::EncodableValue("toolTip")));
 
   std::wstring_convert<std::codecvt_utf8_utf16<wchar_t>> converter;
-  nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
   StringCchCopy(nid.szTip, _countof(nid.szTip),
                 converter.from_bytes(toolTip).c_str());
+  nid.uFlags = NIF_MESSAGE | NIF_ICON;
+  if (nid.szTip[0] != L'\0') {
+    nid.uFlags |= NIF_TIP | NIF_SHOWTIP;
+  }
   Shell_NotifyIcon(NIM_MODIFY, &nid);
 
   result->Success(flutter::EncodableValue(true));

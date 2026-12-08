@@ -23,8 +23,10 @@ class AssistantProvider extends ChangeNotifier {
   static const String _currentAssistantKey = 'current_assistant_id_v1';
   static const String _orphanedAssistantKey =
       'orphaned_conversations_assistant_id_v1';
+  static const String _autoBoundHostMcpKey = 'host_mcp_auto_bound_ids_v1';
 
   final BusinessPreferences preferences;
+  final List<String> defaultMcpServerIds;
   final List<Assistant> _assistants = <Assistant>[];
   String? _currentAssistantId;
   String? _orphanedAssistantId;
@@ -42,7 +44,11 @@ class AssistantProvider extends ChangeNotifier {
 
   bool get currentSearchEnabled => currentAssistant?.searchEnabled ?? false;
 
-  AssistantProvider({required this.preferences, this.chatService}) {
+  AssistantProvider({
+    required this.preferences,
+    this.chatService,
+    this.defaultMcpServerIds = const <String>[],
+  }) {
     loaded = _load();
   }
 
@@ -113,8 +119,43 @@ class AssistantProvider extends ChangeNotifier {
     if (_currentAssistantId != null && savedValue != _currentAssistantId) {
       await preferences.setString(_currentAssistantKey, _currentAssistantId!);
     }
+    await _applyDefaultHostMcpBindings();
     _isLoaded = true;
     notifyListeners();
+  }
+
+  /// 首次发现新的宿主内置 MCP（如沙丘灯塔/会议/知识库）时，自动绑定到默认助手；
+  /// 已记录过的 ID 即使后续被用户手动取消，也不会再强制重新勾选。
+  Future<void> _applyDefaultHostMcpBindings() async {
+    if (defaultMcpServerIds.isEmpty || _assistants.isEmpty) return;
+    final seen = (preferences.getStringList(_autoBoundHostMcpKey) ?? const [])
+        .toSet();
+    final pending = <String>[
+      for (final id in defaultMcpServerIds)
+        if (id.trim().isNotEmpty && !seen.contains(id)) id,
+    ];
+    if (pending.isEmpty) return;
+
+    var targetIdx = _assistants.indexWhere((a) => a.id == _currentAssistantId);
+    if (targetIdx == -1) targetIdx = 0;
+    final target = _assistants[targetIdx];
+    final merged = <String>[...target.mcpServerIds];
+    var changed = false;
+    for (final id in pending) {
+      if (!merged.contains(id)) {
+        merged.add(id);
+        changed = true;
+      }
+    }
+    if (changed) {
+      _assistants[targetIdx] = target.copyWith(mcpServerIds: merged);
+      await _persist();
+    }
+    seen.addAll(pending);
+    await preferences.setStringList(
+      _autoBoundHostMcpKey,
+      seen.toList(growable: false),
+    );
   }
 
   Future<void> _ensureOrphanedAssistant() async {
@@ -173,6 +214,7 @@ class AssistantProvider extends ChangeNotifier {
       _currentAssistantId = _assistants.first.id;
       await preferences.setString(_currentAssistantKey, _currentAssistantId!);
     }
+    await _applyDefaultHostMcpBindings();
     notifyListeners();
   }
 

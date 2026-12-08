@@ -48,6 +48,10 @@ import NetworkExtension
   private var tpnsBridge: TpnsPushBridge?
   private var pendingTpnsNotificationClick: [AnyHashable: Any]?
   private var meetingAudioPicker: MeetingAudioFilePicker?
+  private var turtleWorkspace: WorkspacePlugin?
+  private let turtleDeviceTools = DeviceLocalToolsHandler()
+  private let turtleScheduledNotifications = ScheduledTaskNotifications()
+  private let turtleBackgroundHandler = MobileBackgroundHandler()
   private var audioConverter: AVAudioConverter?
   private let targetFormat = AVAudioFormat(
     commonFormat: .pcmFormatInt16,
@@ -66,6 +70,7 @@ import NetworkExtension
   }
 
   override func applicationWillTerminate(_ application: UIApplication) {
+    turtleBackgroundHandler.prepareForTermination()
     flushLiveSessionForDeath()
     super.applicationWillTerminate(application)
   }
@@ -73,6 +78,17 @@ import NetworkExtension
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let messenger = engineBridge.applicationRegistrar.messenger()
+    turtleScheduledNotifications.configure(messenger: messenger)
+    turtleBackgroundHandler.configure(
+      messenger: messenger,
+      isHostAudioBusy: { [weak self] in self?.isRecording == true }
+    )
+    FlutterMethodChannel(name: "app.device_tools", binaryMessenger: messenger)
+      .setMethodCallHandler { [weak self] call, result in
+        guard let self = self else { result(FlutterMethodNotImplemented); return }
+        self.turtleDeviceTools.handle(call: call, result: result)
+      }
+    registerTurtleWorkspace(messenger: messenger, attempts: 40)
     let attendanceWifiChannel = FlutterMethodChannel(
       name: "dunes/attendance_wifi",
       binaryMessenger: messenger
@@ -217,6 +233,22 @@ import NetworkExtension
       name: UIApplication.willEnterForegroundNotification,
       object: nil
     )
+  }
+
+  private func registerTurtleWorkspace(messenger: FlutterBinaryMessenger, attempts: Int) {
+    guard turtleWorkspace == nil else { return }
+    let presenter = UIApplication.shared.connectedScenes
+      .compactMap { $0 as? UIWindowScene }
+      .flatMap { $0.windows }
+      .first(where: { $0.isKeyWindow })?.rootViewController
+      ?? window?.rootViewController
+    if let presenter = presenter {
+      turtleWorkspace = WorkspacePlugin.register(messenger: messenger, presenter: presenter)
+    } else if attempts > 0 {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+        self?.registerTurtleWorkspace(messenger: messenger, attempts: attempts - 1)
+      }
+    }
   }
 
   // MARK: - Audio interruption recovery
@@ -594,6 +626,10 @@ import NetworkExtension
     withCompletionHandler completionHandler: @escaping () -> Void
   ) {
     let userInfo = response.notification.request.content.userInfo
+    if response.notification.request.identifier.hasPrefix("scheduled-task:") {
+      super.userNotificationCenter(center, didReceive: response, withCompletionHandler: completionHandler)
+      return
+    }
     if userInfo["dunesMeetingRecording"] as? Bool == true {
       pendingMeetingNotificationTap = true
       emitRecorderEvent(["kind": "openMeeting"])

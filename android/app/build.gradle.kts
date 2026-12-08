@@ -30,6 +30,11 @@ android {
     namespace = "nova.dunes.dunes_app"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
+    sourceSets.getByName("main").jniLibs.srcDir("../../packages/kelivo/android/app/src/main/jniLibs")
+    externalNativeBuild {
+        cmake { path = file("../../packages/kelivo/android/app/src/main/cpp/CMakeLists.txt") }
+    }
+    packaging { jniLibs { useLegacyPackaging = true } }
 
     compileOptions {
         isCoreLibraryDesugaringEnabled = true
@@ -105,6 +110,7 @@ flutter {
 }
 
 dependencies {
+    implementation("org.tukaani:xz:1.10")
     testImplementation("junit:junit:4.13.2")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
     implementation("com.tencent.tpns:tpns:1.4.4.6-release")
@@ -113,3 +119,11 @@ dependencies {
     implementation("com.huawei.hms:push:6.12.0.300")
     implementation("me.leolin:ShortcutBadger:1.1.22@aar")
 }
+
+val fetchTurtleProot by tasks.registering(Exec::class) {
+    val turtleRoot = rootProject.projectDir.parentFile.resolve("packages/kelivo")
+    workingDir(turtleRoot)
+    val gitBash = file("C:/Program Files/Git/bin/bash.exe")
+    commandLine(if (gitBash.isFile) gitBash.absolutePath else "bash", turtleRoot.resolve("tool/fetch_proot.sh").absolutePath)
+}
+tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(fetchTurtleProot) }

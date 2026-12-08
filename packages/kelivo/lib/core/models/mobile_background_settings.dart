@@ -1,8 +1,8 @@
 /// User intent, separate from the permissions and resources reported by the OS.
 class MobileBackgroundSettings {
   const MobileBackgroundSettings({
-    this.androidEnabled = false,
-    this.iosEnabled = false,
+    this.androidEnabled = true,
+    this.iosEnabled = true,
     this.notificationsEnabled = false,
     this.privacyMode = false,
     this.overlayEnabled = false,
@@ -39,8 +39,8 @@ class MobileBackgroundSettings {
     );
     final kind = json['overlayIconKind'];
     return MobileBackgroundSettings(
-      androidEnabled: json['androidEnabled'] == true,
-      iosEnabled: json['iosEnabled'] == true,
+      androidEnabled: json['androidEnabled'] as bool? ?? true,
+      iosEnabled: json['iosEnabled'] as bool? ?? true,
       notificationsEnabled: json['notificationsEnabled'] == true,
       privacyMode: json['privacyMode'] == true,
       overlayEnabled: json['overlayEnabled'] == true,

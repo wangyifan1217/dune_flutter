@@ -440,6 +440,23 @@ class _NativeScreenHostState extends State<NativeScreenHost>
   /// Turtle AI 工作区保活覆盖层：返回沙丘时仅隐藏，不中断后台流式回答与工具执行。
   bool _turtleMounted = false;
   bool _turtleVisible = false;
+  int _turtleLaunchToken = 0;
+
+  /// Turtle 专注/演示免打扰：开启后不弹消息浮岛，仅静默累加顶栏未读角标。
+  bool _turtleFocusMuted = false;
+
+  /// 从 Turtle 浮岛跳出到沙丘后展示一键返回胶囊。
+  bool _turtleQuickReturnVisible = false;
+
+  /// Turtle 后台流式任务状态（用于退回沙丘时展示「工作中」胶囊与完成浮岛）。
+  bool _turtleWorking = false;
+  String? _turtleWorkingTitle;
+  bool _turtleWorkingPillDismissed = false;
+  Timer? _turtleIdleUnloadTimer;
+  static const Duration _turtleIdleUnloadDelay = Duration(minutes: 5);
+  static const Duration _turtleObscuredIdleUnloadDelay = Duration(minutes: 1);
+  final ValueNotifier<String?> _turtleFocusConversation =
+      ValueNotifier<String?>(null);
 
   void _markUserEnteredChat() {
     _userActivelyInChat = true;
@@ -508,7 +525,8 @@ class _NativeScreenHostState extends State<NativeScreenHost>
   }
 
   void _syncActiveViewReport() {
-    final shouldReport = _userActivelyInChat && !windowsTrayIsWindowInactive();
+    final shouldReport =
+        _userActivelyInChat && !_turtleVisible && !windowsTrayIsWindowInactive();
     final nextId = shouldReport ? (_peekViewingConversationId() ?? 0) : 0;
     final prevId = _reportedActiveViewConvId;
     if (nextId == prevId) {
@@ -534,7 +552,10 @@ class _NativeScreenHostState extends State<NativeScreenHost>
     _activeViewHeartbeat?.cancel();
     _activeViewHeartbeat = Timer.periodic(const Duration(seconds: 25), (_) {
       final id = _reportedActiveViewConvId;
-      if (id <= 0 || !_userActivelyInChat || windowsTrayIsWindowInactive()) {
+      if (id <= 0 ||
+          !_userActivelyInChat ||
+          _turtleVisible ||
+          windowsTrayIsWindowInactive()) {
         _syncActiveViewReport();
         return;
       }
@@ -590,6 +611,7 @@ class _NativeScreenHostState extends State<NativeScreenHost>
 
   void _onWindowsTrayPeekOpen(int conversationId) {
     if (!mounted) return;
+    _closeAiWorkspace(showQuickReturn: _turtleVisible);
     if (conversationId <= 0) return;
     unawaited(_openConversationFromTpns(conversationId));
   }
@@ -605,9 +627,18 @@ class _NativeScreenHostState extends State<NativeScreenHost>
     if (!mounted) return;
     if (windowsTrayIsWindowObscured()) {
       _holdDesktopChatForObscuredWindow();
+      // 窗口最小化或收进托盘时释放非活跃解码图片缓存，并通知 Windows 回收闲置物理内存页。
+      PaintingBinding.instance.imageCache.clear();
+      _scheduleTurtleIdleUnloadIfNeeded();
+      Future<void>.delayed(const Duration(milliseconds: 300), () {
+        if (mounted && windowsTrayIsWindowObscured()) {
+          windowsTrayTrimWorkingSet();
+        }
+      });
       return;
     }
     _releaseDesktopChatAfterObscuredWindow();
+    _scheduleTurtleIdleUnloadIfNeeded();
     // 隐藏/最小化期间跳过了 presence 轮询，窗口重新可见时立刻补一次。
     unawaited(
       ConversationRealtimeHub.instance
@@ -652,6 +683,7 @@ class _NativeScreenHostState extends State<NativeScreenHost>
   }
 
   void _handleTpnsNotificationClick(PushNotificationClick event) {
+    _closeAiWorkspace();
     final eventType = event.eventType.trim().toLowerCase();
     if (event.isDuneAnnouncement) {
       if (widget.session.isExternalUser) {
@@ -870,6 +902,7 @@ class _NativeScreenHostState extends State<NativeScreenHost>
       }
       _syncActiveViewReport();
     } else if (state == AppLifecycleState.resumed) {
+      unawaited(MeetingUploadCoordinator.instance.resumePending());
       // 与托盘 inactive→active 对齐：恢复时补拉当前会话最新消息。
       _pendingBadgeZeroSync = true;
       ChatForegroundSync.notifyResumed();
@@ -918,6 +951,8 @@ class _NativeScreenHostState extends State<NativeScreenHost>
     _conversationReadSignal.dispose();
     _notificationsReadSignal.dispose();
     _conversationMemberSettingsSignal.dispose();
+    _turtleIdleUnloadTimer?.cancel();
+    _turtleFocusConversation.dispose();
     super.dispose();
   }
 
@@ -1038,10 +1073,14 @@ class _NativeScreenHostState extends State<NativeScreenHost>
         // 立刻点亮通讯 Tab 红点，避免在「我的」等板块等 REST 防抖/弱网时漏显；
         // 后续 _scheduleCommBadgeRefresh 会再与服务端精确校准。
         _commUnread.bump(1);
-        _notifyAndroidPushForEvent(event);
+        _notifyAndroidPushForEvent(event, mentionHighlight: mentionHit);
+        windowsTrayNotifyIncomingMessage();
+      } else if (_turtleVisible && mentionHit) {
+        // 免打扰群在 Turtle 沉浸态下被 @我 时破例弹浮岛提醒。
+        _notifyAndroidPushForEvent(event, mentionHighlight: true);
         windowsTrayNotifyIncomingMessage();
       }
-      if (!isDesktopCommOnly && mentionHit && convId > 0 && mounted) {
+      if (!_turtleVisible && !isDesktopCommOnly && mentionHit && convId > 0 && mounted) {
         final conv = _commBadgeConversations[convId];
         final label = (conv?.title ?? '').trim().isNotEmpty
             ? '「${conv!.title}」中有人 @了你'
@@ -1084,7 +1123,10 @@ class _NativeScreenHostState extends State<NativeScreenHost>
     _scheduleCommBadgeRefresh();
   }
 
-  void _notifyAndroidPushForEvent(ConversationRealtimeEvent event) {
+  void _notifyAndroidPushForEvent(
+    ConversationRealtimeEvent event, {
+    bool mentionHighlight = false,
+  }) {
     final convId = event.conversationId ?? 0;
     var title = '沙丘';
     var body = '您有新消息';
@@ -1165,6 +1207,78 @@ class _NativeScreenHostState extends State<NativeScreenHost>
     }
     final desktopFocused = isDesktopCommOnly && !windowsTrayIsWindowInactive();
     final isTaskNotice = title == '任务助手';
+    final isKpiNotice = title == '绩效助手';
+    final canShowTurtleOverlay =
+        _turtleVisible && mounted && (!isDesktopCommOnly || desktopFocused);
+
+    if (canShowTurtleOverlay && _turtleFocusMuted) {
+      // 专注免打扰模式下仅保留顶栏未读角标，不弹应用内浮岛也不重复弹桌面系统通知。
+      return;
+    }
+
+    if (canShowTurtleOverlay && convId > 0) {
+      final cachedConv = _commBadgeConversations[convId];
+      final conv =
+          cachedConv ??
+          (isTaskNotice
+              ? NativeConversation(
+                  id: convId,
+                  kind: 'TASK_ASSISTANT',
+                  title: '任务助手',
+                  unreadCount: 0,
+                  preview: body,
+                  updatedAt: null,
+                )
+              : isKpiNotice
+              ? NativeConversation(
+                  id: convId,
+                  kind: 'KPI_ASSISTANT',
+                  title: '绩效助手',
+                  unreadCount: 0,
+                  preview: body,
+                  updatedAt: null,
+                )
+              : null);
+      showInAppMessageBanner(
+        context: context,
+        conversationId: convId,
+        title: title,
+        body: body,
+        conversation: conv,
+        session: widget.session,
+        mentionHighlight: mentionHighlight,
+        onTap: () => unawaited(
+          _openConversationFromOverlay(
+            convId,
+            isTaskNotice: isTaskNotice,
+            isKpiNotice: isKpiNotice,
+            fallbackConv: conv,
+          ),
+        ),
+      );
+      return;
+    }
+
+    if (canShowTurtleOverlay && event.type == 'notification') {
+      showDunesActionToast(
+        context,
+        title.trim().isEmpty ? body : '$title：$body',
+        actionLabel: '查看',
+        icon: Icons.notifications_active_rounded,
+        duration: const Duration(milliseconds: 4500),
+        onTap: () {
+          if (!mounted) return;
+          _closeAiWorkspace(showQuickReturn: true);
+          if (widget.session.isExternalUser) {
+            _switchMainTab('C1');
+          } else {
+            _openDuneAnnouncementFromTpns(tab: 'notice');
+          }
+        },
+      );
+      return;
+    }
+
     if (desktopFocused && isTaskNotice && mounted && convId > 0) {
       final conv =
           _commBadgeConversations[convId] ??
@@ -1187,7 +1301,6 @@ class _NativeScreenHostState extends State<NativeScreenHost>
       );
       return;
     }
-    final isKpiNotice = title == '绩效助手';
     if (desktopFocused && isKpiNotice && mounted && convId > 0) {
       final conv =
           _commBadgeConversations[convId] ??
@@ -1211,6 +1324,28 @@ class _NativeScreenHostState extends State<NativeScreenHost>
       return;
     }
     notifyPushRealtimeMessage(title: title, body: body, conversationId: convId);
+  }
+
+  Future<void> _openConversationFromOverlay(
+    int conversationId, {
+    bool isTaskNotice = false,
+    bool isKpiNotice = false,
+    NativeConversation? fallbackConv,
+  }) async {
+    if (!mounted) return;
+    _closeAiWorkspace(showQuickReturn: true);
+    if (isTaskNotice) {
+      await _openTaskAssistant(fallbackConv);
+      return;
+    }
+    if (isKpiNotice) {
+      await _openKpiAssistant(fallbackConv);
+      return;
+    }
+    final routed = await _openConversationFromTpns(conversationId);
+    if (!routed && mounted) {
+      _switchMainTab('C1');
+    }
   }
 
   Map<String, dynamic>? _mapPayload(Object? raw) {
@@ -1370,39 +1505,58 @@ class _NativeScreenHostState extends State<NativeScreenHost>
         _lastPendingInitiateForMe = pi;
       }
       _workbenchRefresh.bump();
+      final desktopFocused = isDesktopCommOnly && !windowsTrayIsWindowInactive();
+      final turtleSuppressToast =
+          _turtleVisible && _turtleFocusMuted && (!isDesktopCommOnly || desktopFocused);
+      final turtleSuppressDesktopSystemToast = _turtleVisible && desktopFocused;
+
       if (delta > 0 && !notifyRejected) {
         final body = delta == 1 ? '你有新的审批待办，请及时处理' : '您有 $delta 条新的待审批，请及时处理';
-        showDunesToast(context, '您有 $delta 条新的待审批，请及时处理');
-        // 与 APP TPNS（title=审批待办）对齐：桌面本地系统通知。
-        notifyPushRealtimeMessage(title: '审批待办', body: body);
+        if (!turtleSuppressToast) {
+          showDunesToast(context, '您有 $delta 条新的待审批，请及时处理');
+        }
+        // 与 APP TPNS（title=审批待办）对齐：桌面本地系统通知；Turtle 聚焦态下已由应用内提示承接，避免重复弹窗。
+        if (!turtleSuppressDesktopSystemToast) {
+          notifyPushRealtimeMessage(title: '审批待办', body: body);
+        }
         windowsTrayNotifyIncomingMessage();
       } else if (pendingInitiateDelta > 0) {
         final body = '有 $pendingInitiateDelta 条同事推送的提案待您确认发起';
-        showDunesActionToast(
-          context,
-          body,
-          actionLabel: '去查看',
-          icon: Icons.assignment_ind_outlined,
-          onTap: () {
-            if (!mounted) return;
-            _goB14(filter: 'PENDING_INITIATE');
-          },
-        );
-        notifyPushRealtimeMessage(title: '待确认发起', body: body);
+        if (!turtleSuppressToast) {
+          showDunesActionToast(
+            context,
+            body,
+            actionLabel: '去查看',
+            icon: Icons.assignment_ind_outlined,
+            onTap: () {
+              if (!mounted) return;
+              if (_turtleVisible) _closeAiWorkspace(showQuickReturn: true);
+              _goB14(filter: 'PENDING_INITIATE');
+            },
+          );
+        }
+        if (!turtleSuppressDesktopSystemToast) {
+          notifyPushRealtimeMessage(title: '待确认发起', body: body);
+        }
         windowsTrayNotifyIncomingMessage();
       } else if (notifyRejected) {
         const body = '您有 1 条审批被驳回，请及时查看';
-        showDunesActionToast(
-          context,
-          body,
-          actionLabel: '去查看',
-          icon: Icons.warning_amber_rounded,
-          onTap: () {
-            if (!mounted) return;
-            _goB14();
-          },
-        );
-        notifyPushRealtimeMessage(title: '审批驳回', body: body);
+        if (!turtleSuppressToast) {
+          showDunesActionToast(
+            context,
+            body,
+            actionLabel: '去查看',
+            icon: Icons.warning_amber_rounded,
+            onTap: () {
+              if (!mounted) return;
+              if (_turtleVisible) _closeAiWorkspace(showQuickReturn: true);
+              _goB14();
+            },
+          );
+        }
+        if (!turtleSuppressDesktopSystemToast) {
+          notifyPushRealtimeMessage(title: '审批驳回', body: body);
+        }
         windowsTrayNotifyIncomingMessage();
       }
     } catch (_) {
@@ -1468,6 +1622,8 @@ class _NativeScreenHostState extends State<NativeScreenHost>
 
   bool _isViewingConversation(int convId) {
     if (convId <= 0) return false;
+    // Turtle 覆盖在主内容上方时，底层会话不可见，不能视为正在查看。
+    if (_turtleVisible) return false;
     // 桌面窗口最小化、失焦或隐藏到托盘后，不能继续视为用户正在看此会话。
     // 否则新消息会在此提前返回，既没有系统通知也不会触发闪烁提醒。
     if (windowsTrayIsWindowInactive()) return false;
@@ -1496,8 +1652,8 @@ class _NativeScreenHostState extends State<NativeScreenHost>
 
   /// 当前正在查看的会话（双栏选中 / 窄屏聊天页），角标汇总时应视为已读。
   int? _activeViewingConversationId() {
-    // 窗口后台时不能把当前会话当已读，否则未读角标/托盘提示会被清掉。
-    if (windowsTrayIsWindowInactive()) return null;
+    // Turtle 覆盖层可见或窗口后台时，不能把底层会话当已读。
+    if (_turtleVisible || windowsTrayIsWindowInactive()) return null;
     final dualId = _dualPaneSelectedConversationId;
     if (dualId != null && dualId > 0) return dualId;
     final screen = widget.navigation.currentScreen;
@@ -1557,9 +1713,7 @@ class _NativeScreenHostState extends State<NativeScreenHost>
 
   void _syncUploadProgressIsland() {
     if (!mounted || isDesktopCommOnly) return;
-    if (MeetingUploadCoordinator.instance.hasActiveUploads) {
-      showDunesProgressIsland(context, title: '正在后台上传会议录音…');
-    } else if (KbUploadCoordinator.instance.isUploading) {
+    if (KbUploadCoordinator.instance.isUploading) {
       showDunesProgressIsland(context, title: '正在后台上传知识库文档…');
     } else {
       dismissDunesProgressIsland();
@@ -1568,7 +1722,6 @@ class _NativeScreenHostState extends State<NativeScreenHost>
 
   void _onMeetingUploadUpdate() {
     if (!mounted) return;
-    _syncUploadProgressIsland();
     if (widget.navigation.currentScreen == 'B2') {
       setState(() {});
     }
@@ -2052,23 +2205,114 @@ class _NativeScreenHostState extends State<NativeScreenHost>
     widget.navigation.go('C4');
   }
 
+  void _scheduleTurtleIdleUnloadIfNeeded() {
+    _turtleIdleUnloadTimer?.cancel();
+    _turtleIdleUnloadTimer = null;
+    if (!_turtleMounted || _turtleVisible || _turtleWorking) return;
+    final delay = windowsTrayIsWindowObscured()
+        ? _turtleObscuredIdleUnloadDelay
+        : _turtleIdleUnloadDelay;
+    _turtleIdleUnloadTimer = Timer(delay, () {
+      if (!mounted || !_turtleMounted || _turtleVisible || _turtleWorking) {
+        return;
+      }
+      setState(() {
+        _turtleMounted = false;
+        _turtleQuickReturnVisible = false;
+        _turtleWorkingPillDismissed = false;
+      });
+      Future<void>.delayed(const Duration(milliseconds: 400), () {
+        if (mounted && !_turtleMounted) {
+          PaintingBinding.instance.imageCache.clear();
+          windowsTrayTrimWorkingSet();
+        }
+      });
+    });
+  }
+
   void _openAiWorkspace() {
     if (widget.session.isExternalUser) return;
     if (!widget.session.effectiveTurtleAccess) {
       showDunesToast(context, '暂未授权访问');
       return;
     }
+    _turtleIdleUnloadTimer?.cancel();
+    _turtleIdleUnloadTimer = null;
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       _turtleMounted = true;
       _turtleVisible = true;
+      _turtleQuickReturnVisible = false;
+      _turtleWorkingPillDismissed = false;
+      _turtleLaunchToken++;
     });
+    _syncActiveViewReport();
   }
 
-  void _closeAiWorkspace() {
+  void _closeAiWorkspace({bool showQuickReturn = false}) {
     if (!_turtleVisible) return;
     FocusManager.instance.primaryFocus?.unfocus();
-    setState(() => _turtleVisible = false);
+    setState(() {
+      _turtleVisible = false;
+      _turtleQuickReturnVisible = showQuickReturn;
+      _turtleWorkingPillDismissed = false;
+    });
+    _syncActiveViewReport();
+    _scheduleTurtleIdleUnloadIfNeeded();
+  }
+
+  void _handleTurtleWorkingStateChanged(bool working, String? activeTitle) {
+    if (!mounted) return;
+    if (_turtleWorking == working && _turtleWorkingTitle == activeTitle) return;
+    setState(() {
+      _turtleWorking = working;
+      _turtleWorkingTitle = activeTitle;
+      if (working) {
+        _turtleWorkingPillDismissed = false;
+      }
+    });
+    if (working) {
+      _turtleIdleUnloadTimer?.cancel();
+      _turtleIdleUnloadTimer = null;
+    } else {
+      _scheduleTurtleIdleUnloadIfNeeded();
+    }
+  }
+
+  void _handleTurtleTaskCompleted(String conversationId, String title) {
+    if (!mounted || _turtleVisible) return;
+    final cleanTitle = title.trim().isEmpty ? '当前任务' : title.trim();
+    final message = 'Turtle 已完成「$cleanTitle」';
+    final desktopInactive = isDesktopCommOnly && windowsTrayIsWindowInactive();
+    if (desktopInactive) {
+      notifyPushRealtimeMessage(title: 'Turtle 已完成', body: message);
+      windowsTrayNotifyIncomingMessage();
+      return;
+    }
+    showDunesActionToast(
+      context,
+      message,
+      actionLabel: '查看',
+      icon: Icons.auto_awesome_rounded,
+      duration: const Duration(seconds: 6),
+      onTap: () {
+        if (!mounted) return;
+        _turtleFocusConversation.value = null;
+        _turtleFocusConversation.value = conversationId;
+        _openAiWorkspace();
+      },
+    );
+  }
+
+  void _toggleTurtleFocusMuted() {
+    final next = !_turtleFocusMuted;
+    setState(() => _turtleFocusMuted = next);
+    if (next) {
+      dismissInAppMessageBanner();
+      showDunesToast(context, '已开启专注免打扰，新消息仅显示角标');
+    } else {
+      showDunesToast(context, '已恢复 Turtle 消息浮岛提醒');
+    }
   }
 
   void _openTaskFromSearch(int taskId) {
@@ -3963,8 +4207,9 @@ class _NativeScreenHostState extends State<NativeScreenHost>
         qianjiAdminAccess: widget.session.effectiveQianjiAdminAccess,
         chatOnlyMode: widget.session.isExternalUser,
         onSwitchMainTab: _switchMainTab,
-        onOpenAi: () => _openNovaWithPrompt(''),
+        onOpenAi: _openAiWorkspace,
         onOpenAiWorkspace: null,
+        aiWorking: _turtleWorking,
         onDesktopSettingsTap: _openDesktopSettings,
       ),
     );
@@ -4143,7 +4388,7 @@ class _NativeScreenHostState extends State<NativeScreenHost>
       onOpenB14: _goB14,
       onOpenB3: _goB3,
       onOpenXflowForm: _openXflowFormFromB2,
-      onOpenTurtle: widget.session.isExternalUser ? null : _openAiWorkspace,
+      onOpenTurtle: null,
       onOpenWorkbench: !isDesktopCommOnly && !widget.session.isExternalUser
           ? () => widget.navigation.go('QJA')
           : null,
@@ -5689,17 +5934,52 @@ class _NativeScreenHostState extends State<NativeScreenHost>
         fit: StackFit.expand,
         children: [
           body,
+          if (_turtleMounted &&
+              !_turtleVisible &&
+              (_turtleQuickReturnVisible ||
+                  (_turtleWorking && !_turtleWorkingPillDismissed)) &&
+              !widget.session.isExternalUser)
+            Positioned(
+              right: 16,
+              bottom: MediaQuery.paddingOf(context).bottom + 92,
+              child: TurtleQuickReturnPill(
+                isWorking: _turtleWorking,
+                workingTitle: _turtleWorkingTitle,
+                onReturnToTurtle: _openAiWorkspace,
+                onDismiss: () {
+                  if (!mounted) return;
+                  setState(() {
+                    _turtleQuickReturnVisible = false;
+                    _turtleWorkingPillDismissed = true;
+                  });
+                },
+              ),
+            ),
           if (_turtleMounted && !widget.session.isExternalUser)
             Offstage(
               offstage: !_turtleVisible,
               child: TickerMode(
                 enabled: _turtleVisible,
-                child: KelivoHostPage(
-                  key: ValueKey<String>(
-                    'turtle-host-${widget.session.userId}-${widget.session.apiBase}',
+                child: AnimatedBuilder(
+                  animation: Listenable.merge(<Listenable>[
+                    _commUnread,
+                    _workbenchBadge,
+                  ]),
+                  builder: (context, _) => KelivoHostPage(
+                    key: ValueKey<String>(
+                      'turtle-host-${widget.session.userId}-${widget.session.apiBase}',
+                    ),
+                    session: widget.session,
+                    onReturn: _closeAiWorkspace,
+                    launchToken: _turtleLaunchToken,
+                    unreadBadgeCount:
+                        _commUnread.total + _workbenchBadge.pendingForMe,
+                    focusMuted: _turtleFocusMuted,
+                    onToggleFocusMuted: _toggleTurtleFocusMuted,
+                    onWorkingStateChanged: _handleTurtleWorkingStateChanged,
+                    onTaskCompleted: _handleTurtleTaskCompleted,
+                    focusConversationRequest: _turtleFocusConversation,
                   ),
-                  session: widget.session,
-                  onReturn: _closeAiWorkspace,
                 ),
               ),
             ),
@@ -6331,8 +6611,9 @@ class _NativeScreenHostState extends State<NativeScreenHost>
       qianjiAdminAccess: widget.session.effectiveQianjiAdminAccess,
       chatOnlyMode: widget.session.isExternalUser,
       onSwitchMainTab: _switchMainTab,
-      onOpenAi: () => _openNovaWithPrompt(''),
+      onOpenAi: _openAiWorkspace,
       onOpenAiWorkspace: null,
+      aiWorking: _turtleWorking,
       onDesktopSettingsTap: isDesktopCommOnly ? _openDesktopSettings : null,
     );
 
@@ -6457,6 +6738,7 @@ class _NativeScreenHostState extends State<NativeScreenHost>
   int _desktopSectionTransitionToken = 0;
 
   void _switchMainTab(String screen) {
+    _closeAiWorkspace();
     if (_desktopSettingsOpen ||
         _desktopSettingsChildReturnPending ||
         _desktopReleaseHistoryOpen) {
@@ -6646,6 +6928,7 @@ class _NativeScreenHostState extends State<NativeScreenHost>
 
   /// 进入「我发起的(B14)」并可选预置筛选（如「待发起」用于代发起人入口）。
   void _goB14({String? filter}) {
+    _closeAiWorkspace();
     setState(() {
       _b14InitialFilter = filter;
       _lastMyScreen = 'B14';

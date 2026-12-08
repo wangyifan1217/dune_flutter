@@ -15,6 +15,8 @@ const kEventOnTrayIconMouseDown = 'onTrayIconMouseDown';
 const kEventOnTrayIconMouseUp = 'onTrayIconMouseUp';
 const kEventOnTrayIconRightMouseDown = 'onTrayIconRightMouseDown';
 const kEventOnTrayIconRightMouseUp = 'onTrayIconRightMouseUp';
+const kEventOnTrayIconHoverOpen = 'onTrayIconHoverOpen';
+const kEventOnTrayIconHoverClose = 'onTrayIconHoverClose';
 const kEventOnTrayMenuItemClick = 'onTrayMenuItemClick';
 
 enum TrayIconPosition { left, right }
@@ -52,6 +54,12 @@ class TrayManager {
           break;
         case kEventOnTrayIconRightMouseUp:
           listener.onTrayIconRightMouseUp();
+          break;
+        case kEventOnTrayIconHoverOpen:
+          listener.onTrayIconHoverOpen();
+          break;
+        case kEventOnTrayIconHoverClose:
+          listener.onTrayIconHoverClose();
           break;
         case kEventOnTrayMenuItemClick:
           int id = call.arguments['id'];

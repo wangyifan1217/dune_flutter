@@ -6,6 +6,7 @@ import '../core/database/chat_database_gateway.dart';
 import '../core/services/chat/chat_service.dart';
 import '../core/services/media/media_file_store.dart';
 import '../core/services/media/media_generation_runner.dart';
+import '../core/services/usage/usage_recorder.dart';
 import '../utils/app_directories.dart';
 import '../utils/sandbox_path_resolver.dart';
 
@@ -46,6 +47,13 @@ final class KelivoEmbeddedRuntime {
       preferences = BusinessPreferences(lease.businessRepository);
       await preferences.load();
       chat = ChatService(existingRepository: lease.chatRepository);
+      final usageLedger = lease.chatRepository.usageLedger;
+      if (!await usageLedger.hasAnyEvents()) {
+        await usageLedger.backfillFromMessages();
+      }
+      UsageRecorder.instance
+        ..isTemporaryConversation = chat.isTemporaryConversation
+        ..attach(usageLedger);
       media = MediaGenerationRunner(
         repository: lease.mediaRepository,
         files: const MediaFileStore(),
@@ -62,6 +70,10 @@ final class KelivoEmbeddedRuntime {
       );
     } catch (error, stack) {
       try {
+        try {
+          await UsageRecorder.instance.detach();
+          UsageRecorder.instance.isTemporaryConversation = null;
+        } catch (_) {}
         try {
           await media?.shutdown();
         } catch (_) {}
@@ -94,17 +106,22 @@ final class KelivoEmbeddedRuntime {
   Future<void> _close() async {
     try {
       try {
-        await media.shutdown();
+        await UsageRecorder.instance.detach();
       } finally {
-        media.dispose();
+        UsageRecorder.instance.isTemporaryConversation = null;
         try {
-          await chat.close();
+          await media.shutdown();
         } finally {
-          chat.dispose();
+          media.dispose();
           try {
-            await preferences.close();
+            await chat.close();
           } finally {
-            await lease.release();
+            chat.dispose();
+            try {
+              await preferences.close();
+            } finally {
+              await lease.release();
+            }
           }
         }
       }

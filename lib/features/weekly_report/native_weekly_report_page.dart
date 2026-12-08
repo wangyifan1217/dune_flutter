@@ -253,6 +253,10 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
             final s = r.marketSector.trim();
             if (s.isNotEmpty) _knownSectors.add(s);
           }
+          for (final report in dual.textReports) {
+            final sector = report.sector.trim();
+            if (sector.isNotEmpty) _knownSectors.add(sector);
+          }
           _pendingReviews = pending;
           _loading = false;
         });
@@ -2668,7 +2672,63 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                   ),
                 ),
                 const SizedBox(height: 14),
-                if (data.rows.isEmpty)
+                if (data.textReports.isNotEmpty) ...[
+                  _card(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '文字周报（${data.textReports.length} 份）',
+                          style: DunesTypography.sans(
+                            context: context,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: DunesColors.resolve(
+                              context,
+                              DunesColors.text,
+                            ),
+                          ),
+                        ),
+                        for (final report in data.textReports)
+                          ExpansionTile(
+                            tilePadding: EdgeInsets.zero,
+                            childrenPadding: const EdgeInsets.only(bottom: 12),
+                            expandedCrossAxisAlignment:
+                                CrossAxisAlignment.start,
+                            title: Text(
+                              report.sector.isEmpty ? '未填写板块' : report.sector,
+                            ),
+                            subtitle: Text(
+                              '${report.periodStart} — ${report.periodEnd}',
+                            ),
+                            children: [
+                              for (final entry in report.sections.entries)
+                                if (entry.value.trim().isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 8),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          entry.key,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        SelectableText(entry.value.trim()),
+                                      ],
+                                    ),
+                                  ),
+                            ],
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                if (data.rows.isEmpty && data.textReports.isEmpty)
                   _card(
                     child: Center(
                       child: Padding(
@@ -2686,7 +2746,7 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                             ),
                             const SizedBox(height: 8),
                             Text(
-                              '本周期暂无已提交的周报数据',
+                              '本周期暂无可查看的双树或文字周报',
                               style: DunesTypography.sans(
                                 context: context,
                                 fontSize: 13,

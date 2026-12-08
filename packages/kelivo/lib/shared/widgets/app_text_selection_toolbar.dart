@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/providers/settings_provider.dart';
+import '../../embedded/embedded_navigation_scope.dart';
 import 'android_text_selection_toolbar.dart';
 import 'ios_text_selection_toolbar.dart';
 import 'package:Kelivo/theme/app_font_weights.dart';
@@ -33,11 +34,16 @@ class AppTextSelectionToolbar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final resolvedContext = selectionContext.mounted
+        ? selectionContext
+        : context;
+    final theme = Theme.of(resolvedContext);
     final platform = theme.platform;
+    final embedded = EmbeddedNavigationScope.maybeOf(resolvedContext) != null;
     if (!kIsWeb &&
+        !embedded &&
         defaultTargetPlatform == TargetPlatform.iOS &&
-        context.select<SettingsProvider?, bool>(
+        resolvedContext.select<SettingsProvider?, bool>(
           (settings) => settings?.iosNativeSelectionMenuEnabled ?? true,
         )) {
       return IosTextSelectionToolbar(
@@ -47,7 +53,7 @@ class AppTextSelectionToolbar extends StatelessWidget {
         onDismiss: onDismiss,
       );
     }
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    if (!kIsWeb && !embedded && defaultTargetPlatform == TargetPlatform.android) {
       return AndroidTextSelectionToolbar(
         anchors: anchors,
         buttonItems: buttonItems,

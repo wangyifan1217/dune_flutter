@@ -28,6 +28,8 @@ void windowsTrayReveal() {}
 
 Future<void> windowsTrayMinimize() async {}
 
+void windowsTrayTrimWorkingSet() {}
+
 void setWindowsTrayOnBeforeQuit(Future<void> Function()? callback) {}
 
 Future<void> windowsTrayPrepareQuitForAppUpdate({bool exitProcess = false}) async {}

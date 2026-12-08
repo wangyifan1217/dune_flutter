@@ -161,6 +161,11 @@ Future<void> _initializeDesktopRuntime() async {
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (isDesktopCommOnly) {
+    // 收敛桌面端全局图片内存缓存上限，避免高分屏聊天原图长期堆积导致内存暴涨。
+    PaintingBinding.instance.imageCache.maximumSize = 180;
+    PaintingBinding.instance.imageCache.maximumSizeBytes = 48 << 20; // 48MB
+  }
   await initializeDesktopNetworking();
   enableAndroidPhotoPicker();
 

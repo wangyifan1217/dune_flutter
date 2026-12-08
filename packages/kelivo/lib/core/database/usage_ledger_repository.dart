@@ -255,6 +255,14 @@ class UsageLedgerRepository {
       video_seconds = video_seconds + excluded.video_seconds;
   ''';
 
+  /// Whether the ledger already holds at least one recorded request.
+  Future<bool> hasAnyEvents() async {
+    final row = await _db
+        .customSelect('SELECT 1 FROM usage_event_rows LIMIT 1;')
+        .getSingleOrNull();
+    return row != null;
+  }
+
   /// Appends requests and their day totals in one transaction.
   Future<void> insertAll(List<UsageEvent> events) async {
     if (events.isEmpty) return;

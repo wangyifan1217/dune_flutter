@@ -145,14 +145,6 @@ class DesktopNavRail extends StatelessWidget {
             ),
           ),
         ),
-        if (EmbeddedNavigationScope.maybeOf(context) case final host?) ...[
-          _CircleAction(
-            tooltip: host.returnLabel,
-            icon: lucide.Lucide.ArrowLeft,
-            onTap: host.onReturn,
-          ),
-          const SizedBox(height: 8),
-        ],
         _ThemeCycleButton(),
         const SizedBox(height: 8),
         _CircleAction(

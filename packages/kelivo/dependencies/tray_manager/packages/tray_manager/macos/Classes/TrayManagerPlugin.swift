@@ -5,6 +5,8 @@ let kEventOnTrayIconMouseDown = "onTrayIconMouseDown"
 let kEventOnTrayIconMouseUp = "onTrayIconMouseUp"
 let kEventOnTrayIconRightMouseDown = "onTrayIconRightMouseDown"
 let kEventOnTrayIconRightMouseUp = "onTrayIconRightMouseUp"
+let kEventOnTrayIconHoverOpen = "onTrayIconHoverOpen"
+let kEventOnTrayIconHoverClose = "onTrayIconHoverClose"
 let kEventOnTrayMenuItemClick = "onTrayMenuItemClick"
 
 extension NSRect {
@@ -155,6 +157,12 @@ public class TrayManagerPlugin: NSObject, FlutterPlugin, NSMenuDelegate {
             }
             trayIcon?.onTrayIconRightMouseUp = { () in
                 self.channel.invokeMethod(kEventOnTrayIconRightMouseUp, arguments: nil, result: nil)
+            }
+            trayIcon?.onTrayIconHoverOpen = { () in
+                self.channel.invokeMethod(kEventOnTrayIconHoverOpen, arguments: nil, result: nil)
+            }
+            trayIcon?.onTrayIconHoverClose = { () in
+                self.channel.invokeMethod(kEventOnTrayIconHoverClose, arguments: nil, result: nil)
             }
         }
         

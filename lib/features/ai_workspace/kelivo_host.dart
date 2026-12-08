@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:Kelivo/embedded/embedded_view.dart';
@@ -16,7 +17,10 @@ import '../workbench/native_avatar_sheet.dart';
 import '../auth/auth_session.dart';
 import '../auth/auth_session_coordinator.dart';
 import 'dunes_kb_mcp_engine.dart';
+import 'dunes_meeting_mcp_engine.dart';
+import 'dunes_lighthouse_mcp_engine.dart';
 import 'turtle_entry_card.dart';
+import 'turtle_guide_sheet.dart';
 
 bool turtleSessionMatches(AuthSession original, AuthSession? current) {
   if (current == null ||
@@ -63,9 +67,39 @@ Route<void> buildTurtleLaunchRoute({required AuthSession session}) {
 }
 
 class KelivoHostPage extends StatefulWidget {
-  const KelivoHostPage({super.key, required this.session, this.onReturn});
+  const KelivoHostPage({
+    super.key,
+    required this.session,
+    this.onReturn,
+    this.launchToken = 0,
+    this.unreadBadgeCount = 0,
+    this.focusMuted = false,
+    this.onToggleFocusMuted,
+    this.onWorkingStateChanged,
+    this.onTaskCompleted,
+    this.focusConversationRequest,
+  });
   final AuthSession session;
   final VoidCallback? onReturn;
+
+  /// 每次重新进入 Turtle 时递增，用于在不销毁工作区的前提下重播启动 Logo 画面。
+  final int launchToken;
+
+  /// 沙丘未读消息角标，展示在顶栏「返回沙丘」按钮旁作为兜底提醒。
+  final int unreadBadgeCount;
+
+  /// 专注/演示免打扰：开启后 Turtle 内不弹消息浮岛，仅更新未读角标。
+  final bool focusMuted;
+  final VoidCallback? onToggleFocusMuted;
+
+  /// 后台流式生成状态变化回调。
+  final void Function(bool working, String? activeTitle)? onWorkingStateChanged;
+
+  /// 后台任务完成回调。
+  final void Function(String conversationId, String title)? onTaskCompleted;
+
+  /// 请求定位到指定对话。
+  final ValueListenable<String?>? focusConversationRequest;
 
   @override
   State<KelivoHostPage> createState() => _KelivoHostPageState();
@@ -80,6 +114,7 @@ class _KelivoHostPageState extends State<KelivoHostPage>
   bool _minSplashElapsed = false;
   bool _splashDismissed = false;
   bool _reduceMotionChecked = false;
+  int _splashReplayEpoch = 0;
 
   @override
   void initState() {
@@ -100,17 +135,54 @@ class _KelivoHostPageState extends State<KelivoHostPage>
     super.didChangeDependencies();
     if (_reduceMotionChecked) return;
     _reduceMotionChecked = true;
+    _startSplashCycle();
+  }
+
+  @override
+  void didUpdateWidget(covariant KelivoHostPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.launchToken != oldWidget.launchToken) {
+      _replayLaunchSplash();
+    }
+  }
+
+  void _startSplashCycle() {
+    _minSplashTimer?.cancel();
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     if (reduceMotion) {
       _minSplashElapsed = true;
       _tryStartReveal(instant: true);
     } else {
+      _minSplashElapsed = false;
       _minSplashTimer = Timer(const Duration(milliseconds: 1400), () {
         if (!mounted) return;
         _minSplashElapsed = true;
         _tryStartReveal();
       });
     }
+  }
+
+  void _replayLaunchSplash() {
+    _minSplashTimer?.cancel();
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    if (reduceMotion) {
+      _minSplashElapsed = true;
+      _splashDismissed = true;
+      _revealController.value = 1.0;
+      return;
+    }
+    _revealController.stop();
+    _revealController.value = 0.0;
+    setState(() {
+      _splashReplayEpoch++;
+      _splashDismissed = false;
+      _minSplashElapsed = false;
+    });
+    _minSplashTimer = Timer(const Duration(milliseconds: 850), () {
+      if (!mounted) return;
+      _minSplashElapsed = true;
+      _tryStartReveal();
+    });
   }
 
   @override
@@ -193,6 +265,9 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                   returnLabel: '返回沙丘',
                   loadingBuilder: (_) => const SizedBox.shrink(),
                   onReady: _handleRuntimeReady,
+                  onWorkingStateChanged: widget.onWorkingStateChanged,
+                  onTaskCompleted: widget.onTaskCompleted,
+                  focusConversationRequest: widget.focusConversationRequest,
                   hostModel: () {
                     final base = session.apiBase.trim().replaceAll(
                       RegExp(r'/+$'),
@@ -210,7 +285,11 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                           'type': 'chat',
                           'input': ['text', 'image', 'audio', 'video', 'pdf'],
                           'output': ['text', 'image'],
-                          'abilities': ['tool', 'reasoning', 'structuredOutput'],
+                          'abilities': [
+                            'tool',
+                            'reasoning',
+                            'structuredOutput',
+                          ],
                           'reasoning': {
                             'dialect': 'openaiReasoningEffort',
                             'levels': ['low', 'medium', 'high'],
@@ -222,6 +301,21 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                     );
                   },
                   hostMcpServers: [
+                    if (session.effectiveLighthouseAccess)
+                      HostInMemoryMcpServer(
+                        id: DunesLighthouseMcpEngine.serverId,
+                        name: DunesLighthouseMcpEngine.serverName,
+                        engineFactory: () => DunesLighthouseMcpEngine(
+                          originalSession: widget.session,
+                        ),
+                      ),
+                    HostInMemoryMcpServer(
+                      id: DunesMeetingMcpEngine.serverId,
+                      name: DunesMeetingMcpEngine.serverName,
+                      engineFactory: () => DunesMeetingMcpEngine(
+                        originalSession: widget.session,
+                      ),
+                    ),
                     HostInMemoryMcpServer(
                       id: DunesKbMcpEngine.serverId,
                       name: DunesKbMcpEngine.serverName,
@@ -230,9 +324,9 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                     ),
                   ],
                   hostName:
-                      (getCachedMyPageProfile(session.userId)?.displayName
-                              .trim()
-                              .isNotEmpty ??
+                      (getCachedMyPageProfile(
+                            session.userId,
+                          )?.displayName.trim().isNotEmpty ??
                           false)
                       ? getCachedMyPageProfile(session.userId)!.displayName
                       : (session.displayName?.trim().isNotEmpty ?? false)
@@ -312,6 +406,13 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                       onReturn:
                           widget.onReturn ??
                           () => Navigator.of(context).maybePop(),
+                      onOpenGuide: () => showTurtleGuideDialog(
+                        context,
+                        hasLighthouseAccess: session.effectiveLighthouseAccess,
+                      ),
+                      unreadBadgeCount: widget.unreadBadgeCount,
+                      focusMuted: widget.focusMuted,
+                      onToggleFocusMuted: widget.onToggleFocusMuted,
                     ),
                     Expanded(
                       child: MediaQuery.removePadding(
@@ -341,7 +442,9 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                       ),
                     );
                   },
-                  child: const _TurtleLaunchSplash(),
+                  child: _TurtleLaunchSplash(
+                    key: ValueKey<int>(_splashReplayEpoch),
+                  ),
                 ),
             ],
           );
@@ -351,11 +454,21 @@ class _KelivoHostPageState extends State<KelivoHostPage>
   );
 }
 
-/// Turtle 工作区顶部固定导航条：左侧黑白 Turtle Logo + Turtle Workspace，右侧「返回沙丘」按钮。
+/// Turtle 工作区顶部固定导航条：左侧黑白 Turtle Logo + Turtle Workspace，右侧使用指南、专注免打扰开关与「返回沙丘」按钮。
 class _TurtleWorkspaceTopBar extends StatefulWidget {
-  const _TurtleWorkspaceTopBar({required this.onReturn});
+  const _TurtleWorkspaceTopBar({
+    required this.onReturn,
+    this.onOpenGuide,
+    this.unreadBadgeCount = 0,
+    this.focusMuted = false,
+    this.onToggleFocusMuted,
+  });
 
   final VoidCallback onReturn;
+  final VoidCallback? onOpenGuide;
+  final int unreadBadgeCount;
+  final bool focusMuted;
+  final VoidCallback? onToggleFocusMuted;
 
   @override
   State<_TurtleWorkspaceTopBar> createState() => _TurtleWorkspaceTopBarState();
@@ -363,6 +476,8 @@ class _TurtleWorkspaceTopBar extends StatefulWidget {
 
 class _TurtleWorkspaceTopBarState extends State<_TurtleWorkspaceTopBar> {
   bool _hovered = false;
+  bool _muteHovered = false;
+  bool _guideHovered = false;
 
   @override
   Widget build(BuildContext context) {
@@ -411,6 +526,88 @@ class _TurtleWorkspaceTopBarState extends State<_TurtleWorkspaceTopBar> {
                     ),
                   ),
                   const Spacer(),
+                  if (widget.onOpenGuide != null) ...[
+                    Tooltip(
+                      message: 'Turtle 使用指南',
+                      child: MouseRegion(
+                        cursor: SystemMouseCursors.click,
+                        onEnter: (_) => setState(() => _guideHovered = true),
+                        onExit: (_) => setState(() => _guideHovered = false),
+                        child: GestureDetector(
+                          onTap: widget.onOpenGuide,
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 150),
+                            width: 30,
+                            height: 30,
+                            decoration: BoxDecoration(
+                              color: _guideHovered
+                                  ? (isDark
+                                        ? Colors.white.withValues(alpha: 0.08)
+                                        : const Color(0xFFF3F1FA))
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(9),
+                            ),
+                            alignment: Alignment.center,
+                            child: Icon(
+                              Icons.help_outline_rounded,
+                              size: 16.5,
+                              color: isDark
+                                  ? Colors.white.withValues(alpha: 0.68)
+                                  : const Color(0xFF6B6680),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  if (widget.onToggleFocusMuted != null) ...[
+                    Tooltip(
+                      message: widget.focusMuted
+                          ? '专注免打扰已开启（点击恢复消息浮岛）'
+                          : '专注免打扰（开启后暂不弹消息浮岛）',
+                      child: MouseRegion(
+                        cursor: SystemMouseCursors.click,
+                        onEnter: (_) => setState(() => _muteHovered = true),
+                        onExit: (_) => setState(() => _muteHovered = false),
+                        child: GestureDetector(
+                          onTap: widget.onToggleFocusMuted,
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 150),
+                            width: 30,
+                            height: 30,
+                            decoration: BoxDecoration(
+                              color: widget.focusMuted
+                                  ? (isDark
+                                        ? DunesColors.brandPurple.withValues(
+                                            alpha: 0.28,
+                                          )
+                                        : DunesColors.brandPurpleSoft)
+                                  : _muteHovered
+                                  ? (isDark
+                                        ? Colors.white.withValues(alpha: 0.08)
+                                        : const Color(0xFFF3F1FA))
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(9),
+                            ),
+                            alignment: Alignment.center,
+                            child: Icon(
+                              widget.focusMuted
+                                  ? Icons.notifications_off_rounded
+                                  : Icons.notifications_none_rounded,
+                              size: 16,
+                              color: widget.focusMuted
+                                  ? btnFg
+                                  : (isDark
+                                        ? Colors.white.withValues(alpha: 0.65)
+                                        : const Color(0xFF6B6680)),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
                   MouseRegion(
                     cursor: SystemMouseCursors.click,
                     onEnter: (_) => setState(() => _hovered = true),
@@ -419,21 +616,58 @@ class _TurtleWorkspaceTopBarState extends State<_TurtleWorkspaceTopBar> {
                       onTap: widget.onReturn,
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 150),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 5,
+                        height: 30,
+                        padding: EdgeInsets.fromLTRB(
+                          12,
+                          0,
+                          widget.unreadBadgeCount > 0 ? 8 : 12,
+                          0,
                         ),
                         decoration: BoxDecoration(
                           color: btnBg,
-                          borderRadius: BorderRadius.circular(8),
+                          borderRadius: BorderRadius.circular(9),
                         ),
-                        child: Text(
-                          '返回沙丘',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w500,
-                            color: btnFg,
-                          ),
+                        alignment: Alignment.center,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Text(
+                              '返回沙丘',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w500,
+                                height: 1.0,
+                                color: btnFg,
+                              ),
+                            ),
+                            if (widget.unreadBadgeCount > 0) ...[
+                              const SizedBox(width: 6),
+                              Container(
+                                height: 16,
+                                constraints: const BoxConstraints(minWidth: 16),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 4.5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFF4D4F),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                alignment: Alignment.center,
+                                child: Text(
+                                  widget.unreadBadgeCount > 99
+                                      ? '99+'
+                                      : '${widget.unreadBadgeCount}',
+                                  style: const TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.white,
+                                    height: 1.0,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
                     ),
@@ -450,7 +684,7 @@ class _TurtleWorkspaceTopBarState extends State<_TurtleWorkspaceTopBar> {
 
 /// Turtle 启动过场幕布：承接入口 Logo Hero 飞行、双环微光波纹、流光扫过与品牌字样淡入。
 class _TurtleLaunchSplash extends StatefulWidget {
-  const _TurtleLaunchSplash();
+  const _TurtleLaunchSplash({super.key});
 
   @override
   State<_TurtleLaunchSplash> createState() => _TurtleLaunchSplashState();
@@ -717,5 +951,124 @@ class _ShimmerLogoOverlay extends StatelessWidget {
       },
       child: child,
     );
+  }
+}
+
+/// 从 Turtle 浮岛跳出回消息，或退回沙丘时 Turtle 仍在后台工作时展示的轻量悬浮胶囊。
+class TurtleQuickReturnPill extends StatelessWidget {
+  const TurtleQuickReturnPill({
+    super.key,
+    required this.onReturnToTurtle,
+    required this.onDismiss,
+    this.isWorking = false,
+    this.workingTitle,
+  });
+
+  final VoidCallback onReturnToTurtle;
+  final VoidCallback onDismiss;
+  final bool isWorking;
+  final String? workingTitle;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bg = isDark ? const Color(0xF01C1A29) : const Color(0xF5151320);
+    final label = isWorking ? 'Turtle 工作中…' : '返回 Turtle';
+    final pill = DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.28),
+            blurRadius: 18,
+            spreadRadius: -4,
+            offset: const Offset(0, 8),
+          ),
+          BoxShadow(
+            color: DunesColors.brandPurple.withValues(alpha: 0.24),
+            blurRadius: 14,
+            spreadRadius: -4,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Material(
+        color: bg,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+          side: BorderSide(
+            color: (isWorking
+                    ? const Color(0xFF34C759)
+                    : const Color(0xFFB69BFF))
+                .withValues(alpha: 0.36),
+            width: 0.85,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            InkWell(
+              onTap: onReturnToTurtle,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (isWorking) ...[
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: const BoxDecoration(
+                          color: Color(0xFF34C759),
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 7),
+                    ],
+                    const TurtleLogoMark(
+                      width: 20,
+                      height: 12,
+                      color: Colors.white,
+                    ),
+                    const SizedBox(width: 7),
+                    Text(
+                      label,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFFF5F3FF),
+                        height: 1.15,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Container(
+              width: 0.8,
+              height: 14,
+              color: Colors.white.withValues(alpha: 0.14),
+            ),
+            InkWell(
+              onTap: onDismiss,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(7, 8, 9, 8),
+                child: Icon(
+                  Icons.close_rounded,
+                  size: 14,
+                  color: Colors.white.withValues(alpha: 0.65),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    final tip = (workingTitle ?? '').trim();
+    if (isWorking && tip.isNotEmpty) {
+      return Tooltip(message: '正在处理「$tip」', child: pill);
+    }
+    return pill;
   }
 }

@@ -232,7 +232,15 @@ class _EnvironmentPaneState extends State<EnvironmentPane> {
 
   Future<void> _install() async {
     final manager = context.read<EnvironmentManager?>();
-    if (manager == null || _busy || _dependenciesBusy) return;
+    if (_busy || _dependenciesBusy) return;
+    if (manager == null) {
+      showAppSnackBar(
+        context,
+        message: AppLocalizations.of(context)!.workspaceEnvErrorGeneric,
+        type: NotificationType.error,
+      );
+      return;
+    }
     setState(() => _busy = true);
     try {
       if (manager is EnvironmentInstaller) {
@@ -272,6 +280,15 @@ class _EnvironmentPaneState extends State<EnvironmentPane> {
                   EnvironmentError.cleanupIncomplete
               ? NotificationType.warning
               : NotificationType.error,
+        );
+      }
+    } catch (error, stack) {
+      FlutterLogger.log('Install failed: $error\n$stack', tag: 'Environment');
+      if (mounted) {
+        showAppSnackBar(
+          context,
+          message: AppLocalizations.of(context)!.workspaceEnvErrorGeneric,
+          type: NotificationType.error,
         );
       }
     } finally {

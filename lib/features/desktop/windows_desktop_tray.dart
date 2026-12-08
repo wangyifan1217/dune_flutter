@@ -48,6 +48,9 @@ void windowsTrayReveal() => impl.windowsTrayReveal();
 /// 最小化到任务栏（Esc）；与点关闭进托盘不同。
 Future<void> windowsTrayMinimize() => impl.windowsTrayMinimize();
 
+/// 通知 Windows 回收闲置物理内存页（最小化/收进托盘/卸载大模块后调用）。
+void windowsTrayTrimWorkingSet() => impl.windowsTrayTrimWorkingSet();
+
 /// 托盘「退出」前回调（用于清除登录会话）。
 void setWindowsTrayOnBeforeQuit(Future<void> Function()? callback) =>
     impl.setWindowsTrayOnBeforeQuit(callback);

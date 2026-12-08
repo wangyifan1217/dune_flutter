@@ -333,6 +333,24 @@ class WeeklyDualTreeRowModel {
   }
 }
 
+class WeeklyTextReportModel {
+  WeeklyTextReportModel.fromJson(Map<String, dynamic> json)
+    : periodStart = '${json['periodStart'] ?? ''}',
+      periodEnd = '${json['periodEnd'] ?? ''}',
+      sector = '${json['sector'] ?? ''}',
+      sections = {
+        '工作总结': '${json['summary'] ?? ''}',
+        '亮点': '${json['highlights'] ?? ''}',
+        '风险': '${json['risks'] ?? ''}',
+        '下一步计划': '${json['nextPlan'] ?? ''}',
+      };
+
+  final String periodStart;
+  final String periodEnd;
+  final String sector;
+  final Map<String, String> sections;
+}
+
 class WeeklyDualTreeReportModel {
   const WeeklyDualTreeReportModel({
     required this.period,
@@ -344,6 +362,7 @@ class WeeklyDualTreeReportModel {
     this.highlighted = 0,
     this.receivableTotal = 0,
     this.rows = const [],
+    this.textReports = const [],
   });
 
   final WeeklyPeriodRange period;
@@ -355,6 +374,7 @@ class WeeklyDualTreeReportModel {
   final int highlighted;
   final double receivableTotal;
   final List<WeeklyDualTreeRowModel> rows;
+  final List<WeeklyTextReportModel> textReports;
 
   factory WeeklyDualTreeReportModel.fromJson(Map<String, dynamic> json) {
     return WeeklyDualTreeReportModel(
@@ -368,6 +388,12 @@ class WeeklyDualTreeReportModel {
       totalItems: (json['totalItems'] as num?)?.toInt() ?? 0,
       highlighted: (json['highlighted'] as num?)?.toInt() ?? 0,
       receivableTotal: (json['receivableTotal'] as num?)?.toDouble() ?? 0,
+      textReports: (json['textReports'] as List? ?? const [])
+          .whereType<Map>()
+          .map(
+            (e) => WeeklyTextReportModel.fromJson(Map<String, dynamic>.from(e)),
+          )
+          .toList(growable: false),
       rows: (json['rows'] as List? ?? const [])
           .whereType<Map>()
           .map(

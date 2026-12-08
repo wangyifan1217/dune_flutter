@@ -2,6 +2,9 @@ package nova.dunes.dunes_app
 
 import android.content.Intent
 import android.content.Context
+import com.psyche.kelivo.workspace.WorkspacePlugin
+import com.psyche.kelivo.DeviceLocalToolsHandler
+import com.psyche.kelivo.background.TurtleBackgroundRuntime
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
@@ -29,6 +32,8 @@ import org.json.JSONObject
 private const val RECORDER_TAG = "DunesRecorder"
 
 class MainActivity : FlutterActivity() {
+    private var turtleWorkspace: WorkspacePlugin? = null
+    private var turtleDeviceTools: DeviceLocalToolsHandler? = null
     private val voiceChannel = "dunes/audio_recorder"
     private val voiceStreamChannel = "dunes/audio_recorder_stream"
     private val voiceEventsChannel = "dunes/audio_recorder_events"
@@ -77,6 +82,19 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        turtleWorkspace = WorkspacePlugin(applicationContext).also {
+            it.attachActivity(this)
+            it.configure(flutterEngine.dartExecutor.binaryMessenger)
+        }
+        turtleDeviceTools = DeviceLocalToolsHandler(applicationContext).also {
+            it.attachActivity(this)
+            it.configure(flutterEngine.dartExecutor.binaryMessenger)
+        }
+        TurtleBackgroundRuntime.get(applicationContext).also {
+            it.attachActivity(this)
+            it.configure(flutterEngine.dartExecutor.binaryMessenger)
+            it.receiveConversation(intent)
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dunes/attendance_wifi")
             .setMethodCallHandler { call, result ->
                 if (call.method != "currentNetwork") {
@@ -188,10 +206,18 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (turtleWorkspace?.onActivityResult(requestCode, resultCode, data) == true) return
         if (meetingAudioPicker?.onActivityResult(requestCode, resultCode, data) == true) {
             return
         }
         super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (TurtleBackgroundRuntime.get(applicationContext).permissionResult(requestCode)) return
+        if (turtleWorkspace?.onRequestPermissionsResult(requestCode) == true) return
+        if (turtleDeviceTools?.onRequestPermissionsResult(requestCode, grantResults) == true) return
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
     private fun voiceRecordingDir(): File {
@@ -1351,12 +1377,19 @@ class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
+        TurtleBackgroundRuntime.get(applicationContext).setForeground(true)
         tryNativeResumeAfterSystemInterruption()
+    }
+
+    override fun onPause() {
+        TurtleBackgroundRuntime.get(applicationContext).setForeground(false)
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        TurtleBackgroundRuntime.get(applicationContext).receiveConversation(intent)
         if (intent.action == MeetingRecordingService.OPEN_MEETING_ACTION) {
             emitRecorderEvent("openMeeting")
         }
@@ -1370,6 +1403,13 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        TurtleBackgroundRuntime.get(applicationContext).detachActivity(this)
+        turtleDeviceTools?.detachActivity(this)
+        turtleDeviceTools?.dispose()
+        turtleDeviceTools = null
+        turtleWorkspace?.detachActivity(this)
+        turtleWorkspace?.dispose()
+        turtleWorkspace = null
         MeetingRecordingService.taskRemovedListener = null
         flushLiveSessionForDeath()
         super.onDestroy()

@@ -3,14 +3,12 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import '../nova/presence/nova_presence_host.dart';
-import '../nova/nova_background_coordinator.dart';
-import '../nova/presence/nova_sand_avatar.dart';
 
 import '../../core/navigation/navigation_controller.dart';
 import '../../core/platform/desktop_features.dart';
 import '../../core/theme/dunes_theme.dart';
 import '../../core/widgets/dunes_motion_kit.dart';
+import '../ai_workspace/turtle_entry_card.dart';
 import '../conversation/comm_unread_notifier.dart';
 import '../workbench/workbench_badge_notifier.dart';
 
@@ -114,6 +112,7 @@ class DunesMainTabBar extends StatefulWidget {
     this.onSwitchMainTab,
     this.onOpenAi,
     this.onOpenAiWorkspace,
+    this.aiWorking = false,
     this.onDesktopSettingsTap,
   });
 
@@ -132,11 +131,14 @@ class DunesMainTabBar extends StatefulWidget {
   /// 由宿主处理主 Tab 切换时使用，可保留板块的子页面状态。
   final ValueChanged<String>? onSwitchMainTab;
 
-  /// APP 左侧 AI：与消息页左上角的小眼睛使用同一入口。
+  /// 主导航 AI 入口（已正式切换为 Turtle）。
   final VoidCallback? onOpenAi;
 
   /// PC 独立 AI 工作区入口。
   final VoidCallback? onOpenAiWorkspace;
+
+  /// Turtle 是否正在后台生成任务（用于展示外圈流光环）。
+  final bool aiWorking;
 
   /// PC 侧栏底部：打开桌面设置页。
   final VoidCallback? onDesktopSettingsTap;
@@ -429,68 +431,51 @@ class _DunesMainTabBarState extends State<DunesMainTabBar> {
             ),
           ];
 
-    return ListenableBuilder(
-      listenable: NovaBackgroundCoordinator.instance,
-      builder: (context, _) {
-        final unread = NovaBackgroundCoordinator.instance.hasUnreadReply;
-        final thinking = NovaBackgroundCoordinator.instance.isThinking;
-        final reduceMotion = MediaQuery.disableAnimationsOf(context);
-        return Semantics(
-          button: true,
-          label: unread
-              ? 'AI 助手，有未读回复'
-              : thinking
-              ? 'AI 助手，正在生成'
-              : 'AI 助手',
-          child: Tooltip(
-            message: 'AI 助手',
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    boxShadow: orbShadows,
-                  ),
-                  child: CustomPaint(
-                    foregroundPainter: _AppAiOrbBorderPainter(isDark: isDark),
-                    child: ClipOval(
-                      child: BackdropFilter(
-                        filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: orbGlassTint,
-                          ),
-                          child: Material(
-                            color: Colors.transparent,
-                            shape: const CircleBorder(),
-                            clipBehavior: Clip.antiAlias,
-                            child: InkWell(
-                              customBorder: const CircleBorder(),
-                              onTap: () {
-                                FocusManager.instance.primaryFocus?.unfocus();
-                                final openAi =
-                                    widget.onOpenAi ??
-                                    NovaPresenceScope.maybeOf(context)?.open;
-                                if (openAi != null) {
-                                  openAi();
-                                } else {
-                                  widget.navigation.go('C4');
-                                }
-                              },
-                              child: SizedBox.square(
-                                dimension: kDunesMainTabBarHeight,
-                                child: ExcludeSemantics(
-                                  child: Center(
-                                    child: ClipOval(
-                                      child: NovaSandAvatar(
-                                        size: 48,
-                                        thinking: thinking,
-                                        unread: unread && !thinking,
-                                      ),
-                                    ),
-                                  ),
+    final thinking = widget.aiWorking;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    return Semantics(
+      button: true,
+      label: thinking ? 'Turtle，正在后台处理任务' : 'Turtle',
+      child: Tooltip(
+        message: thinking ? 'Turtle · 工作中' : 'Turtle',
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                boxShadow: orbShadows,
+              ),
+              child: CustomPaint(
+                foregroundPainter: _AppAiOrbBorderPainter(isDark: isDark),
+                child: ClipOval(
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: orbGlassTint,
+                      ),
+                      child: Material(
+                        color: Colors.transparent,
+                        shape: const CircleBorder(),
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: () {
+                            FocusManager.instance.primaryFocus?.unfocus();
+                            widget.onOpenAi?.call();
+                          },
+                          child: SizedBox.square(
+                            dimension: kDunesMainTabBarHeight,
+                            child: ExcludeSemantics(
+                              child: Center(
+                                child: TurtleLogoMark(
+                                  width: 30,
+                                  height: 18,
+                                  color: isDark
+                                      ? Colors.white
+                                      : const Color(0xFF1D1D1F),
                                 ),
                               ),
                             ),
@@ -500,24 +485,17 @@ class _DunesMainTabBarState extends State<DunesMainTabBar> {
                     ),
                   ),
                 ),
-                if (thinking && !reduceMotion)
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: _AiOrbGeneratingRing(isDark: isDark),
-                    ),
-                  ),
-                if (unread && !thinking)
-                  const Positioned(
-                    key: ValueKey('nova-app-unread-dot'),
-                    top: 1,
-                    right: 1,
-                    child: _UnreadDot(),
-                  ),
-              ],
+              ),
             ),
-          ),
-        );
-      },
+            if (thinking && !reduceMotion)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: _AiOrbGeneratingRing(isDark: isDark),
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -645,105 +623,72 @@ class _DunesMainTabBarState extends State<DunesMainTabBar> {
   }
 
   Widget _novaRailButton() {
-    return GestureDetector(
-        onSecondaryTapDown: (details) {
-          showNovaPresenceFloatMenu(context, details.globalPosition);
+    final thinking = widget.aiWorking;
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final badgeBg = isDark ? const Color(0xFF28243A) : Colors.white;
+    final badgeBorder = isDark
+        ? const Color(0xFFB69BFF).withValues(alpha: 0.24)
+        : const Color(0xFF7B5CD8).withValues(alpha: 0.20);
+    final logoColor = isDark ? Colors.white : const Color(0xFF2B2440);
+    return Tooltip(
+      message: thinking ? 'Turtle · 工作中' : 'Turtle',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () {
+          FocusManager.instance.primaryFocus?.unfocus();
+          widget.onOpenAi?.call();
         },
-        child: InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: () {
-            FocusManager.instance.primaryFocus?.unfocus();
-            final openAi = widget.onOpenAi;
-            if (openAi != null) {
-              openAi();
-            } else {
-              widget.navigation.go('C4');
-            }
-          },
-          child: SizedBox(
-            width: kDunesMainSideRailWidth,
-            height: 64,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                ListenableBuilder(
-                  listenable: NovaBackgroundCoordinator.instance,
-                  builder: (context, _) {
-                    final unread =
-                        NovaBackgroundCoordinator.instance.hasUnreadReply;
-                    final thinking =
-                        NovaBackgroundCoordinator.instance.isThinking;
-                    final reduceMotion =
-                        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-                    final isDark =
-                        Theme.of(context).brightness == Brightness.dark;
-                    return Semantics(
-                      label: thinking
-                          ? '小饕，正在生成回复'
-                          : (unread ? '小饕，有未读回复' : '小饕'),
-                      child: SizedBox(
-                        width: 40,
-                        height: 38,
-                        child: Stack(
-                          clipBehavior: Clip.none,
-                          children: [
-                            Align(
-                              alignment: Alignment.bottomCenter,
-                              child: SizedBox.square(
-                                dimension: 36,
-                                child: Stack(
-                                  clipBehavior: Clip.none,
-                                  alignment: Alignment.center,
-                                  children: [
-                                    ClipOval(
-                                      child: NovaSandAvatar(
-                                        size: 36,
-                                        thinking: thinking,
-                                        unread: unread && !thinking,
-                                      ),
-                                    ),
-                                    if (thinking && !reduceMotion)
-                                      Positioned.fill(
-                                        child: IgnorePointer(
-                                          child: _AiOrbGeneratingRing(
-                                            isDark: isDark,
-                                          ),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
+        child: SizedBox(
+          width: kDunesMainSideRailWidth,
+          height: 64,
+          child: Center(
+            child: Semantics(
+              button: true,
+              label: thinking ? 'Turtle，正在后台处理任务' : 'Turtle',
+              child: SizedBox.square(
+                dimension: 40,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  alignment: Alignment.center,
+                  children: [
+                    Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: badgeBg,
+                        border: Border.all(color: badgeBorder, width: 1.0),
+                        boxShadow: [
+                          BoxShadow(
+                            color: DunesColors.brandPurple.withValues(
+                              alpha: isDark ? 0.22 : 0.12,
                             ),
-                            if (unread && !thinking)
-                              Positioned(
-                                top: 0,
-                                right: 0,
-                                child: Container(
-                                  key: const ValueKey('nova-rail-unread-dot'),
-                                  width: 9,
-                                  height: 9,
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFFF5B61),
-                                    shape: BoxShape.circle,
-                                    border: Border.all(
-                                      color: Theme.of(
-                                        context,
-                                      ).colorScheme.surface,
-                                      width: 1.5,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                          ],
+                            blurRadius: 12,
+                            offset: const Offset(0, 3),
+                          ),
+                        ],
+                      ),
+                      alignment: Alignment.center,
+                      child: TurtleLogoMark(
+                        width: 24,
+                        height: 15,
+                        color: logoColor,
+                      ),
+                    ),
+                    if (thinking && !reduceMotion)
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: _AiOrbGeneratingRing(isDark: isDark),
                         ),
                       ),
-                    );
-                  },
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         ),
+      ),
     );
   }
 

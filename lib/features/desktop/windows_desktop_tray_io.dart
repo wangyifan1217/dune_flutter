@@ -77,6 +77,23 @@ void windowsTrayReveal() {
   unawaited(WindowsDesktopTray.instance.reveal());
 }
 
+/// 通知 Windows 回收进程闲置物理内存页（与微信/飞书 PC 收进托盘瘦身策略一致）。
+void windowsTrayTrimWorkingSet() {
+  if (!Platform.isWindows) return;
+  try {
+    final k32 = DynamicLibrary.open('kernel32.dll');
+    final getCurrentProcess = k32.lookupFunction<
+      Pointer<Void> Function(),
+      Pointer<Void> Function()
+    >('GetCurrentProcess');
+    final setWorkingSetSize = k32.lookupFunction<
+      Int32 Function(Pointer<Void>, IntPtr, IntPtr),
+      int Function(Pointer<Void>, int, int)
+    >('SetProcessWorkingSetSize');
+    setWorkingSetSize(getCurrentProcess(), -1, -1);
+  } catch (_) {}
+}
+
 Future<void> windowsTrayMinimize() => WindowsDesktopTray.instance.minimize();
 
 void setWindowsTrayOnBeforeQuit(Future<void> Function()? callback) {

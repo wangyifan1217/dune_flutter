@@ -2624,7 +2624,8 @@ class _ChatInputBarState extends State<ChatInputBar>
     if (defaultTargetPlatform == TargetPlatform.iOS) {
       final items = <ContextMenuButtonItem>[];
       try {
-        final appL10n = AppLocalizations.of(context)!;
+        final appL10n =
+            AppLocalizations.of(this.context) ?? AppLocalizations.of(context)!;
         final materialL10n = MaterialLocalizations.of(context);
         final value = _controller.value;
         final selection = value.selection;

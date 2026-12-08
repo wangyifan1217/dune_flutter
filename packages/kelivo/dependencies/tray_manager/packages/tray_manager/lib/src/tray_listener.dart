@@ -11,5 +11,9 @@ abstract mixin class TrayListener {
 
   void onTrayIconRightMouseUp() {}
 
+  void onTrayIconHoverOpen() {}
+
+  void onTrayIconHoverClose() {}
+
   void onTrayMenuItemClick(MenuItem menuItem) {}
 }

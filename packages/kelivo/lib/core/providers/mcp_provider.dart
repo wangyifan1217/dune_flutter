@@ -671,6 +671,19 @@ class McpProvider extends ChangeNotifier {
         _servers = list;
       } catch (_) {}
     }
+    // Prune stale host in-memory MCPs that are no longer authorized/provided
+    // by the host (e.g. lighthouse access revoked), keeping @kelivo/fetch.
+    final allowedHostIds = hostMcpServers.map((h) => h.id).toSet();
+    final filteredServers = _servers.where((s) {
+      if (s.transport != McpTransportType.inmemory) return true;
+      if (s.id == 'kelivo_fetch' || s.name == '@kelivo/fetch') return true;
+      return allowedHostIds.contains(s.id);
+    }).toList();
+    final pruned = filteredServers.length != _servers.length;
+    if (pruned) {
+      _servers = filteredServers;
+    }
+
     // Ensure built-in @kelivo/fetch and host-provided in-memory MCPs are present
     final additions = <McpServerConfig>[];
     final builtin = _builtinFetchServerIfMissing();
@@ -689,7 +702,7 @@ class McpProvider extends ChangeNotifier {
         );
       }
     }
-    if (additions.isNotEmpty) {
+    if (additions.isNotEmpty || pruned) {
       final next = <McpServerConfig>[..._servers, ...additions];
       await _persistServers(next);
       _servers = next;

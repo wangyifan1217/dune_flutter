@@ -1,0 +1,371 @@
+import 'dart:ui' show FontFeature;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../../core/theme/dunes_theme.dart';
+import 'tag4_models.dart';
+
+/// 「我的」板块中的「标签四」高级入口卡片：
+/// 深紫微光质感 + 悬停/按压缩放微动效 + 工资/绩效/奖惩实时摘要 + 一键隐私脱敏。
+class Tag4EntryCard extends StatefulWidget {
+  const Tag4EntryCard({
+    super.key,
+    required this.userName,
+    required this.onTap,
+  });
+
+  final String userName;
+  final VoidCallback onTap;
+
+  @override
+  State<Tag4EntryCard> createState() => _Tag4EntryCardState();
+}
+
+class _Tag4EntryCardState extends State<Tag4EntryCard> {
+  bool _hovered = false;
+  bool _pressed = false;
+  bool _masked = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final snapshot = Tag4MockRepository.load(
+      monthKey: Tag4MockRepository.availableMonths.first,
+      userName: widget.userName,
+    );
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final scale = _pressed ? 0.985 : (_hovered ? 1.006 : 1.0);
+    final borderColor = _hovered
+        ? const Color(0xFFC5AEFF).withValues(alpha: 0.55)
+        : const Color(0xFFB69BFF).withValues(alpha: isDark ? 0.30 : 0.24);
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() {
+        _hovered = false;
+        _pressed = false;
+      }),
+      child: GestureDetector(
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapCancel: () => setState(() => _pressed = false),
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTap: () {
+          HapticFeedback.selectionClick();
+          widget.onTap();
+        },
+        child: AnimatedScale(
+          scale: scale,
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOutCubic,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(22),
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: <Color>[
+                  Color(0xFF1D1732),
+                  Color(0xFF2B2052),
+                  Color(0xFF3E2D73),
+                ],
+                stops: <double>[0.0, 0.54, 1.0],
+              ),
+              border: Border.all(color: borderColor, width: 1.0),
+              boxShadow: <BoxShadow>[
+                BoxShadow(
+                  color: DunesColors.brandPurple.withValues(
+                    alpha: _hovered ? 0.30 : 0.18,
+                  ),
+                  blurRadius: _hovered ? 28 : 20,
+                  spreadRadius: -6,
+                  offset: const Offset(0, 12),
+                ),
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.14),
+                  blurRadius: 10,
+                  offset: const Offset(0, 3),
+                ),
+              ],
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Stack(
+              children: [
+                // 右上角柔光装饰
+                Positioned(
+                  top: -46,
+                  right: -28,
+                  child: IgnorePointer(
+                    child: Container(
+                      width: 170,
+                      height: 170,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: RadialGradient(
+                          colors: <Color>[
+                            const Color(0xFFB69BFF).withValues(alpha: 0.28),
+                            const Color(0xFFB69BFF).withValues(alpha: 0.0),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                // 左下角暖金微光
+                Positioned(
+                  bottom: -54,
+                  left: -24,
+                  child: IgnorePointer(
+                    child: Container(
+                      width: 150,
+                      height: 150,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: RadialGradient(
+                          colors: <Color>[
+                            const Color(0xFFF3C677).withValues(alpha: 0.16),
+                            const Color(0xFFF3C677).withValues(alpha: 0.0),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 16, 16, 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            width: 38,
+                            height: 38,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(12),
+                              gradient: const LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: <Color>[
+                                  Color(0xFF9B7BFF),
+                                  Color(0xFF6B4EC9),
+                                ],
+                              ),
+                              boxShadow: <BoxShadow>[
+                                BoxShadow(
+                                  color: const Color(
+                                    0xFF9B7BFF,
+                                  ).withValues(alpha: 0.35),
+                                  blurRadius: 10,
+                                  offset: const Offset(0, 3),
+                                ),
+                              ],
+                            ),
+                            alignment: Alignment.center,
+                            child: const Icon(
+                              Icons.workspace_premium_rounded,
+                              size: 20,
+                              color: Colors.white,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    const Text(
+                                      '标签四',
+                                      style: TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.white,
+                                        letterSpacing: 0.2,
+                                        height: 1.2,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 7,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(
+                                          0xFFF3C677,
+                                        ).withValues(alpha: 0.18),
+                                        borderRadius: BorderRadius.circular(99),
+                                        border: Border.all(
+                                          color: const Color(
+                                            0xFFF3C677,
+                                          ).withValues(alpha: 0.36),
+                                          width: 0.7,
+                                        ),
+                                      ),
+                                      child: const Text(
+                                        '三视角 · 工资奖惩',
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w600,
+                                          color: Color(0xFFF6D596),
+                                          height: 1.1,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  '个人画像 · 团队管理 · 组织全景',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.white.withValues(alpha: 0.68),
+                                    height: 1.2,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Tooltip(
+                            message: _masked ? '显示金额' : '隐藏金额',
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                setState(() => _masked = !_masked);
+                              },
+                              child: Container(
+                                width: 30,
+                                height: 30,
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.08),
+                                  borderRadius: BorderRadius.circular(9),
+                                ),
+                                alignment: Alignment.center,
+                                child: Icon(
+                                  _masked
+                                      ? Icons.visibility_off_outlined
+                                      : Icons.visibility_outlined,
+                                  size: 16,
+                                  color: Colors.white.withValues(alpha: 0.78),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          AnimatedSlide(
+                            offset: _hovered
+                                ? const Offset(0.14, 0)
+                                : Offset.zero,
+                            duration: const Duration(milliseconds: 160),
+                            curve: Curves.easeOutCubic,
+                            child: Container(
+                              width: 30,
+                              height: 30,
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(9),
+                              ),
+                              alignment: Alignment.center,
+                              child: const Icon(
+                                Icons.arrow_forward_rounded,
+                                size: 16,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: <Widget>[
+                          _MiniMetricPill(
+                            label: '本月实发',
+                            value: formatTag4Currency(
+                              snapshot.netSalary,
+                              masked: _masked,
+                            ),
+                            valueColor: Colors.white,
+                          ),
+                          _MiniMetricPill(
+                            label: '绩效等级',
+                            value:
+                                '${snapshot.grade} (${snapshot.coefficient.toStringAsFixed(2)}x)',
+                            valueColor: const Color(0xFFD6C4FF),
+                          ),
+                          _MiniMetricPill(
+                            label: '奖惩净额',
+                            value: formatTag4Currency(
+                              snapshot.rewardPenaltyNet,
+                              masked: _masked,
+                              showSign: true,
+                            ),
+                            valueColor: const Color(0xFF7CE8AE),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniMetricPill extends StatelessWidget {
+  const _MiniMetricPill({
+    required this.label,
+    required this.value,
+    required this.valueColor,
+  });
+
+  final String label;
+  final String value;
+  final Color valueColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(11),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.10),
+          width: 0.7,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              color: Colors.white.withValues(alpha: 0.62),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: valueColor,
+              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

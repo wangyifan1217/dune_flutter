@@ -1012,6 +1012,9 @@ class MyApp extends StatelessWidget {
           create: (ctx) => AssistantProvider(
             preferences: businessPreferences,
             chatService: ctx.read<ChatService>(),
+            defaultMcpServerIds: hostMcpServers
+                .map((s) => s.id)
+                .toList(growable: false),
           ),
         ),
         ChangeNotifierProvider(

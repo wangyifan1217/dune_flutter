@@ -31,6 +31,7 @@ import 'package:markstream/markstream.dart'
         MarkstreamSelectionController,
         MarkstreamSelectionScope,
         MarkstreamCopyLimitException;
+import '../../embedded/embedded_navigation_scope.dart';
 import '../../l10n/app_localizations.dart';
 
 /// App-owned selection actions shared by messages and Markdown previews.
@@ -471,6 +472,9 @@ class _AppSelectionAreaState extends State<AppSelectionArea>
     if (widget.message != null && snapshot != null) {
       return _buildMessageMenu(context, region, snapshot, anchors);
     }
+    // 嵌入宿主 MaterialApp 时，SelectableRegion 会把菜单插到外层 rootOverlay，
+    // 其 context 不含 Kelivo 的 AppLocalizations，必须优先从 this.context 读取。
+    final l10n = AppLocalizations.of(this.context) ?? AppLocalizations.of(context);
     return AppTextSelectionToolbar(
       anchors: anchors,
       selectionContext: region.context,
@@ -496,7 +500,7 @@ class _AppSelectionAreaState extends State<AppSelectionArea>
             item,
         if (_markdownSelection.hasSelection)
           ContextMenuButtonItem(
-            label: AppLocalizations.of(context)!.markdownCopyMarkdownAction,
+            label: l10n?.markdownCopyMarkdownAction ?? '复制 Markdown',
             onPressed: () {
               final markdown = _markdownSelection.selectedMarkdown;
               _writeSelection(markdown);
@@ -505,14 +509,12 @@ class _AppSelectionAreaState extends State<AppSelectionArea>
           ),
         if (_markdownSelection.hasSelection)
           ContextMenuButtonItem(
-            label: AppLocalizations.of(context)!.markdownCopyRichTextAction,
+            label: l10n?.markdownCopyRichTextAction ?? '复制富文本',
             onPressed: () => unawaited(_copyRichText(region)),
           ),
         if (_translationAvailable && text.trim().isNotEmpty)
           ContextMenuButtonItem(
-            label: AppLocalizations.of(
-              context,
-            )!.chatMessageWidgetTranslateTooltip,
+            label: l10n?.chatMessageWidgetTranslateTooltip ?? '翻译',
             onPressed: () {
               region.hideToolbar();
               unawaited(_presentTranslation(text, anchors.primaryAnchor));
@@ -528,7 +530,7 @@ class _AppSelectionAreaState extends State<AppSelectionArea>
     SelectionSnapshot snapshot,
     TextSelectionToolbarAnchors anchors,
   ) {
-    final l10n = AppLocalizations.of(context)!;
+    final l10n = AppLocalizations.of(this.context) ?? AppLocalizations.of(context);
     final anchor = _selectionAnchor(fallbackAnchor: anchors.primaryAnchor);
     final items = region.contextMenuButtonItems;
     final selectedMarkdown = _markdownSelection.hasSelection
@@ -546,14 +548,14 @@ class _AppSelectionAreaState extends State<AppSelectionArea>
       },
     );
     final markdown = ContextMenuButtonItem(
-      label: l10n.selectionCopyMarkdown,
+      label: l10n?.selectionCopyMarkdown ?? '复制 Markdown',
       onPressed: () {
         _writeSelection(snapshot.markdown);
         region.hideToolbar();
       },
     );
     final rich = ContextMenuButtonItem(
-      label: l10n.selectionCopyRich,
+      label: l10n?.selectionCopyRich ?? '复制富文本',
       onPressed: () {
         final pending = copyRichTextSnapshot(
           snapshot.text,
@@ -569,15 +571,15 @@ class _AppSelectionAreaState extends State<AppSelectionArea>
       },
     );
     final quote = ContextMenuButtonItem(
-      label: l10n.selectionQuote,
+      label: l10n?.selectionQuote ?? '引用',
       onPressed: QuoteInteractionScope.maybeOf(this.context) == null
           ? null
           : () => _quote(snapshot),
     );
     final translate = ContextMenuButtonItem(
       label: defaultTargetPlatform == TargetPlatform.iOS
-          ? l10n.selectionAiTranslateIos
-          : l10n.selectionTranslate,
+          ? (l10n?.selectionAiTranslateIos ?? 'AI 翻译')
+          : (l10n?.selectionTranslate ?? '翻译'),
       onPressed: () => _translate(snapshot, anchor),
     );
     final selectAll =
@@ -604,7 +606,7 @@ class _AppSelectionAreaState extends State<AppSelectionArea>
       // Preserve every supplied item; keep our native translation bridge too.
       final systemTranslate = _translationAvailable
           ? ContextMenuButtonItem(
-              label: l10n.selectionTranslate,
+              label: l10n?.selectionTranslate ?? '翻译',
               onPressed: () {
                 region.hideToolbar();
                 unawaited(
@@ -644,7 +646,8 @@ class _AppSelectionAreaState extends State<AppSelectionArea>
       rich,
       ...overflowItems,
     ];
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+    final embedded = EmbeddedNavigationScope.maybeOf(this.context) != null;
+    if (kIsWeb || embedded || defaultTargetPlatform != TargetPlatform.android) {
       return AppTextSelectionToolbar(
         anchors: anchors,
         buttonItems: buttonItems,

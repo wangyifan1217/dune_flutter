@@ -1,0 +1,894 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>沙丘 · 标签 4 个人主页 APP 三视角效果图</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .tnum { font-variant-numeric: tabular-nums; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    .phone-frame {
+      width: 376px;
+      flex: 0 0 376px;
+      border-radius: 44px;
+      padding: 10px;
+      background: linear-gradient(145deg, #2b263b, #171520);
+      box-shadow: 0 22px 50px -12px rgba(24, 18, 48, 0.28), inset 0 1px 1px rgba(255, 255, 255, 0.18);
+      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .phone-screen {
+      border-radius: 35px;
+      height: 786px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+    .dunes-light .phone-screen {
+      background: #F5F5F8;
+      color: #1D1D1F;
+    }
+    .dunes-dark .phone-screen {
+      background: #12101B;
+      color: #F3F1FA;
+    }
+    .dunes-light .d-card {
+      background: #FFFFFF;
+      border: 1px solid #ECEAF4;
+      box-shadow: 0 4px 14px rgba(43, 33, 96, 0.04);
+    }
+    .dunes-dark .d-card {
+      background: #1C1929;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+    }
+    .dunes-light .d-soft {
+      background: #F7F5FC;
+      border: 1px solid #EAE4F7;
+    }
+    .dunes-dark .d-soft {
+      background: rgba(124, 92, 230, 0.11);
+      border: 1px solid rgba(155, 130, 243, 0.18);
+    }
+    .dunes-light .d-muted { color: #6E6E77; }
+    .dunes-dark .d-muted { color: #9E9AB0; }
+    .dunes-light .d-sub { color: #9492A0; }
+    .dunes-dark .d-sub { color: #736F86; }
+    .dunes-light .d-line { border-color: #EFEFF4; }
+    .dunes-dark .d-line { border-color: rgba(255, 255, 255, 0.07); }
+    .dunes-light .d-tabbar {
+      background: rgba(255, 255, 255, 0.88);
+      border: 1px solid rgba(110, 82, 217, 0.14);
+      box-shadow: 0 10px 26px rgba(43, 33, 96, 0.12);
+    }
+    .dunes-dark .d-tabbar {
+      background: rgba(30, 26, 45, 0.90);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+    }
+  </style>
+</head>
+<body class="bg-[#EEF0F6] text-slate-900 antialiased m-0 p-0">
+  <div id="appRoot" class="dunes-light p-4 md:p-6 space-y-5">
+    <!-- Top Control Toolbar -->
+    <div class="bg-white border border-slate-200 shadow-sm rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5">
+        <span class="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-[#6E52D9] text-white font-bold text-sm">4</span>
+        <div>
+          <div class="text-sm font-semibold">沙丘 · 标签 4（个人主页 Homepage）APP 三视角效果图</div>
+          <div class="text-xs text-slate-500">点击手机内的「👁 小眼睛」、任务勾选框、顶部月份与「老板视角：单人穿透 / 全司总览」可直接交互</div>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <!-- Layout Switch -->
+        <div class="inline-flex rounded-xl border border-slate-200 p-0.5 text-xs">
+          <button id="btnCompare" onclick="setLayout('compare')" class="px-3 py-1.5 rounded-lg font-medium bg-[#6E52D9] text-white">三屏同台对比</button>
+          <button id="btnSingle0" onclick="setLayout('0')" class="px-2.5 py-1.5 rounded-lg font-medium text-slate-500">1. 自己看</button>
+          <button id="btnSingle1" onclick="setLayout('1')" class="px-2.5 py-1.5 rounded-lg font-medium text-slate-500">2. 上级看</button>
+          <button id="btnSingle2" onclick="setLayout('2')" class="px-2.5 py-1.5 rounded-lg font-medium text-slate-500">3. 老板看</button>
+        </div>
+
+        <!-- Day / Night Phone Theme -->
+        <button id="btnPhoneTheme" onclick="togglePhoneTheme()" class="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-medium flex items-center gap-1.5">
+          <span id="themeIcon">☀️</span>
+          <span id="themeLabel">APP 日间</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Phones Stage -->
+    <div id="phonesStage" class="flex gap-6 overflow-x-auto pb-4 items-start justify-start xl:justify-center">
+
+      <!-- ================================================================ -->
+      <!-- PHONE 1: 自己看的（员工本人视角）                                -->
+      <!-- ================================================================ -->
+      <div id="phoneCol0" class="flex flex-col items-center gap-2.5">
+        <div class="flex items-center gap-2 text-xs font-semibold">
+          <span class="px-2.5 py-1 rounded-full bg-[#6E52D9]/15 text-[#7C5CE6]">视角一 · 自己看的</span>
+          <span class="text-slate-500">行动闭环 + 收入隐私锁 + 个人成长</span>
+        </div>
+
+        <div class="phone-frame">
+          <div class="phone-screen">
+            <!-- iOS Status Bar + Dynamic Island -->
+            <div class="px-6 pt-2.5 pb-1.5 flex items-center justify-between text-xs font-semibold shrink-0">
+              <span class="tnum">09:41</span>
+              <div class="w-24 h-5 rounded-full bg-black/90 flex items-center justify-center gap-1.5 px-2">
+                <span class="w-1.5 h-1.5 rounded-full bg-[#8B6FF8] animate-pulse"></span>
+                <span class="text-[10px] text-white/90 font-medium">沙丘 · 标签4</span>
+              </div>
+              <div class="flex items-center gap-1 text-[11px]">
+                <span>5G</span>
+                <span>100%</span>
+              </div>
+            </div>
+
+            <!-- Scrollable Content -->
+            <div class="flex-1 overflow-y-auto no-scrollbar px-3.5 pb-24 space-y-3">
+              <!-- Hero Personal Header -->
+              <div class="rounded-3xl p-4 text-white relative overflow-hidden" style="background: linear-gradient(138deg, #261C52 0%, #483494 62%, #6E52D9 100%);">
+                <div class="absolute -right-8 -top-10 w-36 h-36 rounded-full border border-white/10 bg-white/5"></div>
+                <div class="flex items-center justify-between relative z-10">
+                  <div class="flex items-center gap-3">
+                    <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-200 to-amber-500 text-slate-900 font-bold text-base flex items-center justify-center border-2 border-white/30 shadow">
+                      林
+                    </div>
+                    <div>
+                      <div class="flex items-center gap-1.5">
+                        <span class="text-base font-bold">林嘉宁</span>
+                        <span class="text-[10px] px-2 py-0.5 rounded-full bg-white/15 text-amber-200 font-medium">⚡ 零逾期</span>
+                      </div>
+                      <div class="text-xs text-white/75 mt-0.5">华东销售中心 · 商务经理</div>
+                    </div>
+                  </div>
+                  <button onclick="cycleMonth()" class="monthBtn text-xs tnum px-2.5 py-1 rounded-full bg-white/15 border border-white/20 font-medium">
+                    2026.12 ▾
+                  </button>
+                </div>
+
+                <!-- AI Pulse Strip -->
+                <div class="mt-3.5 pt-2.5 border-t border-white/15 flex items-center justify-between gap-2 relative z-10">
+                  <div class="text-xs text-white/90 truncate">
+                    <span class="text-amber-300 font-semibold">✦ 今日脉搏：</span>3 项待办（1 临期）· KPI 达成 84.5%
+                  </div>
+                  <button onclick="showToast('已唤起 Turtle AI 工作区 · 带入个人月度上下文')" class="shrink-0 text-[11px] px-2.5 py-1 rounded-full bg-white text-[#39287A] font-bold shadow-sm">
+                    Turtle ↗
+                  </button>
+                </div>
+              </div>
+
+              <!-- Section 1: 我的任务与交付战场 -->
+              <div class="d-card rounded-2xl p-3.5 space-y-2.5">
+                <div class="flex items-center justify-between">
+                  <div class="flex items-center gap-1.5 text-xs font-bold">
+                    <span class="w-2 h-2 rounded-full bg-[#6E52D9]"></span>
+                    <span>我的任务与交付</span>
+                  </div>
+                  <span class="text-[11px] text-[#6E52D9] font-semibold">双树周报 · 已归集 6 条 ›</span>
+                </div>
+
+                <!-- 4 KPI Pills -->
+                <div class="grid grid-cols-4 gap-1.5 text-center">
+                  <div class="d-soft rounded-xl py-2 px-1">
+                    <div class="text-sm font-bold tnum text-[#6E52D9]" id="selfTodoCount">3</div>
+                    <div class="text-[10px] d-muted">今日待办</div>
+                  </div>
+                  <div class="d-soft rounded-xl py-2 px-1">
+                    <div class="text-sm font-bold tnum text-amber-600">2</div>
+                    <div class="text-[10px] d-muted">待我审批</div>
+                  </div>
+                  <div class="d-soft rounded-xl py-2 px-1">
+                    <div class="text-sm font-bold tnum">4</div>
+                    <div class="text-[10px] d-muted">推进提案</div>
+                  </div>
+                  <div class="d-soft rounded-xl py-2 px-1">
+                    <div class="text-sm font-bold tnum text-emerald-600">100%</div>
+                    <div class="text-[10px] d-muted">按期交付</div>
+                  </div>
+                </div>
+
+                <!-- Actionable Top Tasks -->
+                <div class="space-y-1.5 pt-0.5">
+                  <div onclick="toggleTask(this)" class="flex items-center justify-between gap-2 p-2 rounded-xl border d-line cursor-pointer">
+                    <div class="flex items-center gap-2 min-w-0">
+                      <span class="task-box w-4 h-4 rounded-md border-2 border-[#6E52D9] flex items-center justify-center text-[10px] text-white shrink-0"></span>
+                      <div class="min-w-0">
+                        <div class="task-title text-xs font-medium truncate">中石化浙江权益包上线验收</div>
+                        <div class="text-[10px] text-rose-500 font-medium">今日 18:00 截止 · 提案阶段 3</div>
+                      </div>
+                    </div>
+                    <span class="shrink-0 text-[10px] px-2 py-1 rounded-lg bg-[#6E52D9]/10 text-[#6E52D9] font-semibold">过程打卡</span>
+                  </div>
+
+                  <div onclick="toggleTask(this)" class="flex items-center justify-between gap-2 p-2 rounded-xl border d-line cursor-pointer">
+                    <div class="flex items-center gap-2 min-w-0">
+                      <span class="task-box w-4 h-4 rounded-md border-2 border-[#6E52D9] flex items-center justify-center text-[10px] text-white shrink-0"></span>
+                      <div class="min-w-0">
+                        <div class="task-title text-xs font-medium truncate">平安产险 11 月对账结算单用印</div>
+                        <div class="text-[10px] d-muted">审批待办 · 停留 40 分钟</div>
+                      </div>
+                    </div>
+                    <span class="shrink-0 text-[10px] px-2 py-1 rounded-lg bg-amber-500/15 text-amber-600 font-semibold">去审批</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Section 2: 我的收入与价值账本（带隐私锁） -->
+              <div class="d-card rounded-2xl p-3.5 space-y-2.5">
+                <div class="flex items-center justify-between">
+                  <div class="flex items-center gap-1.5 text-xs font-bold">
+                    <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+                    <span>我的收入与业务贡献</span>
+                    <button onclick="toggleSalaryMask()" class="ml-1 px-1.5 py-0.5 rounded-md d-soft text-[11px] font-medium flex items-center gap-1" title="点击切换隐私打码">
+                      <span id="eyeIcon">🙈</span>
+                      <span id="eyeText" class="text-[10px]">点此显隐</span>
+                    </button>
+                  </div>
+                  <button onclick="showToast('已打开本人电子工资条明细抽屉')" class="text-[11px] text-[#6E52D9] font-semibold">工资条 ›</button>
+                </div>
+
+                <!-- Net Pay Box -->
+                <div class="d-soft rounded-xl p-2.5 flex items-end justify-between">
+                  <div>
+                    <div class="text-[10px] d-muted">本月预计实发（税后）</div>
+                    <div id="salaryMain" class="text-xl font-extrabold tnum tracking-tight mt-0.5">¥ ••••••</div>
+                  </div>
+                  <div class="text-right">
+                    <span class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 font-semibold tnum">环比 +14.2%</span>
+                    <div id="salaryYtd" class="text-[10px] d-muted mt-1 tnum">本年累计 ¥ ••••••</div>
+                  </div>
+                </div>
+
+                <!-- Stacked Composition Bar -->
+                <div class="space-y-1.5">
+                  <div class="h-2 w-full rounded-full overflow-hidden flex bg-slate-200/60">
+                    <div class="bg-[#5B43B8]" style="width: 48%" title="固定薪资"></div>
+                    <div class="bg-[#8E74F0]" style="width: 20%" title="绩效工资"></div>
+                    <div class="bg-emerald-500" style="width: 27%" title="业务提成"></div>
+                    <div class="bg-amber-400" style="width: 5%" title="表彰奖励"></div>
+                  </div>
+                  <div id="salaryBreakdown" class="grid grid-cols-2 gap-1 text-[10px] d-muted tnum">
+                    <div>● 固定底薪：<b class="text-current">¥ ••••</b></div>
+                    <div>● 绩效(A×1.2)：<b class="text-current">¥ ••••</b></div>
+                    <div>● 提案提成：<b class="text-emerald-600">¥ ••••</b></div>
+                    <div>● 奖惩净额：<b class="text-amber-600">+¥ ••••</b></div>
+                  </div>
+                </div>
+
+                <!-- My Revenue Pool -->
+                <div class="pt-2 border-t d-line flex items-center justify-between text-[11px]">
+                  <div>
+                    <span class="d-muted">第一责任营收：</span>
+                    <b class="tnum">186.0万</b>
+                    <span class="d-sub tnum"> / 220万</span>
+                  </div>
+                  <span class="text-amber-600 font-semibold tnum">待回款 32.0万</span>
+                </div>
+              </div>
+
+              <!-- Section 3: 我的绩效与奖惩档案 -->
+              <div class="d-card rounded-2xl p-3.5 space-y-2.5">
+                <div class="flex items-center justify-between">
+                  <div class="flex items-center gap-1.5 text-xs font-bold">
+                    <span class="w-2 h-2 rounded-full bg-amber-500"></span>
+                    <span>我的绩效与奖惩</span>
+                  </div>
+                  <span class="text-[10px] d-muted tnum">本年表彰 4 · 警示 1</span>
+                </div>
+
+                <div class="grid grid-cols-2 gap-2">
+                  <div class="d-soft rounded-xl p-2.5">
+                    <div class="text-[10px] d-muted">业务绩效 KPI</div>
+                    <div class="flex items-baseline gap-1.5 mt-0.5">
+                      <span class="text-base font-extrabold tnum text-[#6E52D9]">91.5</span>
+                      <span class="text-[10px] text-emerald-600 font-semibold">前 15%</span>
+                    </div>
+                  </div>
+                  <div class="d-soft rounded-xl p-2.5">
+                    <div class="text-[10px] d-muted">周期绩效考核</div>
+                    <div class="flex items-baseline gap-1.5 mt-0.5">
+                      <span class="text-base font-extrabold text-amber-600">A 级</span>
+                      <span class="text-[10px] d-muted">自评已交</span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Reward & Penalty Stream -->
+                <div class="space-y-1.5 text-xs">
+                  <div class="p-2 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-between gap-2">
+                    <div class="min-w-0">
+                      <div class="font-semibold text-[11px] truncate">🏅 通报表扬：中石化浙江专案提前签约</div>
+                      <div class="text-[10px] d-muted">12-04 · 行政通报 #208</div>
+                    </div>
+                    <span class="shrink-0 text-[11px] font-bold text-amber-600 tnum">+¥1,500</span>
+                  </div>
+                  <div class="p-2 rounded-xl border d-line flex items-center justify-between gap-2">
+                    <div class="min-w-0">
+                      <div class="font-medium text-[11px] truncate">⚠️ 警示提醒：10月对账单延迟 1 天确认</div>
+                      <div class="text-[10px] d-muted">10-19 · 已签收整改闭环</div>
+                    </div>
+                    <span class="shrink-0 text-[10px] d-muted">无扣罚</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Section 4: 个人五维工作画像 -->
+              <div class="d-card rounded-2xl p-3.5 space-y-2">
+                <div class="flex items-center justify-between">
+                  <div class="flex items-center gap-1.5 text-xs font-bold">
+                    <span class="w-2 h-2 rounded-full bg-sky-500"></span>
+                    <span>个人五维工作画像</span>
+                  </div>
+                  <button onclick="showToast('已生成脱敏版画像名片（不含薪资与扣罚）')" class="text-[11px] text-[#6E52D9] font-semibold">分享脱敏名片 ↗</button>
+                </div>
+
+                <div class="flex items-center gap-3">
+                  <!-- SVG Pentagon Radar -->
+                  <svg viewBox="0 0 120 115" class="w-28 h-28 shrink-0">
+                    <polygon points="60,12 106,45 88,98 32,98 14,45" fill="none" stroke="#94A3B8" stroke-opacity="0.28" stroke-width="1"/>
+                    <polygon points="60,28 91,50 79,85 41,85 29,50" fill="none" stroke="#94A3B8" stroke-opacity="0.22" stroke-width="1"/>
+                    <polygon points="60,15 101,47 85,94 36,92 20,47" fill="#6E52D9" fill-opacity="0.24" stroke="#6E52D9" stroke-width="2"/>
+                    <text x="60" y="9" text-anchor="middle" font-size="8" fill="#7C5CE6" font-weight="700">执行 95</text>
+                    <text x="111" y="48" text-anchor="start" font-size="7.5" fill="#6E6E77">攻坚</text>
+                    <text x="92" y="108" text-anchor="middle" font-size="7.5" fill="#6E6E77">协同</text>
+                    <text x="28" y="108" text-anchor="middle" font-size="7.5" fill="#6E6E77">会议</text>
+                    <text x="9" y="48" text-anchor="end" font-size="7.5" fill="#6E6E77">知识</text>
+                  </svg>
+
+                  <div class="flex-1 space-y-1.5 text-[11px]">
+                    <div class="flex justify-between"><span class="d-muted">任务按期完成</span><b class="tnum">28 / 28 项</b></div>
+                    <div class="flex justify-between"><span class="d-muted">平均审批响应</span><b class="tnum text-emerald-600">24 分钟</b></div>
+                    <div class="flex justify-between"><span class="d-muted">会议纪要转任务</span><b class="tnum">11 场 → 19 项</b></div>
+                    <div class="flex justify-between"><span class="d-muted">知识库被 AI 引用</span><b class="tnum text-[#6E52D9]">38 次</b></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Liquid Glass Bottom Tab Bar -->
+            <div class="absolute bottom-3 left-4 right-4 d-tabbar backdrop-blur-md rounded-full px-3 py-2 flex items-center justify-around text-[10px] font-semibold">
+              <span class="d-muted flex flex-col items-center"><span>💬</span><span>消息</span></span>
+              <span class="d-muted flex flex-col items-center"><span>✦</span><span>饕</span></span>
+              <span class="d-muted flex flex-col items-center"><span>🗼</span><span>灯塔</span></span>
+              <span class="px-3.5 py-1 rounded-full bg-[#6E52D9] text-white flex items-center gap-1 shadow">
+                <span>👤</span><span>我的</span>
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ================================================================ -->
+      <!-- PHONE 2: 上级看的（直属部门主管视角）                            -->
+      <!-- ================================================================ -->
+      <div id="phoneCol1" class="flex flex-col items-center gap-2.5">
+        <div class="flex items-center gap-2 text-xs font-semibold">
+          <span class="px-2.5 py-1 rounded-full bg-sky-500/15 text-sky-600">视角二 · 上级看的</span>
+          <span class="text-slate-500">团队切换 + 卡点督办 + 底薪脱敏 + 考核评定</span>
+        </div>
+
+        <div class="phone-frame">
+          <div class="phone-screen">
+            <!-- Status Bar -->
+            <div class="px-6 pt-2.5 pb-1.5 flex items-center justify-between text-xs font-semibold shrink-0">
+              <span class="tnum">09:41</span>
+              <div class="w-28 h-5 rounded-full bg-black/90 flex items-center justify-center gap-1.5 px-2">
+                <span class="w-1.5 h-1.5 rounded-full bg-sky-400"></span>
+                <span class="text-[10px] text-white/90 font-medium">主管视角 · 8人</span>
+              </div>
+              <div class="flex items-center gap-1 text-[11px]">
+                <span>5G</span>
+                <span>100%</span>
+              </div>
+            </div>
+
+            <!-- Top Nav + Team Member Switcher -->
+            <div class="px-3.5 pb-2 space-y-2 shrink-0">
+              <div class="flex items-center justify-between">
+                <div class="flex items-center gap-1.5">
+                  <span class="text-lg leading-none">‹</span>
+                  <span class="text-sm font-bold">华东销售中心 · 成员主页</span>
+                </div>
+                <button onclick="cycleMonth()" class="monthBtn text-xs tnum px-2.5 py-1 rounded-full d-soft font-semibold">2026.12 ▾</button>
+              </div>
+
+              <!-- Quick Member Pills -->
+              <div class="flex gap-1.5 overflow-x-auto no-scrollbar text-xs">
+                <button onclick="selectMember(0, this)" class="member-pill px-2.5 py-1 rounded-full bg-[#6E52D9] text-white font-semibold shrink-0">林嘉宁</button>
+                <button onclick="selectMember(1, this)" class="member-pill px-2.5 py-1 rounded-full d-card font-medium shrink-0 flex items-center gap-1">
+                  <span>赵敏</span><span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+                </button>
+                <button onclick="selectMember(2, this)" class="member-pill px-2.5 py-1 rounded-full d-card font-medium shrink-0">陈思远</button>
+                <button onclick="selectMember(3, this)" class="member-pill px-2.5 py-1 rounded-full d-card font-medium shrink-0">王晨</button>
+              </div>
+            </div>
+
+            <!-- Scrollable Content -->
+            <div class="flex-1 overflow-y-auto no-scrollbar px-3.5 pb-20 space-y-3">
+              <!-- Member Summary + Privacy Notice -->
+              <div class="rounded-3xl p-3.5 text-white relative overflow-hidden" style="background: linear-gradient(135deg, #16324F 0%, #24527A 58%, #3B73A5 100%);">
+                <div class="flex items-center justify-between">
+                  <div class="flex items-center gap-2.5">
+                    <div id="mgrAvatar" class="w-11 h-11 rounded-2xl bg-white/20 font-bold text-base flex items-center justify-center border border-white/30">林</div>
+                    <div>
+                      <div class="flex items-center gap-1.5">
+                        <span id="mgrName" class="text-base font-bold">林嘉宁</span>
+                        <span id="mgrLoadBadge" class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-400/20 text-emerald-200 font-semibold">负荷 82% 健康</span>
+                      </div>
+                      <div id="mgrRole" class="text-xs text-white/75">商务经理 · 直属上级：周致远（我）</div>
+                    </div>
+                  </div>
+                </div>
+                <div class="mt-2.5 pt-2 border-t border-white/15 flex items-center justify-between text-[11px] text-sky-100">
+                  <span>🔒 权限边界：个人固定底薪与个税已自动脱敏</span>
+                  <span class="font-semibold tnum">部门排名 #2</span>
+                </div>
+              </div>
+
+              <!-- Card 1: 任务负荷与卡点督办 -->
+              <div class="d-card rounded-2xl p-3.5 space-y-2.5">
+                <div class="flex items-center justify-between">
+                  <div class="flex items-center gap-1.5 text-xs font-bold">
+                    <span class="w-2 h-2 rounded-full bg-sky-500"></span>
+                    <span>执行负荷与卡点督办</span>
+                  </div>
+                  <span id="mgrOverdueTag" class="text-[11px] text-emerald-600 font-semibold">当前 0 逾期</span>
+                </div>
+
+                <div class="grid grid-cols-4 gap-1.5 text-center">
+                  <div class="d-soft rounded-xl py-2">
+                    <div id="mgrDoing" class="text-sm font-bold tnum">5</div>
+                    <div class="text-[10px] d-muted">进行中</div>
+                  </div>
+                  <div class="d-soft rounded-xl py-2">
+                    <div id="mgrDueSoon" class="text-sm font-bold tnum text-amber-600">1</div>
+                    <div class="text-[10px] d-muted">今日截止</div>
+                  </div>
+                  <div class="d-soft rounded-xl py-2">
+                    <div id="mgrOverdue" class="text-sm font-bold tnum text-emerald-600">0</div>
+                    <div class="text-[10px] d-muted">已逾期</div>
+                  </div>
+                  <div class="d-soft rounded-xl py-2">
+                    <div class="text-sm font-bold tnum">24m</div>
+                    <div class="text-[10px] d-muted">审批响应</div>
+                  </div>
+                </div>
+
+                <div class="space-y-1.5">
+                  <div class="p-2.5 rounded-xl border d-line flex items-center justify-between gap-2">
+                    <div class="min-w-0">
+                      <div id="mgrTask1" class="text-xs font-semibold truncate">中石化浙江权益包上线验收</div>
+                      <div class="text-[10px] text-amber-600">进度 75% · 今日 18:00 截止</div>
+                    </div>
+                    <button onclick="showToast('已向该成员发送 IM 督办提醒卡片')" class="shrink-0 text-[11px] px-2.5 py-1 rounded-lg bg-sky-500/15 text-sky-600 font-semibold">一键督办</button>
+                  </div>
+                  <div class="p-2.5 rounded-xl border d-line flex items-center justify-between gap-2">
+                    <div class="min-w-0">
+                      <div class="text-xs font-semibold truncate">华东民营油站 Q1 采购提案</div>
+                      <div class="text-[10px] d-muted">卡在：财务部复核（已停留 2 天）</div>
+                    </div>
+                    <button onclick="showToast('已打开提案横向拓扑图协助协调')" class="shrink-0 text-[11px] px-2.5 py-1 rounded-lg d-soft font-semibold">看拓扑</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Card 2: 业务产出与过程激励（无底薪隐私泄露） -->
+              <div class="d-card rounded-2xl p-3.5 space-y-2.5">
+                <div class="flex items-center justify-between">
+                  <div class="flex items-center gap-1.5 text-xs font-bold">
+                    <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+                    <span>业务产出与过程激励（脱敏视图）</span>
+                  </div>
+                  <span class="text-[10px] d-muted">占部门营收 26.8%</span>
+                </div>
+
+                <div class="grid grid-cols-3 gap-2 text-center">
+                  <div class="d-soft rounded-xl p-2">
+                    <div class="text-[10px] d-muted">本月贡献营收</div>
+                    <div id="mgrRev" class="text-sm font-extrabold tnum mt-0.5">186.0万</div>
+                  </div>
+                  <div class="d-soft rounded-xl p-2">
+                    <div class="text-[10px] d-muted">提案贡献毛利</div>
+                    <div id="mgrProfit" class="text-sm font-extrabold tnum text-emerald-600 mt-0.5">19.4万</div>
+                  </div>
+                  <div class="d-soft rounded-xl p-2">
+                    <div class="text-[10px] d-muted">逾期未回款</div>
+                    <div class="text-sm font-extrabold tnum mt-0.5">0 元</div>
+                  </div>
+                </div>
+
+                <div class="p-2 rounded-xl d-soft flex items-center justify-between text-[11px]">
+                  <span class="d-muted">本季已获专项过程奖金：<b class="text-amber-600 tnum">+¥1,500</b></span>
+                  <span class="text-[10px] d-muted tnum">固定薪资：受保护 🔒</span>
+                </div>
+              </div>
+
+              <!-- Card 3: 绩效评定与部门奖惩管理 -->
+              <div class="d-card rounded-2xl p-3.5 space-y-2.5">
+                <div class="flex items-center justify-between">
+                  <div class="flex items-center gap-1.5 text-xs font-bold">
+                    <span class="w-2 h-2 rounded-full bg-[#6E52D9]"></span>
+                    <span>主管考核评定与奖惩</span>
+                  </div>
+                  <button onclick="showToast('打开部门表扬/警示通报发起页')" class="text-[11px] text-[#6E52D9] font-semibold">+ 发起奖惩</button>
+                </div>
+
+                <div class="p-2.5 rounded-xl bg-[#6E52D9]/10 border border-[#6E52D9]/20 flex items-center justify-between">
+                  <div>
+                    <div class="text-xs font-bold">12月周期考核 · 员工已提交自评</div>
+                    <div class="text-[10px] d-muted">系统客观 KPI 折算参考：91.5 分（建议 A 级）</div>
+                  </div>
+                  <button onclick="showToast('进入主管考核打分抽屉')" class="px-3 py-1.5 rounded-xl bg-[#6E52D9] text-white text-xs font-bold shadow-sm">去评定</button>
+                </div>
+              </div>
+
+              <!-- Card 4: 能力画像 vs 部门均值对比 -->
+              <div class="d-card rounded-2xl p-3.5 space-y-2">
+                <div class="flex items-center justify-between">
+                  <div class="text-xs font-bold">五维画像 vs 本部门均值</div>
+                  <div class="flex items-center gap-2 text-[10px]">
+                    <span class="text-[#6E52D9] font-semibold">● 该成员</span>
+                    <span class="d-muted">◌ 部门均值</span>
+                  </div>
+                </div>
+                <div class="flex items-center gap-3">
+                  <svg viewBox="0 0 120 110" class="w-24 h-24 shrink-0">
+                    <!-- Dept avg dashed -->
+                    <polygon points="60,26 93,49 81,86 40,84 28,51" fill="#94A3B8" fill-opacity="0.12" stroke="#94A3B8" stroke-dasharray="3,2" stroke-width="1.5"/>
+                    <!-- Member solid -->
+                    <polygon points="60,14 101,47 85,93 36,90 25,49" fill="#6E52D9" fill-opacity="0.22" stroke="#6E52D9" stroke-width="2"/>
+                  </svg>
+                  <div class="text-[11px] space-y-1 flex-1">
+                    <div><span class="text-emerald-600 font-semibold">▲ 长板：</span>执行兑现 (+11%)、协同响应 (+14%)</div>
+                    <div><span class="text-amber-600 font-semibold">▼ 辅导项：</span>知识库沉淀篇数略低于部门均值，建议安排复盘分享</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Manager Bottom Action Dock -->
+            <div class="absolute bottom-0 left-0 right-0 px-3.5 py-2.5 d-tabbar backdrop-blur-md rounded-t-2xl flex gap-2">
+              <button onclick="showToast('已打开与林嘉宁的私聊窗口')" class="flex-1 py-2 rounded-xl border d-line text-xs font-semibold">💬 发消息沟通</button>
+              <button onclick="showToast('已打开向林嘉宁派发新任务面板')" class="flex-1 py-2 rounded-xl bg-[#6E52D9] text-white text-xs font-bold shadow">＋ 派发任务</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ================================================================ -->
+      <!-- PHONE 3: 老板看的（全局人效大盘 + 单人全透明 ROI 穿透视角）       -->
+      <!-- ================================================================ -->
+      <div id="phoneCol2" class="flex flex-col items-center gap-2.5">
+        <div class="flex items-center gap-2 text-xs font-semibold">
+          <span class="px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-600">视角三 · 老板看的</span>
+          <span class="text-slate-500">人力投产比 ROI + 薪酬全穿透 + 全司人效红黑榜</span>
+        </div>
+
+        <div class="phone-frame">
+          <div class="phone-screen">
+            <!-- Status Bar -->
+            <div class="px-6 pt-2.5 pb-1.5 flex items-center justify-between text-xs font-semibold shrink-0">
+              <span class="tnum">09:41</span>
+              <div class="w-28 h-5 rounded-full bg-black/90 flex items-center justify-center gap-1.5 px-2">
+                <span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+                <span class="text-[10px] text-amber-200 font-medium">👑 经营全局视角</span>
+              </div>
+              <div class="flex items-center gap-1 text-[11px]">
+                <span>5G</span>
+                <span>100%</span>
+              </div>
+            </div>
+
+            <!-- Boss Sub-mode Switcher: 个体全穿透 vs 全司人效盘 -->
+            <div class="px-3.5 pb-2 shrink-0 space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="text-sm font-extrabold">标签 4 · 业财人效中枢</span>
+                <button onclick="cycleMonth()" class="monthBtn text-xs tnum px-2.5 py-1 rounded-full d-soft font-semibold">2026.12 ▾</button>
+              </div>
+              <div class="grid grid-cols-2 p-1 rounded-xl d-soft text-xs font-semibold">
+                <button id="bossTabPerson" onclick="setBossTab('person')" class="py-1.5 rounded-lg bg-[#231B42] text-amber-200 shadow-sm">单人投产穿透 (林嘉宁)</button>
+                <button id="bossTabOrg" onclick="setBossTab('org')" class="py-1.5 rounded-lg d-muted">全司人效红黑榜</button>
+              </div>
+            </div>
+
+            <!-- BOSS TAB A: 单人全透明投产比穿透 -->
+            <div id="bossPanePerson" class="flex-1 overflow-y-auto no-scrollbar px-3.5 pb-20 space-y-3">
+              <!-- Executive ROI Hero Card -->
+              <div class="rounded-3xl p-4 text-white relative overflow-hidden" style="background: linear-gradient(140deg, #181426 0%, #2C2252 60%, #4A357A 100%);">
+                <div class="flex items-center justify-between">
+                  <div class="flex items-center gap-2.5">
+                    <div class="w-10 h-10 rounded-xl bg-amber-400/20 border border-amber-300/40 text-amber-200 font-bold flex items-center justify-center">林</div>
+                    <div>
+                      <div class="flex items-center gap-1.5">
+                        <span class="text-sm font-bold">林嘉宁</span>
+                        <span class="text-[10px] px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-200 border border-amber-300/30 font-semibold">🌟 高潜核心骨干</span>
+                      </div>
+                      <div class="text-[11px] text-white/70">华东销售中心 · 司龄 2.4 年 · 全司人效 Top 8%</div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 3 Core Boss ROI Numbers -->
+                <div class="grid grid-cols-3 gap-2 mt-3.5 pt-3 border-t border-white/15">
+                  <div>
+                    <div class="text-[10px] text-white/65">企业用工总成本</div>
+                    <div class="text-sm font-extrabold tnum mt-0.5">¥3.42万</div>
+                    <div class="text-[10px] text-white/55">含五险一金公司端</div>
+                  </div>
+                  <div>
+                    <div class="text-[10px] text-white/65">当月核销净毛利</div>
+                    <div class="text-sm font-extrabold tnum text-emerald-300 mt-0.5">¥19.40万</div>
+                    <div class="text-[10px] text-white/55">灯塔真实毛利口径</div>
+                  </div>
+                  <div>
+                    <div class="text-[10px] text-amber-200/90">人力投产比 ROI</div>
+                    <div class="text-lg font-black tnum text-amber-300 leading-tight mt-0.5">5.67x</div>
+                    <div class="text-[10px] text-emerald-300">全司均值 3.40x</div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Annual Cost vs Profit Mini Bar Chart -->
+              <div class="d-card rounded-2xl p-3.5 space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-bold">年度累计账本：总成本 vs 创造毛利</span>
+                  <span class="text-[11px] font-bold text-emerald-600 tnum">净贡献 +177.7万</span>
+                </div>
+                <div class="flex justify-between text-[11px] d-muted tnum">
+                  <span>本年总薪酬包成本：<b class="text-current">¥36.8万</b></span>
+                  <span>累计创造毛利：<b class="text-emerald-600">¥214.5万</b></span>
+                </div>
+                <!-- 6-Month Dual Bars -->
+                <div class="pt-2 grid grid-cols-6 gap-2 items-end h-20 px-1">
+                  <div class="flex flex-col items-center gap-1">
+                    <div class="w-full flex items-end justify-center gap-0.5 h-12">
+                      <span class="w-2 bg-slate-400/50 rounded-t" style="height:28%"></span>
+                      <span class="w-2.5 bg-[#6E52D9] rounded-t" style="height:66%"></span>
+                    </div>
+                    <span class="text-[9px] d-sub tnum">7月</span>
+                  </div>
+                  <div class="flex flex-col items-center gap-1">
+                    <div class="w-full flex items-end justify-center gap-0.5 h-12">
+                      <span class="w-2 bg-slate-400/50 rounded-t" style="height:28%"></span>
+                      <span class="w-2.5 bg-[#6E52D9] rounded-t" style="height:72%"></span>
+                    </div>
+                    <span class="text-[9px] d-sub tnum">8月</span>
+                  </div>
+                  <div class="flex flex-col items-center gap-1">
+                    <div class="w-full flex items-end justify-center gap-0.5 h-12">
+                      <span class="w-2 bg-slate-400/50 rounded-t" style="height:30%"></span>
+                      <span class="w-2.5 bg-[#6E52D9] rounded-t" style="height:80%"></span>
+                    </div>
+                    <span class="text-[9px] d-sub tnum">9月</span>
+                  </div>
+                  <div class="flex flex-col items-center gap-1">
+                    <div class="w-full flex items-end justify-center gap-0.5 h-12">
+                      <span class="w-2 bg-slate-400/50 rounded-t" style="height:29%"></span>
+                      <span class="w-2.5 bg-[#6E52D9] rounded-t" style="height:76%"></span>
+                    </div>
+                    <span class="text-[9px] d-sub tnum">10月</span>
+                  </div>
+                  <div class="flex flex-col items-center gap-1">
+                    <div class="w-full flex items-end justify-center gap-0.5 h-12">
+                      <span class="w-2 bg-slate-400/50 rounded-t" style="height:31%"></span>
+                      <span class="w-2.5 bg-[#6E52D9] rounded-t" style="height:88%"></span>
+                    </div>
+                    <span class="text-[9px] d-sub tnum">11月</span>
+                  </div>
+                  <div class="flex flex-col items-center gap-1">
+                    <div class="w-full flex items-end justify-center gap-0.5 h-12">
+                      <span class="w-2 bg-slate-400/50 rounded-t" style="height:32%"></span>
+                      <span class="w-2.5 bg-emerald-500 rounded-t" style="height:96%"></span>
+                    </div>
+                    <span class="text-[9px] font-bold text-emerald-600 tnum">12月</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Full Compensation & Contract Risk Penetration -->
+              <div class="d-card rounded-2xl p-3.5 space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-bold">全字段薪酬结构与激励杠杆</span>
+                  <span class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 font-semibold">固浮比 48 : 52 健康</span>
+                </div>
+                <div class="grid grid-cols-2 gap-1.5 text-[11px] tnum">
+                  <div class="d-soft rounded-lg px-2.5 py-1.5 flex justify-between"><span class="d-muted">固定月薪</span><b>¥15,000</b></div>
+                  <div class="d-soft rounded-lg px-2.5 py-1.5 flex justify-between"><span class="d-muted">绩效+提成</span><b class="text-emerald-600">¥14,740</b></div>
+                  <div class="d-soft rounded-lg px-2.5 py-1.5 flex justify-between"><span class="d-muted">全年奖惩净额</span><b class="text-amber-600">+¥6,500</b></div>
+                  <div class="d-soft rounded-lg px-2.5 py-1.5 flex justify-between"><span class="d-muted">坏账/重大客诉</span><b>0 起</b></div>
+                </div>
+              </div>
+
+              <!-- AI Executive Diagnosis -->
+              <div class="d-card rounded-2xl p-3.5 space-y-1.5">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-bold">✦ AI 人才盘点与经营建议</span>
+                  <span class="text-[10px] d-muted">基于灯塔+千机全年数据</span>
+                </div>
+                <p class="text-[11px] d-muted leading-relaxed">
+                  连续 4 个月毛利贡献居华东前二，主导 11 项提案落地 9 项且回款零逾期；知识库文档被全司引用 142 次。建议 Q1 授予省级能源大客户独立立项权。
+                </p>
+              </div>
+            </div>
+
+            <!-- BOSS TAB B: 全司人效红黑榜总览（点击顶部切换可见） -->
+            <div id="bossPaneOrg" class="hidden flex-1 overflow-y-auto no-scrollbar px-3.5 pb-20 space-y-3">
+              <div class="rounded-3xl p-4 text-white" style="background: linear-gradient(140deg, #181426 0%, #352763 100%);">
+                <div class="text-xs text-white/70">全司 12 月人效总盘（共 86 人）</div>
+                <div class="grid grid-cols-3 gap-2 mt-2.5">
+                  <div>
+                    <div class="text-[10px] text-white/60">全司用工总成本</div>
+                    <div class="text-sm font-extrabold tnum mt-0.5">¥248.6万</div>
+                  </div>
+                  <div>
+                    <div class="text-[10px] text-white/60">人均创造毛利</div>
+                    <div class="text-sm font-extrabold tnum text-emerald-300 mt-0.5">¥9.82万</div>
+                  </div>
+                  <div>
+                    <div class="text-[10px] text-amber-200">整体人效 ROI</div>
+                    <div class="text-base font-black tnum text-amber-300 mt-0.5">3.40x</div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="d-card rounded-2xl p-3.5 space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-bold">🏅 高投产先锋榜（点击穿透个人标签4）</span>
+                  <span class="text-[10px] text-emerald-600 font-semibold">按毛利 ROI</span>
+                </div>
+                <div onclick="setBossTab('person')" class="p-2 rounded-xl d-soft flex items-center justify-between text-xs cursor-pointer">
+                  <div><b>1. 林嘉宁</b> <span class="text-[10px] d-muted">华东销售 · 毛利 19.4万</span></div>
+                  <span class="font-bold text-emerald-600 tnum">5.67x ›</span>
+                </div>
+                <div class="p-2 rounded-xl border d-line flex items-center justify-between text-xs">
+                  <div><b>2. 许明远</b> <span class="text-[10px] d-muted">运营商组 · 毛利 17.8万</span></div>
+                  <span class="font-bold text-emerald-600 tnum">5.21x ›</span>
+                </div>
+              </div>
+
+              <div class="d-card rounded-2xl p-3.5 space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-bold">⚠️ 逾期与异常预警（需管理介入）</span>
+                  <span class="text-[10px] text-rose-500 font-semibold">本月通报 3 起</span>
+                </div>
+                <div class="p-2 rounded-xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-between text-xs">
+                  <div>
+                    <div class="font-semibold">赵敏 · 任务逾期 3 项 / 结算延迟</div>
+                    <div class="text-[10px] d-muted">名下逾期未回款 48.0 万 · 绩效预警 C</div>
+                  </div>
+                  <span class="text-[11px] font-bold text-rose-500">穿透 ›</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Boss Bottom Action Dock -->
+            <div class="absolute bottom-0 left-0 right-0 px-3.5 py-2.5 d-tabbar backdrop-blur-md rounded-t-2xl flex gap-2">
+              <button onclick="showToast('已跳转灯塔查看该员工关联项目损益明细')" class="flex-1 py-2 rounded-xl border d-line text-xs font-semibold">🗼 穿透灯塔损益</button>
+              <button onclick="showToast('已打开发放即时专项奖金/表彰面板')" class="flex-1 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 text-white text-xs font-bold shadow">🏅 发放专项激励</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- Toast feedback -->
+  <div id="toast" class="fixed bottom-5 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full bg-slate-900 text-white text-xs font-medium shadow-lg opacity-0 pointer-events-none transition-opacity duration-200 z-50"></div>
+
+  <script>
+    let salaryVisible = false;
+    let isDarkPhone = false;
+    const months = ['2026.12 ▾', '2026.11 ▾', '2026.10 ▾'];
+    let monthIdx = 0;
+
+    const members = [
+      { avatar: '林', name: '林嘉宁', badge: '负荷 82% 健康', role: '商务经理 · 直属上级：周致远（我）', overdueTag: '当前 0 逾期', doing: '5', dueSoon: '1', overdue: '0', task1: '中石化浙江权益包上线验收', rev: '186.0万', profit: '19.4万' },
+      { avatar: '赵', name: '赵敏', badge: '负荷 96% 预警', role: '渠道专员 · 直属上级：周致远（我）', overdueTag: '⚠️ 2 项已逾期', doing: '7', dueSoon: '2', overdue: '2', task1: '民营油站 11 月对账差异核销（逾期2天）', rev: '92.0万', profit: '7.8万' },
+      { avatar: '陈', name: '陈思远', badge: '负荷 74% 健康', role: '客户经理 · 直属上级：周致远（我）', overdueTag: '当前 0 逾期', doing: '4', dueSoon: '0', overdue: '0', task1: '平安车主权益季度续签方案', rev: '154.0万', profit: '15.1万' },
+      { avatar: '王', name: '王晨', badge: '负荷 68% 充裕', role: '运营专员 · 直属上级：周致远（我）', overdueTag: '当前 0 逾期', doing: '3', dueSoon: '1', overdue: '0', task1: '华东客诉工单周清复盘', rev: '68.0万', profit: '6.9万' }
+    ];
+
+    function toggleSalaryMask() {
+      salaryVisible = !salaryVisible;
+      document.getElementById('eyeIcon').textContent = salaryVisible ? '👁️' : '🙈';
+      document.getElementById('eyeText').textContent = salaryVisible ? '已解锁' : '点此显隐';
+      document.getElementById('salaryMain').textContent = salaryVisible ? '¥ 28,640.00' : '¥ ••••••';
+      document.getElementById('salaryYtd').textContent = salaryVisible ? '本年累计 ¥ 312,800' : '本年累计 ¥ ••••••';
+      document.getElementById('salaryBreakdown').innerHTML = salaryVisible
+        ? '<div>● 固定底薪：<b class="text-current">¥ 15,000</b></div><div>● 绩效(A×1.2)：<b class="text-current">¥ 6,240</b></div><div>● 提案提成：<b class="text-emerald-600">¥ 8,500</b></div><div>● 奖惩净额：<b class="text-amber-600">+¥ 1,500</b></div>'
+        : '<div>● 固定底薪：<b class="text-current">¥ ••••</b></div><div>● 绩效(A×1.2)：<b class="text-current">¥ ••••</b></div><div>● 提案提成：<b class="text-emerald-600">¥ ••••</b></div><div>● 奖惩净额：<b class="text-amber-600">+¥ ••••</b></div>';
+    }
+
+    function toggleTask(el) {
+      const box = el.querySelector('.task-box');
+      const title = el.querySelector('.task-title');
+      const done = box.classList.toggle('bg-[#6E52D9]');
+      box.textContent = done ? '✓' : '';
+      title.classList.toggle('line-through', done);
+      title.classList.toggle('opacity-50', done);
+      const checkedCount = document.querySelectorAll('.task-box.bg-\\[\\#6E52D9\\]').length;
+      document.getElementById('selfTodoCount').textContent = Math.max(1, 3 - checkedCount);
+      showToast(done ? '已完成该事项并同步至工作画像' : '已恢复为待办状态');
+    }
+
+    function selectMember(idx, btn) {
+      document.querySelectorAll('.member-pill').forEach(b => {
+        b.className = 'member-pill px-2.5 py-1 rounded-full d-card font-medium shrink-0 flex items-center gap-1';
+      });
+      btn.className = 'member-pill px-2.5 py-1 rounded-full bg-[#6E52D9] text-white font-semibold shrink-0';
+      const m = members[idx];
+      document.getElementById('mgrAvatar').textContent = m.avatar;
+      document.getElementById('mgrName').textContent = m.name;
+      document.getElementById('mgrLoadBadge').textContent = m.badge;
+      document.getElementById('mgrRole').textContent = m.role;
+      document.getElementById('mgrOverdueTag').textContent = m.overdueTag;
+      document.getElementById('mgrOverdueTag').className = idx === 1 ? 'text-[11px] text-rose-500 font-bold' : 'text-[11px] text-emerald-600 font-semibold';
+      document.getElementById('mgrDoing').textContent = m.doing;
+      document.getElementById('mgrDueSoon').textContent = m.dueSoon;
+      document.getElementById('mgrOverdue').textContent = m.overdue;
+      document.getElementById('mgrOverdue').className = idx === 1 ? 'text-sm font-bold tnum text-rose-500' : 'text-sm font-bold tnum text-emerald-600';
+      document.getElementById('mgrTask1').textContent = m.task1;
+      document.getElementById('mgrRev').textContent = m.rev;
+      document.getElementById('mgrProfit').textContent = m.profit;
+    }
+
+    function setBossTab(tab) {
+      const isPerson = tab === 'person';
+      document.getElementById('bossPanePerson').classList.toggle('hidden', !isPerson);
+      document.getElementById('bossPaneOrg').classList.toggle('hidden', isPerson);
+      document.getElementById('bossTabPerson').className = isPerson
+        ? 'py-1.5 rounded-lg bg-[#231B42] text-amber-200 shadow-sm'
+        : 'py-1.5 rounded-lg d-muted';
+      document.getElementById('bossTabOrg').className = !isPerson
+        ? 'py-1.5 rounded-lg bg-[#231B42] text-amber-200 shadow-sm'
+        : 'py-1.5 rounded-lg d-muted';
+    }
+
+    function setLayout(mode) {
+      const ids = ['btnCompare', 'btnSingle0', 'btnSingle1', 'btnSingle2'];
+      const map = { 'compare': 'btnCompare', '0': 'btnSingle0', '1': 'btnSingle1', '2': 'btnSingle2' };
+      ids.forEach(id => {
+        document.getElementById(id).className = id === map[mode]
+          ? 'px-3 py-1.5 rounded-lg font-medium bg-[#6E52D9] text-white'
+          : 'px-2.5 py-1.5 rounded-lg font-medium text-slate-500';
+      });
+      [0, 1, 2].forEach(i => {
+        const col = document.getElementById('phoneCol' + i);
+        col.style.display = (mode === 'compare' || mode === String(i)) ? 'flex' : 'none';
+      });
+      document.getElementById('phonesStage').className = mode === 'compare'
+        ? 'flex gap-6 overflow-x-auto pb-4 items-start justify-start xl:justify-center'
+        : 'flex gap-6 pb-4 items-start justify-center';
+    }
+
+    function togglePhoneTheme() {
+      isDarkPhone = !isDarkPhone;
+      const root = document.getElementById('appRoot');
+      root.classList.toggle('dunes-light', !isDarkPhone);
+      root.classList.toggle('dunes-dark', isDarkPhone);
+      document.getElementById('themeIcon').textContent = isDarkPhone ? '🌙' : '☀️';
+      document.getElementById('themeLabel').textContent = isDarkPhone ? 'APP 夜间' : 'APP 日间';
+    }
+
+    function cycleMonth() {
+      monthIdx = (monthIdx + 1) % months.length;
+      document.querySelectorAll('.monthBtn').forEach(b => b.textContent = months[monthIdx]);
+      showToast('已切换至 ' + months[monthIdx].replace(' ▾', '') + ' 账期数据');
+    }
+
+    let toastTimer;
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.style.opacity = '1';
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { el.style.opacity = '0'; }, 1900);
+    }
+  </script>
+</body>
+</html>
+

@@ -10,6 +10,8 @@ public class TrayIcon: NSView {
     public var onTrayIconMouseUp:(() -> Void)?
     public var onTrayIconRightMouseDown:(() -> Void)?
     public var onTrayIconRightMouseUp:(() -> Void)?
+    public var onTrayIconHoverOpen:(() -> Void)?
+    public var onTrayIconHoverClose:(() -> Void)?
     
     var statusItem: NSStatusItem?
     
@@ -35,6 +37,7 @@ public class TrayIcon: NSView {
 
 
         self.frame = statusItem!.button!.frame
+        updateTrackingAreas()
     }
     
     public func setImagePosition(_ imagePosition: String) {
@@ -42,11 +45,13 @@ public class TrayIcon: NSView {
             button.imagePosition = imagePosition == "right" ? NSControl.ImagePosition.imageRight : NSControl.ImagePosition.imageLeft
         }
         self.frame = statusItem!.button!.frame
+        updateTrackingAreas()
     }
     
     public func removeImage() {
         statusItem?.button?.image = nil
         self.frame = statusItem!.button!.frame
+        updateTrackingAreas()
     }
     
     public func setTitle(_ title: String) {
@@ -54,11 +59,12 @@ public class TrayIcon: NSView {
             button.title  = title
         }
         self.frame = statusItem!.button!.frame
+        updateTrackingAreas()
     }
     
     public func setToolTip(_ toolTip: String) {
         if let button = statusItem?.button {
-            button.toolTip  = toolTip
+            button.toolTip = toolTip.isEmpty ? nil : toolTip
         }
     }
     
@@ -77,6 +83,23 @@ public class TrayIcon: NSView {
     }
     
     public override func rightMouseUp(with event: NSEvent) {
-        self.onTrayIconRightMouseUp!()
+        self.onTrayIconRightMouseUp?()
+    }
+
+    public override func updateTrackingAreas() {
+        trackingAreas.forEach { removeTrackingArea($0) }
+        let options: NSTrackingArea.Options = [
+            .mouseEnteredAndExited, .activeAlways, .inVisibleRect,
+        ]
+        addTrackingArea(NSTrackingArea(rect: bounds, options: options, owner: self, userInfo: nil))
+        super.updateTrackingAreas()
+    }
+
+    public override func mouseEntered(with event: NSEvent) {
+        onTrayIconHoverOpen?()
+    }
+
+    public override func mouseExited(with event: NSEvent) {
+        onTrayIconHoverClose?()
     }
 }

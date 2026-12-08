@@ -30,6 +30,7 @@ tar -xJf "$ARCHIVE" -C "$TMPDIR_FETCH"
 
 # Verify every library before replacing any existing local runtime files.
 while read -r hash path; do
+  path="${path%$'\r'}"
   [[ -z "${hash:-}" || "$hash" == \#* ]] && continue
   relative_path="${path#android/app/src/main/jniLibs/}"
   actual="$(sha256_of "$TMPDIR_FETCH/$relative_path")"
@@ -42,6 +43,7 @@ while read -r hash path; do
 done < "$CHECKSUMS_FILE"
 
 while read -r hash path; do
+  path="${path%$'\r'}"
   [[ -z "${hash:-}" || "$hash" == \#* ]] && continue
   relative_path="${path#android/app/src/main/jniLibs/}"
   mkdir -p "$(dirname "$JNI_LIBS/$relative_path")"

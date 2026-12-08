@@ -22,7 +22,6 @@ import '../../chat/widgets/chat_assistant_background.dart';
 import '../widgets/assistant_avatar.dart';
 import '../widgets/assistant_entry_actions.dart';
 import 'package:Kelivo/theme/app_font_weights.dart';
-import '../../../embedded/embedded_navigation_scope.dart';
 
 /// Mobile layout scaffold for the home page
 /// This widget handles only the structural layout - AppBar, drawer, body structure
@@ -260,14 +259,6 @@ class HomeMobileScaffold extends StatelessWidget {
               ],
             ),
       actions: [
-        if (EmbeddedNavigationScope.maybeOf(context) case final host?)
-          IosIconButton(
-            size: 20,
-            minSize: 44,
-            onTap: host.onReturn,
-            semanticLabel: host.returnLabel,
-            icon: Lucide.ArrowLeft,
-          ),
         IosIconButton(
           size: 20,
           minSize: 44,

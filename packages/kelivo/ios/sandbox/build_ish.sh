@@ -385,7 +385,7 @@ build_host_tools() {
     fi
 
     if [ -f "$BUILD_DIR/build.ninja" ] && \
-       ! ninja -C "$BUILD_DIR" -t targets all 2>/dev/null | grep -q '^tools/fakefsify:'; then
+       ! ninja -C "$BUILD_DIR" -t query tools/fakefsify >/dev/null 2>&1; then
         log_warning "Stale native meson dir missing tools/fakefsify; reconfiguring..."
         rm -rf "$BUILD_DIR"
         mkdir -p "$BUILD_DIR"
@@ -405,7 +405,7 @@ build_host_tools() {
             -Djit=false \
             -Dguest_arch=arm64
     fi
-    if ! ninja -C "$BUILD_DIR" -t targets all 2>/dev/null | grep -q '^tools/fakefsify:'; then
+    if ! ninja -C "$BUILD_DIR" -t query tools/fakefsify >/dev/null 2>&1; then
         log_error "Meson did not configure 'tools/fakefsify' (libarchive not found). Install it with: brew install libarchive"
     fi
     log_info "Building host iSH tools..."

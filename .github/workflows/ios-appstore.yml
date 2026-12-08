@@ -15,7 +15,7 @@ jobs:
 
       - name: Install Turtle sandbox build tools
         run: |
-          for tool in meson ninja llvm lld; do
+          for tool in meson ninja llvm lld libarchive; do
             brew list --versions "$tool" >/dev/null || brew install "$tool"
           done
 

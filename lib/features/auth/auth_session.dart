@@ -27,6 +27,7 @@ class AuthSession {
     this.novaVoiceCallLang = 'zh',
     this.novaVoiceCallVoice = 'female',
     this.qianjiAdminAccess = false,
+    this.weeklyReportDualTreeAccess = false,
     this.taskPermissions = const {},
     this.robotAccess = false,
     this.digitalEmployeeAccess = false,
@@ -87,6 +88,7 @@ class AuthSession {
   final String novaVoiceCallLang;
   final String novaVoiceCallVoice;
   final bool qianjiAdminAccess;
+  final bool weeklyReportDualTreeAccess;
   final Map<String, bool> taskPermissions;
   final bool robotAccess;
   final bool digitalEmployeeAccess;
@@ -267,8 +269,7 @@ class AuthSession {
   bool get effectiveKpiFollowupAccess =>
       kpiFollowupAccess || DunesDefaults.localLighthouseAccessBypass;
 
-  bool get effectivePayrollReportAccess =>
-      payrollReportAccess || DunesDefaults.localLighthouseAccessBypass;
+  bool get effectivePayrollReportAccess => payrollReportAccess;
 
   bool get effectivePaymentInvoiceAccess =>
       paymentInvoiceAccess || DunesDefaults.localLighthouseAccessBypass;
@@ -367,6 +368,7 @@ class AuthSession {
     String? novaVoiceCallLang,
     String? novaVoiceCallVoice,
     bool? qianjiAdminAccess,
+    bool? weeklyReportDualTreeAccess,
     Map<String, bool>? taskPermissions,
     bool? robotAccess,
     bool? digitalEmployeeAccess,
@@ -425,6 +427,8 @@ class AuthSession {
       novaVoiceCallLang: novaVoiceCallLang ?? this.novaVoiceCallLang,
       novaVoiceCallVoice: novaVoiceCallVoice ?? this.novaVoiceCallVoice,
       qianjiAdminAccess: qianjiAdminAccess ?? this.qianjiAdminAccess,
+      weeklyReportDualTreeAccess:
+          weeklyReportDualTreeAccess ?? this.weeklyReportDualTreeAccess,
       taskPermissions: taskPermissions ?? this.taskPermissions,
       robotAccess: robotAccess ?? this.robotAccess,
       digitalEmployeeAccess:
@@ -532,6 +536,7 @@ class AuthSession {
       novaVoiceCallLang: (data['novaVoiceCallLang'] ?? 'zh').toString(),
       novaVoiceCallVoice: (data['novaVoiceCallVoice'] ?? 'female').toString(),
       qianjiAdminAccess: data['qianjiAdminAccess'] == true,
+      weeklyReportDualTreeAccess: data['weeklyReportDualTreeAccess'] == true,
       taskPermissions: data.containsKey('taskPermissions')
           ? _parseTaskPermissions(data['taskPermissions'])
           : session.taskPermissions,
@@ -606,6 +611,7 @@ class AuthSession {
       novaVoiceCallLang: (claims['novaVoiceCallLang'] ?? 'zh').toString(),
       novaVoiceCallVoice: (claims['novaVoiceCallVoice'] ?? 'female').toString(),
       qianjiAdminAccess: claims['qianjiAdminAccess'] == true,
+      weeklyReportDualTreeAccess: claims['weeklyReportDualTreeAccess'] == true,
       robotAccess: claims['robotAccess'] == true,
       digitalEmployeeAccess: claims['digitalEmployeeAccess'] == true,
       digitalEmployeeAccessKnown: claims.containsKey('digitalEmployeeAccess'),
@@ -683,6 +689,7 @@ class AuthSession {
       'novaVoiceCallLang': novaVoiceCallLang,
       'novaVoiceCallVoice': novaVoiceCallVoice,
       'qianjiAdminAccess': qianjiAdminAccess,
+      'weeklyReportDualTreeAccess': weeklyReportDualTreeAccess,
       'taskPermissions': taskPermissions,
       'robotAccess': robotAccess,
       'digitalEmployeeAccess': digitalEmployeeAccess,
@@ -747,6 +754,7 @@ class AuthSession {
       novaVoiceCallLang: (json['novaVoiceCallLang'] ?? 'zh').toString(),
       novaVoiceCallVoice: (json['novaVoiceCallVoice'] ?? 'female').toString(),
       qianjiAdminAccess: json['qianjiAdminAccess'] == true,
+      weeklyReportDualTreeAccess: json['weeklyReportDualTreeAccess'] == true,
       taskPermissions: _parseTaskPermissions(json['taskPermissions']),
       robotAccess: json['robotAccess'] == true,
       digitalEmployeeAccess: json['digitalEmployeeAccess'] == true,

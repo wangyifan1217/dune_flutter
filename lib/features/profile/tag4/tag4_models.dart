@@ -33,16 +33,20 @@ class Tag4Access {
 
 enum RewardPenaltyKind { reward, penalty }
 
+enum RewardPenaltyValueType { money, points, text }
+
 class Tag4DimensionScore {
   const Tag4DimensionScore({
     required this.name,
     required this.score,
+    this.hasData = true,
     required this.hint,
     required this.color,
   });
 
   final String name;
   final int score; // 0 ~ 100
+  final bool hasData;
   final String hint;
   final Color color;
 }
@@ -74,6 +78,8 @@ class Tag4RewardPenaltyRecord {
     required this.refCode,
     required this.detail,
     required this.issuer,
+    this.valueType = RewardPenaltyValueType.money,
+    this.sourceValue = '',
   });
 
   final String id;
@@ -85,6 +91,24 @@ class Tag4RewardPenaltyRecord {
   final String refCode;
   final String detail;
   final String issuer;
+  final RewardPenaltyValueType valueType;
+  final String sourceValue;
+  bool get isMonetary => valueType == RewardPenaltyValueType.money;
+  String displayValue({required bool masked}) {
+    if (masked) return '****';
+    if (valueType == RewardPenaltyValueType.text) return sourceValue;
+    if (valueType == RewardPenaltyValueType.points) {
+      final value = amount == amount.roundToDouble()
+          ? amount.toInt().toString()
+          : amount.toString();
+      return '${kind == RewardPenaltyKind.reward ? '+' : '-'}$value 分';
+    }
+    return formatTag4Currency(
+      kind == RewardPenaltyKind.reward ? amount : -amount,
+      masked: false,
+      showSign: true,
+    );
+  }
 }
 
 class Tag4TeamMember {
@@ -103,6 +127,7 @@ class Tag4TeamMember {
     required this.highlight,
     required this.needsAttention,
     required this.recentRecord,
+    this.dimensions = const [],
     this.avatarPreset,
     this.avatarObjectKey,
     this.avatarUrl,
@@ -122,6 +147,7 @@ class Tag4TeamMember {
   final String highlight;
   final bool needsAttention;
   final String recentRecord;
+  final List<Tag4DimensionScore> dimensions;
   final String? avatarPreset;
   final String? avatarObjectKey;
   final String? avatarUrl;
@@ -265,6 +291,7 @@ class Tag4MonthSnapshot {
     required this.todayDay,
     this.isLiveData = false,
     this.hasPayrollData = true,
+    this.hasRewardSource = true,
     this.loadedSources = const <String>[],
     this.access = const Tag4Access(),
     required this.userName,
@@ -305,6 +332,7 @@ class Tag4MonthSnapshot {
   final int todayDay;
   final bool isLiveData;
   final bool hasPayrollData;
+  final bool hasRewardSource;
   final List<String> loadedSources;
   final Tag4Access access;
 
@@ -368,9 +396,7 @@ abstract final class Tag4MockRepository {
       '2026-10' => '2026年10月',
       _ => '2026年12月',
     };
-    final payrollStatus = monthKey == '2026-12'
-        ? '已核算 · 预计本月15日发放'
-        : '已发放至工资卡';
+    final payrollStatus = monthKey == '2026-12' ? '已核算 · 预计本月15日发放' : '已发放至工资卡';
     final grade = monthKey == '2026-10' ? 'A+' : 'S';
     final coef = monthKey == '2026-10' ? 1.15 : 1.20;
     final bonus = monthKey == '2026-12'
@@ -403,12 +429,7 @@ abstract final class Tag4MockRepository {
       rewardPenaltyNet: bonus - penalty,
       payrollStatus: payrollStatus,
       taskOnTimeRate: monthKey == '2026-10' ? 93 : 96,
-      personalTags: const <String>[
-        '交付稳健',
-        'AI 先锋',
-        '跨部门协同',
-        '知识库贡献',
-      ],
+      personalTags: const <String>['交付稳健', 'AI 先锋', '跨部门协同', '知识库贡献'],
       dimensions: <Tag4DimensionScore>[
         Tag4DimensionScore(
           name: '任务交付力',
@@ -1279,16 +1300,15 @@ String formatTag4Currency(
 }) {
   if (masked) return showSign ? '¥****' : '¥****';
   final negative = value < 0;
-  final abs = value.abs().round();
-  final raw = abs.toString();
+  final parts = value.abs().toStringAsFixed(2).split('.');
+  final raw = parts.first;
+  final fraction = parts.last == '00' ? '' : '.${parts.last}';
   final buf = StringBuffer();
   for (var i = 0; i < raw.length; i++) {
     final remain = raw.length - i;
     if (i > 0 && remain % 3 == 0) buf.write(',');
     buf.write(raw[i]);
   }
-  final prefix = negative
-      ? '-¥'
-      : (showSign && value > 0 ? '+¥' : '¥');
-  return '$prefix$buf';
+  final prefix = negative ? '-¥' : (showSign && value > 0 ? '+¥' : '¥');
+  return '$prefix$buf$fraction';
 }

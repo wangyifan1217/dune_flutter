@@ -59,6 +59,9 @@ class WeeklyReportApi {
           .map((e) => TechProductNode.fromJson(Map<String, dynamic>.from(e)))
           .toList(growable: false),
       defaultSector: '${data['defaultSector'] ?? ''}'.trim(),
+      canViewDualTree: data.containsKey('canViewDualTree')
+          ? data['canViewDualTree'] == true
+          : null,
     );
   }
 
@@ -159,6 +162,66 @@ class WeeklyReportApi {
     return (
       markdown: '${data['markdown'] ?? ''}',
       payload: Map<String, dynamic>.from((data['payload'] as Map?) ?? const {}),
+    );
+  }
+
+  Future<WeeklyHybridReportModel> fetchHybrid({
+    required String periodType,
+    required String date,
+    String sector = '',
+    bool refresh = false,
+  }) async {
+    final resp = await http.get(
+      _uri('weekly-reports/hybrid', {
+        'periodType': periodType,
+        'date': date,
+        if (sector.trim().isNotEmpty) 'sector': sector.trim(),
+        if (refresh) 'refresh': 'true',
+      }),
+      headers: _headers,
+    );
+    return WeeklyHybridReportModel.fromJson(
+      Map<String, dynamic>.from(_unwrap(resp) as Map),
+    );
+  }
+
+  Future<WeeklyHybridReportModel> regenerateHybrid({
+    required String periodType,
+    required String date,
+    String sector = '',
+  }) async {
+    final resp = await http.post(
+      _uri('weekly-reports/hybrid/regenerate'),
+      headers: _headers,
+      body: jsonEncode({
+        'periodType': periodType,
+        'date': date,
+        'sector': sector.trim(),
+      }),
+    );
+    return WeeklyHybridReportModel.fromJson(
+      Map<String, dynamic>.from(_unwrap(resp) as Map),
+    );
+  }
+
+  Future<WeeklyHybridReportModel> confirmHybrid({
+    required String periodType,
+    required String date,
+    String sector = '',
+    List<String> resolvedProjectKeys = const [],
+  }) async {
+    final resp = await http.post(
+      _uri('weekly-reports/hybrid/confirm'),
+      headers: _headers,
+      body: jsonEncode({
+        'periodType': periodType,
+        'date': date,
+        'sector': sector.trim(),
+        'resolvedProjectKeys': resolvedProjectKeys,
+      }),
+    );
+    return WeeklyHybridReportModel.fromJson(
+      Map<String, dynamic>.from(_unwrap(resp) as Map),
     );
   }
 

@@ -1,4 +1,5 @@
 import Flutter
+import LocalAuthentication
 import UIKit
 import AVFoundation
 import CallKit
@@ -89,6 +90,33 @@ import NetworkExtension
         self.turtleDeviceTools.handle(call: call, result: result)
       }
     registerTurtleWorkspace(messenger: messenger, attempts: 40)
+    let biometricChannel = FlutterMethodChannel(
+      name: "com.dunes.app/biometric",
+      binaryMessenger: messenger
+    )
+    biometricChannel.setMethodCallHandler { call, result in
+      let context = LAContext()
+      var authError: NSError?
+      switch call.method {
+      case "canAuthenticate":
+        let ok = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &authError)
+        result(ok)
+      case "authenticate":
+        let args = call.arguments as? [String: Any]
+        let reason = (args?["reason"] as? String) ?? "验证身份以查看薪资明细"
+        guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &authError) else {
+          result(false)
+          return
+        }
+        context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason) { success, _ in
+          DispatchQueue.main.async {
+            result(success)
+          }
+        }
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
     let attendanceWifiChannel = FlutterMethodChannel(
       name: "dunes/attendance_wifi",
       binaryMessenger: messenger

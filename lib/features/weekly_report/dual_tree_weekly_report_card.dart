@@ -11,6 +11,8 @@ import '../proposal_intake/proposal_intake_overlay.dart';
 import '../robots/robot_markdown.dart';
 import '../tasks/native_task_detail_page.dart';
 import 'native_weekly_report_page.dart';
+import 'weekly_hybrid_section.dart';
+import 'weekly_report_models.dart';
 import 'weekly_text_report_section.dart';
 
 bool isDualTreeWeeklyReportPayload(Map<String, dynamic>? payload) =>
@@ -476,28 +478,60 @@ class _DualTreeWeeklyReportCardState extends State<DualTreeWeeklyReportCard> {
                   ),
                 ),
 
-              // 3. True 3-Column Dual-Tree Matrix (or Markdown Fallback)
-              if (visibleGroups.isNotEmpty) ...[
-                Container(
-                  color: DunesColors.resolve(
-                    context,
-                    const Color(0xFFF7F5FD),
-                    role: DunesColorRole.surface,
-                  ),
-                  child: Row(
-                    children: [
-                      _hdrCell('市场标签一', flex: 22),
-                      _hdrCell('科技产品', flex: 24, leftBorder: border),
-                      _hdrCell('经营成果 · 成长 · 时效', flex: 54, leftBorder: border),
-                    ],
-                  ),
-                ),
-                Divider(height: 1, color: border),
-                for (var gi = 0; gi < visibleGroups.length; gi++) ...[
-                  if (gi > 0) Divider(height: 1, color: border),
-                  _buildMarketGroupRow(context, visibleGroups[gi], border),
-                ],
-              ] else if (textReports.isNotEmpty)
+              // 3. True 3-Column Dual-Tree Matrix on wide screens, stacked cards on mobile
+              if (visibleGroups.isNotEmpty)
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    if (constraints.maxWidth < 560) {
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (var gi = 0; gi < visibleGroups.length; gi++) ...[
+                            if (gi > 0) Divider(height: 1, color: border),
+                            _buildMobileGroupCard(
+                              context,
+                              visibleGroups[gi],
+                              border,
+                            ),
+                          ],
+                        ],
+                      );
+                    }
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Container(
+                          color: DunesColors.resolve(
+                            context,
+                            const Color(0xFFF7F5FD),
+                            role: DunesColorRole.surface,
+                          ),
+                          child: Row(
+                            children: [
+                              _hdrCell('市场标签一', flex: 22),
+                              _hdrCell('科技产品', flex: 24, leftBorder: border),
+                              _hdrCell(
+                                '经营成果 · 成长 · 时效',
+                                flex: 54,
+                                leftBorder: border,
+                              ),
+                            ],
+                          ),
+                        ),
+                        Divider(height: 1, color: border),
+                        for (var gi = 0; gi < visibleGroups.length; gi++) ...[
+                          if (gi > 0) Divider(height: 1, color: border),
+                          _buildMarketGroupRow(
+                            context,
+                            visibleGroups[gi],
+                            border,
+                          ),
+                        ],
+                      ],
+                    );
+                  },
+                )
+              else if (textReports.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.all(14),
                   child: WeeklyTextReportDeck(reports: textReports),
@@ -551,7 +585,7 @@ class _DualTreeWeeklyReportCardState extends State<DualTreeWeeklyReportCard> {
         child: Text(
           label,
           style: TextStyle(
-            fontSize: 10,
+            fontSize: 11,
             fontWeight: FontWeight.w700,
             color: active ? const Color(0xFF24126A) : Colors.white.withValues(alpha: 0.85),
           ),
@@ -574,9 +608,9 @@ class _DualTreeWeeklyReportCardState extends State<DualTreeWeeklyReportCard> {
           Text(
             label,
             style: TextStyle(
-              fontSize: 9.5,
+              fontSize: 10.5,
               fontWeight: FontWeight.w600,
-              color: Colors.white.withValues(alpha: 0.76),
+              color: Colors.white.withValues(alpha: 0.78),
             ),
           ),
           const SizedBox(height: 3),
@@ -585,7 +619,7 @@ class _DualTreeWeeklyReportCardState extends State<DualTreeWeeklyReportCard> {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
-              fontSize: 14.5,
+              fontSize: 15,
               fontWeight: FontWeight.w800,
               color: Colors.white,
               fontFeatures: [FontFeature.tabularFigures()],
@@ -597,7 +631,7 @@ class _DualTreeWeeklyReportCardState extends State<DualTreeWeeklyReportCard> {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              fontSize: 9,
+              fontSize: 10,
               fontWeight: FontWeight.w700,
               color: noteColor,
             ),
@@ -622,7 +656,7 @@ class _DualTreeWeeklyReportCardState extends State<DualTreeWeeklyReportCard> {
         child: Text(
           label,
           style: TextStyle(
-            fontSize: 10.5,
+            fontSize: 11.5,
             fontWeight: active ? FontWeight.w700 : FontWeight.w500,
             color: active ? _purple : DunesColors.resolve(context, _ink2),
           ),
@@ -642,9 +676,246 @@ class _DualTreeWeeklyReportCardState extends State<DualTreeWeeklyReportCard> {
         child: Text(
           text,
           style: TextStyle(
-            fontSize: 9.5,
+            fontSize: 11,
             fontWeight: FontWeight.w700,
             color: DunesColors.resolve(context, _ink3),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMobileGroupCard(
+    BuildContext context,
+    _DualTreeGroupVm group,
+    Color border,
+  ) {
+    final spineColor = _sectorSpineColor(group.marketSector);
+    final totalTasks = group.branches.fold<int>(
+      0,
+      (sum, b) => sum + b.items.length,
+    );
+    return Container(
+      decoration: BoxDecoration(
+        border: Border(left: BorderSide(color: spineColor, width: 3.5)),
+      ),
+      padding: const EdgeInsets.fromLTRB(11, 10, 11, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: () => _openBranchSheet(
+              context,
+              eyebrow: '${group.marketTagL1} · 全部科技分支',
+              title: '均进度 ${group.avgProgress}% · 共 $totalTasks 项任务',
+              items: [for (final b in group.branches) ...b.items],
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        group.marketTagL1,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                          color: DunesColors.resolve(context, _ink),
+                          height: 1.25,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        group.channels.isEmpty
+                            ? group.marketSector
+                            : '${group.marketSector} · ${group.channels.join(' · ')}',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: DunesColors.resolve(context, _ink3),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: _purpleSoft,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                  child: Text(
+                    '均进度 ${group.avgProgress}%',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: _purple,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          for (var bi = 0; bi < group.branches.length; bi++) ...[
+            if (bi > 0) const SizedBox(height: 8),
+            _buildMobileBranchTile(context, group, group.branches[bi], border),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMobileBranchTile(
+    BuildContext context,
+    _DualTreeGroupVm group,
+    _DualTreeBranchVm b,
+    Color border,
+  ) {
+    final (tInk, tBg) = _techStyle(b.techProductL1);
+    final (dInk, dBg) = _dueStyle(b.dueStatus);
+    final progColor = b.avgProgress >= 95 ? _teal : _purple;
+    final outcomeText = b.outcomes.isEmpty
+        ? '推进 ${b.items.length} 项（均进度 ${b.avgProgress}%）'
+        : (_detailMode ? b.outcomes.join('；') : b.outcomes.first);
+
+    return Material(
+      color: b.highlightedCount > 0
+          ? DunesColors.resolve(
+              context,
+              const Color(0xFFFFFCF3),
+              role: DunesColorRole.surface,
+            )
+          : DunesColors.resolve(
+              context,
+              const Color(0xFFF9F8FD),
+              role: DunesColorRole.surface,
+            ),
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: () => _openBranchSheet(
+          context,
+          eyebrow: '${group.marketTagL1} ⇄ ${b.techProductL1}'
+              '${b.techCapabilityL2.isNotEmpty ? '（${b.techCapabilityL2}）' : ''}',
+          title: '进度 ${b.avgProgress}% · ${b.items.length} 项任务',
+          items: b.items,
+        ),
+        child: Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: border),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: DunesColors.resolve(
+                        context,
+                        tBg,
+                        role: DunesColorRole.surface,
+                      ),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      b.techProductL1,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: tInk,
+                      ),
+                    ),
+                  ),
+                  if (b.techCapabilityL2.isNotEmpty) ...[
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        b.techCapabilityL2,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: DunesColors.resolve(context, _ink2),
+                        ),
+                      ),
+                    ),
+                  ] else
+                    const Spacer(),
+                  if (b.dueLabel.isNotEmpty)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: DunesColors.resolve(
+                          context,
+                          dBg,
+                          role: DunesColorRole.surface,
+                        ),
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                      child: Text(
+                        b.dueLabel,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: dInk,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                outcomeText,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  height: 1.45,
+                  color: DunesColors.resolve(context, _ink),
+                ),
+              ),
+              const SizedBox(height: 7),
+              Row(
+                children: [
+                  Expanded(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(99),
+                      child: LinearProgressIndicator(
+                        value: (b.avgProgress.clamp(0, 100)) / 100.0,
+                        minHeight: 5,
+                        backgroundColor: border,
+                        valueColor: AlwaysStoppedAnimation<Color>(progColor),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '${b.avgProgress}% · ${b.items.length}项',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: progColor,
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
       ),
@@ -692,7 +963,7 @@ class _DualTreeWeeklyReportCardState extends State<DualTreeWeeklyReportCard> {
                     Text(
                       group.marketTagL1,
                       style: TextStyle(
-                        fontSize: 11.5,
+                        fontSize: 12,
                         fontWeight: FontWeight.w800,
                         color: DunesColors.resolve(context, _ink),
                         height: 1.25,
@@ -702,7 +973,7 @@ class _DualTreeWeeklyReportCardState extends State<DualTreeWeeklyReportCard> {
                     Text(
                       group.marketSector,
                       style: TextStyle(
-                        fontSize: 9,
+                        fontSize: 10.5,
                         color: DunesColors.resolve(context, _ink3),
                       ),
                     ),
@@ -711,7 +982,7 @@ class _DualTreeWeeklyReportCardState extends State<DualTreeWeeklyReportCard> {
                       Text(
                         group.channels.join(' · '),
                         style: TextStyle(
-                          fontSize: 8.5,
+                          fontSize: 10,
                           color: DunesColors.resolve(context, _ink3),
                         ),
                       ),
@@ -800,7 +1071,7 @@ class _DualTreeWeeklyReportCardState extends State<DualTreeWeeklyReportCard> {
                         child: Text(
                           b.techProductL1,
                           style: TextStyle(
-                            fontSize: 10,
+                            fontSize: 11,
                             fontWeight: FontWeight.w700,
                             color: tInk,
                           ),
@@ -811,7 +1082,7 @@ class _DualTreeWeeklyReportCardState extends State<DualTreeWeeklyReportCard> {
                         Text(
                           b.techCapabilityL2,
                           style: TextStyle(
-                            fontSize: 9.5,
+                            fontSize: 10.5,
                             color: DunesColors.resolve(context, _ink2),
                             fontWeight: FontWeight.w500,
                           ),
@@ -1364,11 +1635,13 @@ class DualTreeWeeklyReportShareTile extends StatelessWidget {
     required this.markdown,
     this.payload,
     this.session,
+    this.onForward,
   });
 
   final String markdown;
   final Map<String, dynamic>? payload;
   final AuthSession? session;
+  final VoidCallback? onForward;
 
   void _openDrilldown(BuildContext context) {
     final s = session;
@@ -1414,6 +1687,12 @@ class DualTreeWeeklyReportShareTile extends StatelessWidget {
         .expand((r) => r.sections.values)
         .map((v) => v.trim().replaceAll(RegExp(r'\s+'), ' '))
         .firstWhere((v) => v.isNotEmpty, orElse: () => '');
+    final rawHybrid = payload?['hybridSummary'];
+    final WeeklyHybridReportModel? hybrid = rawHybrid is Map
+        ? WeeklyHybridReportModel.fromJson(
+            Map<String, dynamic>.from(rawHybrid),
+          )
+        : null;
 
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 340),
@@ -1457,11 +1736,43 @@ class DualTreeWeeklyReportShareTile extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            DualTreeWeeklyReportCard._reading(
-                              markdown: markdown,
-                              payload: payload,
-                              session: session,
-                            ),
+                            if (hybrid != null)
+                              WeeklyHybridSection(
+                                report: hybrid,
+                                readOnly: true,
+                              )
+                            else
+                              DualTreeWeeklyReportCard._reading(
+                                markdown: markdown,
+                                payload: payload,
+                                session: session,
+                              ),
+                            if (onForward != null) ...[
+                              const SizedBox(height: 12),
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size.fromHeight(44),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                ),
+                                onPressed: () {
+                                  Navigator.of(context).pop();
+                                  onForward?.call();
+                                },
+                                icon: const Icon(
+                                  Icons.forward_to_inbox_rounded,
+                                  size: 18,
+                                ),
+                                label: const Text(
+                                  '转发此周报去讨论',
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
                             if (session != null) ...[
                               const SizedBox(height: 14),
                               FilledButton.icon(
@@ -1538,7 +1849,7 @@ class DualTreeWeeklyReportShareTile extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 11,
+                        fontSize: 11.5,
                         color: DunesColors.resolve(
                           context,
                           const Color(0xFF8585A2),
@@ -1550,36 +1861,73 @@ class DualTreeWeeklyReportShareTile extends StatelessWidget {
                       spacing: 6,
                       runSpacing: 4,
                       children: [
-                        if (textReports.isNotEmpty)
+                        if (hybrid != null) ...[
+                          if (hybrid.period.periodType == 'month')
+                            _miniTag(
+                              '月度复盘',
+                              const Color(0xFF1D63D8),
+                              const Color(0xFFEBF2FF),
+                            )
+                          else if (hybrid.period.periodType == 'quarter')
+                            _miniTag(
+                              '季度复盘',
+                              const Color(0xFF1D63D8),
+                              const Color(0xFFEBF2FF),
+                            ),
                           _miniTag(
-                            '文字周报 ${textReports.length} 份',
+                            '重点项目 ${hybrid.overview.projectCount} 个',
                             const Color(0xFF4324C8),
                             const Color(0xFFF1EDFF),
                           ),
-                        for (final sec in textSectors)
-                          _miniTag(
-                            sec,
-                            const Color(0xFF2F6F8F),
-                            const Color(0xFFEAF4F9),
-                          ),
-                        if (hl > 0)
-                          _miniTag(
-                            '★ 高亮 $hl 项',
-                            const Color(0xFFB96B00),
-                            const Color(0xFFFDF4E3),
-                          ),
-                        if (overdue > 0)
-                          _miniTag(
-                            '逾期 $overdue 项',
-                            const Color(0xFFC83E4D),
-                            const Color(0xFFFDEEEF),
-                          ),
+                          if (hybrid.overview.coordinationCount > 0)
+                            _miniTag(
+                              '待协调 ${hybrid.overview.coordinationCount} 项',
+                              const Color(0xFFB96B00),
+                              const Color(0xFFFDF4E3),
+                            ),
+                          for (final sec
+                              in hybrid.overview.confirmedSectors.take(3))
+                            _miniTag(
+                              sec,
+                              const Color(0xFF0B7A6E),
+                              const Color(0xFFE7F7F4),
+                            ),
+                        ] else ...[
+                          if (textReports.isNotEmpty)
+                            _miniTag(
+                              '文字周报 ${textReports.length} 份',
+                              const Color(0xFF4324C8),
+                              const Color(0xFFF1EDFF),
+                            ),
+                          for (final sec in textSectors)
+                            _miniTag(
+                              sec,
+                              const Color(0xFF2F6F8F),
+                              const Color(0xFFEAF4F9),
+                            ),
+                          if (hl > 0)
+                            _miniTag(
+                              '★ 高亮 $hl 项',
+                              const Color(0xFFB96B00),
+                              const Color(0xFFFDF4E3),
+                            ),
+                          if (overdue > 0)
+                            _miniTag(
+                              '逾期 $overdue 项',
+                              const Color(0xFFC83E4D),
+                              const Color(0xFFFDEEEF),
+                            ),
+                        ],
                       ],
                     ),
-                    if (textPreview.isNotEmpty) ...[
+                    if ((hybrid?.overview.summaryText ?? textPreview)
+                        .trim()
+                        .isNotEmpty) ...[
                       const SizedBox(height: 7),
                       Text(
-                        textPreview,
+                        (hybrid?.overview.summaryText ?? '').trim().isNotEmpty
+                            ? hybrid!.overview.summaryText
+                            : textPreview,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -1595,17 +1943,41 @@ class DualTreeWeeklyReportShareTile extends StatelessWidget {
                     const SizedBox(height: 8),
                     Row(
                       children: [
-                        Text(
-                          textReports.isNotEmpty
-                              ? '点击展开完整板块周报内容'
-                              : '点击查看三列双树、起止时效与任务评价',
-                          style: const TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFF4324C8),
+                        Expanded(
+                          child: Text(
+                            hybrid != null
+                                ? '点击展开混合周报全文'
+                                : textReports.isNotEmpty
+                                ? '点击展开完整板块周报内容'
+                                : '点击查看三列双树、起止时效与任务评价',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF4324C8),
+                            ),
                           ),
                         ),
-                        const Spacer(),
+                        if (onForward != null)
+                          InkWell(
+                            onTap: onForward,
+                            borderRadius: BorderRadius.circular(6),
+                            child: const Padding(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              child: Text(
+                                '转发',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF0B7A6E),
+                                ),
+                              ),
+                            ),
+                          ),
                         const Icon(
                           Icons.chevron_right_rounded,
                           size: 16,

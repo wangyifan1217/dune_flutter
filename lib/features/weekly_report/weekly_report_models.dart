@@ -251,6 +251,7 @@ class WeeklyMyBundle {
     this.candidates = const [],
     this.techTree = const [],
     this.defaultSector = '',
+    this.canViewDualTree,
   });
 
   final WeeklyPeriodRange period;
@@ -258,6 +259,7 @@ class WeeklyMyBundle {
   final List<WeeklyReportItemModel> candidates;
   final List<TechProductNode> techTree;
   final String defaultSector;
+  final bool? canViewDualTree;
 }
 
 class WeeklyDualTreeRowModel {
@@ -401,6 +403,235 @@ class WeeklyDualTreeReportModel {
                 WeeklyDualTreeRowModel.fromJson(Map<String, dynamic>.from(e)),
           )
           .toList(growable: false),
+    );
+  }
+}
+
+class WeeklyHybridSourceModel {
+  const WeeklyHybridSourceModel({
+    required this.reportId,
+    required this.who,
+    required this.sector,
+    required this.submittedAt,
+    required this.text,
+  });
+
+  final int reportId;
+  final String who;
+  final String sector;
+  final String submittedAt;
+  final String text;
+
+  factory WeeklyHybridSourceModel.fromJson(Map<String, dynamic> json) {
+    return WeeklyHybridSourceModel(
+      reportId: (json['reportId'] as num?)?.toInt() ?? 0,
+      who: '${json['who'] ?? ''}',
+      sector: '${json['sector'] ?? ''}',
+      submittedAt: '${json['submittedAt'] ?? ''}',
+      text: '${json['text'] ?? ''}',
+    );
+  }
+}
+
+class WeeklyHybridCoordinationModel {
+  const WeeklyHybridCoordinationModel({
+    required this.projectName,
+    required this.content,
+    required this.owner,
+    required this.urgency,
+  });
+
+  final String projectName;
+  final String content;
+  final String owner;
+  final String urgency;
+
+  factory WeeklyHybridCoordinationModel.fromJson(Map<String, dynamic> json) {
+    return WeeklyHybridCoordinationModel(
+      projectName: '${json['projectName'] ?? ''}',
+      content: '${json['content'] ?? ''}',
+      owner: '${json['owner'] ?? ''}',
+      urgency: '${json['urgency'] ?? 'normal'}',
+    );
+  }
+}
+
+class WeeklyHybridProjectModel {
+  const WeeklyHybridProjectModel({
+    required this.projectKey,
+    required this.projectName,
+    required this.sourceType,
+    this.proposalId,
+    this.proposalKind = '',
+    this.techProductL1 = '',
+    this.techCapabilityL2 = '',
+    this.progressPct,
+    this.dueLabel = '',
+    this.receivableTotal = 0,
+    required this.marketProgress,
+    required this.techProgress,
+    required this.businessResult,
+    required this.risks,
+    required this.nextStep,
+    this.coordinations = const [],
+    this.hasConflict = false,
+    this.conflictNote = '',
+    this.sources = const [],
+  });
+
+  final String projectKey;
+  final String projectName;
+  final String sourceType; // proposal_bound | ai_matched | ai_pending
+  final int? proposalId;
+  final String proposalKind;
+  final String techProductL1;
+  final String techCapabilityL2;
+  final int? progressPct;
+  final String dueLabel;
+  final double receivableTotal;
+  final String marketProgress;
+  final String techProgress;
+  final String businessResult;
+  final String risks;
+  final String nextStep;
+  final List<String> coordinations;
+  final bool hasConflict;
+  final String conflictNote;
+  final List<WeeklyHybridSourceModel> sources;
+
+  factory WeeklyHybridProjectModel.fromJson(Map<String, dynamic> json) {
+    return WeeklyHybridProjectModel(
+      projectKey: '${json['projectKey'] ?? ''}',
+      projectName: '${json['projectName'] ?? ''}',
+      sourceType: '${json['sourceType'] ?? 'ai_pending'}',
+      proposalId: (json['proposalId'] as num?)?.toInt(),
+      proposalKind: '${json['proposalKind'] ?? ''}',
+      techProductL1: '${json['techProductL1'] ?? ''}',
+      techCapabilityL2: '${json['techCapabilityL2'] ?? ''}',
+      progressPct: (json['progressPct'] as num?)?.toInt(),
+      dueLabel: '${json['dueLabel'] ?? ''}',
+      receivableTotal: (json['receivableTotal'] as num?)?.toDouble() ?? 0,
+      marketProgress: '${json['marketProgress'] ?? '本期未填报'}',
+      techProgress: '${json['techProgress'] ?? '本期未填报'}',
+      businessResult: '${json['businessResult'] ?? '本期未填报'}',
+      risks: '${json['risks'] ?? '本期未填报'}',
+      nextStep: '${json['nextStep'] ?? '本期未填报'}',
+      coordinations: (json['coordinations'] as List? ?? const [])
+          .map((e) => '$e')
+          .where((e) => e.trim().isNotEmpty)
+          .toList(growable: false),
+      hasConflict: json['hasConflict'] == true,
+      conflictNote: '${json['conflictNote'] ?? ''}',
+      sources: (json['sources'] as List? ?? const [])
+          .whereType<Map>()
+          .map(
+            (e) =>
+                WeeklyHybridSourceModel.fromJson(Map<String, dynamic>.from(e)),
+          )
+          .toList(growable: false),
+    );
+  }
+}
+
+class WeeklyHybridOverviewModel {
+  const WeeklyHybridOverviewModel({
+    required this.projectCount,
+    required this.textReportCount,
+    required this.boundItemCount,
+    required this.coordinationCount,
+    required this.pendingConfirmCount,
+    required this.conflictCount,
+    required this.receivableTotal,
+    required this.confirmedSectors,
+    required this.omittedSectors,
+    required this.summaryText,
+  });
+
+  final int projectCount;
+  final int textReportCount;
+  final int boundItemCount;
+  final int coordinationCount;
+  final int pendingConfirmCount;
+  final int conflictCount;
+  final double receivableTotal;
+  final List<String> confirmedSectors;
+  final List<String> omittedSectors;
+  final String summaryText;
+
+  factory WeeklyHybridOverviewModel.fromJson(Map<String, dynamic> json) {
+    return WeeklyHybridOverviewModel(
+      projectCount: (json['projectCount'] as num?)?.toInt() ?? 0,
+      textReportCount: (json['textReportCount'] as num?)?.toInt() ?? 0,
+      boundItemCount: (json['boundItemCount'] as num?)?.toInt() ?? 0,
+      coordinationCount: (json['coordinationCount'] as num?)?.toInt() ?? 0,
+      pendingConfirmCount: (json['pendingConfirmCount'] as num?)?.toInt() ?? 0,
+      conflictCount: (json['conflictCount'] as num?)?.toInt() ?? 0,
+      receivableTotal: (json['receivableTotal'] as num?)?.toDouble() ?? 0,
+      confirmedSectors: (json['confirmedSectors'] as List? ?? const [])
+          .map((e) => '$e')
+          .toList(growable: false),
+      omittedSectors: (json['omittedSectors'] as List? ?? const [])
+          .map((e) => '$e')
+          .toList(growable: false),
+      summaryText: '${json['summaryText'] ?? ''}',
+    );
+  }
+}
+
+class WeeklyHybridReportModel {
+  const WeeklyHybridReportModel({
+    required this.period,
+    required this.sector,
+    required this.status,
+    required this.generatedBy,
+    this.canConfirm = false,
+    this.confirmedAt,
+    required this.overview,
+    required this.projects,
+    required this.coordinations,
+    this.markdown = '',
+  });
+
+  final WeeklyPeriodRange period;
+  final String sector;
+  final String status; // DRAFT | CONFIRMED | PUBLISHED
+  final String generatedBy; // ai | fallback
+  final bool canConfirm;
+  final String? confirmedAt;
+  final WeeklyHybridOverviewModel overview;
+  final List<WeeklyHybridProjectModel> projects;
+  final List<WeeklyHybridCoordinationModel> coordinations;
+  final String markdown;
+
+  factory WeeklyHybridReportModel.fromJson(Map<String, dynamic> json) {
+    return WeeklyHybridReportModel(
+      period: WeeklyPeriodRange.fromJson(
+        Map<String, dynamic>.from((json['period'] as Map?) ?? const {}),
+      ),
+      sector: '${json['sector'] ?? ''}',
+      status: '${json['status'] ?? 'DRAFT'}',
+      generatedBy: '${json['generatedBy'] ?? 'ai'}',
+      canConfirm: json['canConfirm'] == true,
+      confirmedAt: json['confirmedAt']?.toString(),
+      overview: WeeklyHybridOverviewModel.fromJson(
+        Map<String, dynamic>.from((json['overview'] as Map?) ?? const {}),
+      ),
+      projects: (json['projects'] as List? ?? const [])
+          .whereType<Map>()
+          .map(
+            (e) =>
+                WeeklyHybridProjectModel.fromJson(Map<String, dynamic>.from(e)),
+          )
+          .toList(growable: false),
+      coordinations: (json['coordinations'] as List? ?? const [])
+          .whereType<Map>()
+          .map(
+            (e) => WeeklyHybridCoordinationModel.fromJson(
+              Map<String, dynamic>.from(e),
+            ),
+          )
+          .toList(growable: false),
+      markdown: '${json['markdown'] ?? ''}',
     );
   }
 }

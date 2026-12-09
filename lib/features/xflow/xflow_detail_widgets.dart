@@ -2774,10 +2774,27 @@ class XfDetApproveCard extends StatefulWidget {
 
 class _XfDetApproveCardState extends State<XfDetApproveCard> {
   final _comment = TextEditingController();
+  final _focusNode = FocusNode();
   bool _submitting = false;
+  bool _expanded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _focusNode.addListener(_onFocusChange);
+  }
+
+  void _onFocusChange() {
+    if (!mounted) return;
+    if (_focusNode.hasFocus && !_expanded) {
+      setState(() => _expanded = true);
+    }
+  }
 
   @override
   void dispose() {
+    _focusNode.removeListener(_onFocusChange);
+    _focusNode.dispose();
     _comment.dispose();
     super.dispose();
   }
@@ -2785,6 +2802,8 @@ class _XfDetApproveCardState extends State<XfDetApproveCard> {
   Future<void> _submit(bool approve) async {
     final text = _comment.text.trim();
     if (approve && text.isEmpty) {
+      if (!_expanded) setState(() => _expanded = true);
+      _focusNode.requestFocus();
       showDunesToast(context, '请填写审批意见', kind: DunesToastKind.error);
       return;
     }
@@ -2792,6 +2811,7 @@ class _XfDetApproveCardState extends State<XfDetApproveCard> {
     if (approve && !ok) return;
     var comment = text;
     if (!approve) {
+      if (!mounted) return;
       final reason = await confirmRejectDecision(context, initial: text);
       if (reason == null) return;
       comment = reason;
@@ -2808,8 +2828,95 @@ class _XfDetApproveCardState extends State<XfDetApproveCard> {
     }
   }
 
+  void _collapse() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _expanded = false);
+  }
+
   @override
   Widget build(BuildContext context) {
+    final showExpanded = _expanded || widget.compact;
+    if (!showExpanded) {
+      final hasDraft = _comment.text.trim().isNotEmpty;
+      return Row(
+        children: [
+          Expanded(
+            child: InkWell(
+              onTap: () {
+                setState(() => _expanded = true);
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) _focusNode.requestFocus();
+                });
+              },
+              borderRadius: BorderRadius.circular(13),
+              child: Container(
+                height: 40,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                decoration: BoxDecoration(
+                  color: DunesColors.resolve(
+                    context,
+                    const Color(0xFFF6F5FA),
+                    role: DunesColorRole.surface,
+                  ),
+                  borderRadius: BorderRadius.circular(13),
+                  border: Border.all(
+                    color: DunesColors.resolve(
+                      context,
+                      const Color(0xFFE4DEF5),
+                      role: DunesColorRole.border,
+                    ),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.edit_note_rounded,
+                      size: 18,
+                      color: DunesColors.resolve(context, DunesColors.text3),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        hasDraft ? _comment.text.trim() : '填写审批意见...',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: DunesTypography.sans(
+                          fontSize: 12.5,
+                          color: hasDraft
+                              ? DunesColors.resolve(
+                                  context,
+                                  const Color(0xFF1A1829),
+                                )
+                              : DunesColors.resolve(context, DunesColors.text3),
+                          context: context,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          _ApvBtn(
+            label: '驳回',
+            icon: Icons.close,
+            reject: true,
+            loading: _submitting,
+            onPressed: () => _submit(false),
+          ),
+          const SizedBox(width: 6),
+          _ApvBtn(
+            label: '通过',
+            icon: Icons.check,
+            approve: true,
+            loading: _submitting,
+            onPressed: () => _submit(true),
+          ),
+        ],
+      );
+    }
+
     return XfDetCard(
       decoration: BoxDecoration(
         color: DunesColors.resolve(
@@ -2830,29 +2937,91 @@ class _XfDetApproveCardState extends State<XfDetApproveCard> {
       icon: Icons.gavel_outlined,
       marginBottom: 0,
       padding: widget.compact
-          ? const EdgeInsets.fromLTRB(16, 14, 16, 15)
-          : const EdgeInsets.all(17),
+          ? const EdgeInsets.fromLTRB(14, 10, 14, 10)
+          : const EdgeInsets.fromLTRB(16, 14, 16, 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (!widget.compact) ...[
-            Text(
-              '请查看填报内容与流程进度，填写意见后确认。',
-              style: DunesTypography.sans(
-                fontSize: 11.5,
-                color: DunesColors.resolve(context, DunesColors.text3),
-                height: 1.45,
-                context: context,
+          Row(
+            children: [
+              Expanded(
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final preset in const ['同意', '已核对通过', '请补充说明'])
+                      InkWell(
+                        onTap: () {
+                          setState(() {
+                            _comment.text = preset;
+                            _comment.selection = TextSelection.collapsed(
+                              offset: preset.length,
+                            );
+                          });
+                        },
+                        borderRadius: BorderRadius.circular(999),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF0ECFA),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            preset,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF4B3799),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(height: 10),
-          ],
+              InkWell(
+                onTap: _collapse,
+                borderRadius: BorderRadius.circular(999),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '收起',
+                        style: DunesTypography.sans(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: DunesColors.resolve(context, DunesColors.text3),
+                          context: context,
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 16,
+                        color: DunesColors.resolve(context, DunesColors.text3),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
           TextField(
             controller: _comment,
+            focusNode: _focusNode,
             minLines: widget.compact ? 1 : 2,
-            maxLines: widget.compact ? 2 : 4,
+            maxLines: widget.compact ? 2 : 3,
             scrollPadding: const EdgeInsets.fromLTRB(20, 20, 20, 88),
-            onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
+            onChanged: (_) => setState(() {}),
             decoration: InputDecoration(
               hintText: '通过请填意见；驳回将在确认时填写原因',
               hintStyle: DunesTypography.sans(
@@ -2868,14 +3037,14 @@ class _XfDetApproveCardState extends State<XfDetApproveCard> {
               ),
               contentPadding: const EdgeInsets.symmetric(
                 horizontal: 12,
-                vertical: 11,
+                vertical: 10,
               ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(13),
                 borderSide: BorderSide(
                   color: DunesColors.resolve(
                     context,
-                    Color(0xFFB4A5E8),
+                    const Color(0xFFB4A5E8),
                     role: DunesColorRole.border,
                   ),
                 ),
@@ -2885,14 +3054,14 @@ class _XfDetApproveCardState extends State<XfDetApproveCard> {
                 borderSide: BorderSide(
                   color: DunesColors.resolve(
                     context,
-                    Color(0xFFE5E1EE),
+                    const Color(0xFFE5E1EE),
                     role: DunesColorRole.border,
                   ),
                 ),
               ),
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [

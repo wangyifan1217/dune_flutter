@@ -14,6 +14,7 @@ import '../funding_proposal/funding_proposal_overlay.dart';
 import '../proposal_intake/proposal_intake_overlay.dart';
 import '../shell/dunes_toast.dart';
 import '../tasks/native_task_detail_page.dart';
+import 'weekly_hybrid_section.dart';
 import 'weekly_report_api.dart';
 import 'weekly_report_models.dart';
 import 'weekly_text_report_section.dart';
@@ -66,10 +67,18 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
   bool _saving = false;
   bool _reviewing = false;
   bool _forwardingToIm = false;
+  late bool _canViewDualTree =
+      widget.initialTab == 1 ||
+      widget.session.weeklyReportDualTreeAccess ||
+      widget.session.mineCompanyView;
   String? _error;
 
   WeeklyMyBundle? _myBundle;
   WeeklyDualTreeReportModel? _dualTree;
+  WeeklyHybridReportModel? _hybridReport;
+  String? _hybridError;
+  bool _hybridMode = true;
+  bool _hybridBusy = false;
   final Set<String> _knownSectors = <String>{};
   List<WeeklyReportModel> _pendingReviews = const [];
 
@@ -147,6 +156,73 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
         }
       }
       var markdown = res.markdown.trim();
+      final hybrid = _hybridReport;
+      if (hybrid != null) {
+        payload['hybridSummary'] = {
+          'period': {
+            'periodType': hybrid.period.periodType,
+            'startDate': hybrid.period.startDate,
+            'endDate': hybrid.period.endDate,
+            'label': hybrid.period.label,
+          },
+          'sector': hybrid.sector,
+          'status': hybrid.status,
+          'generatedBy': hybrid.generatedBy,
+          'overview': {
+            'projectCount': hybrid.overview.projectCount,
+            'textReportCount': hybrid.overview.textReportCount,
+            'boundItemCount': hybrid.overview.boundItemCount,
+            'coordinationCount': hybrid.overview.coordinationCount,
+            'pendingConfirmCount': hybrid.overview.pendingConfirmCount,
+            'conflictCount': hybrid.overview.conflictCount,
+            'receivableTotal': hybrid.overview.receivableTotal,
+            'confirmedSectors': hybrid.overview.confirmedSectors,
+            'omittedSectors': hybrid.overview.omittedSectors,
+            'summaryText': hybrid.overview.summaryText,
+          },
+          'projects': [
+            for (final p in hybrid.projects)
+              {
+                'projectKey': p.projectKey,
+                'projectName': p.projectName,
+                'sourceType': p.sourceType,
+                if (p.progressPct != null) 'progressPct': p.progressPct,
+                if (p.dueLabel.isNotEmpty) 'dueLabel': p.dueLabel,
+                if (p.receivableTotal > 0) 'receivableTotal': p.receivableTotal,
+                'marketProgress': p.marketProgress,
+                'techProgress': p.techProgress,
+                'businessResult': p.businessResult,
+                'risks': p.risks,
+                'nextStep': p.nextStep,
+                'coordinations': p.coordinations,
+                'hasConflict': p.hasConflict,
+                'conflictNote': p.conflictNote,
+                'sources': [
+                  for (final s in p.sources)
+                    {
+                      'reportId': s.reportId,
+                      'who': s.who,
+                      'sector': s.sector,
+                      'submittedAt': s.submittedAt,
+                      'text': s.text,
+                    },
+                ],
+              },
+          ],
+          'coordinations': [
+            for (final c in hybrid.coordinations)
+              {
+                'projectName': c.projectName,
+                'content': c.content,
+                'owner': c.owner,
+                'urgency': c.urgency,
+              },
+          ],
+        };
+        if (hybrid.markdown.trim().isNotEmpty) {
+          markdown = hybrid.markdown.trim();
+        }
+      }
       final textMd = buildWeeklyTextReportsMarkdown(textReports);
       if (textMd.isNotEmpty) {
         if (markdown.isEmpty) {
@@ -201,6 +277,11 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
         final report = bundle.report;
         setState(() {
           _myBundle = bundle;
+          _canViewDualTree =
+              bundle.canViewDualTree ??
+              (widget.session.weeklyReportDualTreeAccess ||
+                  widget.session.mineCompanyView ||
+                  pending.isNotEmpty);
           _pendingReviews = pending;
           _sectorCtrl.text = bundle.defaultSector.isNotEmpty
               ? bundle.defaultSector
@@ -265,17 +346,34 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
           _loading = false;
         });
       } else if (_tabIdx == 1) {
-        final dual = await _api.fetchDualTree(
+        final dualFuture = _api.fetchDualTree(
           periodType: _periodType,
           date: dateStr,
           sector: _sectorFilter,
           view: _dualView,
           groupBy: _groupBy,
         );
+        String? hybridErr;
+        final hybridFuture = _api
+            .fetchHybrid(
+              periodType: _periodType,
+              date: dateStr,
+              sector: _sectorFilter,
+            )
+            .then<WeeklyHybridReportModel?>((v) => v)
+            .catchError((Object e) {
+              hybridErr = friendlyErrorText(e, fallback: '混合周报接口暂不可用');
+              return null;
+            });
+        final dual = await dualFuture;
+        final hybrid = await hybridFuture;
         final pending = await pendingFuture;
         if (!mounted) return;
         setState(() {
           _dualTree = dual;
+          _hybridReport = hybrid;
+          _hybridError = hybridErr;
+          _canViewDualTree = true;
           for (final r in dual.rows) {
             final s = r.marketSector.trim();
             if (s.isNotEmpty) _knownSectors.add(s);
@@ -296,8 +394,20 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
         });
       }
     } catch (e) {
-      if (!mounted) return;
-      setState(() {
+        if (mounted) {
+          if (_tabIdx == 1 &&
+              e.toString().contains('403')) {
+            setState(() {
+              _canViewDualTree = false;
+              _tabIdx = 0;
+              _periodType = 'week';
+            });
+            unawaited(_load());
+            return;
+          }
+        }
+        if (!mounted) return;
+        setState(() {
         _error = friendlyErrorText(e, fallback: '加载周报失败');
         _loading = false;
       });
@@ -582,11 +692,12 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                         unawaited(_load());
                       },
                     ),
-                    segTab('三列双树汇总', _tabIdx == 1, () {
-                      if (_tabIdx == 1) return;
-                      setState(() => _tabIdx = 1);
-                      unawaited(_load());
-                    }),
+                    if (_canViewDualTree)
+                      segTab('三列双树汇总', _tabIdx == 1, () {
+                        if (_tabIdx == 1) return;
+                        setState(() => _tabIdx = 1);
+                        unawaited(_load());
+                      }),
                   ],
                 ),
               ),
@@ -596,7 +707,9 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                 children: [
                   if (_tabIdx == 0)
                     Tooltip(
-                      message: '月报与季报由周报自动汇总，请在「三列双树汇总」切换查看',
+                      message: _canViewDualTree
+                          ? '月报与季报由周报自动汇总，请在「三列双树汇总」切换查看'
+                          : '个人周报仅按周填报提交',
                       child: Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 10,
@@ -2802,6 +2915,21 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           filterPill(
+                            'AI 混合汇总',
+                            _hybridMode,
+                            () => setState(() => _hybridMode = true),
+                          ),
+                          filterPill(
+                            '双树原表',
+                            !_hybridMode,
+                            () => setState(() => _hybridMode = false),
+                          ),
+                          Container(
+                            width: 1,
+                            height: 16,
+                            color: border,
+                          ),
+                          filterPill(
                             '管理精简版',
                             _dualView == 'executive',
                             () {
@@ -2862,6 +2990,78 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                   ),
                 ),
                 const SizedBox(height: 14),
+                if (_hybridMode) ...[
+                  if (_hybridReport != null)
+                    WeeklyHybridSection(
+                      report: _hybridReport!,
+                      busy: _hybridBusy,
+                      onRegenerate: _regenerateHybrid,
+                      onConfirm: _confirmHybrid,
+                    )
+                  else
+                    _card(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.auto_awesome_rounded,
+                                size: 18,
+                                color: Color(0xFF4324C8),
+                              ),
+                              const SizedBox(width: 8),
+                              const Expanded(
+                                child: Text(
+                                  'AI 混合双树汇总暂未加载',
+                                  style: TextStyle(
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            _hybridError != null
+                                ? '加载失败：$_hybridError（若刚更新后端代码，请确认服务端 qianji-svc 已重启并执行 V50 迁移）'
+                                : '当前周期还没有生成混合双树汇总，可点击下方按钮立即触发 AI 重新生成。',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              height: 1.5,
+                              color: Color(0xFF5D5D78),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              FilledButton.icon(
+                                onPressed: _hybridBusy
+                                    ? null
+                                    : _regenerateHybrid,
+                                icon: const Icon(
+                                  Icons.auto_awesome_rounded,
+                                  size: 16,
+                                ),
+                                label: Text(
+                                  _hybridBusy ? 'AI 生成中...' : '让 AI 重新生成',
+                                ),
+                              ),
+                              OutlinedButton(
+                                onPressed: () =>
+                                    setState(() => _hybridMode = false),
+                                child: const Text('先查看双树原表'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  const SizedBox(height: 14),
+                ] else ...[
                 if (data.textReports.isNotEmpty) ...[
                   WeeklyTextReportDeck(reports: data.textReports),
                   const SizedBox(height: 14),
@@ -2967,11 +3167,58 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                       ),
                     ),
               ],
+              ],
             ),
           ),
         ),
       ],
     );
+  }
+
+  Future<void> _regenerateHybrid() async {
+    if (_hybridBusy) return;
+    setState(() => _hybridBusy = true);
+    try {
+      final res = await _api.regenerateHybrid(
+        periodType: _periodType,
+        date: _fmtDate(_anchor),
+        sector: _sectorFilter,
+      );
+      if (!mounted) return;
+      setState(() {
+        _hybridReport = res;
+        _hybridError = null;
+      });
+      showDunesToast(context, '已重新生成 AI 混合周报草稿');
+    } catch (e) {
+      if (mounted) {
+        showDunesToast(context, friendlyErrorText(e, fallback: '生成失败'));
+      }
+    } finally {
+      if (mounted) setState(() => _hybridBusy = false);
+    }
+  }
+
+  Future<void> _confirmHybrid(List<String> resolvedProjectKeys) async {
+    if (_hybridBusy) return;
+    setState(() => _hybridBusy = true);
+    try {
+      final res = await _api.confirmHybrid(
+        periodType: _periodType,
+        date: _fmtDate(_anchor),
+        sector: _sectorFilter,
+        resolvedProjectKeys: resolvedProjectKeys,
+      );
+      if (!mounted) return;
+      setState(() => _hybridReport = res);
+      showDunesToast(context, '已确认本部门汇报，周日 20:00 将自动汇总推给老板');
+    } catch (e) {
+      if (mounted) {
+        showDunesToast(context, friendlyErrorText(e, fallback: '生成失败'));
+      }
+    } finally {
+      if (mounted) setState(() => _hybridBusy = false);
+    }
   }
 
   Future<void> _handleReviewAction(

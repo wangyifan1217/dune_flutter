@@ -54,7 +54,8 @@ class PaymentInvoiceRow {
 
   bool get invoiceOpen => issueStatus != InvoiceIssueStatus.completed;
 
-  String get displayId => code.trim().isNotEmpty ? code.trim() : (id > 0 ? '#$id' : '—');
+  String get displayId =>
+      code.trim().isNotEmpty ? code.trim() : (id > 0 ? '#$id' : '—');
 
   PaymentInvoiceRow copyWith({
     String? purpose,
@@ -204,18 +205,18 @@ PaymentInvoiceKind classifyPaymentInvoice({
   final tag = tagLabel.trim();
   final blob = '$title $documentKind $proposalType $tag';
 
-  if (_excludeTemplateKeys.contains(template) ||
-      blob.contains('电子报销') ||
-      blob.contains('招待费') ||
-      blob.contains('差旅')) {
-    return PaymentInvoiceKind.other;
-  }
-
   if (tag.contains('发票') || tag.contains('回款')) {
     return PaymentInvoiceKind.invoice;
   }
   if (tag.contains('付款')) {
     return PaymentInvoiceKind.payment;
+  }
+
+  if (_excludeTemplateKeys.contains(template) ||
+      blob.contains('电子报销') ||
+      blob.contains('招待费') ||
+      blob.contains('差旅')) {
+    return PaymentInvoiceKind.other;
   }
 
   final looksInvoice =
@@ -318,8 +319,8 @@ PaymentInvoiceRow applyPaymentInvoiceForm(
     pickPaymentInvoiceText(merged, const [
       'payAccountType',
       'accountType',
-      'paymentType',
-      'payType',
+      'partyType',
+      'counterpartyType',
       'payeeType',
       'accountKind',
       '付款类型',
@@ -349,9 +350,11 @@ PaymentInvoiceRow applyPaymentInvoiceForm(
     'totalAmount',
     'amount',
     'invoiceAmount',
+    'invoiceTotalLimit',
     '申请金额',
   ]);
-  final issued = pickPaymentInvoiceMoney(merged, const [
+  final issued =
+      pickPaymentInvoiceMoney(merged, const [
         'issuedAmount',
         'invoicedAmount',
         'alreadyIssued',
@@ -471,7 +474,7 @@ String normalizePayAccountType(String raw) {
       lower.contains('personal')) {
     return '对私';
   }
-  return text;
+  return '';
 }
 
 InvoiceIssueStatus parseInvoiceIssueStatus({
@@ -481,7 +484,8 @@ InvoiceIssueStatus parseInvoiceIssueStatus({
 }) {
   final text = (explicit ?? '').trim().toLowerCase();
   if (text.isNotEmpty) {
-    if (RegExp(r'complete|done|finish|closed|settled|已完结|已开完|已开具完毕|^完结$').hasMatch(text)) {
+    if (RegExp(r'complete|done|finish|closed|settled|已完结|已开完|已开具完毕|^完结$')
+        .hasMatch(text)) {
       return InvoiceIssueStatus.completed;
     }
     if (RegExp(r'partial|部分').hasMatch(text)) {
@@ -510,17 +514,9 @@ bool isPaymentCompleted(
       normalized == 'DONE') {
     return true;
   }
-  final blob = '${pickPaymentInvoiceText(form, const [
-        'completed',
-        'settled',
-        'finished',
-        'payStatus',
-        'paymentStatus',
-        'closeStatus',
-        '是否完结',
-        '付款状态',
-      ])} $subStatus'
-      .toLowerCase();
+  final blob =
+      '${pickPaymentInvoiceText(form, const ['completed', 'settled', 'finished', 'payStatus', 'paymentStatus', 'closeStatus', '是否完结', '付款状态'])} $subStatus'
+          .toLowerCase();
   if (RegExp(r'true|yes|1|complete|done|settled|已完结|已支付|已付清').hasMatch(blob)) {
     return true;
   }
@@ -541,7 +537,13 @@ Iterable<String> _paymentPayeeSearchTexts(Map<String, dynamic> form) sync* {
       final value = row[key];
       if (value is Map) {
         for (final field in const [
-          'label', 'name', 'value', 'text', 'payee', 'companyName', 'payeeName',
+          'label',
+          'name',
+          'value',
+          'text',
+          'payee',
+          'companyName',
+          'payeeName',
         ]) {
           yield stringifyPaymentInvoiceValue(value[field]);
         }
@@ -552,7 +554,10 @@ Iterable<String> _paymentPayeeSearchTexts(Map<String, dynamic> form) sync* {
   }
 }
 
-bool matchesPaymentInvoiceQuery(PaymentInvoiceRow row, PaymentInvoiceQuery query) {
+bool matchesPaymentInvoiceQuery(
+  PaymentInvoiceRow row,
+  PaymentInvoiceQuery query,
+) {
   if (row.kind != query.kind) return false;
   if (query.id.trim().isNotEmpty &&
       !_contains(row.displayId, query.id) &&
@@ -586,11 +591,13 @@ bool matchesPaymentInvoiceQuery(PaymentInvoiceRow row, PaymentInvoiceQuery query
       row.status.toUpperCase() != query.status.trim().toUpperCase()) {
     return false;
   }
-  if (query.kind == PaymentInvoiceKind.payment && query.completed.trim().isNotEmpty) {
+  if (query.kind == PaymentInvoiceKind.payment &&
+      query.completed.trim().isNotEmpty) {
     final wantDone = query.completed.trim() == 'yes';
     if (row.paymentCompleted != wantDone) return false;
   }
-  if (query.kind == PaymentInvoiceKind.invoice && query.issueStatus.trim().isNotEmpty) {
+  if (query.kind == PaymentInvoiceKind.invoice &&
+      query.issueStatus.trim().isNotEmpty) {
     final want = query.issueStatus.trim().toLowerCase();
     if (want == 'open' && !row.invoiceOpen) return false;
     if (want == 'unissued' && row.issueStatus != InvoiceIssueStatus.unissued) {
@@ -599,17 +606,26 @@ bool matchesPaymentInvoiceQuery(PaymentInvoiceRow row, PaymentInvoiceQuery query
     if (want == 'partial' && row.issueStatus != InvoiceIssueStatus.partial) {
       return false;
     }
-    if (want == 'completed' && row.issueStatus != InvoiceIssueStatus.completed) {
+    if (want == 'completed' &&
+        row.issueStatus != InvoiceIssueStatus.completed) {
       return false;
     }
   }
   if (query.from != null && row.createdAt != null) {
-    final created = DateTime(row.createdAt!.year, row.createdAt!.month, row.createdAt!.day);
+    final created = DateTime(
+      row.createdAt!.year,
+      row.createdAt!.month,
+      row.createdAt!.day,
+    );
     final from = DateTime(query.from!.year, query.from!.month, query.from!.day);
     if (created.isBefore(from)) return false;
   }
   if (query.to != null && row.createdAt != null) {
-    final created = DateTime(row.createdAt!.year, row.createdAt!.month, row.createdAt!.day);
+    final created = DateTime(
+      row.createdAt!.year,
+      row.createdAt!.month,
+      row.createdAt!.day,
+    );
     final to = DateTime(query.to!.year, query.to!.month, query.to!.day);
     if (created.isAfter(to)) return false;
   }
@@ -664,7 +680,8 @@ String stringifyPaymentInvoiceValue(dynamic value) {
   if (value is num || value is bool) return value.toString();
   if (value is Map) {
     final map = Map<String, dynamic>.from(value);
-    final preferred = map['label'] ?? map['name'] ?? map['value'] ?? map['text'];
+    final preferred =
+        map['label'] ?? map['name'] ?? map['value'] ?? map['text'];
     final text = stringifyPaymentInvoiceValue(preferred);
     if (text.isNotEmpty) return text;
   }

@@ -10336,6 +10336,7 @@ class _NativeChatViewState extends State<NativeChatView>
           markdown: m.bodyText,
           payload: m.payload,
           session: widget.session,
+          onForward: () => _forwardMessage(m),
         ),
       );
     }

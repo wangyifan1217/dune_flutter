@@ -28,6 +28,7 @@ import '../hr_performance/native_hr_performance_page.dart';
 import '../payment_invoice/native_payment_invoice_page.dart';
 import '../payment_invoice/payment_invoice_preview.dart';
 import '../payroll/native_payroll_report_page.dart';
+import '../payroll/employee_payroll_page.dart';
 import '../payroll/payroll_report_service.dart';
 import '../reimbursement/native_reimbursement_summary_page.dart';
 import '../reimbursement/reimbursement_summary_service.dart';
@@ -110,6 +111,7 @@ enum _WorkbenchView {
   hrPerformance,
   hrPerformanceLibrary,
   payrollReports,
+  employeePayroll,
   paymentInvoice,
   reimbursementSummary,
 }
@@ -162,7 +164,8 @@ class _NativeQianjiAdminShellState extends State<NativeQianjiAdminShell> {
     _WorkbenchView.kpiPerformance: '月度绩效考评',
     _WorkbenchView.hrPerformance: hrPerformanceTitle,
     _WorkbenchView.hrPerformanceLibrary: '考核配置',
-    _WorkbenchView.payrollReports: '工资报表',
+    _WorkbenchView.payrollReports: '用工成本',
+    _WorkbenchView.employeePayroll: '工资报表',
     _WorkbenchView.paymentInvoice: '付款发票审批',
     _WorkbenchView.reimbursementSummary: '报销汇总',
   };
@@ -232,7 +235,7 @@ class _NativeQianjiAdminShellState extends State<NativeQianjiAdminShell> {
     _canSeeContracts = session.effectiveContractViewAccess;
     _canSeeProposalIntake = session.effectiveProposalIntakeAccess;
     _canSeeKpiPerformance = session.effectiveKpiPerformanceAccess;
-    _canSeePayrollReports = session.effectivePayrollReportAccess;
+    _canSeePayrollReports = false;
     _canSeePaymentInvoice = session.effectivePaymentInvoiceAccess;
   }
 
@@ -282,9 +285,9 @@ class _NativeQianjiAdminShellState extends State<NativeQianjiAdminShell> {
 
   Future<HrPerformanceAccess> _probeHrPerformance(AuthSession session) async {
     try {
-      return await HrPerformanceService(
-        session,
-      ).access().timeout(const Duration(seconds: 8));
+      return await HrPerformanceService(session)
+          .access()
+          .timeout(const Duration(seconds: 8));
     } catch (_) {
       return const HrPerformanceAccess();
     }
@@ -466,9 +469,8 @@ class _NativeQianjiAdminShellState extends State<NativeQianjiAdminShell> {
   Future<bool> _probeProposalIntake(AuthSession session) async {
     final fallback = session.effectiveProposalIntakeAccess;
     try {
-      final access = await ProposalIntakeService(
-        session: session,
-      ).fetchAccess();
+      final access = await ProposalIntakeService(session: session)
+          .fetchAccess();
       return access.view;
     } catch (_) {
       return fallback;
@@ -486,13 +488,12 @@ class _NativeQianjiAdminShellState extends State<NativeQianjiAdminShell> {
   }
 
   Future<bool> _probePayroll(AuthSession session) async {
-    final fallback = session.effectivePayrollReportAccess;
     try {
       final access = await PayrollReportService(session: session).fetchAccess();
       return access.allowed;
     } catch (_) {
-      // 探测暂时失败时保留登录态里的授予。
-      return fallback;
+      // 无法确认服务端授权时不显示受限入口。
+      return false;
     }
   }
 
@@ -812,9 +813,7 @@ class _NativeQianjiAdminShellState extends State<NativeQianjiAdminShell> {
                                 : const SizedBox.shrink(),
                           ),
                           Text(
-                            _isOverview
-                                ? '工作台'
-                                : (_titles[_contentView] ?? ''),
+                            _isOverview ? '工作台' : (_titles[_contentView] ?? ''),
                             style: TextStyle(
                               fontSize: 17,
                               fontWeight: FontWeight.w600,
@@ -839,10 +838,7 @@ class _NativeQianjiAdminShellState extends State<NativeQianjiAdminShell> {
                                         setState(() => _syncTurns += 1);
                                         await _refreshSessionOnEnter();
                                         if (!context.mounted) return;
-                                        showDunesToast(
-                                          context,
-                                          '工作台数据与应用已刷新',
-                                        );
+                                        showDunesToast(context, '工作台数据与应用已刷新');
                                       },
                                       borderRadius: BorderRadius.circular(18),
                                       hoverColor: Colors.transparent,
@@ -1035,7 +1031,15 @@ class _NativeQianjiAdminShellState extends State<NativeQianjiAdminShell> {
           session: _session,
           onChromeChanged: _onTaskChrome,
         );
+      case _WorkbenchView.employeePayroll:
+        if (_canSeePayrollReports != true || _session.isExternalUser) {
+          return const Center(child: Text('无权访问工资报表'));
+        }
+        return EmployeePayrollPage(session: _session);
       case _WorkbenchView.payrollReports:
+        if (_canSeePayrollReports != true || _session.isExternalUser) {
+          return const Center(child: Text('无权访问用工成本'));
+        }
         return NativePayrollReportPage(
           key: const ValueKey<String>('workbench-payroll-reports'),
           session: _session,
@@ -1211,12 +1215,21 @@ class _NativeQianjiAdminShellState extends State<NativeQianjiAdminShell> {
         ),
       if (!_session.isExternalUser && _canSeePayrollReports == true)
         _WorkbenchTile(
-          title: '工资报表',
-          subtitle: '按月同步 · 查询与导出',
+          title: '用工成本',
+          subtitle: '薪人薪事同步 · 查询与导出',
           icon: Icons.payments_outlined,
           color: DunesColors.resolve(context, const Color(0xFF3D7A8C)),
           enabled: true,
           onTap: () => _open(_WorkbenchView.payrollReports),
+        ),
+      if (!_session.isExternalUser && _canSeePayrollReports == true)
+        _WorkbenchTile(
+          title: '工资报表',
+          subtitle: '工资 · 奖惩 · 导入记录',
+          icon: Icons.receipt_long_outlined,
+          color: DunesColors.resolve(context, _themePurple),
+          enabled: true,
+          onTap: () => _open(_WorkbenchView.employeePayroll),
         ),
     ];
 
@@ -1333,7 +1346,9 @@ class _NativeQianjiAdminShellState extends State<NativeQianjiAdminShell> {
                 ];
 
                 return ListView(
-                  key: const PageStorageKey<String>('workbench-overview-scroll'),
+                  key: const PageStorageKey<String>(
+                    'workbench-overview-scroll',
+                  ),
                   controller: _overviewScroll,
                   primary: false,
                   physics: const ClampingScrollPhysics(),
@@ -1593,9 +1608,7 @@ class _NativeQianjiAdminShellState extends State<NativeQianjiAdminShell> {
           ),
           boxShadow: [
             BoxShadow(
-              color: isDark
-                  ? const Color(0x28000000)
-                  : const Color(0x0E583EA8),
+              color: isDark ? const Color(0x28000000) : const Color(0x0E583EA8),
               blurRadius: 22,
               offset: const Offset(0, 6),
             ),
@@ -1984,10 +1997,7 @@ class _WorkbenchSection extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 15.5,
                   fontWeight: FontWeight.w700,
-                  color: DunesColors.resolve(
-                    context,
-                    const Color(0xFF1D1D1F),
-                  ),
+                  color: DunesColors.resolve(context, const Color(0xFF1D1D1F)),
                   letterSpacing: -0.2,
                 ),
               ),
@@ -2042,7 +2052,9 @@ class _WorkbenchSection extends StatelessWidget {
               perRow = width < 520 ? 1 : 2;
             } else if (width < 560) {
               perRow = 2;
-            } else if (width < 920 || children.length <= 3 || children.length == 6) {
+            } else if (width < 920 ||
+                children.length <= 3 ||
+                children.length == 6) {
               perRow = 3;
             } else {
               perRow = 4;
@@ -2122,9 +2134,7 @@ class _WorkbenchCardState extends State<_WorkbenchCard> {
       child: Opacity(
         opacity: opacity,
         child: AnimatedSlide(
-          offset: _hovered && !_pressed
-              ? const Offset(0, -0.04)
-              : Offset.zero,
+          offset: _hovered && !_pressed ? const Offset(0, -0.04) : Offset.zero,
           duration: const Duration(milliseconds: 140),
           curve: Curves.easeOutCubic,
           child: AnimatedScale(
@@ -2197,9 +2207,7 @@ class _WorkbenchCardState extends State<_WorkbenchCard> {
                     boxShadow: [
                       BoxShadow(
                         color: _hovered
-                            ? tile.color.withValues(
-                                alpha: isDark ? 0.18 : 0.12,
-                              )
+                            ? tile.color.withValues(alpha: isDark ? 0.18 : 0.12)
                             : (isDark
                                   ? const Color(0x20000000)
                                   : const Color(0x09583EA8)),

@@ -69,8 +69,7 @@ class Tag4Service {
   /// 轻量拉取入口卡片所需的当月摘要（带静默容错）。
   Future<Tag4EntrySummary> loadEntrySummary() async {
     final now = DateTime.now();
-    final monthKey =
-        '${now.year}-${now.month.toString().padLeft(2, '0')}';
+    final monthKey = '${now.year}-${now.month.toString().padLeft(2, '0')}';
     final snap = await loadMonth(monthKey: monthKey);
     return Tag4EntrySummary(
       monthLabel: snap.monthLabel,
@@ -79,6 +78,7 @@ class Tag4Service {
       grade: snap.grade,
       coefficient: snap.coefficient,
       rewardPenaltyNet: snap.rewardPenaltyNet,
+      hasRewardSource: snap.hasRewardSource,
       taskOnTimeRate: snap.taskOnTimeRate,
     );
   }
@@ -88,12 +88,10 @@ class Tag4Service {
     final parsed = _parseMonth(monthKey);
     final totalDays = DateTime(parsed.year, parsed.month + 1, 0).day;
     final now = DateTime.now();
-    final isCurrentMonth =
-        now.year == parsed.year && now.month == parsed.month;
+    final isCurrentMonth = now.year == parsed.year && now.month == parsed.month;
     final todayDay = isCurrentMonth ? now.day.clamp(1, totalDays) : totalDays;
     final monthLabel = '${parsed.year}年${parsed.month}月';
-    final yearmo =
-        '${parsed.year}${parsed.month.toString().padLeft(2, '0')}';
+    final yearmo = '${parsed.year}${parsed.month.toString().padLeft(2, '0')}';
 
     final userName = (session.displayName ?? '').trim().isNotEmpty
         ? session.displayName!.trim()
@@ -118,8 +116,18 @@ class Tag4Service {
         _safe<List<NativeContact>>(() => _loadContactsCached())
       else
         Future<Object?>.value(null),
+      if (resolvedAccess.canViewPersonal)
+        _safe<Map<String, dynamic>>(
+          () => PayslipService(session).personalPayroll(monthKey),
+        )
+      else
+        Future<Object?>.value(null),
     ]);
 
+    final personalPayroll = probe[4] as Map<String, dynamic>?;
+    final importedAmounts = personalPayroll?['amounts'] is Map
+        ? Map<String, dynamic>.from(personalPayroll!['amounts'] as Map)
+        : null;
     final meMap = probe[0] as Map<String, dynamic>?;
     final mineTasks = (probe[1] as TaskListPage?)?.items ?? const <TaskItem>[];
     final teamSnap = probe[2] as WorkProfileTeamSnapshot?;
@@ -170,37 +178,71 @@ class Tag4Service {
       if (hrRecords.isNotEmpty) '绩效考核',
       if (mineTasks.isNotEmpty || teamTasks.isNotEmpty || allTasks.isNotEmpty)
         '千机任务',
-      if (payrollTable != null && payrollTable.rows.isNotEmpty) '工资报表',
+      if (payrollTable != null && payrollTable.rows.isNotEmpty) '用工成本',
+      if (importedAmounts != null) '导入工资',
+      if (personalPayroll != null) '导入奖惩',
     ];
 
     // 2. 解析当前员工的真实工作画像 + 绩效 + 工资条
     final myProfile = _extractMyProfile(meMap, teamSnap, userName);
     final myHrRecord = _findMyHrRecord(hrRecords, userName);
     final parsedPayrolls = _parsePayrollRows(payrollTable);
-    final myPayroll = _findPayrollByName(parsedPayrolls, userName);
+    final myPayroll = importedAmounts == null
+        ? null
+        : _ParsedPayrollRow(
+            name: userName,
+            department: session.departmentName,
+            netSalary: _toDouble(importedAmounts['实发金额']),
+            grossSalary:
+                const [
+                  '基本工资',
+                  '绩效工资',
+                  '交通补贴',
+                  '差旅补贴',
+                  '社保补贴',
+                  '通讯补贴',
+                  '全勤奖励',
+                  '岗位津贴',
+                  '其他应发',
+                ].fold<double>(
+                  0,
+                  (sum, key) => sum + _toDouble(importedAmounts[key]),
+                ),
+            bonusTotal: 0,
+            penaltyTotal: 0,
+            items: const [],
+          );
 
     final grade = _resolveGrade(myHrRecord, myProfile);
     final coefficient = _resolveCoefficient(myHrRecord, grade);
     final taskOnTimeRate = _calcOnTimeRate(
       total: myProfile?.taskTotal ?? mineTasks.length,
-      completed: myProfile?.taskCompleted ??
-          mineTasks.where((t) => t.status == 'done' || t.progressPct >= 100).length,
-      overdue: myProfile?.taskOverdue ??
-          mineTasks.where((t) => t.overdue).length,
+      completed:
+          myProfile?.taskCompleted ??
+          mineTasks
+              .where((t) => t.status == 'done' || t.progressPct >= 100)
+              .length,
+      overdue:
+          myProfile?.taskOverdue ?? mineTasks.where((t) => t.overdue).length,
     );
 
     final salaryItems = _buildPersonalSalaryItems(myPayroll);
     final rewardPenaltyRecords = _buildPersonalRewardPenalties(
       myHrRecord: myHrRecord,
-      myPayroll: myPayroll,
+      importedRows: (personalPayroll?['rewards'] as List? ?? const [])
+          .whereType<Map>()
+          .map((row) => Map<String, dynamic>.from(row))
+          .toList(),
       monthKey: monthKey,
     );
-    final rewardPenaltyNet = rewardPenaltyRecords.fold<double>(
-      0,
-      (sum, r) =>
-          sum + (r.kind == RewardPenaltyKind.reward ? r.amount : -r.amount),
-    );
-    final hasPayrollData = myPayroll != null && myPayroll.netSalary > 0;
+    final rewardPenaltyNet = rewardPenaltyRecords
+        .where((r) => r.isMonetary)
+        .fold<double>(
+          0,
+          (sum, r) =>
+              sum + (r.kind == RewardPenaltyKind.reward ? r.amount : -r.amount),
+        );
+    final hasPayrollData = importedAmounts != null;
     final netSalary = myPayroll?.netSalary ?? 0;
     final grossSalary = myPayroll?.grossSalary ?? 0;
 
@@ -236,8 +278,7 @@ class Tag4Service {
     final teamMembers = _resolveTeamMembers(
       directory: directory,
       teamPeople: teamSnap?.people ?? const <WorkProfileSafePerson>[],
-      myDepartment:
-          myProfile?.departmentName ?? session.departmentName,
+      myDepartment: myProfile?.departmentName ?? session.departmentName,
     );
 
     final pendingDecisions = _buildPendingDecisions(hrRecords, monthKey);
@@ -300,6 +341,7 @@ class Tag4Service {
       todayDay: todayDay,
       isLiveData: true,
       hasPayrollData: hasPayrollData,
+      hasRewardSource: personalPayroll != null,
       loadedSources: loadedSources,
       access: resolvedAccess,
       userName: userName,
@@ -309,9 +351,7 @@ class Tag4Service {
       grossSalary: grossSalary,
       netSalary: netSalary,
       rewardPenaltyNet: rewardPenaltyNet,
-      payrollStatus: hasPayrollData
-          ? '已同步 $monthLabel 工资报表'
-          : '本月工资报表待同步',
+      payrollStatus: hasPayrollData ? '已同步 $monthLabel 工资' : '本月工资待导入',
       taskOnTimeRate: taskOnTimeRate,
       personalTags: personalTags,
       dimensions: personalDimensions,
@@ -365,11 +405,7 @@ class Tag4Service {
     required bool canExec,
     required bool canManager,
   }) async {
-    final scopes = <String>[
-      if (canExec) 'all',
-      if (canManager) 'team',
-      'mine',
-    ];
+    final scopes = <String>[if (canExec) 'all', if (canManager) 'team', 'mine'];
     for (final scope in scopes) {
       try {
         final list = await _hrPerf.records(monthKey, scope);
@@ -410,20 +446,39 @@ class Tag4Service {
     WorkProfileTeamSnapshot? teamSnap,
     String userName,
   ) {
-    if (meMap != null && meMap.isNotEmpty) {
-      final personRaw = meMap['person'] ?? meMap['profile'] ?? meMap;
-      if (personRaw is Map) {
-        final p = WorkProfileSafePerson.fromJson(
-          Map<String, dynamic>.from(personRaw),
-        );
-        if (p.userId != 0 || p.name.isNotEmpty || p.taskTotal > 0) {
+    if (teamSnap != null) {
+      for (final p in teamSnap.people) {
+        if (p.userId == session.userId ||
+            (userName.isNotEmpty && p.name.trim() == userName)) {
           return p;
         }
       }
     }
-    if (teamSnap != null) {
-      for (final p in teamSnap.people) {
-        if (p.userId == session.userId || p.name.trim() == userName) {
+    if (meMap != null && meMap.isNotEmpty) {
+      final personRaw = meMap['person'] ?? meMap['profile'] ?? meMap;
+      if (personRaw is Map) {
+        final merged = Map<String, dynamic>.from(personRaw);
+        final statsRaw = meMap['stats'];
+        if (statsRaw is Map) {
+          for (final entry in statsRaw.entries) {
+            merged.putIfAbsent('${entry.key}', () => entry.value);
+            if ((merged['${entry.key}'] == null ||
+                    merged['${entry.key}'] == 0) &&
+                entry.value != null) {
+              merged['${entry.key}'] = entry.value;
+            }
+          }
+        }
+        if ((merged['name'] ?? '').toString().trim().isEmpty &&
+            (merged['displayName'] ?? '').toString().trim().isNotEmpty) {
+          merged['name'] = merged['displayName'];
+        }
+        final p = WorkProfileSafePerson.fromJson(merged);
+        if (p.userId != 0 ||
+            p.name.isNotEmpty ||
+            p.taskTotal > 0 ||
+            p.meetings > 0 ||
+            p.minutesGenerated > 0) {
           return p;
         }
       }
@@ -473,7 +528,7 @@ class Tag4Service {
     required int completed,
     required int overdue,
   }) {
-    if (total <= 0) return 100;
+    if (total <= 0) return 0;
     final onTime = math.max(0, total - overdue);
     return ((onTime / total) * 100).round().clamp(0, 100);
   }
@@ -495,41 +550,45 @@ class Tag4Service {
     final approvalTotal = profile?.approvalTotal ?? 0;
     final approvalPending = profile?.approvalPending ?? 0;
     final approvalScore = approvalTotal == 0
-        ? 85
+        ? 0
         : (((approvalTotal - approvalPending) / approvalTotal) * 100)
               .round()
-              .clamp(60, 100);
+              .clamp(0, 100);
     final kbDocs = profile?.knowledgeDocuments ?? 0;
     final kbRefs = profile?.knowledgeReferences ?? 0;
-    final kbScore = (68 + kbDocs * 6 + kbRefs * 2).clamp(60, 100);
+    final kbScore = (kbDocs * 6 + kbRefs * 2).clamp(0, 100);
     final meetings = profile?.meetings ?? 0;
     final minutes = profile?.minutesGenerated ?? 0;
     final aiScore = meetings == 0
-        ? (72 + minutes * 5).clamp(65, 98)
-        : (70 + ((minutes / math.max(1, meetings)) * 30).round()).clamp(65, 100);
+        ? 0
+        : ((minutes / meetings) * 100).round().clamp(0, 100);
 
     return <Tag4DimensionScore>[
       Tag4DimensionScore(
         name: '任务交付力',
         score: taskOnTimeRate,
+        hasData: taskTotal > 0,
         hint: '本月任务 $taskTotal 项 · 已完成 $taskDone 项 · 按期率 $taskOnTimeRate%',
         color: const Color(0xFF7B5CD8),
       ),
       Tag4DimensionScore(
         name: '协同响应力',
         score: approvalScore,
+        hasData: approvalTotal > 0,
         hint: '参与审批 $approvalTotal 笔 · 待处理 $approvalPending 笔',
         color: const Color(0xFF3B6E96),
       ),
       Tag4DimensionScore(
         name: '知识沉淀力',
         score: kbScore,
+        hasData: kbDocs > 0 || kbRefs > 0,
         hint: '沉淀知识文档 $kbDocs 篇 · 被引用 $kbRefs 次',
         color: const Color(0xFF2F8F7E),
       ),
       Tag4DimensionScore(
         name: 'AI 提效力',
         score: aiScore,
+        hasData: meetings > 0,
         hint: '会议 $meetings 场 · AI 纪要生成 $minutes 份',
         color: const Color(0xFFB07A2B),
       ),
@@ -588,8 +647,8 @@ class Tag4Service {
       final bonus = _toDouble(bonusKey == null ? null : row[bonusKey]);
       final social = _toDouble(socialKey == null ? null : row[socialKey]).abs();
       final tax = _toDouble(taxKey == null ? null : row[taxKey]).abs();
-      final penalty =
-          _toDouble(penaltyKey == null ? null : row[penaltyKey]).abs();
+      final penalty = _toDouble(penaltyKey == null ? null : row[penaltyKey])
+          .abs();
 
       // 收集原始数值列以便详情展示
       final extraItems = <Tag4SalaryItem>[];
@@ -668,7 +727,9 @@ class Tag4Service {
         _ParsedPayrollRow(
           name: name,
           department: dept,
-          netSalary: net > 0 ? net : math.max(0, gross - social - tax - penalty),
+          netSalary: net > 0
+              ? net
+              : math.max(0, gross - social - tax - penalty),
           grossSalary: gross > 0 ? gross : net,
           bonusTotal: bonus,
           penaltyTotal: penalty,
@@ -679,17 +740,6 @@ class Tag4Service {
     return out;
   }
 
-  _ParsedPayrollRow? _findPayrollByName(
-    List<_ParsedPayrollRow> rows,
-    String name,
-  ) {
-    final target = name.trim();
-    for (final row in rows) {
-      if (row.name == target) return row;
-    }
-    return null;
-  }
-
   List<Tag4SalaryItem> _buildPersonalSalaryItems(_ParsedPayrollRow? payroll) {
     if (payroll == null) return const <Tag4SalaryItem>[];
     return payroll.items;
@@ -697,65 +747,64 @@ class Tag4Service {
 
   List<Tag4RewardPenaltyRecord> _buildPersonalRewardPenalties({
     required HrPerformanceRecord? myHrRecord,
-    required _ParsedPayrollRow? myPayroll,
+    required List<Map<String, dynamic>> importedRows,
     required String monthKey,
   }) {
     final list = <Tag4RewardPenaltyRecord>[];
-    if (myHrRecord != null) {
+    for (final row in importedRows) {
+      final monetary = row['amount'] != null;
+      list.add(
+        Tag4RewardPenaltyRecord(
+          id: 'import-${row['id']}',
+          date: '${row['date'] ?? monthKey}',
+          title: '${row['item_name'] ?? '奖惩记录'}',
+          kind: row['kind'] == '惩罚'
+              ? RewardPenaltyKind.penalty
+              : RewardPenaltyKind.reward,
+          amount: monetary ? _toDouble(row['amount']).abs() : 0,
+          valueType: monetary
+              ? RewardPenaltyValueType.money
+              : RewardPenaltyValueType.text,
+          sourceValue: '${row['amount_text'] ?? ''}',
+          category: monetary ? '现金奖惩' : '文字奖惩',
+          refCode: 'IMP-${row['import_job_id']}',
+          detail: '${row['reason'] ?? ''}',
+          issuer: 'HR 奖惩导入',
+        ),
+      );
+    }
+    if (myHrRecord != null && myHrRecord.scoresVisible) {
       for (var i = 0; i < myHrRecord.bonuses.length; i++) {
         final b = myHrRecord.bonuses[i];
-        final amount = _toDouble(b['amount'] ?? b['points'] ?? b['score']);
-        final isPenalty = amount < 0 || '${b['type'] ?? ''}'.contains('扣');
+        // HR bonuses represent assessment adjustments; never mix them into cash.
+        final points = _toDouble(b['points'] ?? b['score'] ?? b['amount']);
+        final isPenalty = points < 0 || '${b['type'] ?? ''}'.contains('扣');
+        final date = '${b['at'] ?? b['createdAt'] ?? monthKey}';
         list.add(
           Tag4RewardPenaltyRecord(
-            id: 'hr-b-$i',
-            date: '${b['createdAt'] ?? monthKey}'.substring(
-              0,
-              math.min(10, '${b['createdAt'] ?? monthKey}'.length),
-            ),
-            title: '${b['title'] ?? b['reason'] ?? '绩效奖惩项'}',
+            id: 'hr-${myHrRecord.id}-$i',
+            date: date.substring(0, math.min(10, date.length)),
+            title: '${b['name'] ?? b['title'] ?? b['reason'] ?? '绩效调整'}',
             kind: isPenalty
                 ? RewardPenaltyKind.penalty
                 : RewardPenaltyKind.reward,
-            amount: amount.abs(),
-            category: '${b['category'] ?? '绩效考核'}',
+            amount: points.abs(),
+            valueType: RewardPenaltyValueType.points,
+            category: myHrRecord.released ? '绩效加扣分' : '绩效加扣分 · 未发布',
             refCode: 'HR-${myHrRecord.id}-$i',
-            detail: '${b['detail'] ?? b['reason'] ?? '来源于沙丘 HR 绩效考核记录'}',
+            detail:
+                '${b['source'] ?? b['detail'] ?? b['reason'] ?? '来源于绩效考核记录'}',
             issuer: '${b['byName'] ?? '绩效考核流程'}',
           ),
         );
       }
     }
-    if (myPayroll != null && myPayroll.bonusTotal > 0 && list.isEmpty) {
-      list.add(
-        Tag4RewardPenaltyRecord(
-          id: 'pay-bonus',
-          date: monthKey,
-          title: '本月工资报表奖金与激励项',
-          kind: RewardPenaltyKind.reward,
-          amount: myPayroll.bonusTotal,
-          category: '工资报表',
-          refCode: 'PAY-$monthKey',
-          detail: '已同步至当月工资报表奖金/补贴栏位。',
-          issuer: '薪酬核算同步',
-        ),
-      );
+    String sortDate(String date) {
+      final parts = date.replaceAll('/', '-').split('-');
+      return parts.map((part) => part.padLeft(2, '0')).join('-');
     }
-    if (myPayroll != null && myPayroll.penaltyTotal > 0) {
-      list.add(
-        Tag4RewardPenaltyRecord(
-          id: 'pay-penalty',
-          date: monthKey,
-          title: '本月工资报表扣减项',
-          kind: RewardPenaltyKind.penalty,
-          amount: myPayroll.penaltyTotal,
-          category: '工资报表',
-          refCode: 'PAY-DED-$monthKey',
-          detail: '已同步至当月工资报表扣减栏位。',
-          issuer: '薪酬核算同步',
-        ),
-      );
-    }
+
+    list.sort((a, b) => sortDate(b.date).compareTo(sortDate(a.date)));
     return list;
   }
 
@@ -781,7 +830,8 @@ class Tag4Service {
     for (var i = 0; i < tasks.length && items.length < maxCount; i++) {
       final t = tasks[i];
       final start = t.startAt ?? monthStart;
-      final end = t.dueAt ?? t.completedAt ?? start.add(const Duration(days: 5));
+      final end =
+          t.dueAt ?? t.completedAt ?? start.add(const Duration(days: 5));
       if (end.isBefore(monthStart) || start.isAfter(monthEnd)) continue;
 
       final startDay = start.isBefore(monthStart)
@@ -863,6 +913,7 @@ class Tag4Service {
       acc.taskCompleted = p.taskCompleted;
       acc.taskOverdue = p.taskOverdue;
       acc.kbDocs = p.knowledgeDocuments;
+      acc.profile = p;
     }
 
     for (final r in hrRecords) {
@@ -890,63 +941,71 @@ class Tag4Service {
       acc.rewardPenaltyNet = pay.bonusTotal - pay.penaltyTotal;
     }
 
-    return byName.values.map((acc) {
-      final contact =
-          (acc.userId > 0 ? contactById[acc.userId] : null) ??
-          contactByName[acc.name];
-      final resolvedUserId =
-          acc.userId > 0 ? acc.userId : (contact?.userId ?? acc.name.hashCode);
-      final onTime = _calcOnTimeRate(
-        total: acc.taskTotal,
-        completed: acc.taskCompleted,
-        overdue: acc.taskOverdue,
-      );
-      final grade = acc.grade.isEmpty ? '待评' : acc.grade;
-      final coef = acc.coefficient ?? _resolveCoefficient(null, grade);
-      final needsAttention =
-          acc.taskOverdue >= 2 || acc.warningsCount > 0 || grade == 'C';
-      final tags = <String>[
-        if (onTime >= 90 && acc.taskTotal > 0) '交付稳健',
-        if (acc.kbDocs > 0) '知识沉淀',
-        if (grade == 'S' || grade == 'A+') '高潜激励',
-        if (needsAttention) '需关注',
-        if (acc.stageLabel.isNotEmpty) acc.stageLabel,
-      ];
-      return Tag4TeamMember(
-        id: acc.id.isEmpty ? 'm-${acc.name}' : acc.id,
-        userId: resolvedUserId,
-        name: acc.name,
-        role: acc.role.isEmpty
-            ? ((contact?.primaryRole ?? '').isNotEmpty
-                  ? contact!.primaryRole
-                  : '团队成员')
-            : acc.role,
-        department: acc.department.isEmpty
-            ? ((contact?.department ?? '').isNotEmpty
-                  ? contact!.department!
-                  : '未分配部门')
-            : acc.department,
-        grade: grade,
-        coefficient: coef,
-        netSalary: acc.netSalary,
-        rewardPenaltyNet: acc.rewardPenaltyNet,
-        onTimeRate: onTime,
-        tags: tags.isEmpty ? const <String>['组织成员'] : tags.take(3).toList(),
-        highlight: acc.taskTotal > 0
-            ? '本月任务 ${acc.taskTotal} 项，已完成 ${acc.taskCompleted} 项，按期率 $onTime%。'
-            : (acc.stageLabel.isNotEmpty
-                  ? '绩效考核状态：${acc.stageLabel}'
-                  : '已同步至沙丘组织名录'),
-        needsAttention: needsAttention,
-        recentRecord: acc.rewardPenaltyNet > 0
-            ? '激励 +¥${acc.rewardPenaltyNet.round()}'
-            : (acc.rewardPenaltyNet < 0
-                  ? '扣减 -¥${acc.rewardPenaltyNet.abs().round()}'
-                  : '本月无奖惩变动'),
-        avatarPreset: contact?.avatarPreset,
-        avatarObjectKey: contact?.avatarObjectKey,
-      );
-    }).toList(growable: false);
+    return byName.values
+        .map((acc) {
+          final contact =
+              (acc.userId > 0 ? contactById[acc.userId] : null) ??
+              contactByName[acc.name];
+          final resolvedUserId = acc.userId > 0
+              ? acc.userId
+              : (contact?.userId ?? acc.name.hashCode);
+          final onTime = _calcOnTimeRate(
+            total: acc.taskTotal,
+            completed: acc.taskCompleted,
+            overdue: acc.taskOverdue,
+          );
+          final grade = acc.grade.isEmpty ? '待评' : acc.grade;
+          final coef = acc.coefficient ?? _resolveCoefficient(null, grade);
+          final needsAttention =
+              acc.taskOverdue >= 2 || acc.warningsCount > 0 || grade == 'C';
+          final tags = <String>[
+            if (onTime >= 90 && acc.taskTotal > 0) '交付稳健',
+            if (acc.kbDocs > 0) '知识沉淀',
+            if (grade == 'S' || grade == 'A+') '高潜激励',
+            if (needsAttention) '需关注',
+            if (acc.stageLabel.isNotEmpty) acc.stageLabel,
+          ];
+          return Tag4TeamMember(
+            id: acc.id.isEmpty ? 'm-${acc.name}' : acc.id,
+            userId: resolvedUserId,
+            name: acc.name,
+            role: acc.role.isEmpty
+                ? ((contact?.primaryRole ?? '').isNotEmpty
+                      ? contact!.primaryRole
+                      : '团队成员')
+                : acc.role,
+            department: acc.department.isEmpty
+                ? ((contact?.department ?? '').isNotEmpty
+                      ? contact!.department!
+                      : '未分配部门')
+                : acc.department,
+            grade: grade,
+            coefficient: coef,
+            netSalary: acc.netSalary,
+            rewardPenaltyNet: acc.rewardPenaltyNet,
+            onTimeRate: onTime,
+            dimensions: _buildDimensions(
+              profile: acc.profile,
+              tasks: const [],
+              taskOnTimeRate: onTime,
+            ),
+            tags: tags.isEmpty ? const <String>['组织成员'] : tags.take(3).toList(),
+            highlight: acc.taskTotal > 0
+                ? '本月任务 ${acc.taskTotal} 项，已完成 ${acc.taskCompleted} 项，按期率 $onTime%。'
+                : (acc.stageLabel.isNotEmpty
+                      ? '绩效考核状态：${acc.stageLabel}'
+                      : '已同步至沙丘组织名录'),
+            needsAttention: needsAttention,
+            recentRecord: acc.rewardPenaltyNet > 0
+                ? '激励 +¥${acc.rewardPenaltyNet.round()}'
+                : (acc.rewardPenaltyNet < 0
+                      ? '扣减 -¥${acc.rewardPenaltyNet.abs().round()}'
+                      : '本月无奖惩变动'),
+            avatarPreset: contact?.avatarPreset,
+            avatarObjectKey: contact?.avatarObjectKey,
+          );
+        })
+        .toList(growable: false);
   }
 
   List<Tag4TeamMember> _resolveTeamMembers({
@@ -1161,7 +1220,9 @@ class Tag4Service {
     ];
     for (var i = 0; i < departments.length && i < 6; i++) {
       final d = departments[i];
-      final deptRecords = hrRecords.where((r) => r.department == d.name).toList();
+      final deptRecords = hrRecords
+          .where((r) => r.department == d.name)
+          .toList();
       final doneCount = deptRecords.where((r) => r.released).length;
       final progress = deptRecords.isEmpty
           ? 0.65
@@ -1172,8 +1233,10 @@ class Tag4Service {
           category: '部门交付',
           department: d.name,
           title: '${d.name} · 月度目标与绩效推进',
-          ownerLabel: '${d.headcount}人 · 均系 ${d.avgCoefficient.toStringAsFixed(2)}',
-          detail: '${d.headcount} 人 · 平均绩效系数 ${d.avgCoefficient.toStringAsFixed(2)} · 部门标签「${d.topTag}」',
+          ownerLabel:
+              '${d.headcount}人 · 均系 ${d.avgCoefficient.toStringAsFixed(2)}',
+          detail:
+              '${d.headcount} 人 · 平均绩效系数 ${d.avgCoefficient.toStringAsFixed(2)} · 部门标签「${d.topTag}」',
           startDay: 1,
           endDay: math.min(totalDays, 24 + (i % 5)),
           progress: progress,
@@ -1290,6 +1353,7 @@ class Tag4EntrySummary {
     required this.monthLabel,
     required this.netSalary,
     required this.hasPayrollData,
+    this.hasRewardSource = false,
     required this.grade,
     required this.coefficient,
     required this.rewardPenaltyNet,
@@ -1299,6 +1363,7 @@ class Tag4EntrySummary {
   final String monthLabel;
   final double netSalary;
   final bool hasPayrollData;
+  final bool hasRewardSource;
   final String grade;
   final double coefficient;
   final double rewardPenaltyNet;
@@ -1341,6 +1406,7 @@ class _MemberAccumulator {
   int taskCompleted = 0;
   int taskOverdue = 0;
   int kbDocs = 0;
+  WorkProfileSafePerson? profile;
   String stageLabel = '';
   int warningsCount = 0;
 }

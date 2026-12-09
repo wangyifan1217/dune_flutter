@@ -2,6 +2,10 @@ package nova.dunes.dunes_app
 
 import android.content.Intent
 import android.content.Context
+import android.content.pm.PackageManager
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
+import android.os.CancellationSignal
 import com.psyche.kelivo.workspace.WorkspacePlugin
 import com.psyche.kelivo.DeviceLocalToolsHandler
 import com.psyche.kelivo.background.TurtleBackgroundRuntime
@@ -95,6 +99,69 @@ class MainActivity : FlutterActivity() {
             it.configure(flutterEngine.dartExecutor.binaryMessenger)
             it.receiveConversation(intent)
         }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.dunes.app/biometric")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "canAuthenticate" -> {
+                        val can = when {
+                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
+                                val bm = getSystemService(BiometricManager::class.java)
+                                bm?.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) ==
+                                    BiometricManager.BIOMETRIC_SUCCESS
+                            }
+                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
+                                @Suppress("DEPRECATION")
+                                val bm = getSystemService(BiometricManager::class.java)
+                                @Suppress("DEPRECATION")
+                                bm?.canAuthenticate() == BiometricManager.BIOMETRIC_SUCCESS
+                            }
+                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.P -> {
+                                packageManager.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT)
+                            }
+                            else -> false
+                        }
+                        result.success(can)
+                    }
+                    "authenticate" -> {
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        val reason = call.argument<String>("reason") ?: "验证身份以查看薪资明细"
+                        val replied = java.util.concurrent.atomic.AtomicBoolean(false)
+                        fun finish(ok: Boolean) {
+                            if (replied.compareAndSet(false, true)) {
+                                mainHandler.post { result.success(ok) }
+                            }
+                        }
+                        try {
+                            val prompt = BiometricPrompt.Builder(this)
+                                .setTitle("身份验证")
+                                .setSubtitle(reason)
+                                .setNegativeButton("取消", mainExecutor) { _, _ -> finish(false) }
+                                .build()
+                            prompt.authenticate(
+                                CancellationSignal(),
+                                mainExecutor,
+                                object : BiometricPrompt.AuthenticationCallback() {
+                                    override fun onAuthenticationSucceeded(res: BiometricPrompt.AuthenticationResult?) {
+                                        finish(true)
+                                    }
+                                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                                        finish(false)
+                                    }
+                                    override fun onAuthenticationFailed() {
+                                        // Wait for system prompt retry or error/cancel.
+                                    }
+                                }
+                            )
+                        } catch (_: Exception) {
+                            finish(false)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dunes/attendance_wifi")
             .setMethodCallHandler { call, result ->
                 if (call.method != "currentNetwork") {

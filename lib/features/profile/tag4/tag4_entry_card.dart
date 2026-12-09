@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/theme/dunes_theme.dart';
 import '../../auth/auth_session.dart';
 import 'tag4_models.dart';
+import 'tag4_privacy_lock.dart';
 import 'tag4_service.dart';
 
 /// 「我的」板块中的「标签四」高级入口卡片：
@@ -24,7 +27,8 @@ class Tag4EntryCard extends StatefulWidget {
   State<Tag4EntryCard> createState() => _Tag4EntryCardState();
 }
 
-class _Tag4EntryCardState extends State<Tag4EntryCard> {
+class _Tag4EntryCardState extends State<Tag4EntryCard>
+    with WidgetsBindingObserver {
   bool _hovered = false;
   bool _pressed = false;
   bool _masked = true;
@@ -34,7 +38,48 @@ class _Tag4EntryCardState extends State<Tag4EntryCard> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadLiveSummary();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      final session = widget.session;
+      if (session != null) {
+        Tag4PrivacyLockStore.lock(session.userId);
+      }
+      if (mounted && !_masked) {
+        setState(() => _masked = true);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  Future<void> _toggleMask() async {
+    HapticFeedback.selectionClick();
+    if (!_masked) {
+      setState(() => _masked = true);
+      return;
+    }
+    final session = widget.session;
+    if (session == null) {
+      setState(() => _masked = false);
+      return;
+    }
+    final unlocked = await verifyOrSetupTag4PrivacyLock(
+      context,
+      session: session,
+    );
+    if (!mounted || !unlocked) return;
+    setState(() => _masked = false);
+    unawaited(_loadLiveSummary());
   }
 
   Future<void> _loadLiveSummary() async {
@@ -70,17 +115,31 @@ class _Tag4EntryCardState extends State<Tag4EntryCard> {
     final rpText = _masked
         ? '¥****'
         : (summary == null
-              ? (_loading ? '同步中...' : '¥0')
-              : formatTag4Currency(
+              ? (_loading ? '同步中...' : '待同步')
+              : summary.hasRewardSource
+              ? formatTag4Currency(
                   summary.rewardPenaltyNet,
                   masked: false,
                   showSign: true,
-                ));
+                )
+              : '待同步');
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final scale = _pressed ? 0.985 : (_hovered ? 1.006 : 1.0);
     final borderColor = _hovered
         ? const Color(0xFFC5AEFF).withValues(alpha: 0.55)
         : const Color(0xFFB69BFF).withValues(alpha: isDark ? 0.30 : 0.24);
+
+    final scope = widget.session?.effectiveTag4Scope ?? 'self';
+    final badgeText = switch (scope) {
+      'all' => '三视角 · 工资奖惩',
+      'team' => '双视角 · 工资奖惩',
+      _ => '工资 · 绩效奖惩',
+    };
+    final subtitleText = switch (scope) {
+      'all' => '员工本人 · 主管团队 · 公司视角',
+      'team' => '员工本人 · 主管团队',
+      _ => '本月实发 · 绩效等级 · 奖惩明细',
+    };
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -198,9 +257,8 @@ class _Tag4EntryCardState extends State<Tag4EntryCard> {
                               ),
                               boxShadow: <BoxShadow>[
                                 BoxShadow(
-                                  color: const Color(
-                                    0xFF9B7BFF,
-                                  ).withValues(alpha: 0.35),
+                                  color: const Color(0xFF9B7BFF)
+                                      .withValues(alpha: 0.35),
                                   blurRadius: 10,
                                   offset: const Offset(0, 3),
                                 ),
@@ -237,20 +295,18 @@ class _Tag4EntryCardState extends State<Tag4EntryCard> {
                                         vertical: 2,
                                       ),
                                       decoration: BoxDecoration(
-                                        color: const Color(
-                                          0xFFF3C677,
-                                        ).withValues(alpha: 0.18),
+                                        color: const Color(0xFFF3C677)
+                                            .withValues(alpha: 0.18),
                                         borderRadius: BorderRadius.circular(99),
                                         border: Border.all(
-                                          color: const Color(
-                                            0xFFF3C677,
-                                          ).withValues(alpha: 0.36),
+                                          color: const Color(0xFFF3C677)
+                                              .withValues(alpha: 0.36),
                                           width: 0.7,
                                         ),
                                       ),
-                                      child: const Text(
-                                        '三视角 · 工资奖惩',
-                                        style: TextStyle(
+                                      child: Text(
+                                        badgeText,
+                                        style: const TextStyle(
                                           fontSize: 10,
                                           fontWeight: FontWeight.w600,
                                           color: Color(0xFFF6D596),
@@ -262,7 +318,7 @@ class _Tag4EntryCardState extends State<Tag4EntryCard> {
                                 ),
                                 const SizedBox(height: 3),
                                 Text(
-                                  '个人画像 · 团队管理 · 组织全景',
+                                  subtitleText,
                                   style: TextStyle(
                                     fontSize: 12,
                                     color: Colors.white.withValues(alpha: 0.68),
@@ -273,13 +329,10 @@ class _Tag4EntryCardState extends State<Tag4EntryCard> {
                             ),
                           ),
                           Tooltip(
-                            message: _masked ? '显示金额' : '隐藏金额',
+                            message: _masked ? '验证显示金额' : '隐藏金额',
                             child: GestureDetector(
                               behavior: HitTestBehavior.opaque,
-                              onTap: () {
-                                HapticFeedback.selectionClick();
-                                setState(() => _masked = !_masked);
-                              },
+                              onTap: () => unawaited(_toggleMask()),
                               child: Container(
                                 width: 30,
                                 height: 30,

@@ -44,10 +44,16 @@ class NativePaymentInvoicePage extends StatefulWidget {
 class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
   late final PaymentInvoiceService _service;
   final _keywordCtrl = TextEditingController();
+  final _idCtrl = TextEditingController();
+  final _titleCtrl = TextEditingController();
+  final _initiatorCtrl = TextEditingController();
+  final _accountCtrl = TextEditingController();
+  final _counterpartyCtrl = TextEditingController();
   final _hScroll = ScrollController();
   final _vScroll = ScrollController();
   Timer? _debounce;
   int _tab = 0;
+  bool _filtersExpanded = true;
 
   bool _loading = true;
   String? _error;
@@ -56,7 +62,8 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
   String _status = '';
   String _payType = '';
   String _completed = '';
-  String _issueStatus = 'open';
+  String _issueStatus = '';
+  int _requestVersion = 0;
   DateTime? _from;
   DateTime? _to;
   int _totalCount = 0;
@@ -75,12 +82,32 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
 
   bool get _hasFilters =>
       _keywordCtrl.text.trim().isNotEmpty ||
+      _idCtrl.text.trim().isNotEmpty ||
+      _titleCtrl.text.trim().isNotEmpty ||
+      _initiatorCtrl.text.trim().isNotEmpty ||
+      _accountCtrl.text.trim().isNotEmpty ||
+      _counterpartyCtrl.text.trim().isNotEmpty ||
       _payType.isNotEmpty ||
       _completed.isNotEmpty ||
       _status.isNotEmpty ||
       _from != null ||
       _to != null ||
-      (_kind == PaymentInvoiceKind.invoice && _issueStatus != 'open');
+      (_kind == PaymentInvoiceKind.invoice && _issueStatus.isNotEmpty);
+
+  int get _activeFilterCount {
+    var count = 0;
+    if (_idCtrl.text.trim().isNotEmpty) count++;
+    if (_titleCtrl.text.trim().isNotEmpty) count++;
+    if (_initiatorCtrl.text.trim().isNotEmpty) count++;
+    if (_accountCtrl.text.trim().isNotEmpty) count++;
+    if (_counterpartyCtrl.text.trim().isNotEmpty) count++;
+    if (_payType.isNotEmpty) count++;
+    if (_completed.isNotEmpty) count++;
+    if (_status.isNotEmpty) count++;
+    if (_from != null || _to != null) count++;
+    if (_kind == PaymentInvoiceKind.invoice && _issueStatus.isNotEmpty) count++;
+    return count;
+  }
 
   @override
   void initState() {
@@ -97,6 +124,11 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
   void dispose() {
     _debounce?.cancel();
     _keywordCtrl.dispose();
+    _idCtrl.dispose();
+    _titleCtrl.dispose();
+    _initiatorCtrl.dispose();
+    _accountCtrl.dispose();
+    _counterpartyCtrl.dispose();
     _hScroll.dispose();
     _vScroll.dispose();
     super.dispose();
@@ -120,7 +152,7 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
         _completed = '';
       } else {
         _status = '';
-        _issueStatus = 'open';
+        _issueStatus = '';
       }
     });
     unawaited(_load());
@@ -129,6 +161,11 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
   PaymentInvoiceQuery _query() {
     return PaymentInvoiceQuery(
       kind: _kind,
+      id: _idCtrl.text.trim(),
+      title: _titleCtrl.text.trim(),
+      initiator: _initiatorCtrl.text.trim(),
+      account: _accountCtrl.text.trim(),
+      counterparty: _counterpartyCtrl.text.trim(),
       payAccountType: _payType,
       status: _status,
       completed: _completed,
@@ -143,6 +180,7 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
 
   Future<void> _load({bool resetPage = true}) async {
     if (!_canAccess) return;
+    final requestVersion = ++_requestVersion;
     if (resetPage) _page = 1;
     if (widget.staticPreview) {
       final all = paymentInvoicePreviewRows()
@@ -166,7 +204,7 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
     });
     try {
       final result = await _service.fetchLedger(_query());
-      if (!mounted) return;
+      if (!mounted || requestVersion != _requestVersion) return;
       setState(() {
         _rows = result.rows;
         _totalCount = result.total;
@@ -174,7 +212,7 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
         _hint = result.usedMineFallback ? '当前仅展示我发起的单据' : '';
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || requestVersion != _requestVersion) return;
       setState(() {
         _loading = false;
         _error = friendlyErrorText(error, fallback: '加载付款发票审批失败');
@@ -186,33 +224,36 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
 
   void _resetFilters() {
     _keywordCtrl.clear();
+    _idCtrl.clear();
+    _titleCtrl.clear();
+    _initiatorCtrl.clear();
+    _accountCtrl.clear();
+    _counterpartyCtrl.clear();
     setState(() {
       _payType = '';
       _completed = '';
       _from = null;
       _to = null;
-      if (_kind == PaymentInvoiceKind.payment) {
-        _status = '';
-        _issueStatus = '';
-      } else {
-        _status = '';
-        _issueStatus = 'open';
-      }
+      _status = '';
+      _issueStatus = '';
     });
     unawaited(_load());
   }
 
   Future<void> _pickDate() async {
-    final picked = await showDatePicker(
+    final now = DateTime.now();
+    final picked = await showDateRangePicker(
       context: context,
-      initialDate: _from ?? DateTime.now(),
+      initialDateRange: _from != null && _to != null
+          ? DateTimeRange(start: _from!, end: _to!)
+          : null,
       firstDate: DateTime(2018),
-      lastDate: DateTime.now().add(const Duration(days: 1)),
+      lastDate: now.add(const Duration(days: 1)),
     );
-    if (picked == null) return;
+    if (picked == null || !mounted) return;
     setState(() {
-      _from = picked;
-      _to = picked;
+      _from = picked.start;
+      _to = picked.end;
     });
     unawaited(_load());
   }
@@ -249,6 +290,14 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
     }
   }
 
+  Future<void> _copyText(String label, String value) async {
+    final clean = value.trim();
+    if (clean.isEmpty || clean == '—') return;
+    await Clipboard.setData(ClipboardData(text: clean));
+    if (!mounted) return;
+    showDunesToast(context, '已复制$label：$clean');
+  }
+
   Future<void> _editIssued(PaymentInvoiceRow row) async {
     final ctrl = TextEditingController(
       text: row.issuedAmount == 0 ? '' : row.issuedAmount.toString(),
@@ -256,12 +305,36 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
     final next = await showDialog<num>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('已开金额'),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: const InputDecoration(hintText: '本次累计已开金额'),
+        title: const Text('更新已开金额'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '申请金额：${formatPaymentInvoiceMoney(row.appliedAmount)} · 当前未开：${formatPaymentInvoiceMoney(row.unissuedAmount)}',
+              style: TextStyle(
+                fontSize: 12.5,
+                color: DunesColors.resolve(ctx, DunesColors.text2),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: ctrl,
+              autofocus: true,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: InputDecoration(
+                hintText: '输入本次累计已开金额',
+                suffixIcon: TextButton(
+                  onPressed: () {
+                    ctrl.text = row.appliedAmount.toString();
+                  },
+                  child: const Text('全部已开'),
+                ),
+              ),
+            ),
+          ],
         ),
         actions: [
           TextButton(
@@ -393,167 +466,210 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
         ),
       );
     }
+    final pageAppliedTotal = _rows.fold<double>(
+      0,
+      (sum, r) => sum + (r.appliedAmount ?? 0).toDouble(),
+    );
+    final pageIssuedTotal = _rows.fold<double>(
+      0,
+      (sum, r) => sum + r.issuedAmount.toDouble(),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
-          child: TextField(
-            controller: _keywordCtrl,
-            onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
-            decoration: InputDecoration(
-              hintText: _kind == PaymentInvoiceKind.payment
-                  ? '搜索审批名称、发起人、收款户名或账号'
-                  : '搜索审批名称、发起人、客户',
-              isDense: true,
-              prefixIcon: const Icon(Icons.search, size: 20),
-              suffixIcon: _keywordCtrl.text.isEmpty
-                  ? null
-                  : IconButton(
-                      onPressed: _keywordCtrl.clear,
-                      icon: const Icon(Icons.close, size: 18),
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final isNarrow = constraints.maxWidth < 680;
+              final tabSwitcher = _SegmentedKindBar(
+                tab: _tab,
+                onSelect: _selectTab,
+              );
+              final searchField = ValueListenableBuilder<TextEditingValue>(
+                valueListenable: _keywordCtrl,
+                builder: (context, value, _) => SizedBox(
+                  height: 38,
+                  child: TextField(
+                    controller: _keywordCtrl,
+                    textInputAction: TextInputAction.search,
+                    onSubmitted: (_) => unawaited(_load()),
+                    onTapOutside: (_) =>
+                        FocusManager.instance.primaryFocus?.unfocus(),
+                    style: const TextStyle(fontSize: 13),
+                    decoration: InputDecoration(
+                      hintText: _kind == PaymentInvoiceKind.payment
+                          ? '快捷搜索：编号 / 名称 / 发起人 / 收款账户 / 推广商'
+                          : '快捷搜索：编号 / 名称 / 发起人 / 客户',
+                      hintStyle: TextStyle(
+                        fontSize: 12.5,
+                        color: DunesColors.resolve(context, DunesColors.text3),
+                      ),
+                      isDense: true,
+                      prefixIcon: Icon(
+                        Icons.search_rounded,
+                        size: 18,
+                        color: DunesColors.resolve(context, DunesColors.text3),
+                      ),
+                      prefixIconConstraints: const BoxConstraints(
+                        minWidth: 36,
+                        minHeight: 36,
+                      ),
+                      suffixIcon: value.text.isEmpty
+                          ? null
+                          : IconButton(
+                              onPressed: _keywordCtrl.clear,
+                              icon: const Icon(Icons.close_rounded, size: 16),
+                            ),
+                      filled: true,
+                      fillColor: DunesColors.resolve(
+                        context,
+                        const Color(0xFFF6F5FB),
+                        role: DunesColorRole.surface,
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 9,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: BorderSide(
+                          color: DunesColors.resolve(
+                            context,
+                            _line,
+                            role: DunesColorRole.border,
+                          ),
+                        ),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: BorderSide(
+                          color: DunesColors.resolve(
+                            context,
+                            _line,
+                            role: DunesColorRole.border,
+                          ),
+                        ),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: const BorderSide(
+                          color: _themePurple,
+                          width: 1.2,
+                        ),
+                      ),
                     ),
-              filled: true,
-              fillColor: DunesColors.resolve(
-                context,
-                Colors.white,
-                role: DunesColorRole.surface,
-              ),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 12,
-                vertical: 8,
-              ),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-                borderSide: BorderSide(
-                  color: DunesColors.resolve(
-                    context,
-                    Color(0xFFE8EAED),
-                    role: DunesColorRole.border,
                   ),
                 ),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-                borderSide: BorderSide(
-                  color: DunesColors.resolve(
-                    context,
-                    Color(0xFFE8EAED),
-                    role: DunesColorRole.border,
+              );
+              final filterCount = _activeFilterCount;
+              final filterToggleBtn = OutlinedButton.icon(
+                onPressed: () =>
+                    setState(() => _filtersExpanded = !_filtersExpanded),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: (_filtersExpanded || filterCount > 0)
+                      ? _themePurple
+                      : DunesColors.resolve(context, DunesColors.text2),
+                  backgroundColor: (_filtersExpanded || filterCount > 0)
+                      ? _themePurple.withValues(alpha: 0.06)
+                      : Colors.transparent,
+                  side: BorderSide(
+                    color: (_filtersExpanded || filterCount > 0)
+                        ? _themePurple.withValues(alpha: 0.35)
+                        : DunesColors.resolve(
+                            context,
+                            _line,
+                            role: DunesColorRole.border,
+                          ),
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 9,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
                   ),
                 ),
-              ),
-            ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                _FilterChip(
-                  label: '付款审批',
-                  active: _tab == 0,
-                  onTap: () => _selectTab(0),
+                icon: Icon(
+                  _filtersExpanded
+                      ? Icons.filter_list_off_rounded
+                      : Icons.tune_rounded,
+                  size: 16,
                 ),
-                const SizedBox(width: 8),
-                _FilterChip(
-                  label: '发票审批',
-                  active: _tab == 1,
-                  onTap: () => _selectTab(1),
+                label: Text(
+                  filterCount > 0 ? '筛选 · $filterCount' : '筛选',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
-                const SizedBox(width: 16),
-                if (_kind == PaymentInvoiceKind.payment) ...[
-                  _FilterChip(
-                    label: '全部类型',
-                    active: _payType.isEmpty,
-                    onTap: () {
-                      setState(() => _payType = '');
-                      unawaited(_load());
-                    },
-                  ),
-                  const SizedBox(width: 8),
-                  _FilterChip(
-                    label: '对公',
-                    active: _payType == '对公',
-                    onTap: () {
-                      setState(() => _payType = '对公');
-                      unawaited(_load());
-                    },
-                  ),
-                  const SizedBox(width: 8),
-                  _FilterChip(
-                    label: '对私',
-                    active: _payType == '对私',
-                    onTap: () {
-                      setState(() => _payType = '对私');
-                      unawaited(_load());
-                    },
-                  ),
-                  const SizedBox(width: 16),
-                  _FilterChip(
-                    label: '未完结',
-                    active: _completed == 'no',
-                    onTap: () {
-                      setState(
-                        () => _completed = _completed == 'no' ? '' : 'no',
-                      );
-                      unawaited(_load());
-                    },
-                  ),
-                  const SizedBox(width: 8),
-                  _FilterChip(
-                    label: '已完结',
-                    active: _completed == 'yes',
-                    onTap: () {
-                      setState(
-                        () => _completed = _completed == 'yes' ? '' : 'yes',
-                      );
-                      unawaited(_load());
-                    },
-                  ),
-                ] else ...[
-                  for (final item in const [
-                    ('open', '未完结'),
-                    ('unissued', '未开'),
-                    ('partial', '部分开'),
-                    ('completed', '已完结'),
-                    ('', '全部'),
-                  ]) ...[
-                    _FilterChip(
-                      label: item.$2,
-                      active: _issueStatus == item.$1,
-                      onTap: () {
-                        setState(() => _issueStatus = item.$1);
-                        unawaited(_load());
-                      },
+              );
+              final refreshBtn = IconButton(
+                tooltip: '刷新列表',
+                onPressed: _loading
+                    ? null
+                    : () => unawaited(_load(resetPage: false)),
+                icon: const Icon(Icons.refresh_rounded, size: 20),
+              );
+              if (isNarrow) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(child: tabSwitcher),
+                        const SizedBox(width: 6),
+                        filterToggleBtn,
+                        refreshBtn,
+                      ],
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(height: 8),
+                    searchField,
                   ],
+                );
+              }
+              return Row(
+                children: [
+                  tabSwitcher,
+                  const SizedBox(width: 12),
+                  Expanded(child: searchField),
+                  const SizedBox(width: 8),
+                  filterToggleBtn,
+                  const SizedBox(width: 2),
+                  refreshBtn,
                 ],
-                _FilterChip(
-                  label: _from == null ? '发起日期' : _dateLabel(_from),
-                  active: _from != null,
-                  onTap: () => unawaited(_pickDate()),
-                ),
-              ],
-            ),
+              );
+            },
           ),
         ),
+        if (_filtersExpanded) _buildAdvancedFilterCard(),
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 12, 8),
-          child: Row(
+          padding: const EdgeInsets.fromLTRB(18, 0, 14, 8),
+          child: Wrap(
+            spacing: 12,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text(
-                '${_rows.length} 条',
+                '共 $_totalCount 条',
                 style: TextStyle(
                   fontSize: 12,
-                  color: DunesColors.resolve(context, DunesColors.text3),
+                  fontWeight: FontWeight.w600,
+                  color: DunesColors.resolve(context, DunesColors.text2),
                 ),
               ),
-              if (_hint.isNotEmpty) ...[
-                const SizedBox(width: 8),
+              if (_rows.isNotEmpty)
+                Text(
+                  _kind == PaymentInvoiceKind.payment
+                      ? '本页申请合计 ${formatPaymentInvoiceMoney(pageAppliedTotal)}'
+                      : '本页申请 ${formatPaymentInvoiceMoney(pageAppliedTotal)} · 已开 ${formatPaymentInvoiceMoney(pageIssuedTotal)}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: DunesColors.resolve(context, DunesColors.text3),
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              if (_hint.isNotEmpty)
                 Text(
                   _hint,
                   style: TextStyle(
@@ -561,19 +677,18 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
                     color: DunesColors.resolve(context, DunesColors.text3),
                   ),
                 ),
-              ],
-              if (_hasFilters) ...[
-                const SizedBox(width: 8),
+              if (_hasFilters)
                 TextButton(
                   onPressed: _resetFilters,
                   style: TextButton.styleFrom(
                     visualDensity: VisualDensity.compact,
                     padding: const EdgeInsets.symmetric(horizontal: 8),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     foregroundColor: _themePurple,
                   ),
-                  child: const Text('清除筛选'),
+                  child: const Text('重置全部筛选', style: TextStyle(fontSize: 12)),
                 ),
-              ],
             ],
           ),
         ),
@@ -582,16 +697,455 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
     );
   }
 
+  Widget _buildAdvancedFilterCard() {
+    final isPay = _kind == PaymentInvoiceKind.payment;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        decoration: BoxDecoration(
+          color: DunesColors.resolve(
+            context,
+            Colors.white,
+            role: DunesColorRole.surface,
+          ),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: DunesColors.resolve(
+              context,
+              _line,
+              role: DunesColorRole.border,
+            ),
+          ),
+        ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final cols = constraints.maxWidth >= 1040
+                ? 4
+                : (constraints.maxWidth >= 600 ? 2 : 1);
+            const spacing = 12.0;
+            final itemWidth =
+                (constraints.maxWidth - spacing * (cols - 1)) / cols;
+
+            final fields = <Widget>[
+              _gridInputField(
+                label: '审批 ID',
+                controller: _idCtrl,
+                hint: '输入编号或数字 ID',
+                width: itemWidth,
+              ),
+              _gridDateField(width: itemWidth),
+              _gridInputField(
+                label: '审批名称',
+                controller: _titleCtrl,
+                hint: '例如：客诉赔付 / 退款',
+                width: itemWidth,
+              ),
+              _gridInputField(
+                label: '审批发起人',
+                controller: _initiatorCtrl,
+                hint: '输入发起人姓名',
+                width: itemWidth,
+              ),
+              if (isPay)
+                _gridInputField(
+                  label: '收款账户',
+                  controller: _accountCtrl,
+                  hint: '收款户名或账号',
+                  width: itemWidth,
+                ),
+              _gridDropdownField(
+                label: isPay ? '付款状态' : '审批状态',
+                value: _status,
+                width: itemWidth,
+                items: const [
+                  ('', '全部状态'),
+                  ('PENDING', '审批中'),
+                  ('APPROVED', '已通过'),
+                  ('REJECTED', '已驳回'),
+                  ('WITHDRAWN', '已撤回'),
+                  ('VOID', '已作废'),
+                ],
+                onChanged: (v) {
+                  setState(() => _status = v ?? '');
+                  unawaited(_load());
+                },
+              ),
+              if (isPay) ...[
+                _gridDropdownField(
+                  label: '付款类型',
+                  value: _payType,
+                  width: itemWidth,
+                  items: const [
+                    ('', '全部类型'),
+                    ('对公', '对公'),
+                    ('对私', '对私'),
+                  ],
+                  onChanged: (v) {
+                    setState(() => _payType = v ?? '');
+                    unawaited(_load());
+                  },
+                ),
+                _gridDropdownField(
+                  label: '是否完结',
+                  value: _completed,
+                  width: itemWidth,
+                  items: const [
+                    ('', '全部'),
+                    ('no', '未完结'),
+                    ('yes', '已完结'),
+                  ],
+                  onChanged: (v) {
+                    setState(() => _completed = v ?? '');
+                    unawaited(_load());
+                  },
+                ),
+                _gridInputField(
+                  label: '推广商/客户',
+                  controller: _counterpartyCtrl,
+                  hint: '输入推广商或客户名称',
+                  width: itemWidth,
+                ),
+              ] else ...[
+                _gridInputField(
+                  label: '客户/推广商',
+                  controller: _counterpartyCtrl,
+                  hint: '输入客户或推广商名称',
+                  width: itemWidth,
+                ),
+                _gridDropdownField(
+                  label: '开票状态',
+                  value: _issueStatus,
+                  width: itemWidth,
+                  items: const [
+                    ('', '全部状态'),
+                    ('open', '未完结'),
+                    ('unissued', '未开'),
+                    ('partial', '部分开'),
+                    ('completed', '已完结'),
+                  ],
+                  onChanged: (v) {
+                    setState(() => _issueStatus = v ?? '');
+                    unawaited(_load());
+                  },
+                ),
+              ],
+            ];
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Wrap(spacing: spacing, runSpacing: 10, children: fields),
+                const SizedBox(height: 12),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    OutlinedButton(
+                      onPressed: _resetFilters,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: DunesColors.resolve(
+                          context,
+                          DunesColors.text2,
+                        ),
+                        side: BorderSide(
+                          color: DunesColors.resolve(
+                            context,
+                            _line,
+                            role: DunesColorRole.border,
+                          ),
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 8,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
+                      child: const Text('重置', style: TextStyle(fontSize: 12.5)),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton.icon(
+                      onPressed: () => unawaited(_load()),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: _themePurple,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 8,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
+                      icon: const Icon(Icons.search_rounded, size: 16),
+                      label: const Text('查询', style: TextStyle(fontSize: 12.5)),
+                    ),
+                  ],
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _gridInputField({
+    required String label,
+    required TextEditingController controller,
+    required String hint,
+    required double width,
+  }) {
+    return SizedBox(
+      width: width,
+      child: Row(
+        children: [
+          SizedBox(
+            width: 72,
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: DunesColors.resolve(context, DunesColors.text2),
+              ),
+            ),
+          ),
+          Expanded(
+            child: SizedBox(
+              height: 34,
+              child: TextField(
+                controller: controller,
+                textInputAction: TextInputAction.search,
+                onSubmitted: (_) => unawaited(_load()),
+                style: const TextStyle(fontSize: 12.5),
+                decoration: InputDecoration(
+                  hintText: hint,
+                  hintStyle: TextStyle(
+                    fontSize: 12,
+                    color: DunesColors.resolve(context, DunesColors.text3),
+                  ),
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  filled: true,
+                  fillColor: DunesColors.resolve(
+                    context,
+                    const Color(0xFFFAFAFC),
+                    role: DunesColorRole.surface,
+                  ),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide: BorderSide(
+                      color: DunesColors.resolve(
+                        context,
+                        _line,
+                        role: DunesColorRole.border,
+                      ),
+                    ),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide: BorderSide(
+                      color: DunesColors.resolve(
+                        context,
+                        _line,
+                        role: DunesColorRole.border,
+                      ),
+                    ),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide: const BorderSide(
+                      color: _themePurple,
+                      width: 1.2,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _gridDropdownField({
+    required String label,
+    required String value,
+    required double width,
+    required List<(String, String)> items,
+    required ValueChanged<String?> onChanged,
+  }) {
+    return SizedBox(
+      width: width,
+      child: Row(
+        children: [
+          SizedBox(
+            width: 72,
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: DunesColors.resolve(context, DunesColors.text2),
+              ),
+            ),
+          ),
+          Expanded(
+            child: Container(
+              height: 34,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              decoration: BoxDecoration(
+                color: DunesColors.resolve(
+                  context,
+                  const Color(0xFFFAFAFC),
+                  role: DunesColorRole.surface,
+                ),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: DunesColors.resolve(
+                    context,
+                    _line,
+                    role: DunesColorRole.border,
+                  ),
+                ),
+              ),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  value: items.any((e) => e.$1 == value) ? value : '',
+                  isExpanded: true,
+                  isDense: true,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: DunesColors.resolve(context, DunesColors.text),
+                  ),
+                  items: [
+                    for (final item in items)
+                      DropdownMenuItem<String>(
+                        value: item.$1,
+                        child: Text(item.$2),
+                      ),
+                  ],
+                  onChanged: onChanged,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _gridDateField({required double width}) {
+    final hasDate = _from != null;
+    final labelText = hasDate
+        ? '${_dateLabel(_from)} ~ ${_dateLabel(_to)}'
+        : '选择日期范围';
+    return SizedBox(
+      width: width,
+      child: Row(
+        children: [
+          SizedBox(
+            width: 72,
+            child: Text(
+              '发起日期',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: DunesColors.resolve(context, DunesColors.text2),
+              ),
+            ),
+          ),
+          Expanded(
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => unawaited(_pickDate()),
+              child: Container(
+                height: 34,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: DunesColors.resolve(
+                    context,
+                    const Color(0xFFFAFAFC),
+                    role: DunesColorRole.surface,
+                  ),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: hasDate
+                        ? _themePurple.withValues(alpha: 0.45)
+                        : DunesColors.resolve(
+                            context,
+                            _line,
+                            role: DunesColorRole.border,
+                          ),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.date_range_rounded,
+                      size: 15,
+                      color: hasDate
+                          ? _themePurple
+                          : DunesColors.resolve(context, DunesColors.text3),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        labelText,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: hasDate
+                              ? DunesColors.resolve(context, DunesColors.text)
+                              : DunesColors.resolve(context, DunesColors.text3),
+                        ),
+                      ),
+                    ),
+                    if (hasDate)
+                      GestureDetector(
+                        onTap: () {
+                          setState(() {
+                            _from = null;
+                            _to = null;
+                          });
+                          unawaited(_load());
+                        },
+                        child: Icon(
+                          Icons.close_rounded,
+                          size: 14,
+                          color: DunesColors.resolve(context, DunesColors.text3),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   static const _actionWidth = 120.0;
 
   List<_LedgerCol> get _dataCols {
     if (_kind == PaymentInvoiceKind.payment) {
       return const [
+        _LedgerCol('审批编号', width: 125),
         _LedgerCol('发起日期', width: 100),
         _LedgerCol('审批名称', flex: 14, maxLines: 2),
         _LedgerCol('发起人', width: 64),
-        _LedgerCol('申请事由', flex: 26, maxLines: 2),
+        _LedgerCol('费用用途', flex: 26, maxLines: 2),
         _LedgerCol('收款账户', flex: 18, maxLines: 2),
+        _LedgerCol('申请金额', width: 100),
+        _LedgerCol('账户类型', width: 86),
+        _LedgerCol('审批状态', width: 80),
+        _LedgerCol('回票附件', width: 84),
       ];
     }
     return const [
@@ -600,6 +1154,7 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
       _LedgerCol('发起人', width: 64),
       _LedgerCol('申请事由', flex: 18, maxLines: 2),
       _LedgerCol('客户/推广商', flex: 10, maxLines: 2),
+      _LedgerCol('审批状态', width: 80),
       _LedgerCol('申请金额', width: 88),
       _LedgerCol('已开金额', width: 88),
       _LedgerCol('未开金额', width: 88),
@@ -644,12 +1199,30 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
     }
     if (_rows.isEmpty) {
       return Center(
-        child: Text(
-          '没有符合筛选条件的记录',
-          style: TextStyle(
-            color: DunesColors.resolve(context, DunesColors.text3),
-            fontSize: 14,
-          ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.receipt_long_outlined,
+              size: 36,
+              color: DunesColors.resolve(context, DunesColors.text3),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              '没有符合筛选条件的记录',
+              style: TextStyle(
+                color: DunesColors.resolve(context, DunesColors.text3),
+                fontSize: 14,
+              ),
+            ),
+            if (_hasFilters) ...[
+              const SizedBox(height: 10),
+              OutlinedButton(
+                onPressed: _resetFilters,
+                child: const Text('清除筛选'),
+              ),
+            ],
+          ],
         ),
       );
     }
@@ -687,6 +1260,9 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
   Widget _buildLedger() {
     return LayoutBuilder(
       builder: (context, constraints) {
+        if (constraints.maxWidth < 760) {
+          return _buildMobileCards();
+        }
         final tableWidth = math.max(constraints.maxWidth, _minTableWidth);
         return ScrollConfiguration(
           behavior: ScrollConfiguration.of(context).copyWith(
@@ -715,50 +1291,31 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
               );
             },
             child: Scrollbar(
-              controller: _vScroll,
+              controller: _hScroll,
               thumbVisibility: true,
+              scrollbarOrientation: ScrollbarOrientation.bottom,
+              notificationPredicate: (n) => n.metrics.axis == Axis.horizontal,
               child: SingleChildScrollView(
-                controller: _vScroll,
+                controller: _hScroll,
+                scrollDirection: Axis.horizontal,
                 primary: false,
-                child: Scrollbar(
-                  controller: _hScroll,
-                  thumbVisibility: true,
-                  scrollbarOrientation: ScrollbarOrientation.bottom,
-                  notificationPredicate: (n) =>
-                      n.metrics.axis == Axis.horizontal,
-                  child: SingleChildScrollView(
-                    controller: _hScroll,
-                    scrollDirection: Axis.horizontal,
-                    primary: false,
-                    child: SizedBox(
-                      width: tableWidth,
-                      child: Column(
-                        children: [
-                          _ledgerLine(
-                            color: DunesColors.resolve(
-                              context,
-                              const Color(0xFFFAFAFA),
-                            ),
-                            minHeight: 40,
-                            cells: [
-                              for (final col in _dataCols)
-                                Text(
-                                  col.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: DunesTypography.sans(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: DunesColors.resolve(
-                                      context,
-                                      DunesColors.text2,
-                                    ),
-                                    context: context,
-                                  ),
-                                ),
-                            ],
-                            action: Text(
-                              '操作',
+                child: SizedBox(
+                  width: tableWidth,
+                  height: constraints.maxHeight,
+                  child: Column(
+                    children: [
+                      _ledgerLine(
+                        color: DunesColors.resolve(
+                          context,
+                          const Color(0xFFFAFAFA),
+                        ),
+                        minHeight: 40,
+                        cells: [
+                          for (final col in _dataCols)
+                            Text(
+                              col.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: DunesTypography.sans(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
@@ -769,13 +1326,234 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
                                 context: context,
                               ),
                             ),
-                          ),
-                          for (final row in _pagedRows) _dataRow(row),
                         ],
+                        action: Text(
+                          '操作',
+                          style: DunesTypography.sans(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: DunesColors.resolve(
+                              context,
+                              DunesColors.text2,
+                            ),
+                            context: context,
+                          ),
+                        ),
                       ),
-                    ),
+                      Expanded(
+                        child: Scrollbar(
+                          controller: _vScroll,
+                          thumbVisibility: true,
+                          child: ListView.builder(
+                            controller: _vScroll,
+                            primary: false,
+                            itemCount: _pagedRows.length,
+                            itemBuilder: (context, idx) =>
+                                _dataRow(_pagedRows[idx], zebra: idx.isOdd),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildMobileCards() {
+    return ListView.separated(
+      controller: _vScroll,
+      padding: const EdgeInsets.all(12),
+      itemCount: _pagedRows.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 10),
+      itemBuilder: (context, idx) {
+        final row = _pagedRows[idx];
+        final isPay = _kind == PaymentInvoiceKind.payment;
+        final secondaryBadge = isPay
+            ? _payAccountBadge(row.payAccountType)
+            : _invoiceIssueBadge(row.issueStatus);
+        return Material(
+          color: DunesColors.resolve(
+            context,
+            const Color(0xFFFBFBFE),
+            role: DunesColorRole.surface,
+          ),
+          borderRadius: BorderRadius.circular(12),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: () => unawaited(_openDetail(row)),
+            child: Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: DunesColors.resolve(
+                    context,
+                    _line,
+                    role: DunesColorRole.border,
+                  ),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      if (isPay)
+                        InkWell(
+                          onTap: () => _copyText('审批编号', row.displayId),
+                          child: Text(
+                            row.displayId,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: _themePurple,
+                            ),
+                          ),
+                        ),
+                      if (isPay) const SizedBox(width: 8),
+                      Text(
+                        _dateLabel(row.createdAt),
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: DunesColors.resolve(context, DunesColors.text3),
+                        ),
+                      ),
+                      const Spacer(),
+                      _approvalStatusBadge(row.status),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    row.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: DunesColors.resolve(context, DunesColors.text),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        '发起人：${row.createdByName.isEmpty ? '—' : row.createdByName}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: DunesColors.resolve(context, DunesColors.text2),
+                        ),
+                      ),
+                      secondaryBadge,
+                      if (isPay) _returnedInvoiceBadge(row),
+                    ],
+                  ),
+                  if (row.purpose.trim().isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      row.purpose.replaceAll('\n', ' '),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: DunesColors.resolve(context, DunesColors.text3),
+                      ),
+                    ),
+                  ],
+                  if (isPay && row.payeeAccount.trim().isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    InkWell(
+                      onTap: () => _copyText('收款账户', row.payeeAccount),
+                      child: Text(
+                        '收款：${row.payeeAccount.replaceAll('\n', ' ')}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: DunesColors.resolve(context, DunesColors.text2),
+                        ),
+                      ),
+                    ),
+                  ] else if (!isPay && row.counterparty.trim().isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      '客户/推广商：${row.counterparty}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: DunesColors.resolve(context, DunesColors.text2),
+                      ),
+                    ),
+                  ],
+                  const Divider(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              formatPaymentInvoiceMoney(row.appliedAmount),
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                                color: DunesColors.resolve(
+                                  context,
+                                  DunesColors.text,
+                                ),
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                            if (!isPay)
+                              InkWell(
+                                onTap: _savingId == row.id
+                                    ? null
+                                    : () => unawaited(_editIssued(row)),
+                                child: Text(
+                                  '已开 ${formatPaymentInvoiceMoney(row.issuedAmount)} · 未开 ${formatPaymentInvoiceMoney(row.unissuedAmount)}',
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    color: _themePurple,
+                                    decoration: TextDecoration.underline,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () => unawaited(_openDetail(row)),
+                        style: _actionButtonStyle(_themePurple),
+                        child: const Text('查看'),
+                      ),
+                      TextButton(
+                        onPressed: () => unawaited(_printRow(row)),
+                        style: _actionButtonStyle(
+                          DunesColors.resolve(context, DunesColors.text2),
+                        ),
+                        child: const Text('打印'),
+                      ),
+                      if (!isPay && row.invoiceOpen)
+                        TextButton(
+                          onPressed: _savingId == row.id
+                              ? null
+                              : () => unawaited(_completeInvoice(row)),
+                          style: _actionButtonStyle(_themePurple),
+                          child: Text(_savingId == row.id ? '保存中' : '完结'),
+                        ),
+                    ],
+                  ),
+                ],
               ),
             ),
           ),
@@ -838,9 +1616,10 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
     return SizedBox(width: col.width, child: padded);
   }
 
-  Widget _dataRow(PaymentInvoiceRow row) {
+  Widget _dataRow(PaymentInvoiceRow row, {bool zebra = false}) {
     final values = _kind == PaymentInvoiceKind.payment
         ? [
+            row.displayId,
             _dateLabel(row.createdAt),
             row.title,
             row.createdByName.isEmpty ? '—' : row.createdByName,
@@ -848,6 +1627,10 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
             row.payeeAccount.isEmpty
                 ? '—'
                 : row.payeeAccount.replaceAll('\n', ' '),
+            formatPaymentInvoiceMoney(row.appliedAmount),
+            row.payAccountType.isEmpty ? '未标明' : row.payAccountType,
+            paymentInvoiceStatusLabel(row.status),
+            _returnedInvoiceLabel(row),
           ]
         : [
             _dateLabel(row.createdAt),
@@ -855,72 +1638,191 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
             row.createdByName.isEmpty ? '—' : row.createdByName,
             row.purpose.isEmpty ? '—' : row.purpose.replaceAll('\n', ' '),
             row.counterparty.isEmpty ? '—' : row.counterparty,
+            paymentInvoiceStatusLabel(row.status),
             formatPaymentInvoiceMoney(row.appliedAmount),
             formatPaymentInvoiceMoney(row.issuedAmount),
             formatPaymentInvoiceMoney(row.unissuedAmount),
             invoiceIssueStatusLabel(row.issueStatus),
           ];
-    final issuedIndex = _dataCols.indexWhere((col) => col.title == '已开金额');
-    return _ledgerLine(
-      cells: [
-        for (var i = 0; i < _dataCols.length; i++)
-          i == issuedIndex
-              ? InkWell(
-                  onTap: _savingId == row.id
-                      ? null
-                      : () => unawaited(_editIssued(row)),
-                  child: Text(
-                    values[i],
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: DunesColors.resolveNullable(context, _themePurple),
-                      decoration: TextDecoration.underline,
-                    ),
-                  ),
-                )
-              : Text(
-                  values[i],
-                  maxLines: _dataCols[i].maxLines,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13,
-                    height: 1.45,
-                    color: DunesColors.resolve(context, DunesColors.text),
-                  ),
+
+    Widget cellWidget(int i) {
+      final colTitle = _dataCols[i].title;
+      if (colTitle == '已开金额') {
+        return InkWell(
+          onTap: _savingId == row.id
+              ? null
+              : () => unawaited(_editIssued(row)),
+          child: Text(
+            values[i],
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: DunesColors.resolveNullable(context, _themePurple),
+              decoration: TextDecoration.underline,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        );
+      }
+      if (colTitle == '审批状态') {
+        return _approvalStatusBadge(row.status);
+      }
+      if (colTitle == '账户类型') {
+        return _payAccountBadge(row.payAccountType);
+      }
+      if (colTitle == '回票附件') {
+        return _returnedInvoiceBadge(row);
+      }
+      if (colTitle == '开票状态') {
+        return _invoiceIssueBadge(row.issueStatus);
+      }
+      if (colTitle == '审批编号') {
+        return InkWell(
+          onTap: () => _copyText('审批编号', row.displayId),
+          child: Text(
+            values[i],
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: _themePurple,
+            ),
+          ),
+        );
+      }
+      if (colTitle == '收款账户') {
+        return InkWell(
+          onTap: () => _copyText('收款账户', row.payeeAccount),
+          child: Text(
+            values[i],
+            maxLines: _dataCols[i].maxLines,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 13,
+              height: 1.45,
+              color: DunesColors.resolve(context, DunesColors.text),
+            ),
+          ),
+        );
+      }
+      final isMoney = colTitle == '申请金额' || colTitle == '未开金额';
+      return Text(
+        values[i],
+        maxLines: _dataCols[i].maxLines,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 13,
+          height: 1.45,
+          fontWeight: isMoney ? FontWeight.w700 : FontWeight.w400,
+          color: DunesColors.resolve(context, DunesColors.text),
+          fontFeatures: isMoney ? const [FontFeature.tabularFigures()] : null,
+        ),
+      );
+    }
+
+    return Material(
+      color: zebra
+          ? DunesColors.resolve(
+              context,
+              const Color(0xFFFAFAFD),
+              role: DunesColorRole.surface,
+            )
+          : Colors.transparent,
+      child: InkWell(
+        hoverColor: _themePurple.withValues(alpha: 0.04),
+        onTap: () => unawaited(_openDetail(row)),
+        child: _ledgerLine(
+          cells: [for (var i = 0; i < _dataCols.length; i++) cellWidget(i)],
+          action: Wrap(
+            spacing: 0,
+            children: [
+              TextButton(
+                onPressed: () => unawaited(_openDetail(row)),
+                style: _actionButtonStyle(
+                  DunesColors.resolve(context, _themePurple),
                 ),
-      ],
-      action: Wrap(
-        spacing: 0,
-        children: [
-          TextButton(
-            onPressed: () => unawaited(_openDetail(row)),
-            style: _actionButtonStyle(
-              DunesColors.resolve(context, _themePurple),
-            ),
-            child: const Text('查看'),
-          ),
-          TextButton(
-            onPressed: () => unawaited(_printRow(row)),
-            style: _actionButtonStyle(
-              DunesColors.resolve(context, DunesColors.text2),
-            ),
-            child: const Text('打印'),
-          ),
-          if (_kind == PaymentInvoiceKind.invoice && row.invoiceOpen)
-            TextButton(
-              onPressed: _savingId == row.id
-                  ? null
-                  : () => unawaited(_completeInvoice(row)),
-              style: _actionButtonStyle(
-                DunesColors.resolve(context, _themePurple),
+                child: const Text('查看'),
               ),
-              child: Text(_savingId == row.id ? '保存中' : '完结'),
-            ),
-        ],
+              TextButton(
+                onPressed: () => unawaited(_printRow(row)),
+                style: _actionButtonStyle(
+                  DunesColors.resolve(context, DunesColors.text2),
+                ),
+                child: const Text('打印'),
+              ),
+              if (_kind == PaymentInvoiceKind.invoice && row.invoiceOpen)
+                TextButton(
+                  onPressed: _savingId == row.id
+                      ? null
+                      : () => unawaited(_completeInvoice(row)),
+                  style: _actionButtonStyle(
+                    DunesColors.resolve(context, _themePurple),
+                  ),
+                  child: Text(_savingId == row.id ? '保存中' : '完结'),
+                ),
+            ],
+          ),
+        ),
       ),
     );
+  }
+
+  Widget _approvalStatusBadge(String status) {
+    final label = paymentInvoiceStatusLabel(status);
+    final upper = status.toUpperCase();
+    final color = switch (upper) {
+      'APPROVED' || 'DONE' || 'COMPLETED' => const Color(0xFF1F9D68),
+      'REJECTED' || 'VOID' || 'WITHDRAWN' => const Color(0xFFD14343),
+      _ => _themePurple,
+    };
+    return _StatusPill(label: label, color: color);
+  }
+
+  Widget _payAccountBadge(String payType) {
+    final clean = payType.trim().isEmpty ? '未标明' : payType.trim();
+    final color = switch (clean) {
+      '对公' => const Color(0xFF2B6CB0),
+      '对私' => const Color(0xFFD9822B),
+      _ => const Color(0xFF6B7280),
+    };
+    return _StatusPill(label: clean, color: color);
+  }
+
+  Widget _returnedInvoiceBadge(PaymentInvoiceRow row) {
+    final label = _returnedInvoiceLabel(row);
+    final color = switch (label) {
+      '已上传回票' => const Color(0xFF1F9D68),
+      '已有票据' => const Color(0xFF2B6CB0),
+      _ => const Color(0xFF6B7280),
+    };
+    return _StatusPill(label: label, color: color);
+  }
+
+  Widget _invoiceIssueBadge(InvoiceIssueStatus issueStatus) {
+    final label = invoiceIssueStatusLabel(issueStatus);
+    final color = switch (issueStatus) {
+      InvoiceIssueStatus.completed => const Color(0xFF1F9D68),
+      InvoiceIssueStatus.partial => const Color(0xFFD9822B),
+      InvoiceIssueStatus.unissued => const Color(0xFF6B7280),
+    };
+    return _StatusPill(label: label, color: color);
+  }
+
+  String _returnedInvoiceLabel(PaymentInvoiceRow row) {
+    final returned = row.formValues['returnedInvoice'];
+    final initial = row.formValues['invoiceOrReceipt'];
+    bool hasFile(dynamic value) {
+      if (value is List) return value.isNotEmpty;
+      if (value is Map) return value.isNotEmpty;
+      return value is String && value.trim().isNotEmpty;
+    }
+
+    if (hasFile(returned)) return '已上传回票';
+    if (hasFile(initial)) return '已有票据';
+    return '未记录';
   }
 
   ButtonStyle _actionButtonStyle(Color color) {
@@ -1007,63 +1909,88 @@ class _LedgerCol {
   final int maxLines;
 }
 
-class _FilterChip extends StatelessWidget {
-  const _FilterChip({
-    required this.label,
-    required this.active,
-    required this.onTap,
-  });
+class _SegmentedKindBar extends StatelessWidget {
+  const _SegmentedKindBar({required this.tab, required this.onSelect});
 
-  final String label;
-  final bool active;
-  final VoidCallback onTap;
+  final int tab;
+  final ValueChanged<int> onSelect;
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: active
-          ? DunesColors.resolve(
-              context,
-              _themePurple,
-              role: DunesColorRole.surface,
-            )
-          : DunesColors.resolve(
-              context,
-              Colors.white,
-              role: DunesColorRole.surface,
-            ),
-      borderRadius: BorderRadius.circular(16),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: active
-                  ? DunesColors.resolve(
-                      context,
-                      _themePurple,
-                      role: DunesColorRole.border,
-                    )
-                  : DunesColors.resolve(
-                      context,
-                      const Color(0xFFE8EAED),
-                      role: DunesColorRole.border,
-                    ),
-            ),
+    final bg = DunesColors.resolve(
+      context,
+      const Color(0xFFEEEAF7),
+      role: DunesColorRole.surface,
+    );
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: DunesColors.resolve(
+            context,
+            _line,
+            role: DunesColorRole.border,
           ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: active
-                  ? DunesColors.resolve(context, Colors.white)
-                  : DunesColors.resolve(context, DunesColors.text2),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final entry in const [(0, '付款审批'), (1, '发票审批')])
+            GestureDetector(
+              onTap: () => onSelect(entry.$1),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 7,
+                ),
+                decoration: BoxDecoration(
+                  color: tab == entry.$1 ? _themePurple : Colors.transparent,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  entry.$2,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: tab == entry.$1
+                        ? Colors.white
+                        : DunesColors.resolve(context, DunesColors.text2),
+                  ),
+                ),
+              ),
             ),
-          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StatusPill extends StatelessWidget {
+  const _StatusPill({required this.label, required this.color});
+
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(99),
+      ),
+      child: Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w700,
+          color: color,
         ),
       ),
     );

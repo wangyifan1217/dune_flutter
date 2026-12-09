@@ -103,6 +103,8 @@
 		<string>qqmap</string>
 		<string>comgooglemaps</string>
 	</array>
+	<key>NSFaceIDUsageDescription</key>
+	<string>用于验证身份以查看薪资明细</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>需要访问您的照片与视频，以便在聊天和 NOVA 助手中选择并发送图片或视频、设置个人头像，以及为审批表单上传图片附件</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

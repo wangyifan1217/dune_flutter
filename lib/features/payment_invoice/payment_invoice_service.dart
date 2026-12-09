@@ -110,7 +110,9 @@ class PaymentInvoiceService {
   final http.Client? _client;
   final PaymentInvoiceProgressStore _progressStore;
 
-  Future<PaymentInvoiceListResult> fetchLedger(PaymentInvoiceQuery query) async {
+  Future<PaymentInvoiceListResult> fetchLedger(
+    PaymentInvoiceQuery query,
+  ) async {
     final page = query.page < 1 ? 1 : query.page;
     final pageSize = query.pageSize < 1 ? 10 : query.pageSize;
     final fetched = await _fetchCandidates(
@@ -135,8 +137,11 @@ class PaymentInvoiceService {
     final local = await _progressStore.load();
     final prepared = fetched.rows
         .where((row) => row.kind == query.kind)
-        .map((row) => _applyLocal(row, local))
-        .where((row) => matchesPaymentInvoiceQuery(row, query))
+        .map((row) => fetched.serverPaged ? row : _applyLocal(row, local))
+        .where(
+          (row) =>
+              fetched.serverPaged || matchesPaymentInvoiceQuery(row, query),
+        )
         .toList(growable: false);
     if (fetched.serverPaged) {
       return PaymentInvoiceListResult(
@@ -222,11 +227,7 @@ class PaymentInvoiceService {
     } catch (_) {}
     try {
       final scoped = await _fetchMine(
-        query: {
-          'viewAll': '1',
-          'scope': 'payment-invoice',
-          ...filters,
-        },
+        query: {'viewAll': '1', 'scope': 'payment-invoice', ...filters},
       );
       return PaymentInvoiceListResult(rows: scoped, scanned: scoped.length);
     } catch (_) {}
@@ -261,10 +262,13 @@ class PaymentInvoiceService {
     }
     final data = _unwrap(response);
     final items = _itemsOf(data);
-    final rows = [
-      for (final item in items.whereType<Map>())
-        paymentInvoiceRowFromListJson(Map<String, dynamic>.from(item)),
-    ].where((row) => row.id > 0 && row.kind != PaymentInvoiceKind.other).toList();
+    final rows =
+        [
+              for (final item in items.whereType<Map>())
+                paymentInvoiceRowFromListJson(Map<String, dynamic>.from(item)),
+            ]
+            .where((row) => row.id > 0 && row.kind != PaymentInvoiceKind.other)
+            .toList();
     final total = data is Map ? _asInt(data['total']) : rows.length;
     final page = data is Map ? _asInt(data['page']) : 0;
     final pageSize = data is Map ? _asInt(data['pageSize']) : 0;
@@ -289,9 +293,11 @@ class PaymentInvoiceService {
     final data = _unwrap(response);
     final items = _itemsOf(data);
     return [
-      for (final item in items.whereType<Map>())
-        paymentInvoiceRowFromListJson(Map<String, dynamic>.from(item)),
-    ].where((row) => row.id > 0 && row.kind != PaymentInvoiceKind.other).toList();
+          for (final item in items.whereType<Map>())
+            paymentInvoiceRowFromListJson(Map<String, dynamic>.from(item)),
+        ]
+        .where((row) => row.id > 0 && row.kind != PaymentInvoiceKind.other)
+        .toList();
   }
 
   Map<String, String> _listQuery(PaymentInvoiceQuery query) {
@@ -357,8 +363,7 @@ class PaymentInvoiceService {
     return applyInvoiceProgress(row, progress);
   }
 
-  String _progressKey(PaymentInvoiceRow row) =>
-      '${row.businessType}:${row.id}';
+  String _progressKey(PaymentInvoiceRow row) => '${row.businessType}:${row.id}';
 
   dynamic _unwrap(http.Response response) {
     final decoded = response.body.isEmpty ? null : jsonDecode(response.body);

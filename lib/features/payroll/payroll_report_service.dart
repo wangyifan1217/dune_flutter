@@ -16,6 +16,174 @@ class PayrollReportAccess {
       );
 }
 
+class PayslipService {
+  PayslipService(this.session);
+  final AuthSession session;
+
+  Future<Map<String, dynamic>> ledger({
+    required String month,
+    required String kind,
+    String person = '',
+    String department = '',
+    int page = 1,
+  }) async {
+    final query = Uri(
+      queryParameters: {
+        'yearmo': month.replaceAll('-', ''),
+        'kind': kind,
+        'person': person,
+        'department': department,
+        'page': '$page',
+      },
+    ).query;
+    return Map<String, dynamic>.from(
+      _unwrap(await dunesHttpGet(session, '/payroll-ledger?$query')) as Map,
+    );
+  }
+
+  Future<Map<String, dynamic>> importJobs(int page) async {
+    return Map<String, dynamic>.from(
+      _unwrap(await dunesHttpGet(session, '/payroll-imports?page=$page'))
+          as Map,
+    );
+  }
+
+  Future<void> queueImport(
+    Uint8List bytes,
+    String filename,
+    String kind,
+  ) async {
+    _unwrap(
+      await dunesHttpPost(
+        session,
+        '/payroll-imports',
+        body: jsonEncode({
+          'content': base64Encode(bytes),
+          'filename': filename,
+          'kind': kind,
+        }),
+      ),
+    );
+  }
+
+  dynamic _unwrap(http.Response response) {
+    final decoded = jsonDecode(response.body);
+    if (response.statusCode < 200 ||
+        response.statusCode >= 300 ||
+        (decoded is Map && decoded['success'] == false)) {
+      throw Exception(
+        decoded is Map
+            ? (decoded['message'] ?? decoded['error'] ?? '请求失败')
+            : '请求失败',
+      );
+    }
+    return decoded is Map && decoded.containsKey('data')
+        ? decoded['data']
+        : decoded;
+  }
+
+  Future<bool> configured() async {
+    final data = _unwrap(
+      await dunesHttpGet(session, '/payslip/password-status'),
+    );
+    return data is Map && data['configured'] == true;
+  }
+
+  Future<void> setPassword(String password) async {
+    _unwrap(
+      await dunesHttpPost(
+        session,
+        '/payslip/password',
+        body: jsonEncode({'password': password}),
+      ),
+    );
+  }
+
+  Future<void> requestResetCode() async {
+    _unwrap(await dunesHttpPost(session, '/payslip/reset-code', body: '{}'));
+  }
+
+  Future<void> resetPassword(String code, String password) async {
+    _unwrap(
+      await dunesHttpPost(
+        session,
+        '/payslip/reset-password',
+        body: jsonEncode({'code': code, 'password': password}),
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> personalPayroll(String month) async {
+    final data = _unwrap(
+      await dunesHttpGet(
+        session,
+        '/tag4/my-payroll?yearmo=${month.replaceAll('-', '')}',
+      ),
+    );
+    return Map<String, dynamic>.from(data as Map);
+  }
+
+  Future<Map<String, dynamic>> fetchMyPayslip(String month) async {
+    final yearmo = month.replaceAll('-', '');
+    final data = _unwrap(
+      await dunesHttpGet(session, '/payslip/my?yearmo=$yearmo'),
+    );
+    return Map<String, dynamic>.from((data as Map)['amounts'] as Map);
+  }
+
+  Future<Map<String, dynamic>> view(String month, String password) async {
+    final data = _unwrap(
+      await dunesHttpPost(
+        session,
+        '/payslip/view',
+        body: jsonEncode({
+          'yearmo': month.replaceAll('-', ''),
+          'password': password,
+        }),
+      ),
+    );
+    return Map<String, dynamic>.from((data as Map)['amounts'] as Map);
+  }
+
+  Future<List<Map<String, dynamic>>> preview(Uint8List bytes) async {
+    final data = _unwrap(
+      await dunesHttpPost(
+        session,
+        '/payroll-reports/payslip-import-preview',
+        body: jsonEncode({'content': base64Encode(bytes)}),
+      ),
+    );
+    return ((data as Map)['rows'] as List)
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+  }
+
+  Future<void> import(
+    Uint8List bytes, {
+    required bool overwrite,
+    required List<Map<String, dynamic>> preview,
+  }) async {
+    _unwrap(
+      await dunesHttpPost(
+        session,
+        '/payroll-reports/payslip-import',
+        body: jsonEncode({
+          'content': base64Encode(bytes),
+          'overwrite': overwrite,
+          'preview': [
+            for (final row in preview)
+              {
+                'userId': row['userId'],
+                'yearmo': row['yearmo'],
+                'version': row['version'],
+              },
+          ],
+        }),
+      ),
+    );
+  }
+}
+
 class PayrollReportSheet {
   const PayrollReportSheet({
     required this.reportId,

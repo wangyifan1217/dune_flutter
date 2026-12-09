@@ -265,7 +265,10 @@ class _NativePayrollReportPageState extends State<NativePayrollReportPage> {
   PayrollReportSheet? _selected;
   PayrollReportTable? _table;
   bool _listView = false;
-  bool _groupByDept = false;
+  bool _groupByDept = true;
+  bool _masked = false;
+
+  String _displayAmount(num? amount) => _masked ? '¥****' : _formatAmount(amount);
   bool _sortDesc = true;
   String? _departmentFilter;
 
@@ -334,7 +337,7 @@ class _NativePayrollReportPageState extends State<NativePayrollReportPage> {
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _error = friendlyErrorText(error, fallback: '加载工资报表失败');
+        _error = friendlyErrorText(error, fallback: '加载用工成本失败');
         _loadingSheets = false;
       });
     }
@@ -418,8 +421,8 @@ class _NativePayrollReportPageState extends State<NativePayrollReportPage> {
 
   Future<void> _sync() async {
     final confirmed = await _confirm(
-      title: '确认同步工资报表？',
-      content: '将同步$_monthLabel的最新工资报表数据。',
+      title: '确认同步用工成本？',
+      content: '将同步$_monthLabel的最新用工成本数据。',
       confirmLabel: '确认同步',
     );
     if (!confirmed || !mounted) return;
@@ -427,7 +430,7 @@ class _NativePayrollReportPageState extends State<NativePayrollReportPage> {
     try {
       await _service.sync(_yearmo);
       if (!mounted) return;
-      showDunesToast(context, '$_monthLabel 工资报表已同步');
+      showDunesToast(context, '$_monthLabel 用工成本已同步');
       await _loadSheets();
     } catch (error) {
       if (mounted) {
@@ -446,7 +449,7 @@ class _NativePayrollReportPageState extends State<NativePayrollReportPage> {
     final sheet = _selected;
     if (sheet == null) return;
     final confirmed = await _confirm(
-      title: '确认导出工资报表？',
+      title: '确认导出用工成本？',
       content: '将导出$_monthLabel「${sheet.name}」的当前查询结果（Excel）。',
       confirmLabel: '确认导出',
     );
@@ -458,7 +461,7 @@ class _NativePayrollReportPageState extends State<NativePayrollReportPage> {
         sheet: sheet,
         q: _keyword.text,
       );
-      final name = '工资报表-$_yearmo-${sheet.name}.xlsx';
+      final name = '用工成本-$_yearmo-${sheet.name}.xlsx';
       if (widget.saveExport != null) {
         await widget.saveExport!(bytes, name);
       } else {
@@ -472,8 +475,7 @@ class _NativePayrollReportPageState extends State<NativePayrollReportPage> {
         await XFile.fromData(
           bytes,
           name: name,
-          mimeType:
-              'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         ).saveTo(location.path);
       }
       if (mounted) showDunesToast(context, '已导出 ${sheet.name}');
@@ -585,9 +587,9 @@ class _NativePayrollReportPageState extends State<NativePayrollReportPage> {
                       ),
                   ],
                 ),
-                if (_groupByDept && _table != null) ...[
+                if (_table != null) ...[
                   const SizedBox(height: 8),
-                  _departmentPicker(_visiblePeople(_table!)),
+                  _departmentChipBar(_visiblePeople(_table!)),
                 ],
                 const SizedBox(height: 10),
                 TextField(
@@ -595,6 +597,16 @@ class _NativePayrollReportPageState extends State<NativePayrollReportPage> {
                   decoration: InputDecoration(
                     hintText: '搜索人员或成本项目',
                     prefixIcon: const Icon(Icons.search, size: 20),
+                    suffixIcon: _keyword.text.trim().isNotEmpty
+                        ? IconButton(
+                            tooltip: '清空搜索',
+                            onPressed: () {
+                              _keyword.clear();
+                              setState(() {});
+                            },
+                            icon: const Icon(Icons.close_rounded, size: 18),
+                          )
+                        : null,
                     isDense: true,
                     filled: true,
                     fillColor: DunesColors.resolve(
@@ -697,7 +709,7 @@ class _NativePayrollReportPageState extends State<NativePayrollReportPage> {
     if (_sheets.isEmpty) {
       return Center(
         child: Text(
-          '该月暂无工资报表',
+          '该月暂无用工成本',
           style: TextStyle(
             color: DunesColors.resolve(context, DunesColors.text3),
           ),
@@ -803,6 +815,54 @@ class _NativePayrollReportPageState extends State<NativePayrollReportPage> {
     );
   }
 
+  Widget _departmentChipBar(List<_PayrollPersonCost> people) {
+    final counts = <String, int>{};
+    for (final p in people) {
+      counts[p.departmentLabel] = (counts[p.departmentLabel] ?? 0) + 1;
+    }
+    final departments = counts.keys.toList()..sort();
+    if (_departmentFilter != null && !departments.contains(_departmentFilter)) {
+      _departmentFilter = null;
+    }
+    if (departments.isEmpty) return const SizedBox.shrink();
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          _deptFilterChip(
+            label: '全部部门 (${people.length})',
+            selected: _departmentFilter == null,
+            onTap: () => setState(() => _departmentFilter = null),
+          ),
+          for (final dept in departments) ...[
+            const SizedBox(width: 6),
+            _deptFilterChip(
+              label: '$dept (${counts[dept]})',
+              selected: _departmentFilter == dept,
+              onTap: () => setState(
+                () => _departmentFilter = _departmentFilter == dept ? null : dept,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _deptFilterChip({
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return ChoiceChip(
+      selected: selected,
+      label: Text(label, style: const TextStyle(fontSize: 12)),
+      selectedColor: _payrollAccent.withValues(alpha: 0.16),
+      onSelected: (_) => onTap(),
+    );
+  }
+
+  // ignore: unused_element
   Widget _departmentPicker(List<_PayrollPersonCost> people) {
     final departments =
         people.map((person) => person.departmentLabel).toSet().toList()..sort();
@@ -897,7 +957,7 @@ class _NativePayrollReportPageState extends State<NativePayrollReportPage> {
             ),
           ),
           Text(
-            '${people.length} 人 · ${_formatAmount(total)}',
+            '${people.length} 人 · ${_displayAmount(total)}',
             style: TextStyle(
               color: DunesColors.resolve(context, DunesColors.text2),
               fontSize: 12,
@@ -927,7 +987,10 @@ class _NativePayrollReportPageState extends State<NativePayrollReportPage> {
   }
 
   Widget _personCostRow(_PayrollPersonCost person) {
-    return Container(
+    return InkWell(
+      onTap: () => _showPersonCostDialog(person),
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
         color: DunesColors.resolve(
@@ -977,7 +1040,7 @@ class _NativePayrollReportPageState extends State<NativePayrollReportPage> {
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Text(
-                _formatAmount(person.primaryAmount),
+                _displayAmount(person.primaryAmount),
                 style: TextStyle(
                   color: DunesColors.resolveNullable(context, _payrollAccent),
                   fontSize: 16,
@@ -1013,6 +1076,172 @@ class _NativePayrollReportPageState extends State<NativePayrollReportPage> {
           ),
         ],
       ),
+      ),
+    );
+  }
+
+  void _showPersonCostDialog(_PayrollPersonCost person) {
+    showDialog<void>(
+      context: context,
+      builder: (dialogCtx) => Dialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            person.name,
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${person.departmentLabel} · ${person.primaryLabel}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: DunesColors.resolve(
+                                dialogCtx,
+                                DunesColors.text3,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Text(
+                      _displayAmount(person.primaryAmount),
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        color: _payrollAccent,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => Navigator.of(dialogCtx).pop(),
+                      icon: const Icon(Icons.close_rounded, size: 20),
+                    ),
+                  ],
+                ),
+                if (person.context.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final ctxText in person.context)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _payrollAccent.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            ctxText,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: _payrollAccent,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+                const Divider(height: 20),
+                if (person.costItems.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 16),
+                    child: Center(
+                      child: Text(
+                        '暂无细分成本项',
+                        style: TextStyle(fontSize: 12.5, color: Colors.grey),
+                      ),
+                    ),
+                  )
+                else
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 320),
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: person.costItems.length,
+                      separatorBuilder: (_, _) => const Divider(height: 12),
+                      itemBuilder: (_, idx) {
+                        final item = person.costItems[idx];
+                        return Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                item.label,
+                                style: const TextStyle(fontSize: 13),
+                              ),
+                            ),
+                            Text(
+                              _masked ? '****' : item.value,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                const SizedBox(height: 16),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: _busy
+                          ? null
+                          : () {
+                              Navigator.of(dialogCtx).pop();
+                              unawaited(
+                                _forwardPayrollShare(
+                                  kind: 'person',
+                                  personName: person.name,
+                                  department: person.departmentLabel,
+                                ),
+                              );
+                            },
+                      icon: const Icon(
+                        Icons.forward_to_inbox_outlined,
+                        size: 16,
+                      ),
+                      label: const Text('转发个人报表'),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: _payrollAccent,
+                      ),
+                      onPressed: () => Navigator.of(dialogCtx).pop(),
+                      child: const Text('关闭'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -1021,66 +1250,64 @@ class _NativePayrollReportPageState extends State<NativePayrollReportPage> {
     required num total,
     required String label,
   }) {
+    final avg = count > 0 ? total / count : 0;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
       decoration: BoxDecoration(
-        color: DunesColors.resolveNullable(
-          context,
-          _payrollAccent,
-          role: DunesColorRole.surface,
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF282048), Color(0xFF5D46A8)],
         ),
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(18),
       ),
       child: Row(
         children: [
-          Icon(
+          const Icon(
             Icons.groups_2_outlined,
-            color: DunesColors.resolve(context, Colors.white),
-            size: 24,
+            color: Colors.white,
+            size: 26,
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '本月人力成本',
+                  _departmentFilter == null
+                      ? '本月人力成本总览'
+                      : '${_departmentFilter!} · 人力成本',
                   style: TextStyle(
-                    color: DunesColors.resolveNullable(
-                      context,
-                      Colors.white.withValues(alpha: 0.76),
-                    ),
+                    color: Colors.white.withValues(alpha: 0.78),
                     fontSize: 12,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  _displayAmount(total),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 24,
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  _formatAmount(total),
+                  '$count 人 · 人均 ${_displayAmount(avg)} · $label',
                   style: TextStyle(
-                    color: DunesColors.resolve(context, Colors.white),
-                    fontSize: 23,
-                    fontWeight: FontWeight.w700,
+                    color: Colors.white.withValues(alpha: 0.82),
+                    fontSize: 11.5,
                   ),
                 ),
               ],
             ),
           ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-            decoration: BoxDecoration(
-              color: DunesColors.resolveNullable(
-                context,
-                Colors.white.withValues(alpha: 0.16),
-                role: DunesColorRole.surface,
-              ),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Text(
-              '$count 人 · $label',
-              style: TextStyle(
-                color: DunesColors.resolve(context, Colors.white),
-                fontSize: 12,
-              ),
+          IconButton(
+            tooltip: _masked ? '显示金额' : '脱敏隐藏金额',
+            onPressed: () => setState(() => _masked = !_masked),
+            icon: Icon(
+              _masked ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+              color: Colors.white,
             ),
           ),
         ],
@@ -1089,7 +1316,10 @@ class _NativePayrollReportPageState extends State<NativePayrollReportPage> {
   }
 
   Widget _personCostCard(_PayrollPersonCost person) {
-    return Container(
+    return InkWell(
+      onTap: () => _showPersonCostDialog(person),
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: DunesColors.resolve(
@@ -1192,7 +1422,7 @@ class _NativePayrollReportPageState extends State<NativePayrollReportPage> {
           ),
           const SizedBox(height: 3),
           Text(
-            _formatAmount(person.primaryAmount),
+            _displayAmount(person.primaryAmount),
             style: TextStyle(
               color: DunesColors.resolveNullable(context, _payrollAccent),
               fontSize: 24,
@@ -1214,7 +1444,7 @@ class _NativePayrollReportPageState extends State<NativePayrollReportPage> {
               Padding(
                 padding: const EdgeInsets.only(bottom: 4),
                 child: Text(
-                  '${item.label} ${item.value}',
+                  '${item.label} ${_masked ? '****' : item.value}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -1225,6 +1455,7 @@ class _NativePayrollReportPageState extends State<NativePayrollReportPage> {
               ),
           ],
         ],
+      ),
       ),
     );
   }
@@ -1240,7 +1471,7 @@ class _NativePayrollReportPageState extends State<NativePayrollReportPage> {
     final conversationId = await showConversationPickerSheet(
       context: context,
       service: conversations,
-      title: kind == 'person' ? '转发个人工资报表' : '转发部门工资报表',
+      title: kind == 'person' ? '转发个人用工成本' : '转发部门用工成本',
     );
     if (conversationId == null || conversationId <= 0 || !mounted) return;
 
@@ -1270,7 +1501,7 @@ class _NativePayrollReportPageState extends State<NativePayrollReportPage> {
       final scope = kind == 'person' ? '$department $personName' : department;
       final sent = await conversations.sendText(
         conversationId,
-        '[工资报表名片] $_monthLabel $scope',
+        '[用工成本名片] $_monthLabel $scope',
         payload: card.toPayload(),
       );
       if (sent == null || sent.id <= 0) throw Exception('IM 没有返回消息记录');
@@ -1286,7 +1517,7 @@ class _NativePayrollReportPageState extends State<NativePayrollReportPage> {
     }
     if (!mounted) return;
     if (failure == null) {
-      showDunesToast(context, '工资报表名片已转发；完整金额仅对有工资报表权限的人开放');
+      showDunesToast(context, '用工成本名片已转发；完整金额仅对有工资报表权限的人开放');
     } else {
       showDunesToast(
         context,

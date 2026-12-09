@@ -68,6 +68,8 @@ Future<void> showLighthouseVisibilitySheet(
   String? product,
   String? productL3,
   String? province,
+  String? channelGroup,
+  String? channelName,
   String? entity,
   bool drill = false,
   bool manageable = true,
@@ -88,6 +90,8 @@ Future<void> showLighthouseVisibilitySheet(
         product: product,
         productL3: productL3,
         province: province,
+        channelGroup: channelGroup,
+        channelName: channelName,
         entity: entity,
         drill: drill,
         manageable: manageable,
@@ -108,6 +112,8 @@ class _LhVisibilityDialog extends StatefulWidget {
     required this.product,
     required this.productL3,
     required this.province,
+    required this.channelGroup,
+    required this.channelName,
     required this.entity,
     required this.drill,
     required this.manageable,
@@ -121,6 +127,8 @@ class _LhVisibilityDialog extends StatefulWidget {
   final String? product;
   final String? productL3;
   final String? province;
+  final String? channelGroup;
+  final String? channelName;
   final String? entity;
   final bool drill;
   final bool manageable;
@@ -130,6 +138,8 @@ class _LhVisibilityDialog extends StatefulWidget {
       (product ?? '').isEmpty &&
       (productL3 ?? '').isEmpty &&
       (province ?? '').isEmpty &&
+      (channelGroup ?? '').isEmpty &&
+      (channelName ?? '').isEmpty &&
       (entity ?? '').isEmpty;
 
   bool get ledger => _kLedgerModules.contains(module);
@@ -164,7 +174,7 @@ class LhVisibilityCounts extends ChangeNotifier {
 
   static String keyOf(String module, bool drill, Map<String, String> coords) =>
       '$module|${drill ? 1 : 0}|${coords['product'] ?? ''}|${coords['productL3'] ?? ''}|'
-      '${coords['province'] ?? ''}|${coords['entity'] ?? ''}';
+      '${coords['province'] ?? ''}|${coords['channelGroup'] ?? ''}|${coords['channelName'] ?? ''}|${coords['entity'] ?? ''}';
 
   int? countOf(String key) => _counts[key];
 
@@ -240,6 +250,8 @@ class LhVisibilityChip extends StatelessWidget {
     this.product,
     this.productL3,
     this.province,
+    this.channelGroup,
+    this.channelName,
     this.entity,
     this.drill = false,
     this.scale = 1.0,
@@ -257,6 +269,8 @@ class LhVisibilityChip extends StatelessWidget {
   final String? product;
   final String? productL3;
   final String? province;
+  final String? channelGroup;
+  final String? channelName;
   final String? entity;
   final bool drill;
   final double scale;
@@ -265,6 +279,8 @@ class LhVisibilityChip extends StatelessWidget {
     if ((product ?? '').isNotEmpty) 'product': product!,
     if ((productL3 ?? '').isNotEmpty) 'productL3': productL3!,
     if ((province ?? '').isNotEmpty) 'province': province!,
+    if ((channelGroup ?? '').isNotEmpty) 'channelGroup': channelGroup!,
+    if ((channelName ?? '').isNotEmpty) 'channelName': channelName!,
     if ((entity ?? '').isNotEmpty) 'entity': entity!,
   };
 
@@ -409,6 +425,8 @@ class _LhVisibilityDialogState extends State<_LhVisibilityDialog> {
         product: widget.product,
         productL3: widget.productL3,
         province: widget.province,
+        channelGroup: widget.channelGroup,
+        channelName: widget.channelName,
         entity: widget.entity,
         drill: widget.drill,
       );

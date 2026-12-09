@@ -21,10 +21,11 @@ import 'lighthouse_theme.dart';
 //   底下七格点哪个指标（核销额 / 销售额 / 收入 / GMV / 成本合计…），这张卡就换成哪个指标的分时和近 7 天。
 //
 //   数据：后端 /lighthouse/intraday?date=（lighthouse-go internal/lighthouse/intraday.go），
-//   每次资管同步记一行全公司合计（利润、净利、销售、核销、GMV、收入、成本合计）。快照从上线那天起才有：
-//     · 那天没有快照 → 按典型日内节奏推一条曲线，终点落在真实的当天合计上，图例写明「推算」；
-//     · 前一天没有快照 → 「比昨天同一时刻」退成「已达昨日全天 x%」；
-//     · 再没有 → 退成原来的环比。
+//   按经营日表 update_time 采样全公司合计（利润、净利、销售、核销、GMV、收入、成本合计），不做节奏推算：
+//     · 只画真实快照（阶梯累计线 + 底部半小时增量柱），没有快照显示「暂无分时数据」；
+//     · 距上次快照 ≥30 分钟未更新时，从最后一个点横拉虚线至当前时间并标出「已停更」；
+//     · 受数据范围限制的账号（restricted=true）直接收起分时，只看近 7 天；
+//     · 前一天没有快照 → 「比昨天同一时刻」退成「已达昨日全天 x%」；再没有 → 退成原来的环比。
 //   快照是账本口径（不含资管损益），大数是主 Hero 口径（可能含损益），所以比较只拿快照比快照。
 // ════════════════════════════════════════════════════════════════════════
 
@@ -45,9 +46,88 @@ String lhIntradaySnapshotKey(String metric) => switch (metric) {
   _ => metric,
 };
 
-/// 这个指标有没有分时快照（没有就只能按节奏推算）。
+/// 这个指标有没有分时快照。
 bool lhIntradayHasSnapshot(String metric) =>
     kLhIntradayMetricKeys.contains(lhIntradaySnapshotKey(metric));
+
+/// 超过这么多分钟没有新快照，视作数据停更。
+const kLhIntradayStaleMinutes = 30;
+
+/// 底部增量柱的时间桶宽度（分钟）。
+const kLhIntradayBucketMinutes = 30;
+
+/// 一个时间桶里的增量；[delta] 为 null 表示该时段完全没有快照（留空打灰点，区别于同步后增量为 0）。
+typedef LhIntradayBucket = ({int startMinute, int endMinute, double? delta});
+
+/// 判断是否停更：返回距上次快照经过的分钟数，未达到阈值或缺少时间返回 null。
+int? lhIntradayStaleFor({
+  required int? lastMinute,
+  required int? clockMinute,
+  int threshold = kLhIntradayStaleMinutes,
+}) {
+  if (lastMinute == null || clockMinute == null) return null;
+  final gap = clockMinute - lastMinute;
+  return gap >= threshold ? gap : null;
+}
+
+/// 时长短写：30分钟 / 2小时 / 2小时30分。
+String lhDurationText(int minutes) {
+  if (minutes <= 0) return '0分钟';
+  final h = minutes ~/ 60;
+  final m = minutes % 60;
+  if (h == 0) return '$m分钟';
+  if (m == 0) return '$h小时';
+  return '$h小时$m分';
+}
+
+/// 按每 [bucketMinutes] 分钟统计时段增量（桶内最后一次快照 − 上一个有快照的值，首桶从 0 起算）。
+/// 桶内完全没有快照时 `delta` 为 null，不画成 0。
+List<LhIntradayBucket> lhHalfHourIncrements(
+  List<LhIntradayPoint> points,
+  String metric, {
+  int bucketMinutes = kLhIntradayBucketMinutes,
+}) => _halfHourIncrementsFromPts(
+  _snapPoints(points, metric),
+  bucketMinutes: bucketMinutes,
+);
+
+List<LhIntradayBucket> _halfHourIncrementsFromPts(
+  List<_Pt> pts, {
+  int bucketMinutes = kLhIntradayBucketMinutes,
+}) {
+  final count = 1440 ~/ bucketMinutes;
+  final sorted = [...pts]..sort((a, b) => a.minute.compareTo(b.minute));
+  final out = <LhIntradayBucket>[];
+  var idx = 0;
+  var prevVal = 0.0;
+  for (var b = 0; b < count; b++) {
+    final start = b * bucketMinutes;
+    final end = start + bucketMinutes;
+    final isLast = b == count - 1;
+    double? lastInBucket;
+    while (idx < sorted.length) {
+      final m = sorted[idx].minute;
+      if (m < start) {
+        prevVal = sorted[idx].v;
+        idx++;
+        continue;
+      }
+      if (m < end || (isLast && m <= 1440)) {
+        lastInBucket = sorted[idx].v;
+        idx++;
+        continue;
+      }
+      break;
+    }
+    if (lastInBucket == null) {
+      out.add((startMinute: start, endMinute: end, delta: null));
+    } else {
+      out.add((startMinute: start, endMinute: end, delta: lastInBucket - prevVal));
+      prevVal = lastInBucket;
+    }
+  }
+  return out;
+}
 
 class LhIntradayPoint {
   LhIntradayPoint.fromJson(Map<String, dynamic> j)
@@ -157,27 +237,9 @@ class _Pt {
   final String at;
 }
 
-/// 典型日内节奏：每小时占全天的权重（夜里少，上午起量，晚上最高）。只在没有快照时用来推曲线形状。
-const _kTypicalHourWeights = <double>[
-  1.0, 0.6, 0.4, 0.3, 0.3, 0.4, 0.8, 1.5, 2.5, 3.5, 4.2, 4.5,
-  4.3, 4.4, 4.6, 4.8, 5.0, 5.2, 5.6, 6.0, 5.8, 5.0, 3.6, 2.2,
-];
-
-/// 典型节奏下，到当天第 [minute] 分钟累计占全天的比例（0–1）。
-double _typicalShare(int minute) {
-  final total = _kTypicalHourWeights.fold<double>(0, (a, b) => a + b);
-  final h = (minute ~/ 60).clamp(0, 24);
-  var acc = 0.0;
-  for (var i = 0; i < h && i < 24; i++) {
-    acc += _kTypicalHourWeights[i];
-  }
-  if (h < 24) acc += _kTypicalHourWeights[h] * (minute - h * 60) / 60;
-  return acc / total;
-}
-
-/// 2026-12-08 · 今天全天大概多少（今日异动还没出来时，小卡先放这个）。
-/// 有昨天的真快照：今天现在 × 昨天全天 ÷ 昨天同一时刻（按昨天的节奏放大）；
-/// 没有就按典型日内节奏。太早（典型节奏不到 15%）、今天还是亏的 → null，不硬推。
+/// 2026-12-09 · 今天全天大概多少（今日异动还没出来时，小卡先放这个）。
+/// 只基于昨天的真实快照推算：今天现在 × 昨天全天 ÷ 昨天同一时刻；
+/// 没有昨日完整真快照、昨天同期占比不足 15%、或今天尚未盈利 → null，不硬推。
 ({double full, bool fromSnapshot})? lhProjectFullDay({
   required double value,
   required int asOfMinute,
@@ -185,42 +247,27 @@ double _typicalShare(int minute) {
   String metric = 'profit',
 }) {
   if (!value.isFinite || value <= 0 || asOfMinute <= 0) return null;
-  if (_typicalShare(asOfMinute) < 0.15) return null;
-  if (data != null && data.prev.isNotEmpty) {
-    final last = data.prev.last;
-    final prevFull = last.valueOf(metric);
-    final at = data.last?.minute ?? asOfMinute;
-    final prevSame = data.prevAt(at)?.valueOf(metric);
-    if (last.minute >= 1380 &&
-        prevFull != null &&
-        prevSame != null &&
-        prevFull > 0 &&
-        prevSame > 0) {
-      final ratio = prevFull / prevSame;
-      if (ratio >= 1 && ratio <= 8) {
-        return (full: value * ratio, fromSnapshot: true);
-      }
+  if (data == null || data.prev.isEmpty) return null;
+  final last = data.prev.last;
+  final prevFull = last.valueOf(metric);
+  final at = data.last?.minute ?? asOfMinute;
+  final prevSame = data.prevAt(at)?.valueOf(metric);
+  if (last.minute >= 1380 &&
+      prevFull != null &&
+      prevSame != null &&
+      prevFull > 0 &&
+      prevSame > 0 &&
+      prevSame / prevFull >= 0.15) {
+    final ratio = prevFull / prevSame;
+    if (ratio >= 1 && ratio <= 8) {
+      return (full: value * ratio, fromSnapshot: true);
     }
   }
-  final share = _typicalShare(asOfMinute);
-  if (share >= 0.999) return null;
-  return (full: value / share, fromSnapshot: false);
+  return null;
 }
 
 String _hhmm(int m) =>
     '${(m ~/ 60).toString().padLeft(2, '0')}:${(m % 60).toString().padLeft(2, '0')}';
-
-/// 推一条曲线：每半小时一个点，到 [endMinute] 时正好是 [endValue]。
-List<_Pt> _estimateCurve(double endValue, int endMinute) {
-  final endShare = _typicalShare(endMinute);
-  if (endShare <= 0) return const [];
-  final out = <_Pt>[];
-  for (var m = 30; m < endMinute; m += 30) {
-    out.add(_Pt(m, endValue * _typicalShare(m) / endShare));
-  }
-  out.add(_Pt(endMinute, endValue, _hhmm(endMinute)));
-  return out;
-}
 
 List<_Pt> _snapPoints(List<LhIntradayPoint> ps, String metric) => [
   for (final p in ps)
@@ -334,6 +381,7 @@ class LighthouseIntradayHero extends StatefulWidget {
     this.summaryTrailing,
     this.summaryBelow,
     this.asOfMinute,
+    this.clockMinute,
     this.monthly = false,
     this.monthAsOf,
     this.beforePnl = false,
@@ -399,8 +447,11 @@ class LighthouseIntradayHero extends StatefulWidget {
   /// 大数下面就地展开的一块（「今日异动」面板）；由外面管开关和动效。
   final Widget? summaryBelow;
 
-  /// 今天的大数对应的时刻（当天第几分钟，上海时间）；今天没有快照时用它推曲线、写「截至」。
+  /// 今天的大数对应的同步时刻（当天第几分钟，上海时间）。
   final int? asOfMinute;
+
+  /// 当前墙上时间（当天第几分钟，上海时间）；用于判断「尚未发生」边界与是否停更。
+  final int? clockMinute;
 
   /// 同一张卡可用月度桶展示近 7 个月，月视图不展示日内分时。
   final bool monthly;
@@ -517,27 +568,23 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
     final purple = _c(LhColors.purple);
     final valueColor = widget.value < 0 && !widget.isRate ? green : red;
 
-    // ── 分时：真快照 / 推算 ──
+    // ── 分时：只画真实快照，不做节奏推算 ──
     final metric = widget.metricKey;
     final snapOk = !widget.monthly && !widget.isRate && lhIntradayHasSnapshot(metric);
     final d = widget.data;
-    final realDay = snapOk && d != null ? _snapPoints(d.today, metric) : const <_Pt>[];
-    final realPrev = snapOk && d != null ? _snapPoints(d.prev, metric) : const <_Pt>[];
+    final restricted = !widget.monthly && (d?.restricted == true);
+    final realDay = snapOk && d != null && !restricted ? _snapPoints(d.today, metric) : const <_Pt>[];
+    final realPrev = snapOk && d != null && !restricted ? _snapPoints(d.prev, metric) : const <_Pt>[];
     final asOf = widget.asOfMinute;
-    final estDay = !widget.monthly && realDay.isEmpty && !widget.isRate;
-    final dayPts = !estDay
-        ? realDay
-        : (isToday
-              ? (asOf != null && asOf > 0 ? _estimateCurve(widget.value, asOf) : const <_Pt>[])
-              : _estimateCurve(widget.value, 1440));
-    final estPrev = !widget.monthly && realPrev.isEmpty && !widget.isRate;
-    final prevPts = !estPrev
-        ? realPrev
-        : (prevTotal != null ? _estimateCurve(prevTotal, 1440) : const <_Pt>[]);
-    final estimated = (estDay && dayPts.isNotEmpty) || (estPrev && prevPts.isNotEmpty);
+    final dayPts = realDay;
+    final prevPts = realPrev;
 
-    // 今天的「现在」和昨天同一时刻（都得是真快照）。
+    // 今天的「现在」（最后一次真实快照）和昨天同一时刻（都得是真快照）。
     final nowPt = isToday && realDay.isNotEmpty ? realDay.last : null;
+    final clockMin = isToday ? (widget.clockMinute ?? asOf) : null;
+    final staleMinutes = isToday
+        ? lhIntradayStaleFor(lastMinute: nowPt?.minute, clockMinute: clockMin)
+        : null;
     _Pt? prevSame;
     if (nowPt != null) {
       for (final p in realPrev) {
@@ -600,7 +647,9 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
             : '${day.date.year}年${day.date.month}月 · 全月')
         : isToday
         ? (nowPt != null
-              ? '截至 ${nowPt.at} · 进行中'
+              ? (staleMinutes != null
+                    ? '截至 ${nowPt.at} · 已停更 ${lhDurationText(staleMinutes)}'
+                    : '截至 ${nowPt.at} · 进行中')
               : (asOf != null ? '截至 ${_hhmm(asOf)} · 进行中' : '进行中'))
         : '${_md(day.date)} 周${_weekday(day.date)} · 全天';
 
@@ -616,7 +665,7 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
       if (minI == null || days[i].value! < days[minI].value!) minI = i;
     }
 
-    final week = widget.monthly || widget.view == 'week';
+    final week = widget.monthly || restricted || widget.view == 'week';
 
     final amount = FittedBox(
       fit: BoxFit.scaleDown,
@@ -726,7 +775,9 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
               decoration: BoxDecoration(
-                color: _c(LhColors.purpleSoft, role: DunesColorRole.surface),
+                color: staleMinutes != null
+                    ? red.withAlpha(24)
+                    : _c(LhColors.purpleSoft, role: DunesColorRole.surface),
                 borderRadius: BorderRadius.circular(99),
               ),
               child: AnimatedSize(
@@ -740,7 +791,10 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: LhTypography.sans(
-                      context: context, size: 10.5, weight: FontWeight.w600, color: purple,
+                      context: context,
+                      size: 10.5,
+                      weight: FontWeight.w600,
+                      color: staleMinutes != null ? red : purple,
                     ),
                   ),
                 ),
@@ -839,7 +893,7 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
             ),
           ?widget.summaryBelow,
           const SizedBox(height: 14),
-          if (!widget.monthly) ...[
+          if (!widget.monthly && !restricted) ...[
             _viewTabs(week),
             const SizedBox(height: 15),
           ],
@@ -895,9 +949,10 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
                       dayPts: dayPts,
                       prevPts: prevPts,
                       nowPt: nowPt,
+                      clockMinute: clockMin,
+                      staleMinutes: staleMinutes,
                       prevSame: prevSame,
                       prevTotal: prevTotal,
-                      estimated: estimated,
                       leadPct: leadPct,
                       avg: avg,
                       previewing: previewing,
@@ -913,7 +968,12 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
               ),
             ),
           ),
-          Text(widget.monthly ? '选择月份查看汇总' : '选择日期查看分时', style: LhTypography.sans(context: context, size: 13, weight: FontWeight.w700, color: ink)),
+          Text(
+            widget.monthly
+                ? '选择月份查看汇总'
+                : (restricted ? '选择日期查看' : '选择日期查看分时'),
+            style: LhTypography.sans(context: context, size: 13, weight: FontWeight.w700, color: ink),
+          ),
           const SizedBox(height: 8),
           _dateStrip(days),
           if (widget.footer != null) ...[const SizedBox(height: 12), widget.footer!],
@@ -1225,9 +1285,10 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
     required List<_Pt> dayPts,
     required List<_Pt> prevPts,
     required _Pt? nowPt,
+    required int? clockMinute,
+    required int? staleMinutes,
     required _Pt? prevSame,
     required double? prevTotal,
-    required bool estimated,
     required double? leadPct,
     required double? avg,
     required bool previewing,
@@ -1237,9 +1298,13 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
     final ink2 = _c(LhColors.ink2);
     final mute = _c(LhColors.mute2);
     final d = widget.data;
-    final empty = dayPts.isEmpty && prevPts.isEmpty;
+    final empty = dayPts.isEmpty;
     final dayWord = isToday ? '今日' : '当日';
     final prevWord = isToday ? '昨日' : '前一日';
+    final increments = empty ? const <LhIntradayBucket>[] : _halfHourIncrementsFromPts(dayPts);
+    final effectiveNowMinute = isToday
+        ? (clockMinute ?? nowPt?.minute ?? (dayPts.isEmpty ? null : dayPts.last.minute))
+        : null;
 
     Widget chart;
     if (widget.isRate) {
@@ -1250,11 +1315,11 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
             ? '分时数据加载中…'
             : d.failed
             ? '分时数据暂时取不到，稍后下拉刷新'
-            : '这天还没有同步数据，下次同步后出现曲线',
+            : '暂无分时数据',
       );
     } else {
       chart = SizedBox(
-        height: 190,
+        height: 246,
         child: TweenAnimationBuilder<double>(
           key: ValueKey('min|${widget.metricKey}|${day.offset}'),
           tween: Tween(begin: 0, end: 1),
@@ -1265,8 +1330,10 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
             painter: _MinutePainter(
               day: dayPts,
               prev: prevPts,
+              increments: increments,
               isToday: isToday,
-              nowMinute: isToday ? (nowPt?.minute ?? (dayPts.isEmpty ? null : dayPts.last.minute)) : null,
+              nowMinute: effectiveNowMinute,
+              staleMinutes: staleMinutes,
               prevSame: prevSame?.v,
               prevEndLabel: prevPts.isEmpty || prevPts.last.minute < 22 * 60
                   ? null
@@ -1275,6 +1342,7 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
               fmtAxis: (v) => '${_lhWan(v, digits: (v / 10000 - (v / 10000).roundToDouble()).abs() < 1e-6 ? 0 : 1)}万',
               fmtValue: _withUnit,
               red: red,
+              green: green,
               prevColor: _c(_kPrevDash),
               mute: _c(const Color(0xFF9A95AA)),
               grid: _c(const Color(0xFFF0EDF6), role: DunesColorRole.border),
@@ -1320,14 +1388,32 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
         if (!widget.isRate && !empty) ...[
           const SizedBox(height: 6),
           Wrap(
-            spacing: 16,
+            spacing: 14,
             runSpacing: 4,
             children: [
               _legend(Container(width: 16, height: 2.5, color: red), '$dayWord累计'),
               if (prevPts.isNotEmpty)
                 _legend(SizedBox(width: 16, height: 4, child: CustomPaint(painter: _DashPainter(_c(_kPrevDash)))), '$prevWord累计'),
-              if (estimated)
-                Text('曲线按日内节奏推算', style: LhTypography.sans(context: context, size: 11, color: mute)),
+              _legend(
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Container(width: 4, height: 8, color: red.withAlpha(200)),
+                    const SizedBox(width: 2),
+                    Container(width: 4, height: 5, color: green.withAlpha(200)),
+                  ],
+                ),
+                '半小时增量',
+              ),
+              _legend(
+                Container(
+                  width: 5,
+                  height: 5,
+                  decoration: BoxDecoration(color: mute.withAlpha(140), shape: BoxShape.circle),
+                ),
+                '无快照',
+              ),
             ],
           ),
         ],
@@ -1832,19 +1918,22 @@ TextPainter _tp(TextScaler scale, String text, double size, Color color, {FontWe
       maxLines: 1,
     )..layout();
 
-/// 分时图。横轴 0–24 点；纵轴自动取整（万），刻度在左边。当天、前一天都从 0 点 0 元起画。
+/// 分时图：上方阶梯累计线（当天实线/长间隔虚线 + 昨天紫虚线），下方半小时增量柱（涨红跌绿，无快照打灰点）。
 class _MinutePainter extends CustomPainter {
   _MinutePainter({
     required this.day,
     required this.prev,
+    required this.increments,
     required this.isToday,
     required this.nowMinute,
+    required this.staleMinutes,
     required this.prevSame,
     required this.prevEndLabel,
     required this.progress,
     required this.fmtAxis,
     required this.fmtValue,
     required this.red,
+    required this.green,
     required this.prevColor,
     required this.mute,
     required this.grid,
@@ -1856,14 +1945,17 @@ class _MinutePainter extends CustomPainter {
 
   final List<_Pt> day;
   final List<_Pt> prev;
+  final List<LhIntradayBucket> increments;
   final bool isToday;
   final int? nowMinute;
+  final int? staleMinutes;
   final double? prevSame;
   final String? prevEndLabel;
   final double progress;
   final String Function(double) fmtAxis;
   final String Function(double) fmtValue;
   final Color red;
+  final Color green;
   final Color prevColor;
   final Color mute;
   final Color grid;
@@ -1875,13 +1967,17 @@ class _MinutePainter extends CustomPainter {
   static const double _l = 36;
   static const double _r = 8;
   static const double _t = 18;
-  static const double _b = 22;
+  static const double _b = 20;
+  static const double _incH = 44;
+  static const double _bandGap = 12;
 
   @override
   void paint(Canvas canvas, Size size) {
     final w = size.width;
-    final base = size.height - _b;
-    double x(int minute) => _l + (w - _l - _r) * minute / 1440;
+    final incBottom = size.height - _b;
+    final incTop = incBottom - _incH;
+    final base = incTop - _bandGap;
+    double x(int minute) => _l + (w - _l - _r) * minute.clamp(0, 1440) / 1440;
 
     var lo = 0.0, hi = 0.0;
     for (final p in [...day, ...prev]) {
@@ -1895,14 +1991,14 @@ class _MinutePainter extends CustomPainter {
     double y(double v) => _t + (top - v) / range * (base - _t);
     final zeroY = y(0);
 
-    // 还没到的时段：浅底 +「尚未发生」
+    // 还没到的时段：浅底 +「尚未发生」（以当前墙上时间为界，覆盖累计区与增量区）
     final nm = nowMinute;
     if (isToday && nm != null && nm < 1440) {
       final nx = x(nm);
-      canvas.drawRect(Rect.fromLTRB(nx, _t - 4, w - _r, base), Paint()..color = future);
+      canvas.drawRect(Rect.fromLTRB(nx, _t - 4, w - _r, incBottom), Paint()..color = future);
       final ft = _tp(textScale, '尚未发生', 11, futureText);
-      final cx = (nx + w - _r) / 2 + 10;
-      if (w - _r - nx > ft.width + 16) {
+      final cx = (nx + w - _r) / 2;
+      if (w - _r - nx > ft.width + 12) {
         ft.paint(canvas, Offset(cx - ft.width / 2, _t + (base - _t) * 0.42));
       }
     }
@@ -1919,6 +2015,11 @@ class _MinutePainter extends CustomPainter {
       tp.paint(canvas, Offset(_l - 6 - tp.width, ty - tp.height / 2));
     }
 
+    // 增量区顶部分隔线 + 左侧标签
+    canvas.drawLine(Offset(_l, incTop - _bandGap / 2), Offset(w - _r, incTop - _bandGap / 2), gp);
+    final incLabel = _tp(textScale, '增量', 9.5, mute);
+    incLabel.paint(canvas, Offset(_l - 6 - incLabel.width, incTop + (_incH - incLabel.height) / 2));
+
     // 横轴刻度
     for (final (h, label) in const [(0, '00:00'), (6, '06:00'), (12, '12:00'), (18, '18:00'), (24, '24:00')]) {
       final tp = _tp(textScale, label, 10, mute);
@@ -1927,19 +2028,27 @@ class _MinutePainter extends CustomPainter {
       tp.paint(canvas, Offset(lx, size.height - tp.height));
     }
 
-    List<Offset> pts(List<_Pt> ps) => [
-      Offset(x(0), zeroY),
-      for (final p in ps) Offset(x(p.minute), y(p.v)),
-    ];
+    Path stepPath(List<_Pt> ps) {
+      final path = Path()..moveTo(x(0), zeroY);
+      var prevY = zeroY;
+      for (final p in ps) {
+        final px = x(p.minute);
+        final py = y(p.v);
+        path
+          ..lineTo(px, prevY)
+          ..lineTo(px, py);
+        prevY = py;
+      }
+      return path;
+    }
 
-    // 前一天：虚线
+    // 前一天：阶梯虚线
     if (prev.isNotEmpty) {
-      final path = _smooth(pts(prev));
       _dashed(
         canvas,
-        path,
+        stepPath(prev),
         Paint()
-          ..color = prevColor.withAlpha(220)
+          ..color = prevColor.withAlpha(210)
           ..strokeWidth = 1.5
           ..style = PaintingStyle.stroke,
         4,
@@ -1954,42 +2063,164 @@ class _MinutePainter extends CustomPainter {
       }
     }
 
+    // 底部半小时增量柱
+    final limitMin = isToday ? (nm ?? (day.isEmpty ? 0 : day.last.minute)) : 1440;
+    var incMax = 0.0;
+    var hasNeg = false;
+    for (final b in increments) {
+      if (b.startMinute >= limitMin) break;
+      final d = b.delta;
+      if (d == null) continue;
+      if (d < 0) hasNeg = true;
+      incMax = math.max(incMax, d.abs());
+    }
+    if (incMax <= 0) incMax = 1;
+    final incZeroY = hasNeg ? incTop + _incH * 0.56 : incBottom - 3.5;
+    canvas.drawLine(
+      Offset(_l, incZeroY),
+      Offset(w - _r, incZeroY),
+      Paint()
+        ..color = grid
+        ..strokeWidth = 0.8,
+    );
+    final maxUpH = math.max(4.0, incZeroY - incTop - 2);
+    final maxDownH = math.max(4.0, incBottom - incZeroY - 2);
+    final dotPaint = Paint()..color = mute.withAlpha(115);
+    final upPaint = Paint()..color = red.withAlpha(200);
+    final downPaint = Paint()..color = green.withAlpha(200);
+    final revealRight = _l + (w - _l - _r) * progress.clamp(0.0, 1.0);
+    for (final b in increments) {
+      if (b.startMinute >= limitMin) break;
+      final bx = x((b.startMinute + b.endMinute) ~/ 2);
+      if (bx > revealRight + 4) break;
+      final d = b.delta;
+      if (d == null) {
+        canvas.drawCircle(Offset(bx, incZeroY), 1.6, dotPaint);
+      } else {
+        final bw = math.max(2.0, (x(b.endMinute) - x(b.startMinute)) * 0.62);
+        if (d >= 0) {
+          final bh = d == 0 ? 1.5 : math.max(2.0, (d / incMax) * maxUpH);
+          canvas.drawRRect(
+            RRect.fromRectAndCorners(
+              Rect.fromLTRB(bx - bw / 2, incZeroY - bh, bx + bw / 2, incZeroY),
+              topLeft: const Radius.circular(1.5),
+              topRight: const Radius.circular(1.5),
+            ),
+            upPaint,
+          );
+        } else {
+          final bh = math.max(2.0, (d.abs() / incMax) * maxDownH);
+          canvas.drawRRect(
+            RRect.fromRectAndCorners(
+              Rect.fromLTRB(bx - bw / 2, incZeroY, bx + bw / 2, incZeroY + bh),
+              bottomLeft: const Radius.circular(1.5),
+              bottomRight: const Radius.circular(1.5),
+            ),
+            downPaint,
+          );
+        }
+      }
+    }
+
     if (day.isEmpty) return;
 
-    // 当天：渐隐面积 + 实线（从左往右描出来）
-    final dp = pts(day);
-    final line = _smooth(dp);
+    // 当天：渐隐面积 + 阶梯线（两点间隔 ≥30 分钟的水平段画虚线）
+    final last = day.last;
+    final ex = x(last.minute);
+    final ey = y(last.v);
+    final line = stepPath(day);
     final area = Path.from(line)
-      ..lineTo(dp.last.dx, zeroY)
-      ..lineTo(dp.first.dx, zeroY)
+      ..lineTo(ex, zeroY)
+      ..lineTo(x(0), zeroY)
       ..close();
     final fade = ((progress - 0.15) / 0.85).clamp(0.0, 1.0);
+    canvas.save();
+    canvas.clipRect(Rect.fromLTRB(_l, 0, _l + (ex - _l) * progress.clamp(0.0, 1.0) + 2, base + 2));
     canvas.drawPath(
       area,
       Paint()
         ..shader = LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [red.withAlpha((56 * fade).round()), red.withAlpha(0)],
+          colors: [red.withAlpha((52 * fade).round()), red.withAlpha(0)],
         ).createShader(Rect.fromLTRB(0, _t, w, zeroY)),
     );
-    canvas.drawPath(
-      _partial(line, progress),
-      Paint()
-        ..color = red
-        ..strokeWidth = 2.4
-        ..style = PaintingStyle.stroke
-        ..strokeCap = StrokeCap.round
-        ..strokeJoin = StrokeJoin.round,
-    );
+    final solidPaint = Paint()
+      ..color = red
+      ..strokeWidth = 2.2
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final gapPaint = Paint()
+      ..color = red.withAlpha(180)
+      ..strokeWidth = 1.8
+      ..style = PaintingStyle.stroke;
+    var prevMin = 0;
+    var prevX = x(0);
+    var prevY = zeroY;
+    for (final p in day) {
+      final px = x(p.minute);
+      final py = y(p.v);
+      if (p.minute - prevMin >= kLhIntradayStaleMinutes) {
+        _dashedLine(canvas, Offset(prevX, prevY), Offset(px, prevY), gapPaint, 4, 3);
+      } else {
+        canvas.drawLine(Offset(prevX, prevY), Offset(px, prevY), solidPaint);
+      }
+      canvas.drawLine(Offset(px, prevY), Offset(px, py), solidPaint);
+      prevMin = p.minute;
+      prevX = px;
+      prevY = py;
+    }
+    canvas.restore();
+
     if (progress < 0.98) return;
 
-    final last = day.last;
-    final ex = x(last.minute);
-    final ey = y(last.v);
-
     if (isToday) {
-      // 现在：竖虚线到底
+      // 停更尾段：从最后快照点横拉虚线至当前时间，并标出停更时长
+      final stale = staleMinutes;
+      final hasStaleTail = stale != null && nm != null && nm > last.minute;
+      if (hasStaleTail) {
+        final nx = x(nm);
+        _dashedLine(
+          canvas,
+          Offset(ex, ey),
+          Offset(nx, ey),
+          Paint()
+            ..color = red.withAlpha(190)
+            ..strokeWidth = 1.8,
+          4,
+          3,
+        );
+        _dashedLine(
+          canvas,
+          Offset(nx, _t),
+          Offset(nx, incBottom),
+          Paint()
+            ..color = red.withAlpha(90)
+            ..strokeWidth = 1,
+          3,
+          3,
+        );
+        final stp = _tp(textScale, '已停更 ${lhDurationText(stale)}', 10, red, weight: FontWeight.w600);
+        final spw = stp.width + 10;
+        final sph = stp.height + 4;
+        final sx = math.min(w - _r - spw, math.max(_l, (ex + nx) / 2 - spw / 2));
+        final sy = ey + 8 + sph <= base ? ey + 8 : math.max(_t, ey - sph - 8);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(Rect.fromLTWH(sx, sy, spw, sph), Radius.circular(sph / 2)),
+          Paint()..color = halo,
+        );
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(Rect.fromLTWH(sx, sy, spw, sph), Radius.circular(sph / 2)),
+          Paint()
+            ..color = red.withAlpha(120)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1,
+        );
+        stp.paint(canvas, Offset(sx + 5, sy + 2));
+      }
+
+      // 最后快照点：竖虚线到底
       _dashedLine(canvas, Offset(ex, ey), Offset(ex, zeroY), Paint()
         ..color = red.withAlpha(150)
         ..strokeWidth = 1, 3, 3);
@@ -2002,7 +2233,7 @@ class _MinutePainter extends CustomPainter {
         final lx = ex + 7 + tp.width > w - _r ? ex - 7 - tp.width : ex + 7;
         tp.paint(canvas, Offset(lx, py + 2));
       }
-      // 现在：光晕 + 空心红点 + 红标签
+      // 最后快照点：光晕 + 空心红点 + 红标签
       canvas.drawCircle(Offset(ex, ey), 9, Paint()..color = red.withAlpha(46));
       canvas.drawCircle(Offset(ex, ey), 4.5, Paint()..color = halo);
       canvas.drawCircle(
@@ -2038,7 +2269,11 @@ class _MinutePainter extends CustomPainter {
       old.progress != progress ||
       old.day != day ||
       old.prev != prev ||
+      old.increments != increments ||
+      old.nowMinute != nowMinute ||
+      old.staleMinutes != staleMinutes ||
       old.red != red ||
+      old.green != green ||
       old.prevSame != prevSame;
 }
 

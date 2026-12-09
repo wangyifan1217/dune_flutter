@@ -16228,10 +16228,11 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       orElse: () => days.last,
     );
     final shown = selected == committed ? value : (selDay.value ?? 0);
-    final asOf = _lastSyncedAt ?? _nowCST();
+    final now = _nowCST();
+    final asOf = _lastSyncedAt ?? now;
     final movers = lhMoversForDisplay(_movers);
     // 交给外面的 [_profitSplitHost]：它在画这张卡之后执行（卡是它的参数）。
-    // 筛了分类：分时快照 / 今日异动都是全公司口径，改按节奏推算、不出异动。
+    // 详情页 / 筛了分类：分时快照 / 今日异动都是全公司口径，直接收起分时、不出异动。
     final estimateOnly = _detailKey != null || _heroFilterActive;
     final showMovers = _detailKey == null &&
         !_heroFilterActive &&
@@ -16250,10 +16251,10 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       selectedOffset: selected,
       committedOffset: committed,
       value: shown,
-      // 详情页 / 筛了分类：给一份「有、但没有快照」的空数据，卡上按节奏推算曲线、写明推算。
+      // 详情页 / 筛了分类：传 restricted=true 收起分时，只看近 7 天。
       data: estimateOnly
           ? LhIntradayData.fromJson({
-              'available': true,
+              'restricted': true,
               'date': _intradayDateKey(selected),
             })
           : _intradayByDate[_intradayDateKey(selected)],
@@ -16286,10 +16287,11 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       // 「数据分析」是一级的入口，详情页不放。
       footer: _detailKey != null ? null : _stackedHeroBiButton(),
       asOfMinute: asOf.hour * 60 + asOf.minute,
+      clockMinute: now.hour * 60 + now.minute,
     );
   }
 
-  /// 今日异动没出来时小卡先放「预计全天」：按昨天真快照的节奏放大，没有快照按典型节奏。
+  /// 今日异动没出来时小卡先放「预计全天」：只按昨天真快照的节奏放大，没有就不显示。
   LhMoversFallback? _moversFallback(double value, DateTime asOf) {
     final p = lhProjectFullDay(
       value: value,
@@ -16300,7 +16302,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     return LhMoversFallback(
       title: '预计全天',
       value: '≈${_fmtAmountWithUnit(p.full)}',
-      note: p.fromSnapshot ? '按昨日节奏推算' : '按日内节奏推算',
+      note: '按昨日节奏推算',
     );
   }
 
@@ -20109,8 +20111,8 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
           _cubeCacheKey = '';
           _cubeData = null;
           _cubeError = false;
-          // 「数据已同步」展示前端拉取数据的当前时刻（强制中国时间 UTC+8，不依赖设备时区）。
-          _lastSyncedAt = _nowCST();
+          // 「数据已同步」优先展示后端返回的真实数据更新时间（强制中国时间 UTC+8），取不到才回退当前时刻。
+          _lastSyncedAt = _resolvedSyncedAt(_bundle?.metrics);
           _syncMetricsFromUI();
           _rememberSharedHeroMetricsIfUnfiltered(
             requestedGroup,
@@ -20158,7 +20160,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
             _cubeCacheKey = '';
             _cubeData = null;
             _cubeError = false;
-            _lastSyncedAt = _nowCST();
+            _lastSyncedAt = _resolvedSyncedAt(_bundle?.metrics);
             _syncMetricsFromUI();
             _ensureDefaultGroupFilter();
             _rememberSharedHeroMetricsIfUnfiltered(
@@ -20241,7 +20243,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       setState(() {
         final base = _bundle ?? LighthouseDataBundle.empty();
         _bundle = base.withSummary(summary);
-        _lastSyncedAt = _nowCST();
+        _lastSyncedAt = _resolvedSyncedAt(_bundle?.metrics);
         _syncMetricsFromUI();
         _rememberSharedHeroMetricsIfUnfiltered(
           requestedGroup,
@@ -21061,6 +21063,18 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
   DateTime _nowCST() => (widget.sharedCard?.capturedAt ?? DateTime.now())
       .toUtc()
       .add(const Duration(hours: 8));
+
+  /// 解析后端 metrics['lastSyncedAt'] 为伪 CST（UTC+8）；缺失或格式异常时退回 _nowCST()。
+  DateTime _resolvedSyncedAt(Map<String, dynamic>? metrics) {
+    final raw = metrics?['lastSyncedAt']?.toString().trim() ?? '';
+    if (raw.isNotEmpty) {
+      final parsed = DateTime.tryParse(raw);
+      if (parsed != null) {
+        return parsed.toUtc().add(const Duration(hours: 8));
+      }
+    }
+    return _nowCST();
+  }
 
   /// 当前周期还没走完（本周/本月/本季截至今天；日/年的当期也禁止用走势首末点当环比）。
   bool get _periodInProgress {
@@ -57564,7 +57578,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     // 2026-11-13 · 不再只看账号上的「灯塔可见人员」开关：授权管理人没开这个开关
     // 也要看到行上的入口（后端放行）。开关没开的账号先试拉人数，被拒就不画。
     final audience = widget.session.lighthouseAudienceAccess;
-    final t = _rowVisibilityTarget(tab, name);
+    final t = _rowVisibilityTarget(tab, name, group);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -57574,6 +57588,8 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
           product: t.hasCoord ? t.product : null,
           productL3: t.hasCoord ? t.productL3 : null,
           province: t.hasCoord ? t.province : null,
+          channelGroup: t.hasCoord ? t.channelGroup : null,
+          channelName: t.hasCoord ? t.channelName : null,
           drill: t.hasCoord && t.drill,
           scale: _fs(1),
           hideWhenUnavailable: !audience,
@@ -57586,35 +57602,71 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
   }
 
   /// 一行对应的权限坐标。二级页同时带上父行和当前子行，得到交叉口径下真正能看到的人。
-  /// 渠道 / 人效一级行没有可落地的数据坐标（hasCoord = false），按整个板块算。
-  ({String module, String? product, String? productL3, String? province, bool drill, bool hasCoord})
-  _rowVisibilityTarget(String tab, String name) {
+  /// 渠道行支持按 channelGroup / channelName 精确查询可见名单与人数，但暂不支持单行开关例外（manageable = false）。
+  ({
+    String module,
+    String? product,
+    String? productL3,
+    String? province,
+    String? channelGroup,
+    String? channelName,
+    bool drill,
+    bool hasCoord,
+    bool manageable,
+    bool hasChannel,
+  })
+  _rowVisibilityTarget(String tab, String name, String group) {
     var module = tab == 'netTa' ? 'net_ta' : tab;
     String? product;
     String? productL3;
     String? province;
-    if (tab == 'product') product = name;
-    if (tab == 'supply') province = name;
-    final root = (_detailKey ?? '').split('::').first.trim();
+    String? channelGroup;
+    String? channelName;
+    final cleanName = name.trim();
+    final cleanGroup = group.trim();
+    if (tab == 'product') product = cleanName;
+    if (tab == 'supply') province = cleanName;
+    if (tab == 'channel') {
+      if (cleanGroup.isNotEmpty) channelGroup = cleanGroup;
+      if (cleanName.isNotEmpty) channelName = cleanName;
+    }
+    final detParts = (_detailKey ?? '').split('::');
+    final root = detParts.isNotEmpty ? detParts.first.trim() : '';
+    final rootGroup = detParts.length > 1 ? detParts[1].trim() : '';
     if (_detailKey != null && root.isNotEmpty) {
       final rootType = _detailType ?? tab;
       module = rootType == 'netTa' ? 'net_ta' : rootType;
       if (rootType == 'product') product = root;
       if (rootType == 'supply') province = root;
-      if (_detailSubTab == 'product') product = name;
-      if (_detailSubTab == lighthouseProductL3SubTab) productL3 = name;
-      if (_detailSubTab == 'supply') province = name;
+      if (rootType == 'channel') {
+        channelName = root;
+        channelGroup = rootGroup.isNotEmpty ? rootGroup : null;
+      }
+      if (_detailSubTab == 'product') product = cleanName;
+      if (_detailSubTab == lighthouseProductL3SubTab) productL3 = cleanName;
+      if (_detailSubTab == 'supply') province = cleanName;
+      if (_detailSubTab == 'channel') {
+        if (cleanGroup.isNotEmpty) channelGroup = cleanGroup;
+        if (cleanName.isNotEmpty) channelName = cleanName;
+      }
     }
-    final hasCoord = (product ?? '').isNotEmpty ||
+    final hasBaseCoord = (product ?? '').isNotEmpty ||
         (productL3 ?? '').isNotEmpty ||
         (province ?? '').isNotEmpty;
+    final hasChannel =
+        (channelGroup ?? '').isNotEmpty || (channelName ?? '').isNotEmpty;
+    final hasCoord = hasBaseCoord || hasChannel;
     return (
       module: module,
       product: product,
       productL3: productL3,
       province: province,
+      channelGroup: channelGroup,
+      channelName: channelName,
       drill: _detailKey != null,
       hasCoord: hasCoord,
+      manageable: hasBaseCoord && !hasChannel,
+      hasChannel: hasChannel,
     );
   }
 
@@ -57624,8 +57676,13 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     String name,
     String group,
   ) async {
-    final t = _rowVisibilityTarget(tab, name);
-    // 渠道 / 人效一级行没有可落地的数据坐标，只读（开关在汇总的「👥」里按板块调）。
+    final t = _rowVisibilityTarget(tab, name, group);
+    // 渠道行支持按渠道过滤可见人员，但单行开关暂仅支持产品/省份维度；人效一级行按整个板块算。
+    final readOnlyNote = t.manageable
+        ? null
+        : (t.hasChannel
+            ? '渠道维度暂不支持单行开关，如需调整权限请在「灯塔数据规则」或汇总卡的「👥」里操作。'
+            : '这一维度按整个板块计算，开关请在汇总卡的「👥」里调整。');
     await showLighthouseVisibilitySheet(
       context,
       service: _service,
@@ -57635,9 +57692,11 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       product: t.product,
       productL3: t.productL3,
       province: t.province,
+      channelGroup: t.channelGroup,
+      channelName: t.channelName,
       drill: t.drill,
-      manageable: t.hasCoord,
-      readOnlyNote: t.hasCoord ? null : '这一维度按整个板块计算，开关请在汇总卡的「👥」里调整。',
+      manageable: t.manageable,
+      readOnlyNote: readOnlyNote,
     );
   }
 

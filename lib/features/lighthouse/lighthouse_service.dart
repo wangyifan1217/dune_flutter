@@ -307,6 +307,8 @@ class LighthouseService {
     String? product,
     String? productL3,
     String? province,
+    String? channelGroup,
+    String? channelName,
     String? fundItem,
     String? entity,
     bool drill = false,
@@ -316,6 +318,8 @@ class LighthouseService {
       if (product != null && product.isNotEmpty) 'product': product,
       if (productL3 != null && productL3.isNotEmpty) 'productL3': productL3,
       if (province != null && province.isNotEmpty) 'province': province,
+      if (channelGroup != null && channelGroup.isNotEmpty) 'channelGroup': channelGroup,
+      if (channelName != null && channelName.isNotEmpty) 'channelName': channelName,
       if (fundItem != null && fundItem.isNotEmpty) 'fundItem': fundItem,
       if (entity != null && entity.isNotEmpty) 'entity': entity,
       'date': _fmtDate(DateTime.now()),
@@ -418,7 +422,7 @@ class LighthouseService {
   }
 
   /// 「👥 N」：一次取一批行的可见人数（与 /visibility 同口径）。
-  /// [rows]：每行 {key, product?, productL3?, province?, entity?}；坐标全空 = 整个板块。
+  /// [rows]：每行 {key, product?, productL3?, province?, channelGroup?, channelName?, entity?}；坐标全空 = 整个板块。
   Future<Map<String, int>> fetchVisibilityCounts({
     required String module,
     required List<Map<String, String>> rows,

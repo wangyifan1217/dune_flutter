@@ -53,6 +53,8 @@ void main() {
     int committed = 0,
     String view = 'min',
     double value = 73500,
+    LhIntradayData? customData,
+    int? clockMinute,
     List<int>? taps,
     List<int>? commits,
     List<String>? views,
@@ -60,6 +62,7 @@ void main() {
     Widget? forecastPanel,
   }) async {
     final log = <String>[];
+    final effectiveData = customData ?? data;
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -83,13 +86,14 @@ void main() {
                 selectedOffset: selected,
                 committedOffset: committed,
                 value: value,
-                data: data,
-                todayData: data,
+                data: effectiveData,
+                todayData: effectiveData,
                 view: view,
                 monthly: monthly,
                 monthAsOf: monthly ? today : null,
                 forecastPanel: forecastPanel,
                 asOfMinute: 912,
+                clockMinute: clockMinute,
                 onViewChanged: (v) => views?.add(v),
                 onDayTap: (o) => taps?.add(o),
                 onDayCommit: (o) => commits?.add(o),
@@ -252,5 +256,75 @@ void main() {
   test('最低点靠近横轴时数值放到点上方', () {
     expect(lhWeekValueLabelTop(pointY: 196, labelHeight: 12, plotBottom: 200, isMin: true), 175);
     expect(lhWeekValueLabelTop(pointY: 150, labelHeight: 12, plotBottom: 200, isMin: true), 156);
+  });
+
+  test('半小时增量柱：无快照时段留空(null)，有快照按桶末减上次累计', () {
+    final pts = [
+      const LhIntradayPoint('09:10', 550, {'profit': 10000}),
+      const LhIntradayPoint('09:25', 565, {'profit': 15000}),
+      const LhIntradayPoint('10:05', 605, {'profit': 12000}), // 负增量，且 09:30-10:00 无快照
+    ];
+    final buckets = lhHalfHourIncrements(pts, 'profit');
+    expect(buckets.length, 48);
+    expect(buckets[17].delta, isNull); // 08:30-09:00 无快照
+    expect(buckets[18].delta, 15000); // 09:00-09:30: 15000 - 0
+    expect(buckets[19].delta, isNull); // 09:30-10:00 无快照，留空不画 0
+    expect(buckets[20].delta, -3000); // 10:00-10:30: 12000 - 15000
+  });
+
+  test('停更判断与中文时长格式化', () {
+    expect(lhIntradayStaleFor(lastMinute: 912, clockMinute: 941), isNull);
+    expect(lhIntradayStaleFor(lastMinute: 912, clockMinute: 942), 30);
+    expect(lhIntradayStaleFor(lastMinute: 912, clockMinute: 1062), 150);
+    expect(lhDurationText(30), '30分钟');
+    expect(lhDurationText(120), '2小时');
+    expect(lhDurationText(150), '2小时30分');
+  });
+
+  test('预计全天：仅使用昨日真实快照，无昨日快照返回 null', () {
+    final projected = lhProjectFullDay(value: 73500, asOfMinute: 912, data: data);
+    expect(projected, isNotNull);
+    expect(projected!.fromSnapshot, isTrue);
+    expect(projected.full, closeTo(73500 * 156500 / 61500, 1));
+
+    final noPrev = LhIntradayData.fromJson({'available': true, 'date': '2026-11-23', 'today': [], 'prev': []});
+    expect(lhProjectFullDay(value: 73500, asOfMinute: 912, data: noPrev), isNull);
+    expect(lhProjectFullDay(value: 73500, asOfMinute: 912, data: null), isNull);
+  });
+
+  testWidgets('已停更标签：超过 30 分钟无新快照显示已停更时长', (tester) async {
+    await pump(tester, clockMinute: 1062); // 17:42 vs 15:12 = 2小时30分
+    expect(find.text('截至 15:12 · 已停更 2小时30分'), findsOneWidget);
+  });
+
+  testWidgets('进行中：距上次快照不足 30 分钟仍显示进行中', (tester) async {
+    await pump(tester, clockMinute: 925); // 15:25 vs 15:12 = 13分钟
+    expect(find.text('截至 15:12 · 进行中'), findsOneWidget);
+  });
+
+  testWidgets('今天无快照：不推算曲线，显示暂无分时数据', (tester) async {
+    final emptyToday = LhIntradayData.fromJson({
+      'available': true,
+      'date': '2026-11-23',
+      'today': [],
+      'prev': [],
+    });
+    await pump(tester, customData: emptyToday, clockMinute: 925);
+    expect(find.text('暂无分时数据'), findsOneWidget);
+    expect(find.text('曲线按日内节奏推算'), findsNothing);
+  });
+
+  testWidgets('受限账号：隐藏分时切换，自动展示近7天，日期条标题改为选择日期查看', (tester) async {
+    final restrictedData = LhIntradayData.fromJson({
+      'restricted': true,
+      'date': '2026-11-23',
+      'today': [],
+      'prev': [],
+    });
+    await pump(tester, customData: restrictedData, view: 'min');
+    expect(find.text('分时'), findsNothing);
+    expect(find.text('近7天 · 每日盈利'), findsOneWidget);
+    expect(find.text('选择日期查看'), findsOneWidget);
+    expect(find.text('选择日期查看分时'), findsNothing);
   });
 }

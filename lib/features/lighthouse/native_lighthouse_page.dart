@@ -15498,8 +15498,10 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
   // 数据：/lighthouse/intraday?date=，每次资管同步记一行全公司合计。受数据规则限制的人后端给
   // restricted，这里退回原来的左右布局；筛了分类也退回（快照只有全公司合计）。
 
-  /// 分时缓存：日期（YYYY-MM-DD）→ 那天 + 前一天的快照。往前的日子快照不会再变，拉过就不再拉。
+  /// 分时缓存：日期（YYYY-MM-DD）→ 那天 + 前一天的快照。往前的日子快照不会再变，今天超过 TTL 会自动静默刷新。
   final Map<String, LhIntradayData> _intradayByDate = {};
+  final Map<String, DateTime> _intradayFetchedAt = {};
+  static const Duration _kIntradayTodayTtl = Duration(minutes: 5);
 
   // ── 今日异动（2026-11-25）：「今日盈利」大数右边的小卡 + 就地展开的面板 ──
   LhMovers? _movers;
@@ -15718,7 +15720,11 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     if (widget.sharedCard != null) return;
     final key = _intradayDateKey(offset);
     final cached = _intradayByDate[key];
-    if (!force && cached != null && !cached.failed) return;
+    final fetchedAt = _intradayFetchedAt[key];
+    final expired = offset == 0 &&
+        fetchedAt != null &&
+        _nowCST().difference(fetchedAt) >= _kIntradayTodayTtl;
+    if (!force && !expired && cached != null && !cached.failed) return;
     if (!_intradayLoading.add(key)) return;
     try {
       final raw = await _service.fetchIntraday(date: offset == 0 ? null : key);
@@ -15732,7 +15738,10 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
           'date': key,
         });
       }
-      setState(() => _intradayByDate[key] = data);
+      setState(() {
+        _intradayByDate[key] = data;
+        _intradayFetchedAt[key] = _nowCST();
+      });
     } catch (_) {
       if (!mounted) return;
       // 分时挂了不影响主数：卡片照样出，曲线区写「暂时取不到」。
@@ -16230,10 +16239,21 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     final shown = selected == committed ? value : (selDay.value ?? 0);
     final now = _nowCST();
     final asOf = _lastSyncedAt ?? now;
+    final todayKey = _intradayDateKey(0);
+    final todayFetchedAt = _intradayFetchedAt[todayKey];
+    final todayCacheExpired = todayFetchedAt != null &&
+        now.difference(todayFetchedAt) >= _kIntradayTodayTtl;
     final movers = lhMoversForDisplay(_movers);
     // 交给外面的 [_profitSplitHost]：它在画这张卡之后执行（卡是它的参数）。
     // 详情页 / 筛了分类：分时快照 / 今日异动都是全公司口径，直接收起分时、不出异动。
     final estimateOnly = _detailKey != null || _heroFilterActive;
+    if (!estimateOnly && selected == 0 && todayCacheExpired && !_intradayLoading.contains(todayKey)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_ensureIntraday(0));
+      });
+    }
+    // 缓存过期正在静默刷新时，用上次拉取时刻作为停更判定上限，避免页面停放 >30 分钟后误闪「已停更」。
+    final clockRef = todayCacheExpired ? todayFetchedAt : now;
     final showMovers = _detailKey == null &&
         !_heroFilterActive &&
         widget.sharedCard == null &&
@@ -16287,7 +16307,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       // 「数据分析」是一级的入口，详情页不放。
       footer: _detailKey != null ? null : _stackedHeroBiButton(),
       asOfMinute: asOf.hour * 60 + asOf.minute,
-      clockMinute: now.hour * 60 + now.minute,
+      clockMinute: clockRef.hour * 60 + clockRef.minute,
     );
   }
 

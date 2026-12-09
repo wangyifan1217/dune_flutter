@@ -258,18 +258,58 @@ void main() {
     expect(lhWeekValueLabelTop(pointY: 150, labelHeight: 12, plotBottom: 200, isMin: true), 156);
   });
 
-  test('半小时增量柱：无快照时段留空(null)，有快照按桶末减上次累计', () {
+  test('半小时增量柱：无快照时段留空(null)，有快照按桶末减上次累计，跨长断档标记 gapCarry', () {
     final pts = [
       const LhIntradayPoint('09:10', 550, {'profit': 10000}),
       const LhIntradayPoint('09:25', 565, {'profit': 15000}),
-      const LhIntradayPoint('10:05', 605, {'profit': 12000}), // 负增量，且 09:30-10:00 无快照
+      const LhIntradayPoint('10:05', 605, {'profit': 12000}), // 负增量，距上次 40 分钟（正常跨桶）
+      const LhIntradayPoint('12:15', 735, {'profit': 30000}), // 停更 2 小时后恢复
     ];
     final buckets = lhHalfHourIncrements(pts, 'profit');
     expect(buckets.length, 48);
     expect(buckets[17].delta, isNull); // 08:30-09:00 无快照
     expect(buckets[18].delta, 15000); // 09:00-09:30: 15000 - 0
+    expect(buckets[18].gapCarry, isTrue); // 当天首点 09:10，不压扁后续正常半小时柱
     expect(buckets[19].delta, isNull); // 09:30-10:00 无快照，留空不画 0
     expect(buckets[20].delta, -3000); // 10:00-10:30: 12000 - 15000
+    expect(buckets[20].gapCarry, isFalse);
+    expect(buckets[24].delta, 18000); // 12:00-12:30: 30000 - 12000
+    expect(buckets[24].gapCarry, isTrue); // 跨 130 分钟断档
+  });
+
+  test('分时点选命中：返回最近快照下标，超距返回 null', () {
+    final pts = [
+      const LhIntradayPoint('09:00', 540, {'profit': 10000}),
+      const LhIntradayPoint('12:00', 720, {'profit': 40000}),
+      const LhIntradayPoint('15:00', 900, {'profit': 70000}),
+    ];
+    // plotLeft=36, plotRight=396 (span=360) -> 09:00=171, 12:00=216, 15:00=261
+    expect(lhNearestIntradayIndex(pts, dx: 214, plotLeft: 36, plotRight: 396), 1);
+    expect(lhNearestIntradayIndex(pts, dx: 263, plotLeft: 36, plotRight: 396), 2);
+    expect(lhNearestIntradayIndex(pts, dx: 360, plotLeft: 36, plotRight: 396), isNull);
+  });
+
+  testWidgets('分时图点击时间点弹出对应快照浮层，切点切换、再点关闭', (tester) async {
+    await pump(tester, clockMinute: 925);
+    await tester.pumpAndSettle();
+    final chart = find.byKey(const ValueKey('lh-intraday-minute-chart'));
+    final box = tester.getRect(chart);
+    // 点中 09:00 (minute=540) 附近，弹出 09:00 快照浮层
+    final tap0900 = box.left + 36 + (box.width - 44) * (540 / 1440);
+    await tester.tapAt(Offset(tap0900, box.top + 80));
+    await tester.pumpAndSettle();
+    expect(find.text('今日 09:00'), findsOneWidget);
+    expect(find.textContaining('当日首条快照'), findsOneWidget);
+    // 点中 15:12 (minute=912) 附近，切换到最新点浮层
+    final tap1512 = box.left + 36 + (box.width - 44) * (912 / 1440);
+    await tester.tapAt(Offset(tap1512, box.top + 80));
+    await tester.pumpAndSettle();
+    expect(find.text('今日 15:12 · 最新'), findsOneWidget);
+    expect(find.textContaining('较09:00'), findsOneWidget);
+    // 再次点击同一点收起浮层
+    await tester.tapAt(Offset(tap1512, box.top + 80));
+    await tester.pumpAndSettle();
+    expect(find.text('今日 15:12 · 最新'), findsNothing);
   });
 
   test('停更判断与中文时长格式化', () {

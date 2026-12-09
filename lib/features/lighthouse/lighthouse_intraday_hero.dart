@@ -57,7 +57,9 @@ const kLhIntradayStaleMinutes = 30;
 const kLhIntradayBucketMinutes = 30;
 
 /// 一个时间桶里的增量；[delta] 为 null 表示该时段完全没有快照（留空打灰点，区别于同步后增量为 0）。
-typedef LhIntradayBucket = ({int startMinute, int endMinute, double? delta});
+/// [gapCarry] 为 true 表示该桶首条快照前存在跨长断档（如半路上线或停更 ≥60 分钟后恢复），
+/// 其增量包含多段累计，定标时不计入常规半小时最大值，避免把其余真实半小时柱压扁。
+typedef LhIntradayBucket = ({int startMinute, int endMinute, double? delta, bool gapCarry});
 
 /// 判断是否停更：返回距上次快照经过的分钟数，未达到阈值或缺少时间返回 null。
 int? lhIntradayStaleFor({
@@ -68,6 +70,30 @@ int? lhIntradayStaleFor({
   if (lastMinute == null || clockMinute == null) return null;
   final gap = clockMinute - lastMinute;
   return gap >= threshold ? gap : null;
+}
+
+/// 根据点击横坐标（相对图宽）命中最近的分时快照下标；超出有效范围返回 null。
+int? lhNearestIntradayIndex(
+  List<LhIntradayPoint> points, {
+  required double dx,
+  required double plotLeft,
+  required double plotRight,
+  double maxDistance = 36,
+}) {
+  final span = plotRight - plotLeft;
+  if (points.isEmpty || span <= 0) return null;
+  double xOf(int minute) => plotLeft + span * minute.clamp(0, 1440) / 1440;
+  int? best;
+  var bestDist = double.infinity;
+  for (var i = 0; i < points.length; i++) {
+    final dist = (xOf(points[i].minute) - dx).abs();
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = i;
+    }
+  }
+  if (best == null || bestDist > maxDistance) return null;
+  return best;
 }
 
 /// 时长短写：30分钟 / 2小时 / 2小时30分。
@@ -100,19 +126,25 @@ List<LhIntradayBucket> _halfHourIncrementsFromPts(
   final out = <LhIntradayBucket>[];
   var idx = 0;
   var prevVal = 0.0;
+  int? prevMinute;
   for (var b = 0; b < count; b++) {
     final start = b * bucketMinutes;
     final end = start + bucketMinutes;
     final isLast = b == count - 1;
+    int? firstInBucketMinute;
+    int? lastInBucketMinute;
     double? lastInBucket;
     while (idx < sorted.length) {
       final m = sorted[idx].minute;
       if (m < start) {
         prevVal = sorted[idx].v;
+        prevMinute = m;
         idx++;
         continue;
       }
       if (m < end || (isLast && m <= 1440)) {
+        firstInBucketMinute ??= m;
+        lastInBucketMinute = m;
         lastInBucket = sorted[idx].v;
         idx++;
         continue;
@@ -120,10 +152,19 @@ List<LhIntradayBucket> _halfHourIncrementsFromPts(
       break;
     }
     if (lastInBucket == null) {
-      out.add((startMinute: start, endMinute: end, delta: null));
+      out.add((startMinute: start, endMinute: end, delta: null, gapCarry: false));
     } else {
-      out.add((startMinute: start, endMinute: end, delta: lastInBucket - prevVal));
+      final priorGap = prevMinute == null
+          ? firstInBucketMinute! >= bucketMinutes
+          : (firstInBucketMinute! - prevMinute) >= bucketMinutes * 2;
+      out.add((
+        startMinute: start,
+        endMinute: end,
+        delta: lastInBucket - prevVal,
+        gapCarry: priorGap,
+      ));
       prevVal = lastInBucket;
+      prevMinute = lastInBucketMinute;
     }
   }
   return out;
@@ -478,6 +519,9 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
   /// 近7天里点开浮层的那一天（days 下标）。
   int? _tipIndex;
 
+  /// 分时里点开浮层的那一个快照点（dayPts 下标）。
+  int? _minTipIndex;
+
   /// 双击判定：两次抬手间隔不超过 320ms、点的是同一天。
   /// 不用 GestureDetector.onDoubleTap —— 那会让单击都多等 300ms 才响应。
   int? _lastTapOffset;
@@ -491,6 +535,11 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
         old.monthly != widget.monthly ||
         old.committedOffset != widget.committedOffset) {
       _tipIndex = null;
+      _minTipIndex = null;
+    }
+    if (old.selectedOffset != widget.selectedOffset ||
+        old.data?.date != widget.data?.date) {
+      _minTipIndex = null;
     }
     if (old.monthly != widget.monthly ||
         old.committedOffset != widget.committedOffset) {
@@ -1318,40 +1367,110 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
             : '暂无分时数据',
       );
     } else {
+      final minTip = _minTipIndex != null && _minTipIndex! < dayPts.length ? _minTipIndex : null;
+      _Pt? selPrev;
+      if (minTip != null) {
+        final targetMin = dayPts[minTip].minute;
+        for (final p in prevPts) {
+          if (p.minute > targetMin) break;
+          selPrev = p;
+        }
+      }
+      int? hitMinuteIndex(double dx, double width) {
+        final span = width - _MinutePainter._l - _MinutePainter._r;
+        if (dayPts.isEmpty || span <= 0) return null;
+        double xOf(int minute) => _MinutePainter._l + span * minute.clamp(0, 1440) / 1440;
+        final lastX = xOf(dayPts.last.minute);
+        if (dx > lastX + 28) return null;
+        int? best;
+        var bestDist = double.infinity;
+        for (var i = 0; i < dayPts.length; i++) {
+          final dist = (xOf(dayPts[i].minute) - dx).abs();
+          if (dist < bestDist) {
+            bestDist = dist;
+            best = i;
+          }
+        }
+        return best;
+      }
+
       chart = SizedBox(
+        key: const ValueKey('lh-intraday-minute-chart'),
         height: 246,
-        child: TweenAnimationBuilder<double>(
-          key: ValueKey('min|${widget.metricKey}|${day.offset}'),
-          tween: Tween(begin: 0, end: 1),
-          duration: const Duration(milliseconds: 900),
-          curve: Curves.easeOutCubic,
-          builder: (context, t, _) => CustomPaint(
-            size: Size.infinite,
-            painter: _MinutePainter(
-              day: dayPts,
-              prev: prevPts,
-              increments: increments,
-              isToday: isToday,
-              nowMinute: effectiveNowMinute,
-              staleMinutes: staleMinutes,
-              prevSame: prevSame?.v,
-              prevEndLabel: prevPts.isEmpty || prevPts.last.minute < 22 * 60
-                  ? null
-                  : '$prevWord全天 ${_withUnit(prevPts.last.v)}',
-              progress: t,
-              fmtAxis: (v) => '${_lhWan(v, digits: (v / 10000 - (v / 10000).roundToDouble()).abs() < 1e-6 ? 0 : 1)}万',
-              fmtValue: _withUnit,
-              red: red,
-              green: green,
-              prevColor: _c(_kPrevDash),
-              mute: _c(const Color(0xFF9A95AA)),
-              grid: _c(const Color(0xFFF0EDF6), role: DunesColorRole.border),
-              future: _c(const Color(0xFFFAF9FD), role: DunesColorRole.surface),
-              futureText: _c(const Color(0xFFB8B3C6)),
-              halo: _c(Colors.white, role: DunesColorRole.surface),
-              textScale: MediaQuery.textScalerOf(context),
-            ),
-          ),
+        child: LayoutBuilder(
+          builder: (context, box) {
+            final size = Size(box.maxWidth, 246);
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapUp: (e) {
+                final hit = hitMinuteIndex(e.localPosition.dx, size.width);
+                if (hit == null) {
+                  if (_minTipIndex != null) setState(() => _minTipIndex = null);
+                  return;
+                }
+                setState(() => _minTipIndex = _minTipIndex == hit ? null : hit);
+              },
+              onHorizontalDragUpdate: (e) {
+                final hit = hitMinuteIndex(e.localPosition.dx, size.width);
+                if (hit != null && hit != _minTipIndex) {
+                  setState(() => _minTipIndex = hit);
+                }
+              },
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Positioned.fill(
+                    child: TweenAnimationBuilder<double>(
+                      key: ValueKey('min|${widget.metricKey}|${day.offset}'),
+                      tween: Tween(begin: 0, end: 1),
+                      duration: const Duration(milliseconds: 900),
+                      curve: Curves.easeOutCubic,
+                      builder: (context, t, _) => CustomPaint(
+                        size: Size.infinite,
+                        painter: _MinutePainter(
+                          day: dayPts,
+                          prev: prevPts,
+                          increments: increments,
+                          isToday: isToday,
+                          nowMinute: effectiveNowMinute,
+                          staleMinutes: staleMinutes,
+                          selectedIndex: minTip,
+                          selectedPrev: selPrev,
+                          prevSame: prevSame?.v,
+                          prevEndLabel: prevPts.isEmpty || prevPts.last.minute < 22 * 60
+                              ? null
+                              : '$prevWord全天 ${_withUnit(prevPts.last.v)}',
+                          progress: t,
+                          fmtAxis: (v) => '${_lhWan(v, digits: (v / 10000 - (v / 10000).roundToDouble()).abs() < 1e-6 ? 0 : 1)}万',
+                          fmtValue: _withUnit,
+                          red: red,
+                          green: green,
+                          prevColor: _c(_kPrevDash),
+                          mute: _c(const Color(0xFF9A95AA)),
+                          grid: _c(const Color(0xFFF0EDF6), role: DunesColorRole.border),
+                          future: _c(const Color(0xFFFAF9FD), role: DunesColorRole.surface),
+                          futureText: _c(const Color(0xFFB8B3C6)),
+                          halo: _c(Colors.white, role: DunesColorRole.surface),
+                          textScale: MediaQuery.textScalerOf(context),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (minTip != null)
+                    _minuteTip(
+                      size: size,
+                      day: day,
+                      isToday: isToday,
+                      dayPts: dayPts,
+                      prevPts: prevPts,
+                      increments: increments,
+                      index: minTip,
+                      selPrev: selPrev,
+                    ),
+                ],
+              ),
+            );
+          },
         ),
       );
     }
@@ -1422,6 +1541,162 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
           _infoBar(spans, hint),
         ],
       ],
+    );
+  }
+
+  Widget _minuteTip({
+    required Size size,
+    required LhIntradayDay day,
+    required bool isToday,
+    required List<_Pt> dayPts,
+    required List<_Pt> prevPts,
+    required List<LhIntradayBucket> increments,
+    required int index,
+    required _Pt? selPrev,
+  }) {
+    final pt = dayPts[index];
+    final prevSnap = index > 0 ? dayPts[index - 1] : null;
+    final red = _c(_kIntradayRed);
+    final green = _c(LhColors.pos);
+    final ink = _c(LhColors.ink);
+    final ink2 = _c(LhColors.ink2);
+    final prevColor = _c(_kPrevDash);
+    TextStyle s(double sz, Color c, {FontWeight w = FontWeight.w500}) =>
+        LhTypography.sans(context: context, size: sz, weight: w, color: c);
+
+    final at = pt.at.isEmpty ? _hhmm(pt.minute) : pt.at;
+    final dayTag = isToday ? '今日' : _md(day.date);
+    final lines = <Widget>[
+      Text(
+        '$dayTag $at${index == dayPts.length - 1 && isToday ? ' · 最新' : ''}',
+        style: s(11, ink2),
+      ),
+      Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(
+              text: _withUnit(pt.v),
+              style: LhTypography.number(context: context, size: 14, color: ink)
+                  .copyWith(fontWeight: FontWeight.w700),
+            ),
+            if (prevSnap != null) ...[
+              () {
+                final stepDiff = pt.v - prevSnap.v;
+                final prevAt = prevSnap.at.isEmpty ? _hhmm(prevSnap.minute) : prevSnap.at;
+                return TextSpan(
+                  text: '  较$prevAt ${_signed(_diff(stepDiff), stepDiff)}',
+                  style: s(11, stepDiff >= 0 ? red : green, w: FontWeight.w600),
+                );
+              }(),
+            ] else
+              TextSpan(text: '  当日首条快照', style: s(11, ink2)),
+          ],
+        ),
+      ),
+    ];
+
+    final bucketIdx = (pt.minute ~/ kLhIntradayBucketMinutes).clamp(0, increments.length - 1);
+    if (increments.isNotEmpty) {
+      final bucket = increments[bucketIdx];
+      final bDelta = bucket.delta;
+      if (bDelta != null && !bucket.gapCarry) {
+        lines.add(
+          Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(
+                  text: '时段 ${_hhmm(bucket.startMinute)}-${_hhmm(bucket.endMinute)} ',
+                  style: s(11, ink2),
+                ),
+                TextSpan(
+                  text: _signed(_diff(bDelta), bDelta),
+                  style: s(11, bDelta >= 0 ? red : green, w: FontWeight.w600),
+                ),
+              ],
+            ),
+          ),
+        );
+      }
+    }
+
+    if (selPrev != null) {
+      final diff = pt.v - selPrev.v;
+      final pct = selPrev.v.abs() >= 1 ? diff / selPrev.v.abs() * 100 : null;
+      final prevWord = isToday ? '昨日' : '前一日';
+      final prevAt = selPrev.at.isEmpty ? _hhmm(selPrev.minute) : selPrev.at;
+      lines.add(
+        Text.rich(
+          TextSpan(
+            children: [
+              TextSpan(text: '$prevWord$prevAt ', style: s(11, ink2)),
+              TextSpan(text: _withUnit(selPrev.v), style: s(11, prevColor, w: FontWeight.w600)),
+              TextSpan(
+                text: '  ${_signed(_diff(diff), diff)}'
+                    '${pct == null ? '' : ' (${_signed('${pct.abs().toStringAsFixed(1)}%', pct)})'}',
+                style: s(11, diff >= 0 ? red : green, w: FontWeight.w600),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    var lo = 0.0, hi = 0.0;
+    for (final p in [...dayPts, ...prevPts]) {
+      lo = math.min(lo, p.v);
+      hi = math.max(hi, p.v);
+    }
+    final step = _nice((hi - lo) / 3);
+    final top = math.max(step, (hi / step).ceil() * step);
+    final bottom = (lo / step).floor() * step;
+    final range = (top - bottom) <= 0 ? step : top - bottom;
+    final incBottom = size.height - _MinutePainter._b;
+    final incTop = incBottom - _MinutePainter._incH;
+    final base = incTop - _MinutePainter._bandGap;
+    final px = _MinutePainter._l +
+        (size.width - _MinutePainter._l - _MinutePainter._r) * pt.minute.clamp(0, 1440) / 1440;
+    final py = _MinutePainter._t + (top - pt.v) / range * (base - _MinutePainter._t);
+
+    final anchorX = math.min(math.max(px, 92.0), math.max(92.0, size.width - 92.0));
+    const tipH = 88.0;
+    final above = py - 14 - tipH >= 0;
+    return Positioned(
+      left: anchorX,
+      top: above ? py - 14 : math.min(py + 16, base - 24),
+      child: IgnorePointer(
+        child: FractionalTranslation(
+          translation: Offset(-0.5, above ? -1 : 0),
+          child: TweenAnimationBuilder<double>(
+            key: ValueKey('min-tip|$index'),
+            tween: Tween(begin: 0, end: 1),
+            duration: const Duration(milliseconds: 140),
+            curve: Curves.easeOutCubic,
+            builder: (context, t, child) => Opacity(
+              opacity: t,
+              child: Transform.scale(
+                scale: 0.95 + 0.05 * t,
+                alignment: above ? Alignment.bottomCenter : Alignment.topCenter,
+                child: child,
+              ),
+            ),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: _c(Colors.white, role: DunesColorRole.surface),
+                borderRadius: BorderRadius.circular(12),
+                boxShadow: const [
+                  BoxShadow(color: Color(0x2E28185A), blurRadius: 24, offset: Offset(0, 8)),
+                ],
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: lines,
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -1927,6 +2202,8 @@ class _MinutePainter extends CustomPainter {
     required this.isToday,
     required this.nowMinute,
     required this.staleMinutes,
+    required this.selectedIndex,
+    required this.selectedPrev,
     required this.prevSame,
     required this.prevEndLabel,
     required this.progress,
@@ -1949,6 +2226,8 @@ class _MinutePainter extends CustomPainter {
   final bool isToday;
   final int? nowMinute;
   final int? staleMinutes;
+  final int? selectedIndex;
+  final _Pt? selectedPrev;
   final double? prevSame;
   final String? prevEndLabel;
   final double progress;
@@ -2063,18 +2342,22 @@ class _MinutePainter extends CustomPainter {
       }
     }
 
-    // 底部半小时增量柱
+    // 底部半小时增量柱：跨断档的汇总首柱（gapCarry）不参与常规最大值定标，避免压扁正常半小时柱。
     final limitMin = isToday ? (nm ?? (day.isEmpty ? 0 : day.last.minute)) : 1440;
-    var incMax = 0.0;
+    var normalMax = 0.0;
+    var allMax = 0.0;
     var hasNeg = false;
     for (final b in increments) {
       if (b.startMinute >= limitMin) break;
       final d = b.delta;
       if (d == null) continue;
       if (d < 0) hasNeg = true;
-      incMax = math.max(incMax, d.abs());
+      allMax = math.max(allMax, d.abs());
+      if (!b.gapCarry) {
+        normalMax = math.max(normalMax, d.abs());
+      }
     }
-    if (incMax <= 0) incMax = 1;
+    final incMax = normalMax > 0 ? normalMax : (allMax > 0 ? allMax : 1.0);
     final incZeroY = hasNeg ? incTop + _incH * 0.56 : incBottom - 3.5;
     canvas.drawLine(
       Offset(_l, incZeroY),
@@ -2088,6 +2371,8 @@ class _MinutePainter extends CustomPainter {
     final dotPaint = Paint()..color = mute.withAlpha(115);
     final upPaint = Paint()..color = red.withAlpha(200);
     final downPaint = Paint()..color = green.withAlpha(200);
+    final gapUpPaint = Paint()..color = red.withAlpha(95);
+    final gapDownPaint = Paint()..color = green.withAlpha(95);
     final revealRight = _l + (w - _l - _r) * progress.clamp(0.0, 1.0);
     for (final b in increments) {
       if (b.startMinute >= limitMin) break;
@@ -2099,24 +2384,24 @@ class _MinutePainter extends CustomPainter {
       } else {
         final bw = math.max(2.0, (x(b.endMinute) - x(b.startMinute)) * 0.62);
         if (d >= 0) {
-          final bh = d == 0 ? 1.5 : math.max(2.0, (d / incMax) * maxUpH);
+          final bh = d == 0 ? 1.5 : math.min(maxUpH, math.max(2.0, (d / incMax) * maxUpH));
           canvas.drawRRect(
             RRect.fromRectAndCorners(
               Rect.fromLTRB(bx - bw / 2, incZeroY - bh, bx + bw / 2, incZeroY),
               topLeft: const Radius.circular(1.5),
               topRight: const Radius.circular(1.5),
             ),
-            upPaint,
+            b.gapCarry ? gapUpPaint : upPaint,
           );
         } else {
-          final bh = math.max(2.0, (d.abs() / incMax) * maxDownH);
+          final bh = math.min(maxDownH, math.max(2.0, (d.abs() / incMax) * maxDownH));
           canvas.drawRRect(
             RRect.fromRectAndCorners(
               Rect.fromLTRB(bx - bw / 2, incZeroY, bx + bw / 2, incZeroY + bh),
               bottomLeft: const Radius.circular(1.5),
               bottomRight: const Radius.circular(1.5),
             ),
-            downPaint,
+            b.gapCarry ? gapDownPaint : downPaint,
           );
         }
       }
@@ -2175,6 +2460,18 @@ class _MinutePainter extends CustomPainter {
 
     if (progress < 0.98) return;
 
+    // 可点快照圆点提示（点数适中时画出小圆点，提示每个时间点可点）
+    if (day.length <= 60) {
+      final snapDotPaint = Paint()..color = red.withAlpha(190);
+      for (final p in day) {
+        canvas.drawCircle(Offset(x(p.minute), y(p.v)), 2.2, snapDotPaint);
+      }
+    }
+
+    final selIdx = selectedIndex != null && selectedIndex! >= 0 && selectedIndex! < day.length
+        ? selectedIndex
+        : null;
+
     if (isToday) {
       // 停更尾段：从最后快照点横拉虚线至当前时间，并标出停更时长
       final stale = staleMinutes;
@@ -2221,19 +2518,21 @@ class _MinutePainter extends CustomPainter {
       }
 
       // 最后快照点：竖虚线到底
-      _dashedLine(canvas, Offset(ex, ey), Offset(ex, zeroY), Paint()
-        ..color = red.withAlpha(150)
-        ..strokeWidth = 1, 3, 3);
-      // 昨天同一时刻：紫点 + 数
-      final ps = prevSame;
-      if (ps != null) {
-        final py = y(ps);
-        canvas.drawCircle(Offset(ex, py), 3.5, Paint()..color = prevColor);
-        final tp = _tp(textScale, fmtValue(ps), 10, prevColor);
-        final lx = ex + 7 + tp.width > w - _r ? ex - 7 - tp.width : ex + 7;
-        tp.paint(canvas, Offset(lx, py + 2));
+      if (selIdx == null) {
+        _dashedLine(canvas, Offset(ex, ey), Offset(ex, zeroY), Paint()
+          ..color = red.withAlpha(150)
+          ..strokeWidth = 1, 3, 3);
+        // 昨天同一时刻：紫点 + 数
+        final ps = prevSame;
+        if (ps != null) {
+          final py = y(ps);
+          canvas.drawCircle(Offset(ex, py), 3.5, Paint()..color = prevColor);
+          final tp = _tp(textScale, fmtValue(ps), 10, prevColor);
+          final lx = ex + 7 + tp.width > w - _r ? ex - 7 - tp.width : ex + 7;
+          tp.paint(canvas, Offset(lx, py + 2));
+        }
       }
-      // 最后快照点：光晕 + 空心红点 + 红标签
+      // 最后快照点：光晕 + 空心红点（未点选其它点时显示红药丸，避免与浮层重叠）
       canvas.drawCircle(Offset(ex, ey), 9, Paint()..color = red.withAlpha(46));
       canvas.drawCircle(Offset(ex, ey), 4.5, Paint()..color = halo);
       canvas.drawCircle(
@@ -2244,23 +2543,58 @@ class _MinutePainter extends CustomPainter {
           ..style = PaintingStyle.stroke
           ..strokeWidth = 2.5,
       );
-      final at = last.at.isEmpty ? _hhmm(last.minute) : last.at;
-      final pill = _tp(textScale, '$at · ${fmtValue(last.v)}', 11, Colors.white, weight: FontWeight.w600);
-      final pw = pill.width + 16;
-      final ph = pill.height + 6;
-      final px = math.min(w - _r - pw, math.max(_l, ex - pw / 2));
-      var py0 = ey - ph - 10;
-      if (py0 < 0) py0 = ey + 10;
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(Rect.fromLTWH(px, py0, pw, ph), Radius.circular(ph / 2)),
-        Paint()..color = red,
-      );
-      pill.paint(canvas, Offset(px + 8, py0 + 3));
+      if (selIdx == null) {
+        final at = last.at.isEmpty ? _hhmm(last.minute) : last.at;
+        final pill = _tp(textScale, '$at · ${fmtValue(last.v)}', 11, Colors.white, weight: FontWeight.w600);
+        final pw = pill.width + 16;
+        final ph = pill.height + 6;
+        final px = math.min(w - _r - pw, math.max(_l, ex - pw / 2));
+        var py0 = ey - ph - 10;
+        if (py0 < 0) py0 = ey + 10;
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(Rect.fromLTWH(px, py0, pw, ph), Radius.circular(ph / 2)),
+          Paint()..color = red,
+        );
+        pill.paint(canvas, Offset(px + 8, py0 + 3));
+      }
     } else {
       // 往前某一天：末端实心点 + 全天数
       canvas.drawCircle(Offset(ex, ey), 4, Paint()..color = red);
-      final tp = _tp(textScale, fmtValue(last.v), 11, red, weight: FontWeight.w600);
-      tp.paint(canvas, Offset(math.max(_l, ex - 6 - tp.width), math.max(0.0, ey - tp.height - 6)));
+      if (selIdx == null) {
+        final tp = _tp(textScale, fmtValue(last.v), 11, red, weight: FontWeight.w600);
+        tp.paint(canvas, Offset(math.max(_l, ex - 6 - tp.width), math.max(0.0, ey - tp.height - 6)));
+      }
+    }
+
+    // 点选中的时间点：贯通累计与增量区的准星虚线 + 高亮圆环 + 昨日对应紫点
+    if (selIdx != null) {
+      final sp = day[selIdx];
+      final sx = x(sp.minute);
+      final sy = y(sp.v);
+      _dashedLine(
+        canvas,
+        Offset(sx, _t),
+        Offset(sx, incBottom),
+        Paint()
+          ..color = red.withAlpha(155)
+          ..strokeWidth = 1.2,
+        3,
+        3,
+      );
+      final spPrev = selectedPrev;
+      if (spPrev != null) {
+        canvas.drawCircle(Offset(sx, y(spPrev.v)), 4, Paint()..color = prevColor);
+      }
+      canvas.drawCircle(Offset(sx, sy), 9, Paint()..color = red.withAlpha(56));
+      canvas.drawCircle(Offset(sx, sy), 4.5, Paint()..color = halo);
+      canvas.drawCircle(
+        Offset(sx, sy),
+        4.5,
+        Paint()
+          ..color = red
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.5,
+      );
     }
   }
 
@@ -2272,6 +2606,8 @@ class _MinutePainter extends CustomPainter {
       old.increments != increments ||
       old.nowMinute != nowMinute ||
       old.staleMinutes != staleMinutes ||
+      old.selectedIndex != selectedIndex ||
+      old.selectedPrev != selectedPrev ||
       old.red != red ||
       old.green != green ||
       old.prevSame != prevSame;

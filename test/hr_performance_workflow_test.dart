@@ -307,6 +307,22 @@ void main() {
     await tester.pump(const Duration(seconds: 4));
   });
   for (final width in [360.0, 900.0]) {
+    testWidgets('personal view shows only own progress at $width', (tester) async {
+      final service = FakeHR(testSession(4), [
+        sample(userId: 4, name: '本人', stage: 'review', actions: ['hr_assign']),
+        sample(id: 2, userId: 6, name: '其他员工', stage: 'hr'),
+      ], hr: true);
+      await mount(tester, width, service);
+      await tester.tap(find.text('我的'));
+      await tester.pumpAndSettle();
+      expect(find.text('本人'), findsWidgets);
+      expect(find.text('其他员工'), findsNothing);
+      expect(find.text('我的进度：主管初评'), findsOneWidget);
+      expect(find.byKey(const ValueKey('hr-stage-strip')), findsNothing);
+      expect(find.text('发送部门终审'), findsNothing);
+      expect(find.byKey(const ValueKey('hr-action-hr_assign')), findsNothing);
+      expect(find.text('修改记录'), findsNothing);
+    });
     testWidgets('executive skip shows HR return to initial review at $width', (
       tester,
     ) async {
@@ -419,6 +435,28 @@ void main() {
         }
       },
     );
+    testWidgets('scoring todo opens editable scores at $width', (tester) async {
+      final service = FakeHR(testSession(2), [
+        sample(stage: 'review', actions: ['submit_review'], draft: true),
+      ], manager: true);
+      await tester.binding.setSurfaceSize(Size(width, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: HrPerformanceDetail(
+        session: service.session,
+        record: HrPerformanceRecord.fromJson(service.rows.first),
+        service: service,
+        initialAction: 'submit_review',
+      ))));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('hr-score-target')), findsOneWidget);
+      expect(find.text('得分（满分 100）'), findsOneWidget);
+      await tester.enterText(find.byKey(const ValueKey('hr-score-target')), '89');
+      await tester.enterText(find.byKey(const ValueKey('hr-remark-target')), '项目延期');
+      await tester.tap(find.byKey(const ValueKey('hr-sheet-submit')));
+      await tester.pumpAndSettle();
+      expect(service.lastCommand?['action'], 'submit_review');
+      expect((service.lastCommand?['lines'] as List).first['score'], 89);
+    });
     testWidgets('manager scores with a reason at $width', (tester) async {
       final service = FakeHR(testSession(2), [
         sample(

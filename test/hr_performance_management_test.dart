@@ -1,7 +1,9 @@
 import 'package:dunes_app/features/hr_performance/hr_performance_detail.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+
 import 'hr_performance_workflow_test.dart' as fixtures;
+
 import 'package:dunes_app/features/hr_performance/hr_performance_management_ui.dart';
 import 'package:dunes_app/features/hr_performance/hr_performance_service.dart';
 import 'package:dunes_app/features/hr_performance/hr_performance_sheets.dart';
@@ -18,6 +20,7 @@ class StartScopeService extends fixtures.FakeHR {
     String month, {
     List<int> recordIds = const [],
     List<int> departmentIds = const [],
+    DateTime? dueAt,
   }) async {
     startedIds = recordIds;
     return recordIds.length;
@@ -101,6 +104,18 @@ class SelfReviewRetryService extends fixtures.FakeHR {
 }
 
 void main() {
+  testWidgets('coefficient stays hidden before release for non-HR', (
+    tester,
+  ) async {
+    final row = fixtures.sample(stage: 'review', draft: false)
+      ..['snapshot']['coefficient'] = 0.73;
+    final service = fixtures.FakeHR(fixtures.testSession(2), [
+      row,
+    ], manager: true);
+    await fixtures.mount(tester, 900, service);
+    expect(find.text('绩效系数'), findsOneWidget);
+    expect(find.text('0.73'), findsNothing);
+  });
   testWidgets(
     'self review keeps scores visible and editable after a failed submit',
     (tester) async {
@@ -360,7 +375,9 @@ void main() {
       final service = fixtures.FakeHR(fixtures.testSession(4), [
         fixtures.sample(draft: true)
           ..['snapshot']['total'] = 90
-          ..['snapshot']['grade'] = '良',
+          ..['snapshot']['grade'] = '良'
+          ..['snapshot']['coefficient'] = 1.1
+          ..['snapshot']['probation'] = true,
       ], hr: true);
       await fixtures.mount(tester, 900, service);
       final segmented = tester.widget<SegmentedButton<bool>>(
@@ -396,6 +413,15 @@ void main() {
       );
       final tableHeader = find.byKey(const ValueKey('hr-table-header'));
       final tableRow = find.byKey(const ValueKey('hr-table-row-1'));
+      expect(find.text('绩效系数'), findsOneWidget);
+      expect(
+        find.descendant(of: tableRow, matching: find.text('1.1')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: tableRow, matching: find.text('试用期')),
+        findsOneWidget,
+      );
       final stages = find.byKey(const ValueKey('hr-stage-strip'));
       expect(
         tester.getTopLeft(tableHeader).dy - tester.getBottomLeft(stages).dy,

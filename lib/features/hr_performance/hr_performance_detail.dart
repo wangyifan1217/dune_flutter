@@ -122,6 +122,7 @@ class HrPerformanceDetail extends StatefulWidget {
     this.onChanged,
     this.initialAction,
     this.hrAccess = false,
+    this.personalView = false,
     this.onPrev,
     this.onNext,
     this.positionLabel,
@@ -133,6 +134,7 @@ class HrPerformanceDetail extends StatefulWidget {
   final VoidCallback? onChanged;
   final String? initialAction;
   final bool hrAccess;
+  final bool personalView;
   final VoidCallback? onPrev;
   final VoidCallback? onNext;
   final String? positionLabel;
@@ -163,6 +165,30 @@ class _HrPerformanceDetailState extends State<HrPerformanceDetail> {
 
   String _actionLabel(String action) =>
       hrAssessmentActionLabel(_record, action);
+
+  Future<void> _setPersonalDeadline() async {
+    final values = await showHrDeadlineSheet(
+      context,
+      month: _record.month,
+      record: _record,
+    );
+    if (values == null || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await widget.service.setStageDeadline(values);
+      final updated = await widget.service.detail(_record.id);
+      if (!mounted) return;
+      setState(() => _record = updated);
+      widget.onChanged?.call();
+      showDunesToast(context, '个人截止时间已设置');
+    } catch (e) {
+      if (mounted)
+        showDunesToast(context, '设置失败：$e', kind: DunesToastKind.error);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -233,7 +259,7 @@ class _HrPerformanceDetailState extends State<HrPerformanceDetail> {
   }) async {
     if (_busy) return;
     Map<String, dynamic>? data;
-    HrPerformanceRecord? submittedSelf;
+    HrPerformanceRecord? submittedScore;
     try {
       if (_options == null) {
         await _loadOptions();
@@ -251,8 +277,9 @@ class _HrPerformanceDetailState extends State<HrPerformanceDetail> {
             title: '提交自评',
             initial: true,
             self: true,
+            fullPage: true,
             submitInSheet: (values) async {
-              submittedSelf = await widget.service.action(_record, {
+              submittedScore = await widget.service.action(_record, {
                 'action': action,
                 ...values,
               });
@@ -268,6 +295,13 @@ class _HrPerformanceDetailState extends State<HrPerformanceDetail> {
             title: hrActionLabels[action]!,
             initial: action == 'submit_review',
             hrEdit: action == 'hr_edit_scores',
+            fullPage: true,
+            submitInSheet: (values) async {
+              submittedScore = await widget.service.action(_record, {
+                'action': action,
+                ...values,
+              });
+            },
           );
         case 'approve_final':
           if (adjustFinal) {
@@ -277,6 +311,13 @@ class _HrPerformanceDetailState extends State<HrPerformanceDetail> {
               config,
               title: '调整分数后通过',
               initial: false,
+              fullPage: true,
+              submitInSheet: (values) async {
+                submittedScore = await widget.service.action(_record, {
+                  'action': action,
+                  ...values,
+                });
+              },
             );
           } else {
             final confirmed = await showDialog<bool>(
@@ -473,7 +514,7 @@ class _HrPerformanceDetailState extends State<HrPerformanceDetail> {
       if (data == null || !mounted) return;
       setState(() => _busy = true);
       final result =
-          submittedSelf ??
+          submittedScore ??
           (([
                 'assign_snapshot',
                 'switch_template',
@@ -568,7 +609,18 @@ class _HrPerformanceDetailState extends State<HrPerformanceDetail> {
     final r = _record;
     final requests = r.requests;
     final started = r.started ?? widget.monthStarted;
-    final visibleActions = hrAssessmentActions(r);
+    final visibleActions = widget.personalView
+        ? hrAssessmentActions(r)
+              .where(
+                (a) => const {
+                  'submit_self',
+                  'request_adjustment',
+                  'confirm_result',
+                  'request_appeal',
+                }.contains(a),
+              )
+              .toList()
+        : hrAssessmentActions(r);
     final scoreAvailability = _hrScoreAvailability(r, started);
     final primaryActions = {
       'submit_self',
@@ -655,9 +707,8 @@ class _HrPerformanceDetailState extends State<HrPerformanceDetail> {
                                       DunesColors.brandPurple.withValues(
                                         alpha: 0.18,
                                       ),
-                                      const Color(0xFF9C7CF4).withValues(
-                                        alpha: 0.08,
-                                      ),
+                                      const Color(0xFF9C7CF4)
+                                          .withValues(alpha: 0.08),
                                     ],
                                   ),
                                   borderRadius: BorderRadius.circular(13),
@@ -712,658 +763,730 @@ class _HrPerformanceDetailState extends State<HrPerformanceDetail> {
                             spacing: 8,
                             runSpacing: 8,
                             children: [
-                          if (r.snapshot['selfTotal'] != null)
-                            _summaryValue('自评', '${r.snapshot['selfTotal']}'),
-                          if (r.scoresVisible &&
-                              r.snapshot['total'] != null) ...[
-                            _summaryValue(
-                              '得分',
-                              '${r.snapshot['total']}',
-                              highlight: true,
+                              if (r.snapshot['selfTotal'] != null)
+                                _summaryValue(
+                                  '自评',
+                                  '${r.snapshot['selfTotal']}',
+                                ),
+                              if (r.scoresVisible &&
+                                  r.snapshot['total'] != null) ...[
+                                _summaryValue(
+                                  '得分',
+                                  '${r.snapshot['total']}',
+                                  highlight: true,
+                                ),
+                                _summaryValue(
+                                  '等级',
+                                  '${r.snapshot['grade'] ?? '—'}',
+                                  highlight: true,
+                                ),
+                                _summaryValue(
+                                  '系数',
+                                  '${r.snapshot['coefficient'] ?? '—'}',
+                                ),
+                              ],
+                              if (r.probation) const _HrTag(label: '试用期'),
+                              if (r.exemptionEligible)
+                                const _HrTag(label: '可免考核'),
+                              if (r.snapshot['resigned'] == true)
+                                const _HrTag(label: '已离职'),
+                            ],
+                          ),
+                          if (r.stage == 'exempt')
+                            Text(
+                              '免考核：${r.workflow['exemptionReason'] ?? ''} ${r.workflow['exemptionNote'] ?? ''}',
+                              style: const TextStyle(fontSize: 12),
                             ),
-                            _summaryValue(
-                              '等级',
-                              '${r.snapshot['grade'] ?? '—'}',
-                              highlight: true,
+                          if (!r.scoresVisible && r.stage != 'exempt')
+                            const Text(
+                              '结果下发后显示分数、等级和系数。',
+                              style: TextStyle(fontSize: 12),
                             ),
-                            _summaryValue(
-                              '系数',
-                              '${r.snapshot['coefficient'] ?? '—'}',
+                          if (r.stage == 'result' &&
+                              r.userId == widget.session.userId)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 6),
+                              child: Text(
+                                _resultConfirmationHint(r),
+                                style: const TextStyle(fontSize: 12),
+                              ),
                             ),
-                          ],
-                          if (r.probation) const _HrTag(label: '试用期'),
-                          if (r.exemptionEligible) const _HrTag(label: '可免考核'),
-                          if (r.snapshot['resigned'] == true)
-                            const _HrTag(label: '已离职'),
+                          if (r.workflow['confirmedAt'] != null)
+                            Text(
+                              r.workflow['confirmationSource'] == 'auto'
+                                  ? '系统自动确认（未归档前 HR 可撤回）'
+                                  : '员工已确认，考核已锁定',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          if (r.stage == 'archived')
+                            Text(
+                              '归档：${r.workflow['archiveReason'] ?? '—'} · ${hrDate(r.workflow['archivedAt'])}',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          const Divider(height: 18),
+                          LayoutBuilder(
+                            builder: (context, c) {
+                              final fields = [
+                                (
+                                  '调整截止',
+                                  started
+                                      ? '${hrDate(r.adjustmentDueAt)}（北京时间）'
+                                      : '开始考核后起算',
+                                ),
+                                (
+                                  '当前节点截止',
+                                  started
+                                      ? hrDate(r.workflow['dueAt'])
+                                      : '开始考核后起算',
+                                ),
+                                (
+                                  '直属主管',
+                                  hrText(r.snapshot['directSupervisorName'])
+                                          .isEmpty
+                                      ? '未设置'
+                                      : hrText(
+                                          r.snapshot['directSupervisorName'],
+                                        ),
+                                ),
+                                (
+                                  '分管主管',
+                                  hrText(r.snapshot['divisionSupervisorName'])
+                                          .isEmpty
+                                      ? '未设置'
+                                      : hrText(
+                                          r.snapshot['divisionSupervisorName'],
+                                        ),
+                                ),
+                              ];
+                              final columns = c.maxWidth >= 720 ? 2 : 1;
+                              return Wrap(
+                                spacing: 16,
+                                runSpacing: 6,
+                                children: [
+                                  for (final field in fields)
+                                    SizedBox(
+                                      width:
+                                          (c.maxWidth - 16 * (columns - 1)) /
+                                          columns,
+                                      child: _HrMetaRow(
+                                        label: field.$1,
+                                        value: field.$2,
+                                        last: true,
+                                      ),
+                                    ),
+                                ],
+                              );
+                            },
+                          ),
                         ],
                       ),
-                      if (r.stage == 'exempt')
-                        Text(
-                          '免考核：${r.workflow['exemptionReason'] ?? ''} ${r.workflow['exemptionNote'] ?? ''}',
-                          style: const TextStyle(fontSize: 12),
+                    ),
+                    if (r.blockers.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      _HrNotice(
+                        color: const Color(0xFFFFF8EE),
+                        border: const Color(0xFFF0E2C8),
+                        text: r.blockers.join('；'),
+                      ),
+                    ],
+                    if (r.warnings.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      _HrNotice(
+                        color: const Color(0xFFF4EFFB),
+                        border: const Color(0xFFDDD3EE),
+                        text: '预警：${r.warnings.join('；')}',
+                      ),
+                    ],
+                    if (hrText(_options?['taskSourceError']).isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      _HrNotice(
+                        color: const Color(0xFFFFF8EE),
+                        border: const Color(0xFFF0E2C8),
+                        text: hrText(_options?['taskSourceError']),
+                      ),
+                    ],
+                    if (_busy) ...[
+                      const SizedBox(height: 10),
+                      const LinearProgressIndicator(minHeight: 2),
+                    ],
+                    if (scoreAvailability != null) ...[
+                      const SizedBox(height: 8),
+                      _HrNotice(
+                        color: const Color(0xFFF4EFFB),
+                        border: const Color(0xFFDDD3EE),
+                        text: scoreAvailability,
+                      ),
+                    ],
+                    if (visibleActions.isNotEmpty)
+                      Container(
+                        key: const ValueKey('hr-detail-actions'),
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
                         ),
-                      if (!r.scoresVisible && r.stage != 'exempt')
-                        const Text(
-                          '结果下发后显示分数、等级和系数。',
-                          style: TextStyle(fontSize: 12),
-                        ),
-                      if (r.stage == 'result' &&
-                          r.userId == widget.session.userId)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 6),
-                          child: Text(
-                            _resultConfirmationHint(r),
-                            style: const TextStyle(fontSize: 12),
+                        decoration: BoxDecoration(
+                          color: DunesColors.resolve(
+                            context,
+                            Colors.white,
+                            role: DunesColorRole.surface,
+                          ),
+                          border: Border(
+                            top: BorderSide(
+                              color: DunesColors.resolve(
+                                context,
+                                const Color(0xFFECE7F3),
+                              ),
+                            ),
                           ),
                         ),
-                      if (r.workflow['confirmedAt'] != null)
-                        Text(
-                          r.workflow['confirmationSource'] == 'auto'
-                              ? '系统自动确认（未归档前 HR 可撤回）'
-                              : '员工已确认，考核已锁定',
-                          style: const TextStyle(fontSize: 12),
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            if (r.actions.contains('approve_final'))
+                              _HrActionButton(
+                                label: '部门终审',
+                                onPressed: _busy
+                                    ? null
+                                    : () async {
+                                        await showHrDepartmentFinal(
+                                          context,
+                                          widget.service,
+                                          r.id,
+                                        );
+                                        widget.onChanged?.call();
+                                        try {
+                                          final latest = await widget.service
+                                              .detail(r.id);
+                                          if (!mounted) return;
+                                          setState(() {
+                                            _record = latest;
+                                            _options = null;
+                                            _logs = null;
+                                          });
+                                          await _loadOptions();
+                                        } catch (e) {
+                                          if (mounted) {
+                                            showDunesToast(
+                                              this.context,
+                                              '刷新考核表失败：$e',
+                                              kind: DunesToastKind.error,
+                                            );
+                                          }
+                                        }
+                                      },
+                              ),
+                            if (widget.hrAccess &&
+                                !widget.personalView &&
+                                !const ['archived', 'exempt'].contains(r.stage))
+                              _HrActionButton(
+                                key: const ValueKey('hr-personal-deadline'),
+                                label: '设置个人截止时间',
+                                onPressed: _busy ? null : _setPersonalDeadline,
+                              ),
+                            for (final a in visibleActions.where(
+                              (a) =>
+                                  primaryActions.contains(a) ||
+                                  a == 'hr_edit_scores',
+                            ))
+                              _HrActionButton(
+                                key: ValueKey('hr-action-$a'),
+                                label: _actionLabel(a),
+                                primary: primaryActions.contains(a),
+                                onPressed: _busy ? null : () => _perform(a),
+                              ),
+                            for (final a in visibleActions.where(
+                              (a) =>
+                                  !primaryActions.contains(a) &&
+                                  a != 'hr_edit_scores',
+                            ))
+                              _HrActionButton(
+                                key: ValueKey('hr-action-$a'),
+                                label: _actionLabel(a),
+                                onPressed: _busy ? null : () => _perform(a),
+                              ),
+                            if (r.actions.contains('approve_final'))
+                              _HrActionButton(
+                                label: '调整分数后通过',
+                                onPressed: _busy
+                                    ? null
+                                    : () => _perform(
+                                        'approve_final',
+                                        adjustFinal: true,
+                                      ),
+                              ),
+                          ],
                         ),
-                      if (r.stage == 'archived')
-                        Text(
-                          '归档：${r.workflow['archiveReason'] ?? '—'} · ${hrDate(r.workflow['archivedAt'])}',
-                          style: const TextStyle(fontSize: 12),
+                      ),
+                    const SizedBox(height: 8),
+                    _HrSectionTitle(
+                      '考核指标${hrText(r.snapshot['templateName']).isEmpty ? '' : ' · ${r.snapshot['templateName']}'}',
+                    ),
+                    const SizedBox(height: 8),
+                    if (r.lines.any(
+                      (line) =>
+                          hrText(line['selfRemark']).isNotEmpty ||
+                          (r.scoresVisible &&
+                              (hrText(line['remark']).isNotEmpty ||
+                                  line['pendingInnovationScore'] != null)),
+                    ))
+                      _HrPanel(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              '指标评分备注',
+                              style: TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                            for (final line in r.lines) ...[
+                              if (hrText(line['selfRemark']).isNotEmpty)
+                                Text(
+                                  '${line['name']} · 自评：${line['selfRemark']}',
+                                ),
+                              if (r.scoresVisible &&
+                                  hrText(line['remark']).isNotEmpty)
+                                Text('${line['name']} · 评分：${line['remark']}'),
+                              if (r.scoresVisible &&
+                                  line['pendingInnovationScore'] != null)
+                                Text(
+                                  '${line['name']} · 待审核 ${line['pendingInnovationScore']} 分：${line['pendingInnovationCase']}',
+                                ),
+                            ],
+                          ],
                         ),
-                      const Divider(height: 18),
+                      ),
+                    if (r.lines.isEmpty)
+                      const _HrPanel(
+                        child: Text(
+                          '考核表待指定，匹配完成前没有指标。',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: Color(0xFF8A8494),
+                          ),
+                        ),
+                      )
+                    else
                       LayoutBuilder(
-                        builder: (context, c) {
-                          final fields = [
-                            (
-                              '调整截止',
-                              started
-                                  ? '${hrDate(r.adjustmentDueAt)}（北京时间）'
-                                  : '开始考核后起算',
+                        builder: (context, constraints) {
+                          final desktop =
+                              MediaQuery.sizeOf(context).width >= 800 &&
+                              constraints.maxWidth >= 360;
+                          final sheet = HrAssessmentSheet(
+                            lines: r.lines,
+                            bonuses: r.bonuses,
+                            finalTotal: r.snapshot['total'] as num?,
+                            deductionInstructions: hrText(
+                              r.snapshot['deductionInstructions'],
                             ),
-                            (
-                              '当前节点截止',
-                              started ? hrDate(r.workflow['dueAt']) : '开始考核后起算',
+                            deductionEditor: r.actions.contains('add_bonus')
+                                ? HrInlineDeductionEditor(
+                                    onSave: (points, reason) async {
+                                      final result = await widget.service
+                                          .action(_record, {
+                                            'action': 'add_bonus',
+                                            'itemId': 'hr-regulation-deduction',
+                                            'points': points,
+                                            'source': reason,
+                                          });
+                                      if (!mounted) return;
+                                      setState(() {
+                                        _record = result;
+                                        _options = null;
+                                        _logs = null;
+                                      });
+                                      widget.onChanged?.call();
+                                      await _loadOptions();
+                                    },
+                                  )
+                                : null,
+                            scoresVisible: r.scoresVisible,
+                            month: _hrMonthLabel(r.month),
+                            name: r.name,
+                            supervisor: hrText(
+                              r.snapshot['directSupervisorName'],
                             ),
-                            (
-                              '直属主管',
-                              hrText(r.snapshot['directSupervisorName']).isEmpty
-                                  ? '未设置'
-                                  : hrText(r.snapshot['directSupervisorName']),
-                            ),
-                            (
-                              '分管主管',
-                              hrText(
-                                    r.snapshot['divisionSupervisorName'],
-                                  ).isEmpty
-                                  ? '未设置'
-                                  : hrText(
-                                      r.snapshot['divisionSupervisorName'],
-                                    ),
-                            ),
-                          ];
-                          final columns = c.maxWidth >= 720 ? 2 : 1;
-                          return Wrap(
-                            spacing: 16,
-                            runSpacing: 6,
+                          );
+                          if (!desktop) return sheet;
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              for (final field in fields)
-                                SizedBox(
-                                  width:
-                                      (c.maxWidth - 16 * (columns - 1)) /
-                                      columns,
-                                  child: _HrMetaRow(
-                                    label: field.$1,
-                                    value: field.$2,
-                                    last: true,
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      _showFullAssessment
+                                          ? '共 ${r.lines.length} 项 · 标准与评分完整展示'
+                                          : '共 ${r.lines.length} 项 · 点击指标查看评分标准',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: DunesColors.resolve(
+                                          context,
+                                          DunesColors.text2,
+                                        ),
+                                      ),
+                                    ),
                                   ),
+                                  SegmentedButton<bool>(
+                                    showSelectedIcon: false,
+                                    style: ButtonStyle(
+                                      visualDensity: VisualDensity.compact,
+                                      textStyle: const WidgetStatePropertyAll(
+                                        TextStyle(fontSize: 12),
+                                      ),
+                                      padding: const WidgetStatePropertyAll(
+                                        EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 8,
+                                        ),
+                                      ),
+                                      backgroundColor:
+                                          WidgetStateProperty.resolveWith(
+                                            (states) => DunesColors.resolve(
+                                              context,
+                                              states.contains(
+                                                    WidgetState.selected,
+                                                  )
+                                                  ? DunesColors.brandPurpleSoft
+                                                  : Colors.white,
+                                            ),
+                                          ),
+                                      foregroundColor:
+                                          WidgetStateProperty.resolveWith(
+                                            (states) => DunesColors.resolve(
+                                              context,
+                                              states.contains(
+                                                    WidgetState.selected,
+                                                  )
+                                                  ? DunesColors.brandPurpleDeep
+                                                  : DunesColors.text2,
+                                            ),
+                                          ),
+                                    ),
+                                    segments: const [
+                                      ButtonSegment(
+                                        value: false,
+                                        label: Text('指标总览'),
+                                      ),
+                                      ButtonSegment(
+                                        value: true,
+                                        label: Text('完整表格'),
+                                      ),
+                                    ],
+                                    selected: {_showFullAssessment},
+                                    onSelectionChanged: (s) => setState(
+                                      () => _showFullAssessment = s.first,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (_showFullAssessment)
+                                sheet
+                              else
+                                HrAssessmentOverview(
+                                  lines: r.lines,
+                                  scoresVisible: r.scoresVisible,
                                 ),
                             ],
                           );
                         },
                       ),
-                    ],
-                  ),
-                ),
-                if (r.blockers.isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  _HrNotice(
-                    color: const Color(0xFFFFF8EE),
-                    border: const Color(0xFFF0E2C8),
-                    text: r.blockers.join('；'),
-                  ),
-                ],
-                if (r.warnings.isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  _HrNotice(
-                    color: const Color(0xFFF4EFFB),
-                    border: const Color(0xFFDDD3EE),
-                    text: '预警：${r.warnings.join('；')}',
-                  ),
-                ],
-                if (hrText(_options?['taskSourceError']).isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  _HrNotice(
-                    color: const Color(0xFFFFF8EE),
-                    border: const Color(0xFFF0E2C8),
-                    text: hrText(_options?['taskSourceError']),
-                  ),
-                ],
-                if (_busy) ...[
-                  const SizedBox(height: 10),
-                  const LinearProgressIndicator(minHeight: 2),
-                ],
-                if (scoreAvailability != null) ...[
-                  const SizedBox(height: 8),
-                  _HrNotice(
-                    color: const Color(0xFFF4EFFB),
-                    border: const Color(0xFFDDD3EE),
-                    text: scoreAvailability,
-                  ),
-                ],
-                if (visibleActions.isNotEmpty)
-                  Container(
-                    key: const ValueKey('hr-detail-actions'),
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: DunesColors.resolve(
-                        context,
-                        Colors.white,
-                        role: DunesColorRole.surface,
-                      ),
-                      border: Border(
-                        top: BorderSide(
-                          color: DunesColors.resolve(
-                            context,
-                            const Color(0xFFECE7F3),
-                          ),
-                        ),
-                      ),
-                    ),
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        if (r.actions.contains('approve_final'))
-                          _HrActionButton(
-                            label: '部门终审',
-                            onPressed: _busy
-                                ? null
-                                : () async {
-                                    await showHrDepartmentFinal(
-                                      context,
-                                      widget.service,
-                                      r.id,
-                                    );
-                                    widget.onChanged?.call();
-                                    try {
-                                      final latest = await widget.service
-                                          .detail(r.id);
-                                      if (!mounted) return;
-                                      setState(() {
-                                        _record = latest;
-                                        _options = null;
-                                        _logs = null;
-                                      });
-                                      await _loadOptions();
-                                    } catch (e) {
-                                      if (mounted) {
-                                        showDunesToast(
-                                          this.context,
-                                          '刷新考核表失败：$e',
-                                          kind: DunesToastKind.error,
-                                        );
-                                      }
-                                    }
-                                  },
-                          ),
-                        for (final a in visibleActions.where(
-                          (a) =>
-                              primaryActions.contains(a) ||
-                              a == 'hr_edit_scores',
-                        ))
-                          _HrActionButton(
-                            key: ValueKey('hr-action-$a'),
-                            label: _actionLabel(a),
-                            primary: primaryActions.contains(a),
-                            onPressed: _busy ? null : () => _perform(a),
-                          ),
-                        for (final a in visibleActions.where(
-                          (a) =>
-                              !primaryActions.contains(a) &&
-                              a != 'hr_edit_scores',
-                        ))
-                          _HrActionButton(
-                            key: ValueKey('hr-action-$a'),
-                            label: _actionLabel(a),
-                            onPressed: _busy ? null : () => _perform(a),
-                          ),
-                        if (r.actions.contains('approve_final'))
-                          _HrActionButton(
-                            label: '调整分数后通过',
-                            onPressed: _busy
-                                ? null
-                                : () => _perform(
-                                    'approve_final',
-                                    adjustFinal: true,
-                                  ),
-                          ),
-                      ],
-                    ),
-                  ),
-                const SizedBox(height: 8),
-                _HrSectionTitle(
-                  '考核指标${hrText(r.snapshot['templateName']).isEmpty ? '' : ' · ${r.snapshot['templateName']}'}',
-                ),
-                const SizedBox(height: 8),
-                if (r.lines.isEmpty)
-                  const _HrPanel(
-                    child: Text(
-                      '考核表待指定，匹配完成前没有指标。',
-                      style: TextStyle(fontSize: 13, color: Color(0xFF8A8494)),
-                    ),
-                  )
-                else
-                  LayoutBuilder(
-                    builder: (context, constraints) {
-                      final desktop =
-                          MediaQuery.sizeOf(context).width >= 800 &&
-                          constraints.maxWidth >= 360;
-                      final sheet = HrAssessmentSheet(
-                        lines: r.lines,
-                        bonuses: r.bonuses,
-                        finalTotal: r.snapshot['total'] as num?,
-                        deductionInstructions: hrText(
-                          r.snapshot['deductionInstructions'],
-                        ),
-                        deductionEditor: r.actions.contains('add_bonus')
-                            ? HrInlineDeductionEditor(
-                                onSave: (points, reason) async {
-                                  final result = await widget.service
-                                      .action(_record, {
-                                        'action': 'add_bonus',
-                                        'itemId': 'hr-regulation-deduction',
-                                        'points': points,
-                                        'source': reason,
-                                      });
-                                  if (!mounted) return;
-                                  setState(() {
-                                    _record = result;
-                                    _options = null;
-                                    _logs = null;
-                                  });
-                                  widget.onChanged?.call();
-                                  await _loadOptions();
-                                },
-                              )
-                            : null,
-                        scoresVisible: r.scoresVisible,
-                        month: _hrMonthLabel(r.month),
-                        name: r.name,
-                        supervisor: hrText(r.snapshot['directSupervisorName']),
-                      );
-                      if (!desktop) return sheet;
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Row(
+                    if (r.bonuses.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      const _HrSectionTitle('本月加减分'),
+                      const SizedBox(height: 8),
+                      for (final b in r.bonuses) ...[
+                        _HrPanel(
+                          child: Row(
                             children: [
                               Expanded(
-                                child: Text(
-                                  _showFullAssessment
-                                      ? '共 ${r.lines.length} 项 · 标准与评分完整展示'
-                                      : '共 ${r.lines.length} 项 · 点击指标查看评分标准',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: DunesColors.resolve(
-                                      context,
-                                      DunesColors.text2,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '${b['name']} · ${b['points']} 分',
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                      ),
                                     ),
-                                  ),
-                                ),
-                              ),
-                              SegmentedButton<bool>(
-                                showSelectedIcon: false,
-                                style: ButtonStyle(
-                                  visualDensity: VisualDensity.compact,
-                                  textStyle: const WidgetStatePropertyAll(
-                                    TextStyle(fontSize: 12),
-                                  ),
-                                  padding: const WidgetStatePropertyAll(
-                                    EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 8,
-                                    ),
-                                  ),
-                                  backgroundColor:
-                                      WidgetStateProperty.resolveWith(
-                                        (states) => DunesColors.resolve(
-                                          context,
-                                          states.contains(WidgetState.selected)
-                                              ? DunesColors.brandPurpleSoft
-                                              : Colors.white,
+                                    if (hrText(b['source']).isNotEmpty)
+                                      Text(
+                                        hrText(b['source']),
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          color: Color(0xFF8A8494),
                                         ),
                                       ),
-                                  foregroundColor:
-                                      WidgetStateProperty.resolveWith(
-                                        (states) => DunesColors.resolve(
-                                          context,
-                                          states.contains(WidgetState.selected)
-                                              ? DunesColors.brandPurpleDeep
-                                              : DunesColors.text2,
-                                        ),
-                                      ),
-                                ),
-                                segments: const [
-                                  ButtonSegment(
-                                    value: false,
-                                    label: Text('指标总览'),
-                                  ),
-                                  ButtonSegment(
-                                    value: true,
-                                    label: Text('完整表格'),
-                                  ),
-                                ],
-                                selected: {_showFullAssessment},
-                                onSelectionChanged: (s) => setState(
-                                  () => _showFullAssessment = s.first,
+                                  ],
                                 ),
                               ),
+                              if (r.actions.contains('update_bonus'))
+                                IconButton(
+                                  tooltip: '修改加减分',
+                                  icon: const Icon(Icons.edit_outlined),
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _perform(
+                                          'update_bonus',
+                                          requestId: '${b['id']}',
+                                        ),
+                                ),
+                              if (r.actions.contains('remove_bonus'))
+                                IconButton(
+                                  tooltip: '移除加减分',
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _perform(
+                                          'remove_bonus',
+                                          requestId: '${b['id']}',
+                                        ),
+                                  icon: const Icon(Icons.delete_outline),
+                                ),
                             ],
                           ),
-                          if (_showFullAssessment)
-                            sheet
-                          else
-                            HrAssessmentOverview(
-                              lines: r.lines,
-                              scoresVisible: r.scoresVisible,
-                            ),
-                        ],
-                      );
-                    },
-                  ),
-                if (r.bonuses.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  const _HrSectionTitle('本月加减分'),
-                  const SizedBox(height: 8),
-                  for (final b in r.bonuses) ...[
-                    _HrPanel(
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  '${b['name']} · ${b['points']} 分',
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                if (hrText(b['source']).isNotEmpty)
-                                  Text(
-                                    hrText(b['source']),
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      color: Color(0xFF8A8494),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                          if (r.actions.contains('update_bonus'))
-                            IconButton(
-                              tooltip: '修改加减分',
-                              icon: const Icon(Icons.edit_outlined),
-                              onPressed: _busy
-                                  ? null
-                                  : () => _perform(
-                                      'update_bonus',
-                                      requestId: '${b['id']}',
-                                    ),
-                            ),
-                          if (r.actions.contains('remove_bonus'))
-                            IconButton(
-                              tooltip: '移除加减分',
-                              onPressed: _busy
-                                  ? null
-                                  : () => _perform(
-                                      'remove_bonus',
-                                      requestId: '${b['id']}',
-                                    ),
-                              icon: const Icon(Icons.delete_outline),
-                            ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                  ],
-                ],
-                const SizedBox(height: 8),
-                _HrPanel(
-                  padding: EdgeInsets.zero,
-                  child: ExpansionTile(
-                    key: ValueKey('hr-evidence-${r.id}'),
-                    initiallyExpanded: false,
-                    title: _HrSectionTitle('任务证据（${r.evidence.length}）'),
-                    childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
-                    children: [
-                      if (r.evidence.isEmpty)
-                        const _HrPanel(
-                          child: Text(
-                            '暂无已纳入的任务证据',
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: Color(0xFF8A8494),
-                            ),
-                          ),
-                        )
-                      else
-                        for (final t in r.evidence) ...[
-                          _HrPanel(
-                            child: InkWell(
-                              onTap:
-                                  (_missing.contains(
-                                        (t['id'] as num).toInt(),
-                                      ) ||
-                                      t['missing'] == true)
-                                  ? null
-                                  : () => Navigator.of(context).push(
-                                      MaterialPageRoute<void>(
-                                        builder: (context) => Scaffold(
-                                          appBar: AppBar(
-                                            title: const Text('任务证据'),
-                                          ),
-                                          body: NativeTaskDetailView(
-                                            session: widget.session,
-                                            taskId: (t['id'] as num).toInt(),
-                                            onBack: () =>
-                                                Navigator.pop(context),
-                                            backLabel: '考核表',
-                                            forceReadOnly: true,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: HrTaskEvidenceContent(
-                                      task: t,
-                                      ownerName: r.name,
-                                      missing:
-                                          _missing.contains(
-                                            (t['id'] as num).toInt(),
-                                          ) ||
-                                          t['missing'] == true,
-                                      indicatorNames: [
-                                        for (final line in r.lines)
-                                          if ((line['taskIds'] as List? ?? [])
-                                              .contains(t['id']))
-                                            hrText(line['name']),
-                                      ],
-                                    ),
-                                  ),
-                                  const Icon(
-                                    Icons.chevron_right_rounded,
-                                    color: Color(0xFF8A8494),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                        ],
+                        ),
+                        const SizedBox(height: 8),
+                      ],
                     ],
-                  ),
-                ),
-                const SizedBox(height: 8),
-                const _HrSectionTitle('调整与申诉记录'),
-                const SizedBox(height: 8),
-                if (requests.isEmpty)
-                  const _HrPanel(
-                    child: Text(
-                      '本周期还没有调整或申诉。',
-                      style: TextStyle(fontSize: 13, color: Color(0xFF8A8494)),
-                    ),
-                  )
-                else
-                  for (final request in requests) ...[
+                    const SizedBox(height: 8),
                     _HrPanel(
                       padding: EdgeInsets.zero,
                       child: ExpansionTile(
-                        key: ValueKey('hr-request-${request['id']}'),
-                        title: Text(
-                          '${request['kind'] == 'adjustment' ? '指标调整' : '绩效申诉'} · ${const {'pending': '待处理', 'approved': '已通过', 'rejected': '已驳回', 'expired': '超时未批'}[request['status']] ?? request['status']}',
+                        key: ValueKey('hr-evidence-${r.id}'),
+                        initiallyExpanded: false,
+                        title: _HrSectionTitle('任务证据（${r.evidence.length}）'),
+                        childrenPadding: const EdgeInsets.fromLTRB(
+                          12,
+                          0,
+                          12,
+                          4,
                         ),
-                        subtitle: Text('${request['reason']}'),
                         children: [
-                          if (request['kind'] == 'adjustment') ...[
-                            for (final l in hrMaps(request['lines']))
-                              ListTile(
-                                title: Text('${l['name']}'),
-                                subtitle: Text(
-                                  '原权重 ${r.lines.where((x) => x['indicatorId'] == l['indicatorId']).map((x) => x['weight']).firstOrNull ?? '未纳入'}% → 申请权重 ${l['weight']}%',
+                          if (r.evidence.isEmpty)
+                            const _HrPanel(
+                              child: Text(
+                                '暂无已纳入的任务证据',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: Color(0xFF8A8494),
                                 ),
                               ),
-                            for (final old in r.lines.where(
-                              (old) => !hrMaps(request['lines']).any(
-                                (line) =>
-                                    line['indicatorId'] == old['indicatorId'],
-                              ),
-                            ))
-                              ListTile(
-                                title: Text(
-                                  '剔除指标：${old['name']}（原权重 ${old['weight']}%）',
-                                ),
-                              ),
-                            for (final t in hrMaps(request['evidence']))
-                              ListTile(
-                                title: Text(
-                                  '${r.evidence.any((old) => old['id'] == t['id']) ? '保留任务' : '补录任务'}：${t['title']}',
-                                ),
-                              ),
-                            for (final old in r.evidence.where(
-                              (old) => !hrMaps(
-                                request['evidence'],
-                              ).any((t) => t['id'] == old['id']),
-                            ))
-                              ListTile(title: Text('剔除任务：${old['title']}')),
-                          ],
-                          if (hrText(request['resolution']).isNotEmpty)
-                            ListTile(
-                              title: Text('${request['resolution']}'),
-                              subtitle: Text(
-                                '处理于 ${hrDate(request['handledAt'])}',
-                              ),
-                            ),
-                          if (request['status'] == 'pending')
-                            Wrap(
-                              spacing: 8,
-                              children: [
-                                for (final a
-                                    in request['kind'] == 'adjustment'
-                                        ? [
-                                            'approve_adjustment',
-                                            'reject_adjustment',
-                                          ]
-                                        : ['resolve_appeal'])
-                                  if (r.actions.contains(a))
-                                    _HrActionButton(
-                                      label: hrActionLabels[a]!,
-                                      onPressed: _busy
-                                          ? null
-                                          : () => _perform(
-                                              a,
-                                              requestId: '${request['id']}',
+                            )
+                          else
+                            for (final t in r.evidence) ...[
+                              _HrPanel(
+                                child: InkWell(
+                                  onTap:
+                                      (_missing.contains(
+                                            (t['id'] as num).toInt(),
+                                          ) ||
+                                          t['missing'] == true)
+                                      ? null
+                                      : () => Navigator.of(context).push(
+                                          MaterialPageRoute<void>(
+                                            builder: (context) => Scaffold(
+                                              appBar: AppBar(
+                                                title: const Text('任务证据'),
+                                              ),
+                                              body: NativeTaskDetailView(
+                                                session: widget.session,
+                                                taskId: (t['id'] as num)
+                                                    .toInt(),
+                                                onBack: () =>
+                                                    Navigator.pop(context),
+                                                backLabel: '考核表',
+                                                forceReadOnly: true,
+                                              ),
                                             ),
-                                    ),
-                              ],
-                            ),
+                                          ),
+                                        ),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: HrTaskEvidenceContent(
+                                          task: t,
+                                          ownerName: r.name,
+                                          missing:
+                                              _missing.contains(
+                                                (t['id'] as num).toInt(),
+                                              ) ||
+                                              t['missing'] == true,
+                                          indicatorNames: [
+                                            for (final line in r.lines)
+                                              if ((line['taskIds'] as List? ??
+                                                      [])
+                                                  .contains(t['id']))
+                                                hrText(line['name']),
+                                          ],
+                                        ),
+                                      ),
+                                      const Icon(
+                                        Icons.chevron_right_rounded,
+                                        color: Color(0xFF8A8494),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                            ],
                         ],
                       ),
                     ),
                     const SizedBox(height: 8),
-                  ],
-                const SizedBox(height: 8),
-                _HrPanel(
-                  padding: EdgeInsets.zero,
-                  child: ExpansionTile(
-                    title: const Text('修改记录'),
-                    onExpansionChanged: (open) {
-                      if (open && _logs == null) {
-                        final logs = widget.service.logs(r.id);
-                        setState(() {
-                          _logs = logs;
-                        });
-                      }
-                    },
-                    children: [
-                      if (_logs != null)
-                        FutureBuilder<List<Map<String, dynamic>>>(
-                          future: _logs,
-                          builder: (context, s) {
-                            if (s.hasError) return Text('加载失败：${s.error}');
-                            if (!s.hasData) {
-                              return const LinearProgressIndicator();
-                            }
-                            final visibleLogs = s.data!
-                                .where((log) => _showAuditLog(log))
-                                .toList();
-                            if (visibleLogs.isEmpty) {
-                              return const Padding(
-                                padding: EdgeInsets.all(12),
-                                child: Text('暂无修改记录'),
-                              );
-                            }
-                            return Column(
-                              children: [
-                                for (final log in visibleLogs)
-                                  ExpansionTile(
-                                    title: Text(
-                                      '${hrActionLabels['${log['action']}'] ?? '考核记录'}${hrText(log['reason']).isEmpty ? '' : ' · ${log['reason']}'}',
-                                    ),
-                                    subtitle: Text(
-                                      '${_auditActor(log['actor'])} · ${hrDate(log['createdAt'])}',
-                                    ),
-                                    children: [
-                                      Padding(
-                                        padding: const EdgeInsets.all(12),
-                                        child: SelectableText(_logChanges(log)),
-                                      ),
-                                    ],
-                                  ),
-                              ],
-                            );
-                          },
+                    const _HrSectionTitle('调整与申诉记录'),
+                    const SizedBox(height: 8),
+                    if (requests.isEmpty)
+                      const _HrPanel(
+                        child: Text(
+                          '本周期还没有调整或申诉。',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: Color(0xFF8A8494),
+                          ),
                         ),
-                    ],
-                  ),
+                      )
+                    else
+                      for (final request in requests) ...[
+                        _HrPanel(
+                          padding: EdgeInsets.zero,
+                          child: ExpansionTile(
+                            key: ValueKey('hr-request-${request['id']}'),
+                            title: Text(
+                              '${request['kind'] == 'adjustment' ? '指标调整' : '绩效申诉'} · ${const {'pending': '待处理', 'approved': '已通过', 'rejected': '已驳回', 'expired': '超时未批'}[request['status']] ?? request['status']}',
+                            ),
+                            subtitle: Text('${request['reason']}'),
+                            children: [
+                              if (request['kind'] == 'adjustment') ...[
+                                for (final l in hrMaps(request['lines']))
+                                  ListTile(
+                                    title: Text('${l['name']}'),
+                                    subtitle: Text(
+                                      '原权重 ${r.lines.where((x) => x['indicatorId'] == l['indicatorId']).map((x) => x['weight']).firstOrNull ?? '未纳入'}% → 申请权重 ${l['weight']}%',
+                                    ),
+                                  ),
+                                for (final old in r.lines.where(
+                                  (old) => !hrMaps(request['lines']).any(
+                                    (line) =>
+                                        line['indicatorId'] ==
+                                        old['indicatorId'],
+                                  ),
+                                ))
+                                  ListTile(
+                                    title: Text(
+                                      '剔除指标：${old['name']}（原权重 ${old['weight']}%）',
+                                    ),
+                                  ),
+                                for (final t in hrMaps(request['evidence']))
+                                  ListTile(
+                                    title: Text(
+                                      '${r.evidence.any((old) => old['id'] == t['id']) ? '保留任务' : '补录任务'}：${t['title']}',
+                                    ),
+                                  ),
+                                for (final old in r.evidence.where(
+                                  (old) =>
+                                      !hrMaps(request['evidence'])
+                                          .any((t) => t['id'] == old['id']),
+                                ))
+                                  ListTile(title: Text('剔除任务：${old['title']}')),
+                              ],
+                              if (hrText(request['resolution']).isNotEmpty)
+                                ListTile(
+                                  title: Text('${request['resolution']}'),
+                                  subtitle: Text(
+                                    '处理于 ${hrDate(request['handledAt'])}',
+                                  ),
+                                ),
+                              if (request['status'] == 'pending')
+                                Wrap(
+                                  spacing: 8,
+                                  children: [
+                                    for (final a
+                                        in request['kind'] == 'adjustment'
+                                            ? [
+                                                'approve_adjustment',
+                                                'reject_adjustment',
+                                              ]
+                                            : ['resolve_appeal'])
+                                      if (r.actions.contains(a))
+                                        _HrActionButton(
+                                          label: hrActionLabels[a]!,
+                                          onPressed: _busy
+                                              ? null
+                                              : () => _perform(
+                                                  a,
+                                                  requestId: '${request['id']}',
+                                                ),
+                                        ),
+                                  ],
+                                ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                      ],
+                    const SizedBox(height: 8),
+                    if (!widget.personalView)
+                      _HrPanel(
+                        padding: EdgeInsets.zero,
+                        child: ExpansionTile(
+                          title: const Text('修改记录'),
+                          onExpansionChanged: (open) {
+                            if (open && _logs == null) {
+                              final logs = widget.service.logs(r.id);
+                              setState(() {
+                                _logs = logs;
+                              });
+                            }
+                          },
+                          children: [
+                            if (_logs != null)
+                              FutureBuilder<List<Map<String, dynamic>>>(
+                                future: _logs,
+                                builder: (context, s) {
+                                  if (s.hasError)
+                                    return Text('加载失败：${s.error}');
+                                  if (!s.hasData) {
+                                    return const LinearProgressIndicator();
+                                  }
+                                  final visibleLogs = s.data!
+                                      .where((log) => _showAuditLog(log))
+                                      .toList();
+                                  if (visibleLogs.isEmpty) {
+                                    return const Padding(
+                                      padding: EdgeInsets.all(12),
+                                      child: Text('暂无修改记录'),
+                                    );
+                                  }
+                                  return Column(
+                                    children: [
+                                      for (final log in visibleLogs)
+                                        ExpansionTile(
+                                          title: Text(
+                                            '${hrActionLabels['${log['action']}'] ?? '考核记录'}${hrText(log['reason']).isEmpty ? '' : ' · ${log['reason']}'}',
+                                          ),
+                                          subtitle: Text(
+                                            '${_auditActor(log['actor'])} · ${hrDate(log['createdAt'])}',
+                                          ),
+                                          children: [
+                                            Padding(
+                                              padding: const EdgeInsets.all(12),
+                                              child: SelectableText(
+                                                _logChanges(log),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                    ],
+                                  );
+                                },
+                              ),
+                          ],
+                        ),
+                      ),
+                  ],
                 ),
-              ],
-            ),
               ),
             ),
           ),
@@ -1455,9 +1578,9 @@ class _HrPerformanceDetailState extends State<HrPerformanceDetail> {
       changes.add('移除加减分：${b['name']} ${b['points']} 分');
     }
     for (final request in hrMaps(newFlow['requests'])) {
-      final old = hrMaps(
-        oldFlow['requests'],
-      ).where((p) => p['id'] == request['id']).firstOrNull;
+      final old = hrMaps(oldFlow['requests'])
+          .where((p) => p['id'] == request['id'])
+          .firstOrNull;
       if (old?['status'] != request['status']) {
         changes.add(
           '${request['kind'] == 'appeal' ? '申诉' : '调整申请'}：${old?['status'] ?? '无'} → ${request['status']}',
@@ -1508,9 +1631,7 @@ class _HrPanel extends StatelessWidget {
         ),
         boxShadow: [
           BoxShadow(
-            color: isDark
-                ? const Color(0x1E000000)
-                : const Color(0x083D2C7A),
+            color: isDark ? const Color(0x1E000000) : const Color(0x083D2C7A),
             blurRadius: 12,
             offset: const Offset(0, 3),
           ),

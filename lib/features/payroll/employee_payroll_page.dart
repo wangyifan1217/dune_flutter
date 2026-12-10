@@ -7,6 +7,7 @@ import '../../core/theme/dunes_theme.dart';
 import '../../core/widgets/dunes_month_picker.dart';
 import '../auth/auth_session.dart';
 import 'payroll_report_service.dart';
+import 'payroll_time.dart';
 import 'payslip_amount_details.dart';
 
 class EmployeePayrollPage extends StatefulWidget {
@@ -229,7 +230,7 @@ class _EmployeePayrollPageState extends State<EmployeePayrollPage> {
           title: Text(
             '${row['kind'] == 'salary' ? '工资' : '奖惩'} · ${row['filename']}',
           ),
-          subtitle: Text('$status · ${row['operator']} · ${row['created_at']}'),
+          subtitle: Text('$status · ${row['operator']} · ${payrollImportBeijingTime(row['created_at'])}'),
           children: [
             Padding(
               padding: const EdgeInsets.all(16),

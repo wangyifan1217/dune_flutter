@@ -234,7 +234,7 @@ class _NativeQianjiAdminShellState extends State<NativeQianjiAdminShell> {
     _canSeeCompanyBroadcast = session.effectiveBroadcastAccess;
     _canSeeContracts = session.effectiveContractViewAccess;
     _canSeeProposalIntake = session.effectiveProposalIntakeAccess;
-    _canSeeKpiPerformance = session.effectiveKpiPerformanceAccess;
+    _canSeeKpiPerformance = session.effectiveKpiPerformanceAccess || session.hrPerformanceHrAccess;
     _canSeePayrollReports = false;
     _canSeePaymentInvoice = session.effectivePaymentInvoiceAccess;
   }
@@ -340,7 +340,7 @@ class _NativeQianjiAdminShellState extends State<NativeQianjiAdminShell> {
         _probeProposalIntake(session),
         session.effectiveProposalIntakeAccess,
       ),
-      _probeBool(_probeKpi(session), session.effectiveKpiPerformanceAccess),
+      _probeBool(_probeKpi(session), session.effectiveKpiPerformanceAccess || session.hrPerformanceHrAccess),
       _probeBool(_probePayroll(session), session.effectivePayrollReportAccess),
       _probeBool(
         _probeReimbursement(session, previousReimbursement),
@@ -478,7 +478,7 @@ class _NativeQianjiAdminShellState extends State<NativeQianjiAdminShell> {
   }
 
   Future<bool> _probeKpi(AuthSession session) async {
-    final fallback = session.effectiveKpiPerformanceAccess;
+    final fallback = session.effectiveKpiPerformanceAccess || session.hrPerformanceHrAccess;
     try {
       final access = await WorkbenchKpiService(session: session).fetchAccess();
       return access.allowed;

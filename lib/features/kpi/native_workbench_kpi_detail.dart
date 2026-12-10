@@ -173,10 +173,7 @@ class _WorkbenchKpiDetailPaneState extends State<WorkbenchKpiDetailPane> {
     setState(() {});
   }
 
-  TextEditingController _ctrl(
-    Map<int, TextEditingController> map,
-    int id,
-  ) {
+  TextEditingController _ctrl(Map<int, TextEditingController> map, int id) {
     return map.putIfAbsent(id, () {
       final ctrl = TextEditingController();
       ctrl.addListener(_onPreviewTick);
@@ -190,8 +187,9 @@ class _WorkbenchKpiDetailPaneState extends State<WorkbenchKpiDetailPane> {
     for (final task in _allTasks()) {
       seen.add(task.taskId);
       _ctrl(_weightCtrls, task.taskId).text = task.weightPct.toStringAsFixed(2);
-      _ctrl(_adjCtrls, task.taskId).text =
-          task.scoreAdj == 0 ? '0' : formatKpiAdj(task.scoreAdj);
+      _ctrl(_adjCtrls, task.taskId).text = task.scoreAdj == 0
+          ? '0'
+          : formatKpiAdj(task.scoreAdj);
       _ctrl(_remarkCtrls, task.taskId).text = task.remark;
       final scoreMetric = task.metrics.isEmpty ? null : task.metrics.first;
       final pts =
@@ -307,8 +305,7 @@ class _WorkbenchKpiDetailPaneState extends State<WorkbenchKpiDetailPane> {
       return null;
     }
     if ((t + e - 100).abs() > 0.01) {
-      _shareError =
-          '运营商 + 能源合计需为 100%，当前 ${kpiFormatSharePct(t + e)}%';
+      _shareError = '运营商 + 能源合计需为 100%，当前 ${kpiFormatSharePct(t + e)}%';
       return null;
     }
     final same =
@@ -468,6 +465,10 @@ class _WorkbenchKpiDetailPaneState extends State<WorkbenchKpiDetailPane> {
               color: DunesColors.resolve(context, DunesColors.text),
             ),
           ),
+          if (person.formalCorrection.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text('正式结果已按审批更正：${person.formalCorrection}。下方指标保留发布时的明细。'),
+          ],
           if (person.isRubric && person.scoredByName.trim().isNotEmpty) ...[
             const SizedBox(height: 4),
             Text(
@@ -506,7 +507,7 @@ class _WorkbenchKpiDetailPaneState extends State<WorkbenchKpiDetailPane> {
             telecomWeight: sectorWeights.$1,
             energyWeight: sectorWeights.$2,
             manualShare: person.hasBothSectors && !_shareAuto,
-            previewMainScore: person.isRubric
+            previewMainScore: person.isRubric || person.formalLocked
                 ? null
                 : kpiPreviewMainScore(
                     person: person,
@@ -757,7 +758,8 @@ class _SectorShareEditor extends StatelessWidget {
               Expanded(
                 child: _KpiAdjustField(
                   label: '运营商',
-                  hint: '自动 ${kpiFormatSharePct(person.autoTelecomWeight * 100)}%',
+                  hint:
+                      '自动 ${kpiFormatSharePct(person.autoTelecomWeight * 100)}%',
                   suffix: '%',
                   controller: telecomCtrl,
                   fieldKey: const Key('kpi-sector-telecom'),
@@ -775,7 +777,8 @@ class _SectorShareEditor extends StatelessWidget {
               Expanded(
                 child: _KpiAdjustField(
                   label: '能源',
-                  hint: '自动 ${kpiFormatSharePct(person.autoEnergyWeight * 100)}%',
+                  hint:
+                      '自动 ${kpiFormatSharePct(person.autoEnergyWeight * 100)}%',
                   suffix: '%',
                   controller: energyCtrl,
                   fieldKey: const Key('kpi-sector-energy'),
@@ -979,8 +982,7 @@ class _TaskEditorState extends State<_TaskEditor> {
   Widget build(BuildContext context) {
     final task = widget.task;
     final auto = task.autoWeightPct ?? task.weightPct;
-    final weight =
-        kpiParseAdjustNum(widget.weightCtrl.text) ?? task.weightPct;
+    final weight = kpiParseAdjustNum(widget.weightCtrl.text) ?? task.weightPct;
     final adj = kpiParseAdjustNum(widget.adjCtrl.text) ?? task.scoreAdj;
     final previewTotal = kpiPreviewTaskTotal(
       taskTotal: task.taskTotal,

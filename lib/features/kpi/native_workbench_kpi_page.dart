@@ -14,6 +14,7 @@ import '../profile/work_profile_kpi.dart';
 import '../shell/dunes_toast.dart';
 import '../tasks/native_task_home_pane.dart';
 import 'kpi_publish_sheet.dart';
+import 'kpi_formal_corrections.dart';
 import 'kpi_scope_dialog.dart';
 import 'kpi_score_summary_card.dart';
 import 'native_workbench_kpi_detail.dart';
@@ -74,7 +75,7 @@ class _NativeWorkbenchKpiPageState extends State<NativeWorkbenchKpiPage> {
   bool _detailLoading = false;
   String? _detailError;
 
-  bool get _canRoster => widget.session.effectiveKpiPerformanceAccess;
+  bool get _canRoster => widget.session.effectiveKpiPerformanceAccess || widget.session.hrPerformanceHrAccess;
   bool get _canFollowup => widget.session.effectiveKpiFollowupAccess;
 
   List<MapEntry<String, String>> get _lensOptions => [
@@ -619,6 +620,18 @@ class _NativeWorkbenchKpiPageState extends State<NativeWorkbenchKpiPage> {
       showDunesToast(context, '请先选已评完的项目组');
       return;
     }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('确认发布绩效结果？'),
+        content: Text('将发布 ${ids.length} 人的正式结果。发布后分数和系数锁定，更正须经审批。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+          FilledButton(key: const Key('kpi-formal-publish-confirm'), onPressed: () => Navigator.pop(ctx, true), child: const Text('确认发布')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
     setState(() => _busy = true);
     try {
       final result = await _service.publishRubricScore(
@@ -636,8 +649,8 @@ class _NativeWorkbenchKpiPageState extends State<NativeWorkbenchKpiPage> {
       showDunesToast(
         context,
         result.sent > 0
-            ? (parts.isEmpty ? '已发布到绩效助手' : parts.join('，'))
-            : (result.pending > 0 ? '还有人未评完，没有发出通知' : '没有需要通知的人'),
+            ? (parts.isEmpty ? '已发布并锁定' : parts.join('，'))
+            : (result.pending > 0 ? '还有人未评完，未发布' : '没有需要发布的人'),
       );
     } catch (e) {
       if (mounted) {
@@ -950,7 +963,7 @@ class _NativeWorkbenchKpiPageState extends State<NativeWorkbenchKpiPage> {
                 }
               : null,
         ),
-      _KpiAction(
+      if (widget.session.effectiveKpiPerformanceAccess) _KpiAction(
         key: const Key('kpi-import'),
         icon: Icons.upload_file_outlined,
         label: '导入量表',
@@ -977,6 +990,12 @@ class _NativeWorkbenchKpiPageState extends State<NativeWorkbenchKpiPage> {
             : () => unawaited(_forwardSummary()),
       ),
       _KpiAction(
+        key: const Key('kpi-formal-correction-review'),
+        icon: Icons.fact_check_outlined,
+        label: '绩效更正审批',
+        onTap: idle ? () => showKpiFormalCorrections(context, widget.session, month: formatKpiMonth(_month)) : null,
+      ),
+      if (widget.session.hrPerformanceHrAccess) _KpiAction(
         key: const Key('kpi-publish'),
         icon: Icons.campaign_outlined,
         label: '发布结果',

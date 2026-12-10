@@ -266,7 +266,7 @@ class WorkbenchKpiRubricPublishResult {
     final names = json['pendingNames'] as List? ?? const [];
     return WorkbenchKpiRubricPublishResult(
       month: '${json['month'] ?? ''}',
-      notified: (json['notified'] as num?)?.toInt() ?? 0,
+      notified: (json['published'] as num?)?.toInt() ?? (json['notified'] as num?)?.toInt() ?? 0,
       updated: (json['updated'] as num?)?.toInt() ?? 0,
       pending: (json['pending'] as num?)?.toInt() ?? 0,
       unchanged: (json['unchanged'] as num?)?.toInt() ?? 0,

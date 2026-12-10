@@ -7,7 +7,11 @@ import '../../core/theme/dunes_theme.dart';
 import '../../core/widgets/dunes_month_picker.dart';
 import '../../core/util/friendly_error.dart';
 import '../auth/auth_session.dart';
+import '../hr_performance/hr_performance_service.dart';
+import '../hr_performance/hr_performance_sheet.dart';
+import '../hr_performance/hr_performance_overlay.dart';
 import '../kpi/kpi_metric_list.dart';
+import '../kpi/kpi_formal_corrections.dart';
 import '../shell/dunes_toast.dart';
 import 'work_profile_controls.dart';
 import 'work_profile_kpi.dart';
@@ -52,10 +56,12 @@ class NativeWorkProfilePerfPage extends StatefulWidget {
     required this.session,
     required this.onBack,
     this.embedded = false,
+    this.showPublishedHr = false,
     this.score,
     this.initialMonth,
     this.now,
     this.loadScore,
+    this.loadHrRecords,
     this.ackScore,
     this.submitAppeal,
     this.listMyAppeals,
@@ -66,10 +72,12 @@ class NativeWorkProfilePerfPage extends StatefulWidget {
   final AuthSession session;
   final VoidCallback onBack;
   final bool embedded;
+  final bool showPublishedHr;
   final WorkProfileKpiScore? score;
   final DateTime? initialMonth;
   final DateTime? now;
   final Future<WorkProfileKpiScore> Function(String month)? loadScore;
+  final Future<List<HrPerformanceRecord>> Function(String month)? loadHrRecords;
   final Future<WorkProfileKpiScore> Function(String month)? ackScore;
   final Future<KpiAppeal> Function(String month, String comment)? submitAppeal;
   final Future<List<KpiAppeal>> Function(String month)? listMyAppeals;
@@ -96,6 +104,7 @@ class NativeWorkProfilePerfPage extends StatefulWidget {
 class _NativeWorkProfilePerfPageState extends State<NativeWorkProfilePerfPage> {
   late DateTime _month;
   WorkProfileKpiScore? _score;
+  HrPerformanceRecord? _hrResult;
   bool _loading = true;
   Object? _error;
   int _loadGen = 0;
@@ -119,7 +128,7 @@ class _NativeWorkProfilePerfPageState extends State<NativeWorkProfilePerfPage> {
     } else {
       unawaited(_load());
     }
-    unawaited(_refreshAppeals());
+    if (!widget.showPublishedHr) unawaited(_refreshAppeals());
   }
 
   Future<void> _load() async {
@@ -134,15 +143,39 @@ class _NativeWorkProfilePerfPageState extends State<NativeWorkProfilePerfPage> {
     });
     try {
       final month = formatKpiMonth(_month);
+      if (widget.showPublishedHr) {
+        final records = widget.loadHrRecords != null
+            ? await widget.loadHrRecords!(month)
+            : await HrPerformanceService(widget.session).records(month, 'mine');
+        final published = records
+            .where((r) => r.userId == widget.session.userId && r.released)
+            .toList();
+        if (!mounted || gen != _loadGen) return;
+        if (published.isNotEmpty) {
+          setState(() {
+            _hrResult = published.first;
+            _score = null;
+            _appeals = const [];
+            _loading = false;
+          });
+          return;
+        }
+      }
       final score = widget.loadScore != null
           ? await widget.loadScore!(month)
-          : await WorkProfileKpiService(
-              session: widget.session,
-            ).fetchMyScore(month: month);
+          : await WorkProfileKpiService(session: widget.session)
+                .fetchMyScore(month: month);
       final appeals = await _fetchAppeals(month);
       if (!mounted || gen != _loadGen) return;
       setState(() {
-        _score = score;
+        _hrResult = null;
+        _score =
+            widget.showPublishedHr &&
+                (score.me == null ||
+                    score.me!.publishedAt.trim().isEmpty ||
+                    score.me!.needsPublish)
+            ? null
+            : score;
         _appeals = appeals;
         _loading = false;
       });
@@ -150,6 +183,7 @@ class _NativeWorkProfilePerfPageState extends State<NativeWorkProfilePerfPage> {
       if (!mounted || gen != _loadGen) return;
       setState(() {
         _error = e;
+        _hrResult = null;
         _score = null;
         _loading = false;
       });
@@ -162,9 +196,8 @@ class _NativeWorkProfilePerfPageState extends State<NativeWorkProfilePerfPage> {
         return await widget.listMyAppeals!(month);
       }
       if (widget.score != null) return const [];
-      return await WorkProfileKpiService(
-        session: widget.session,
-      ).listMyAppeals(month: month);
+      return await WorkProfileKpiService(session: widget.session)
+          .listMyAppeals(month: month);
     } catch (_) {
       return const [];
     }
@@ -220,9 +253,8 @@ class _NativeWorkProfilePerfPageState extends State<NativeWorkProfilePerfPage> {
       final month = formatKpiMonth(_month);
       final score = widget.ackScore != null
           ? await widget.ackScore!(month)
-          : await WorkProfileKpiService(
-              session: widget.session,
-            ).ackRubricScore(month: month);
+          : await WorkProfileKpiService(session: widget.session)
+                .ackRubricScore(month: month);
       if (!mounted) return;
       setState(() => _score = score);
     } catch (e) {
@@ -308,7 +340,8 @@ class _NativeWorkProfilePerfPageState extends State<NativeWorkProfilePerfPage> {
 
   @override
   Widget build(BuildContext context) {
-    final person = _score?.me;
+    final person = _loading || _error != null ? null : _score?.me;
+    final hrResult = _loading || _error != null ? null : _hrResult;
     final canPrev = !_month.isAtSameMomentAs(_earliestMonth);
     final canNext = _month.isBefore(_currentMonth);
     final hasScore = person != null && person.categories.isNotEmpty;
@@ -389,6 +422,28 @@ class _NativeWorkProfilePerfPageState extends State<NativeWorkProfilePerfPage> {
                       ],
                     ],
                   ),
+                  if (hrResult == null &&
+                      !_loading &&
+                      _error == null &&
+                      person != null)
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton.icon(
+                        key: const Key('kpi-formal-corrections'),
+                        onPressed: () => showKpiFormalCorrections(
+                          context,
+                          widget.session,
+                          month: formatKpiMonth(_month),
+                          person: person,
+                        ),
+                        icon: const Icon(Icons.fact_check_outlined),
+                        label: const Text('绩效更正与审批'),
+                      ),
+                    ),
+                  if (person?.formalCorrection.isNotEmpty == true)
+                    Text(
+                      '正式结果已按审批更正：${person!.formalCorrection}。下方指标保留发布时的明细。',
+                    ),
                   const SizedBox(height: 12),
                   if (_loading)
                     const Padding(
@@ -397,8 +452,24 @@ class _NativeWorkProfilePerfPageState extends State<NativeWorkProfilePerfPage> {
                     )
                   else if (_error != null)
                     _ErrorCard(onRetry: () => unawaited(_load()))
-                  else if (empty)
-                    const _EmptyCard()
+                  else if (hrResult != null) ...[
+                    _PublishedHrSummary(
+                      record: hrResult,
+                      session: widget.session,
+                    ),
+                    const SizedBox(height: 12),
+                    HrAssessmentSheet(
+                      lines: hrResult.lines,
+                      bonuses: hrResult.bonuses,
+                      finalTotal: hrResult.snapshot['total'] as num?,
+                      scoresVisible: true,
+                      month: formatKpiMonthLabel(_month),
+                      name: hrResult.name,
+                      supervisor:
+                          '${hrResult.snapshot['directSupervisorName'] ?? ''}',
+                    ),
+                  ] else if (empty)
+                    _EmptyCard(publishedOnly: widget.showPublishedHr)
                   else ...[
                     _SummaryCard(person: person),
                     if (person.isRubric && person.isAcked) ...[
@@ -449,6 +520,43 @@ class _NativeWorkProfilePerfPageState extends State<NativeWorkProfilePerfPage> {
       ),
     );
   }
+}
+
+class _PublishedHrSummary extends StatelessWidget {
+  const _PublishedHrSummary({required this.record, required this.session});
+  final HrPerformanceRecord record;
+  final AuthSession session;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '已发布绩效考核',
+            style: DunesTypography.sans(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '总分 ${record.snapshot['total'] ?? '—'}  ·  等级 ${record.snapshot['grade'] ?? '—'}  ·  系数 ${record.snapshot['coefficient'] ?? '—'}',
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: () =>
+                  openHrPerformanceRecord(context, session, record.id),
+              child: const Text('查看考核详情'),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 class _Header extends StatelessWidget {
@@ -756,7 +864,8 @@ class _SummaryCard extends StatelessWidget {
 }
 
 class _EmptyCard extends StatelessWidget {
-  const _EmptyCard();
+  const _EmptyCard({this.publishedOnly = false});
+  final bool publishedOnly;
 
   @override
   Widget build(BuildContext context) {
@@ -764,7 +873,7 @@ class _EmptyCard extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 40),
       child: Center(
         child: Text(
-          '本月暂无对应的灯塔数据规则',
+          publishedOnly ? '该月暂无已发布绩效' : '本月暂无对应的灯塔数据规则',
           key: const Key('work-profile-perf-empty'),
           style: DunesTypography.sans(
             fontSize: 14,

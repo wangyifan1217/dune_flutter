@@ -355,6 +355,9 @@ class WorkProfileKpiPerson {
     this.canAck = false,
     this.publishedAt = '',
     this.needsPublish = false,
+    this.formalLocked = false,
+    this.formalVersion = 0,
+    this.formalCorrection = '',
     this.supervisorId = 0,
     this.supervisorName = '',
     this.skipReason = '',
@@ -400,6 +403,9 @@ class WorkProfileKpiPerson {
   final bool canAck;
   final String publishedAt;
   final bool needsPublish;
+  final bool formalLocked;
+  final int formalVersion;
+  final String formalCorrection;
   final int supervisorId;
   final String supervisorName;
   final String skipReason;
@@ -435,7 +441,7 @@ class WorkProfileKpiPerson {
       return KpiGrade(
         code: grade.trim().isEmpty ? kpiGradeOf(mainScore).code : grade.trim(),
         label: gradeLabel.trim(),
-        coefficient: coefficient > 0
+        coefficient: formalLocked || coefficient > 0
             ? coefficient
             : kpiGradeOf(mainScore).coefficient,
       );
@@ -473,6 +479,9 @@ class WorkProfileKpiPerson {
       canAck: json['canAck'] == true,
       publishedAt: '${json['publishedAt'] ?? ''}',
       needsPublish: json['needsPublish'] == true,
+      formalLocked: json['formalLocked'] == true,
+      formalVersion: (json['formalVersion'] as num?)?.toInt() ?? 0,
+      formalCorrection: '${json['formalCorrection'] ?? ''}',
       supervisorId: (json['supervisorId'] as num?)?.toInt() ?? 0,
       supervisorName: '${json['supervisorName'] ?? ''}',
       skipReason: '${json['skipReason'] ?? ''}',
@@ -1134,8 +1143,8 @@ List<KpiPublishGroup> kpiPublishGroupsForSector(
 }) {
   final eligible = [
     for (final person in people)
-      if (person.isRubric &&
-          person.canWrite &&
+      if (!person.formalLocked &&
+          !person.isSkipped &&
           kpiPersonInSector(person, sector))
         person,
   ];
@@ -1146,11 +1155,11 @@ List<KpiPublishGroup> kpiPublishGroupsForSector(
         name: entry.key,
         scored: [
           for (final person in entry.value)
-            if (!person.isPending) person,
+            if (!person.isPending && !person.isUnscored) person,
         ],
         pending: [
           for (final person in entry.value)
-            if (person.isPending) person,
+            if (person.isPending || person.isUnscored) person,
         ],
       ),
   ];

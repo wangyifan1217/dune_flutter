@@ -5257,6 +5257,8 @@ class _NativeScreenHostState extends State<NativeScreenHost>
         return NativeWorkProfilePerfPage(
           session: widget.session,
           onBack: widget.navigation.back,
+          showPublishedHr: true,
+          initialMonth: _workProfileMonth,
         );
       case 'B2HR':
         return HrPerformanceScreen(

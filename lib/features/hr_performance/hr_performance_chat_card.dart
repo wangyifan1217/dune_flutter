@@ -1297,6 +1297,11 @@ class _HrPerformanceChatCardState extends State<HrPerformanceChatCard> {
                         context,
                         widget.session,
                         recordId,
+                        initialAction: switch (transition.group(3)) {
+                          '自评' => 'submit_self',
+                          '主管初评' => 'submit_review',
+                          _ => null,
+                        },
                       ),
                       child: const Text('查看考核表'),
                     ),

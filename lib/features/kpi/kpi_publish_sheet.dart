@@ -4,7 +4,6 @@ import '../../core/theme/dunes_theme.dart';
 import '../profile/work_profile_kpi.dart';
 
 const _accent = DunesColors.brandPurple;
-const _line = Color(0xFFECE7F3);
 const _tabular = <FontFeature>[FontFeature.tabularFigures()];
 
 Future<List<int>?> showKpiPublishSheet({
@@ -151,7 +150,7 @@ class _KpiPublishSheetState extends State<_KpiPublishSheet> {
               Padding(
                 padding: EdgeInsets.symmetric(vertical: 18),
                 child: Text(
-                  '这个板块没有可发布的量表结果',
+                  '这个板块没有可发布的绩效结果',
                   style: TextStyle(
                     fontSize: 13,
                     color: DunesColors.resolve(context, DunesColors.text3),

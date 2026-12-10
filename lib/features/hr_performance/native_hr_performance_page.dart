@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -14,8 +15,11 @@ import '../contacts/contact_service.dart';
 import '../conversation/conversation_service.dart';
 import '../conversation/conversation_picker_sheet.dart';
 import '../shell/dunes_toast.dart';
+
 import 'dart:convert';
+
 import 'package:file_selector/file_selector.dart';
+
 import 'hr_performance_service.dart';
 import 'hr_performance_template_ui.dart';
 
@@ -117,12 +121,14 @@ class NativeHrPerformancePage extends StatefulWidget {
     this.conversationService,
     this.initialMonth,
     this.initialRecordId,
+    this.initialAction,
   });
   final AuthSession session;
   final HrPerformanceService? service;
   final ConversationService? conversationService;
   final String? initialMonth;
   final int? initialRecordId;
+  final String? initialAction;
   @override
   State<NativeHrPerformancePage> createState() =>
       _NativeHrPerformancePageState();
@@ -181,9 +187,8 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
     super.initState();
     final now = DateTime.now().toUtc().add(const Duration(hours: 8));
     _month = DateTime(now.year, now.month - 1);
-    final month = RegExp(
-      r'^(\d{4})-(\d{2})$',
-    ).firstMatch(widget.initialMonth ?? '');
+    final month = RegExp(r'^(\d{4})-(\d{2})$')
+        .firstMatch(widget.initialMonth ?? '');
     if (month != null) {
       _month = DateTime(int.parse(month.group(1)!), int.parse(month.group(2)!));
     }
@@ -279,7 +284,11 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
       if (requestedRecordId != null &&
           requestedRecord?.id == requestedRecordId) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _openAssessment(requestedRecord!);
+          if (mounted)
+            _openAssessment(
+              requestedRecord!,
+              initialAction: widget.initialAction,
+            );
         });
       }
     } catch (e) {
@@ -298,9 +307,8 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
 
   Future<void> _loadOrg() async {
     try {
-      final org = await ContactService(
-        session: widget.session,
-      ).fetchOrgContacts();
+      final org = await ContactService(session: widget.session)
+          .fetchOrgContacts();
       final people = <int, NativeContact>{};
       _deptParent.clear();
       _deptName.clear();
@@ -530,11 +538,7 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
   }
 
   Future<void> _showBatchUnavailable(String message) async {
-    showDunesToast(
-      context,
-      '没有可办理的人员：$message',
-      kind: DunesToastKind.error,
-    );
+    showDunesToast(context, '没有可办理的人员：$message', kind: DunesToastKind.error);
   }
 
   List<HrPerformanceRecord> _deptRecords(_HrRosterDept node) {
@@ -816,25 +820,106 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
     );
   }
 
-  Future<bool> _askStart(String title, String message, String submit) async {
+  Future<({bool confirmed, DateTime? dueAt})> _askStart(
+    String title,
+    String message,
+    String submit,
+  ) async {
+    DateTime? picked;
     final answer = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        content: SingleChildScrollView(child: Text(message)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          title: Text(title),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(message),
+                const SizedBox(height: 12),
+                const Text('可选：为本次发起人员的当前节点设置截止时间。'),
+                OutlinedButton.icon(
+                  key: const ValueKey('hr-start-deadline'),
+                  icon: const Icon(Icons.schedule),
+                  label: Text(
+                    picked == null
+                        ? '选择截止日期和时间（北京时间）'
+                        : '截止：${picked!.year}-${picked!.month.toString().padLeft(2, '0')}-${picked!.day.toString().padLeft(2, '0')} ${picked!.hour.toString().padLeft(2, '0')}:${picked!.minute.toString().padLeft(2, '0')}（北京时间）',
+                  ),
+                  onPressed: () async {
+                    final now = DateTime.now().toUtc().add(
+                      const Duration(hours: 8),
+                    );
+                    final date = await showDatePicker(
+                      context: context,
+                      initialDate: picked ?? now,
+                      firstDate: DateTime(now.year, now.month, now.day),
+                      lastDate: DateTime(now.year + 3),
+                    );
+                    if (date == null || !context.mounted) return;
+                    final time = await showTimePicker(
+                      context: context,
+                      initialTime: TimeOfDay.fromDateTime(picked ?? now),
+                    );
+                    if (time == null || !context.mounted) return;
+                    update(
+                      () => picked = DateTime(
+                        date.year,
+                        date.month,
+                        date.day,
+                        time.hour,
+                        time.minute,
+                      ),
+                    );
+                  },
+                ),
+                if (picked != null)
+                  TextButton(
+                    onPressed: () => update(() => picked = null),
+                    child: const Text('清除截止时间'),
+                  ),
+              ],
+            ),
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(submit),
-          ),
-        ],
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消'),
+            ),
+            TextButton(
+              onPressed: () {
+                if (picked != null &&
+                    !DateTime.utc(
+                      picked!.year,
+                      picked!.month,
+                      picked!.day,
+                      picked!.hour - 8,
+                      picked!.minute,
+                    ).isAfter(DateTime.now().toUtc())) {
+                  ScaffoldMessenger.of(
+                    context,
+                  ).showSnackBar(const SnackBar(content: Text('截止时间必须晚于当前时间')));
+                  return;
+                }
+                Navigator.pop(ctx, true);
+              },
+              child: Text(submit),
+            ),
+          ],
+        ),
       ),
     );
-    return answer == true;
+    final dueAt = picked == null
+        ? null
+        : DateTime.utc(
+            picked!.year,
+            picked!.month,
+            picked!.day,
+            picked!.hour - 8,
+            picked!.minute,
+          );
+    return (confirmed: answer == true, dueAt: dueAt);
   }
 
   String? _startSkipReason(HrPerformanceRecord r) {
@@ -1156,6 +1241,23 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
     );
   }
 
+  Future<void> _setMonthDeadline() async {
+    final values = await showHrDeadlineSheet(context, month: _monthKey);
+    if (values == null || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await _service.setStageDeadline(values);
+      if (!mounted) return;
+      showDunesToast(context, '全月节点截止时间已设置');
+      await _load();
+    } catch (e) {
+      if (mounted)
+        showDunesToast(context, '设置失败：$e', kind: DunesToastKind.error);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _sendDepartmentFinal() async {
     setState(() => _busy = true);
     List<HrPerformanceRecord> all;
@@ -1347,15 +1449,19 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
   }) async {
     final label = '${_month.year}年${_month.month}月';
     final month = _monthKey;
-    final confirmed = await _askStart(
+    final selection = await _askStart(
       '开始当月绩效考核',
       '$label · $scopeLabel\n$preview\n资料齐全的人员将进入主管初评或自评。待补配的考核表会显示缺失资料。',
       '确认发起',
     );
-    if (!mounted || !confirmed) return;
+    if (!mounted || !selection.confirmed) return;
     setState(() => _busy = true);
     try {
-      final started = await _service.startMonth(month, recordIds: recordIds);
+      final started = await _service.startMonth(
+        month,
+        recordIds: recordIds,
+        dueAt: selection.dueAt,
+      );
       if (!mounted) return;
       showDunesToast(
         context,
@@ -1846,6 +1952,7 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
     const columns = [
       ('得分', 64.0, true),
       ('绩效等级', 82.0, true),
+      ('绩效系数', 82.0, true),
       ('部门', 120.0, false),
       ('岗位', 146.0, false),
       ('发起状态', 84.0, true),
@@ -2074,6 +2181,10 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
                                         ? '—'
                                         : hrText(r.snapshot['grade'])
                                   : '—',
+                              r.scoresVisible &&
+                                      r.snapshot['coefficient'] is num
+                                  ? '${r.snapshot['coefficient']}'
+                                  : '—',
                               r.department,
                               r.position,
                               _recordStartLabel(r),
@@ -2137,10 +2248,44 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
                                                     }),
                                             ),
                                           ),
-                                          cell(
-                                            r.name,
-                                            nameWidth,
-                                            emphasize: true,
+                                          SizedBox(
+                                            width: nameWidth,
+                                            child: Padding(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 8,
+                                                  ),
+                                              child: Row(
+                                                children: [
+                                                  Flexible(
+                                                    child: Text(
+                                                      r.name,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: TextStyle(
+                                                        fontSize: 12,
+                                                        color: text,
+                                                        fontWeight:
+                                                            FontWeight.w600,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  if (r.probation) ...[
+                                                    const SizedBox(width: 3),
+                                                    const Text(
+                                                      '试用期',
+                                                      style: TextStyle(
+                                                        fontSize: 10,
+                                                        color: Color(
+                                                          0xFF7657B0,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ],
+                                              ),
+                                            ),
                                           ),
                                         ],
                                       ),
@@ -2576,7 +2721,9 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
       builder: (context, constraints) {
         final wide = constraints.maxWidth >= 640;
         final mine = _scope == 'mine';
-        final rows = _visible;
+        final rows = mine
+            ? _records.where((r) => r.userId == widget.session.userId).toList()
+            : _visible;
         final rosterItems = _rosterItems;
 
         final scored = rows
@@ -2630,13 +2777,19 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
             label: '刷新',
             onTap: _loading ? null : _load,
           ),
-          if (_access.hr && _canStartMonth)
+          if (_access.hr && !mine && _canStartMonth)
             _HrAction(
               icon: Icons.play_circle_outline,
               label: '开始考核',
               onTap: _busy || _loading ? null : _startMonth,
             ),
-          if (_access.hr)
+          if (_access.hr && !mine)
+            _HrAction(
+              icon: Icons.schedule,
+              label: '设置节点截止',
+              onTap: _busy || _loading ? null : _setMonthDeadline,
+            ),
+          if (_access.hr && !mine)
             _HrAction(
               icon: Icons.send_outlined,
               label: '发送部门终审',
@@ -2664,6 +2817,12 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
                   ),
                   status: _loading
                       ? '考核状态加载中'
+                      : mine && rows.isEmpty
+                      ? '本月暂无您的考核表'
+                      : mine && !(rows.first.started ?? _monthStarted)
+                      ? '我的考核未发起'
+                      : mine
+                      ? '我的进度：${rows.first.stageLabel}'
                       : !_monthStatusKnown
                       ? '考核状态未获取'
                       : !_monthStarted
@@ -2671,7 +2830,12 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
                       : _canStartMonth
                       ? '本月已开启 · 仍有待发起'
                       : '本月已开启',
-                  started: !_loading && _monthStatusKnown && _monthStarted,
+                  started:
+                      !_loading &&
+                      (mine
+                          ? rows.isNotEmpty &&
+                                (rows.first.started ?? _monthStarted)
+                          : _monthStatusKnown && _monthStarted),
                   stats: _loading
                       ? '加载中…'
                       : mine
@@ -2680,6 +2844,7 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
                   actions: actions,
                 ),
                 if (!_loading &&
+                    !mine &&
                     _access.hr &&
                     _canStartMonth &&
                     _supportsBatchStart) ...[
@@ -2943,39 +3108,42 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
                           record: rows.first,
                           service: _service,
                           monthStarted: _monthStarted,
-                          hrAccess: _access.hr,
+                          hrAccess: false,
+                          personalView: true,
                           onChanged: _load,
                         )
                       : wide
                       ? _assessmentTable(rows)
                       : CallbackShortcuts(
                           bindings: {
-                            const SingleActivator(LogicalKeyboardKey.arrowUp):
-                                () {
-                                  if (!wide || rows.isEmpty) return;
-                                  final idx = _selected == null
-                                      ? 0
-                                      : rows.indexWhere(
-                                          (r) => r.id == _selected!.id,
-                                        );
-                                  if (idx > 0) {
-                                    HapticFeedback.selectionClick();
-                                    setState(() => _selected = rows[idx - 1]);
-                                  }
-                                },
-                            const SingleActivator(LogicalKeyboardKey.arrowDown):
-                                () {
-                                  if (!wide || rows.isEmpty) return;
-                                  final idx = _selected == null
-                                      ? -1
-                                      : rows.indexWhere(
-                                          (r) => r.id == _selected!.id,
-                                        );
-                                  if (idx < rows.length - 1) {
-                                    HapticFeedback.selectionClick();
-                                    setState(() => _selected = rows[idx + 1]);
-                                  }
-                                },
+                            const SingleActivator(
+                              LogicalKeyboardKey.arrowUp,
+                            ): () {
+                              if (!wide || rows.isEmpty) return;
+                              final idx = _selected == null
+                                  ? 0
+                                  : rows.indexWhere(
+                                      (r) => r.id == _selected!.id,
+                                    );
+                              if (idx > 0) {
+                                HapticFeedback.selectionClick();
+                                setState(() => _selected = rows[idx - 1]);
+                              }
+                            },
+                            const SingleActivator(
+                              LogicalKeyboardKey.arrowDown,
+                            ): () {
+                              if (!wide || rows.isEmpty) return;
+                              final idx = _selected == null
+                                  ? -1
+                                  : rows.indexWhere(
+                                      (r) => r.id == _selected!.id,
+                                    );
+                              if (idx < rows.length - 1) {
+                                HapticFeedback.selectionClick();
+                                setState(() => _selected = rows[idx + 1]);
+                              }
+                            },
                           },
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2983,13 +3151,16 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
                               if (!wide || !_rosterCollapsed)
                                 SizedBox(
                                   width: wide
-                                      ? (constraints.maxWidth < 1200 ? 300 : 360)
+                                      ? (constraints.maxWidth < 1200
+                                            ? 300
+                                            : 360)
                                       : constraints.maxWidth - 24,
                                   child: Column(
                                     crossAxisAlignment:
                                         CrossAxisAlignment.stretch,
                                     children: [
-                                      if (wide || (_access.allowed && rows.isNotEmpty))
+                                      if (wide ||
+                                          (_access.allowed && rows.isNotEmpty))
                                         Row(
                                           children: [
                                             const SizedBox(width: 6),
@@ -3006,7 +3177,8 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
                                                 ),
                                               ),
                                             ),
-                                            if (_access.allowed && rows.isNotEmpty)
+                                            if (_access.allowed &&
+                                                rows.isNotEmpty)
                                               TextButton(
                                                 style: TextButton.styleFrom(
                                                   visualDensity:
@@ -3015,19 +3187,24 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
                                                       const EdgeInsets.symmetric(
                                                         horizontal: 8,
                                                       ),
-                                                  minimumSize: const Size(0, 28),
+                                                  minimumSize: const Size(
+                                                    0,
+                                                    28,
+                                                  ),
                                                 ),
                                                 onPressed: () {
                                                   HapticFeedback.selectionClick();
-                                                  final allSelected = rows.every(
-                                                    (r) => _selectedIds
-                                                        .contains(r.id),
-                                                  );
+                                                  final allSelected = rows
+                                                      .every(
+                                                        (r) => _selectedIds
+                                                            .contains(r.id),
+                                                      );
                                                   setState(() {
                                                     if (allSelected) {
                                                       for (final r in rows) {
-                                                        _selectedIds
-                                                            .remove(r.id);
+                                                        _selectedIds.remove(
+                                                          r.id,
+                                                        );
                                                       }
                                                     } else {
                                                       for (final r in rows) {
@@ -3071,112 +3248,115 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
                                               ),
                                           ],
                                         ),
-                                    Expanded(
-                                      child: ListView.builder(
-                                        key: PageStorageKey(
-                                          'hr-$_monthKey-$_scope',
+                                      Expanded(
+                                        child: ListView.builder(
+                                          key: PageStorageKey(
+                                            'hr-$_monthKey-$_scope',
+                                          ),
+                                          padding: const EdgeInsets.fromLTRB(
+                                            0,
+                                            0,
+                                            0,
+                                            12,
+                                          ),
+                                          itemCount: rosterItems.length,
+                                          itemBuilder: (context, i) {
+                                            final item = rosterItems[i];
+                                            if (item is _HrRosterHeader) {
+                                              return _rosterHeader(item);
+                                            }
+                                            return _rosterPerson(
+                                              item as _HrRosterPerson,
+                                              wide,
+                                            );
+                                          },
                                         ),
-                                        padding: const EdgeInsets.fromLTRB(
-                                          0,
-                                          0,
-                                          0,
-                                          12,
+                                      ),
+                                    ],
+                                  ),
+                                )
+                              else
+                                SizedBox(
+                                  width: 44,
+                                  child: Column(
+                                    children: [
+                                      IconButton(
+                                        key: const ValueKey('hr-roster-expand'),
+                                        tooltip: '展开人员名单',
+                                        onPressed: () => setState(
+                                          () => _rosterCollapsed = false,
                                         ),
-                                        itemCount: rosterItems.length,
-                                        itemBuilder: (context, i) {
-                                          final item = rosterItems[i];
-                                          if (item is _HrRosterHeader) {
-                                            return _rosterHeader(item);
-                                          }
-                                          return _rosterPerson(
-                                            item as _HrRosterPerson,
-                                            wide,
-                                          );
-                                        },
+                                        icon: const Icon(
+                                          Icons
+                                              .keyboard_double_arrow_right_rounded,
+                                          size: 20,
+                                        ),
+                                        color: DunesColors.resolve(
+                                          context,
+                                          DunesColors.brandPurpleDeep,
+                                        ),
+                                        visualDensity: VisualDensity.compact,
                                       ),
-                                    ),
-                                  ],
-                                ),
-                              )
-                            else
-                              SizedBox(
-                                width: 44,
-                                child: Column(
-                                  children: [
-                                    IconButton(
-                                      key: const ValueKey('hr-roster-expand'),
-                                      tooltip: '展开人员名单',
-                                      onPressed: () => setState(
-                                        () => _rosterCollapsed = false,
-                                      ),
-                                      icon: const Icon(
-                                        Icons
-                                            .keyboard_double_arrow_right_rounded,
-                                        size: 20,
-                                      ),
-                                      color: DunesColors.resolve(
-                                        context,
-                                        DunesColors.brandPurpleDeep,
-                                      ),
-                                      visualDensity: VisualDensity.compact,
-                                    ),
-                                    if (_selectedIds.isNotEmpty)
-                                      Tooltip(
-                                        message: '已选 ${_selectedIds.length} 人',
-                                        child: Text(
-                                          '${_selectedIds.length}',
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            color: DunesColors.resolve(
-                                              context,
-                                              DunesColors.brandPurpleDeep,
+                                      if (_selectedIds.isNotEmpty)
+                                        Tooltip(
+                                          message:
+                                              '已选 ${_selectedIds.length} 人',
+                                          child: Text(
+                                            '${_selectedIds.length}',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: DunesColors.resolve(
+                                                context,
+                                                DunesColors.brandPurpleDeep,
+                                              ),
                                             ),
                                           ),
                                         ),
-                                      ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
-                              ),
-                            if (wide)
-                              Expanded(
-                                child:
-                                    _selected != null &&
-                                        rows.any((r) => r.id == _selected!.id)
-                                    ? Builder(
-                                        builder: (context) {
-                                          final idx = rows.indexWhere(
-                                            (r) => r.id == _selected!.id,
-                                          );
-                                          return HrPerformanceDetail(
-                                            key: ValueKey(_selected!.id),
-                                            session: widget.session,
-                                            record: _selected!,
-                                            service: _service,
-                                            monthStarted: _monthStarted,
-                                            hrAccess: _access.hr,
-                                            onChanged: () => _load(),
-                                            positionLabel:
-                                                '${idx + 1} / ${rows.length}',
-                                            onPrev: idx > 0
-                                                ? () => setState(
-                                                    () =>
-                                                        _selected = rows[idx - 1],
-                                                  )
-                                                : null,
-                                            onNext: idx < rows.length - 1
-                                                ? () => setState(
-                                                    () =>
-                                                        _selected = rows[idx + 1],
-                                                  )
-                                                : null,
-                                          );
-                                        },
-                                      )
-                                    : const Center(child: Text('选择一位员工查看考核表')),
-                              ),
-                          ],
+                              if (wide)
+                                Expanded(
+                                  child:
+                                      _selected != null &&
+                                          rows.any((r) => r.id == _selected!.id)
+                                      ? Builder(
+                                          builder: (context) {
+                                            final idx = rows.indexWhere(
+                                              (r) => r.id == _selected!.id,
+                                            );
+                                            return HrPerformanceDetail(
+                                              key: ValueKey(_selected!.id),
+                                              session: widget.session,
+                                              record: _selected!,
+                                              service: _service,
+                                              monthStarted: _monthStarted,
+                                              hrAccess: _access.hr,
+                                              onChanged: () => _load(),
+                                              positionLabel:
+                                                  '${idx + 1} / ${rows.length}',
+                                              onPrev: idx > 0
+                                                  ? () => setState(
+                                                      () => _selected =
+                                                          rows[idx - 1],
+                                                    )
+                                                  : null,
+                                              onNext: idx < rows.length - 1
+                                                  ? () => setState(
+                                                      () => _selected =
+                                                          rows[idx + 1],
+                                                    )
+                                                  : null,
+                                            );
+                                          },
+                                        )
+                                      : const Center(
+                                          child: Text('选择一位员工查看考核表'),
+                                        ),
+                                ),
+                            ],
+                          ),
                         ),
-                      ),
                 ),
                 if (_selectedIds.isNotEmpty) _buildBatchActions(),
               ],

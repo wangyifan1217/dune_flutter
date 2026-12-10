@@ -3,6 +3,53 @@ import 'package:flutter/material.dart';
 import 'hr_performance_service.dart';
 import 'hr_performance_sheets.dart';
 
+Future<Map<String, dynamic>?> showHrDeadlineSheet(
+  BuildContext context, {
+  required String month,
+  HrPerformanceRecord? record,
+}) {
+  const stages = ['opening', 'indicators', 'self', 'review', 'calibration', 'hr', 'ready_final', 'final', 'result', 'interview'];
+  DateTime? picked;
+  final initialStage = stages.contains(record?.stage) ? record!.stage : 'review';
+  return hrFormSheet(
+    context,
+    title: record == null ? '设置全月节点截止时间' : '设置个人节点截止时间',
+    message: record == null
+        ? '$month 的统一节点截止时间；已单独设置的人员保持个人时间。'
+        : '仅设置 ${record.name} 的本月截止时间，优先于全月统一时间。',
+    values: {'stage': initialStage, 'reason': ''},
+    fields: (values, update) => [
+      HrSelect<String>(
+        initialValue: values['stage'] as String,
+        decoration: const InputDecoration(labelText: '考核节点'),
+        items: [for (final stage in stages) DropdownMenuItem(value: stage, child: Text(hrPerformanceStageLabels[stage] ?? stage))],
+        onChanged: (value) => update(() => values['stage'] = value),
+      ),
+      const SizedBox(height: 12),
+      OutlinedButton.icon(
+        icon: const Icon(Icons.schedule),
+        label: Text(picked == null ? '选择截止日期和时间（北京时间）' : '截止：${picked!.year}-${picked!.month.toString().padLeft(2,'0')}-${picked!.day.toString().padLeft(2,'0')} ${picked!.hour.toString().padLeft(2,'0')}:${picked!.minute.toString().padLeft(2,'0')}（北京时间）'),
+        onPressed: () async {
+          final now = DateTime.now().toUtc().add(const Duration(hours: 8));
+          final date = await showDatePicker(context: context, initialDate: picked ?? now, firstDate: DateTime(now.year, now.month, now.day), lastDate: DateTime(now.year + 3));
+          if (date == null || !context.mounted) return;
+          final time = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(picked ?? now));
+          if (time == null || !context.mounted) return;
+          update(() => picked = DateTime(date.year, date.month, date.day, time.hour, time.minute));
+        },
+      ),
+      hrReasonField(values),
+    ],
+    submit: (values) {
+      if (picked == null) throw const FormatException('请选择截止日期和时间');
+      if (hrText(values['reason']).isEmpty) throw const FormatException('请填写设置原因');
+      final utc = DateTime.utc(picked!.year, picked!.month, picked!.day, picked!.hour - 8, picked!.minute);
+      if (!utc.isAfter(DateTime.now().toUtc())) throw const FormatException('截止时间须晚于当前时间');
+      return {'month': month, 'stage': values['stage'], 'dueAt': utc.toIso8601String(), 'reason': hrText(values['reason']), if (record != null) 'recordId': record.id};
+    },
+  );
+}
+
 Future<Map<String, dynamic>?> showHrSupervisorSheet(
   BuildContext context,
   HrPerformanceRecord record,

@@ -10,23 +10,32 @@ Future<void> showTurtleGuideDialog(
   BuildContext context, {
   required bool hasLighthouseAccess,
 }) {
+  final callerTheme = Theme.of(context);
+  final isDark = callerTheme.brightness == Brightness.dark;
   final isWide = MediaQuery.sizeOf(context).width >= 600;
   if (isWide) {
     return showDialog<void>(
       context: context,
-      barrierColor: Colors.black.withValues(alpha: 0.45),
-      builder: (ctx) => Dialog(
-        backgroundColor: Colors.transparent,
-        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: 560,
-            maxHeight: MediaQuery.sizeOf(ctx).height * 0.84,
+      barrierColor: Colors.black.withValues(alpha: isDark ? 0.40 : 0.28),
+      builder: (ctx) => Theme(
+        data: callerTheme,
+        child: Dialog(
+          backgroundColor: Colors.transparent,
+          surfaceTintColor: Colors.transparent,
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 24,
+            vertical: 28,
           ),
-          child: _TurtleGuideSurface(
-            hasLighthouseAccess: hasLighthouseAccess,
-            isSheet: false,
-            onClose: () => Navigator.of(ctx).pop(),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: 560,
+              maxHeight: MediaQuery.sizeOf(ctx).height * 0.84,
+            ),
+            child: _TurtleGuideSurface(
+              hasLighthouseAccess: hasLighthouseAccess,
+              isSheet: false,
+              onClose: () => Navigator.of(ctx).pop(),
+            ),
           ),
         ),
       ),
@@ -37,12 +46,15 @@ Future<void> showTurtleGuideDialog(
     isScrollControlled: true,
     useSafeArea: true,
     backgroundColor: Colors.transparent,
-    builder: (ctx) => SizedBox(
-      height: MediaQuery.sizeOf(ctx).height * 0.88,
-      child: _TurtleGuideSurface(
-        hasLighthouseAccess: hasLighthouseAccess,
-        isSheet: true,
-        onClose: () => Navigator.of(ctx).pop(),
+    builder: (ctx) => Theme(
+      data: callerTheme,
+      child: SizedBox(
+        height: MediaQuery.sizeOf(ctx).height * 0.88,
+        child: _TurtleGuideSurface(
+          hasLighthouseAccess: hasLighthouseAccess,
+          isSheet: true,
+          onClose: () => Navigator.of(ctx).pop(),
+        ),
       ),
     ),
   );
@@ -69,10 +81,10 @@ class _TurtleGuideSurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bg = isDark ? const Color(0xFF171522) : const Color(0xFFFCFBFF);
-    final cardBg = isDark ? const Color(0xFF211E30) : Colors.white;
+    final bg = isDark ? const Color(0xFF232033) : Colors.white;
+    final cardBg = isDark ? const Color(0xFF2C2840) : const Color(0xFFF8F7FC);
     final border = isDark
-        ? Colors.white.withValues(alpha: 0.08)
+        ? Colors.white.withValues(alpha: 0.12)
         : const Color(0xFFEAE5F6);
     final titleColor = isDark ? Colors.white : const Color(0xFF1D1B29);
     final subColor = isDark
@@ -118,15 +130,23 @@ class _TurtleGuideSurface extends StatelessWidget {
                   width: 38,
                   height: 38,
                   decoration: BoxDecoration(
-                    color: accentSoft,
+                    color: isDark ? accentSoft : Colors.white,
                     borderRadius: BorderRadius.circular(11),
+                    border: Border.all(
+                      color: DunesColors.brandPurple.withValues(
+                        alpha: isDark ? 0.28 : 0.16,
+                      ),
+                      width: 0.8,
+                    ),
                   ),
+                  clipBehavior: Clip.antiAlias,
                   alignment: Alignment.center,
                   child: TurtleLogoMark(
-                    width: 26,
-                    height: 26,
+                    width: 28,
+                    height: 28,
                     variant: TurtleLogoVariant.inner,
-                    color: isDark ? Colors.white : const Color(0xFF2B2440),
+                    rawOriginal: !isDark,
+                    color: isDark ? Colors.white : const Color(0xFF111113),
                   ),
                 ),
                 const SizedBox(width: 12),

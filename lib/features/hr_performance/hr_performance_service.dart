@@ -173,11 +173,13 @@ class HrPerformanceService {
     String month, {
     List<int> recordIds = const [],
     List<int> departmentIds = const [],
+    DateTime? dueAt,
   }) async {
     final data = await _post('/hr-performance/start', {
       'month': month,
       if (recordIds.isNotEmpty) 'recordIds': recordIds,
       if (departmentIds.isNotEmpty) 'departmentIds': departmentIds,
+      if (dueAt != null) 'dueAt': dueAt.toUtc().toIso8601String(),
     });
     return (data['startedCount'] as num? ?? data['notified'] as num? ?? 0)
         .toInt();
@@ -206,6 +208,11 @@ class HrPerformanceService {
   ) async => Map<String, dynamic>.from(
     _unwrap(await dunesHttpPost(session, path, body: jsonEncode(body))) as Map,
   );
+  Future<int> setStageDeadline(Map<String, dynamic> values) async {
+    final result = await _post('/hr-performance/deadlines', values);
+    return (result['changedCount'] as num? ?? 0).toInt();
+  }
+
   Future<HrPerformanceRecord> detail(int id) async =>
       HrPerformanceRecord.fromJson(
         Map<String, dynamic>.from(
@@ -213,12 +220,12 @@ class HrPerformanceService {
               as Map,
         ),
       );
-  Future<Map<String, dynamic>> options(
-    int id,
-  ) async => Map<String, dynamic>.from(
-    _unwrap(await dunesHttpGet(session, '/hr-performance/records/$id/options'))
-        as Map,
-  );
+  Future<Map<String, dynamic>> options(int id) async =>
+      Map<String, dynamic>.from(
+        _unwrap(
+          await dunesHttpGet(session, '/hr-performance/records/$id/options'),
+        ) as Map,
+      );
   Future<HrPerformanceRecord> action(
     HrPerformanceRecord record,
     Map<String, dynamic> command,
@@ -234,13 +241,12 @@ class HrPerformanceService {
   ) async => HrPerformanceRecord.fromJson(
     Map<String, dynamic>.from(
       _unwrap(
-            await dunesHttpPatch(
-              session,
-              '/hr-performance/records/${record.id}/assignment',
-              body: jsonEncode({'version': record.version, ...values}),
-            ),
-          )
-          as Map,
+        await dunesHttpPatch(
+          session,
+          '/hr-performance/records/${record.id}/assignment',
+          body: jsonEncode({'version': record.version, ...values}),
+        ),
+      ) as Map,
     ),
   );
   Future<List<Map<String, dynamic>>> batch(
@@ -322,13 +328,12 @@ class HrPerformanceService {
     List<Map<String, dynamic>> templates,
   ) async => Map<String, dynamic>.from(
     _unwrap(
-          await dunesHttpPut(
-            session,
-            '/hr-performance/templates',
-            body: jsonEncode({'version': version, 'templates': templates}),
-          ),
-        )
-        as Map,
+      await dunesHttpPut(
+        session,
+        '/hr-performance/templates',
+        body: jsonEncode({'version': version, 'templates': templates}),
+      ),
+    ) as Map,
   );
 
   Future<Map<String, dynamic>> saveLibrary(
@@ -337,16 +342,15 @@ class HrPerformanceService {
     List<String>? dimensions,
   }) async => Map<String, dynamic>.from(
     _unwrap(
-          await dunesHttpPut(
-            session,
-            '/hr-performance/library',
-            body: jsonEncode({
-              'version': version,
-              'indicators': indicators,
-              'dimensions': ?dimensions,
-            }),
-          ),
-        )
-        as Map,
+      await dunesHttpPut(
+        session,
+        '/hr-performance/library',
+        body: jsonEncode({
+          'version': version,
+          'indicators': indicators,
+          'dimensions': ?dimensions,
+        }),
+      ),
+    ) as Map,
   );
 }

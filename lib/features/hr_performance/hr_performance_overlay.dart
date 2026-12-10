@@ -12,14 +12,16 @@ Future<void> openHrPerformanceRecord(
   BuildContext context,
   AuthSession session,
   int id,
+  {String? initialAction}
 ) async {
   if (id <= 0) return;
   try {
     final service = HrPerformanceService(session);
     final record = await service.detail(id);
+    final allowedAction = record.actions.contains(initialAction) ? initialAction : null;
     if (!context.mounted) return;
     if (isDesktopCommOnly && HrPerformanceNavigation.controller != null) {
-      HrPerformanceNavigation.open(recordId: record.id, month: record.month);
+      HrPerformanceNavigation.open(recordId: record.id, month: record.month, initialAction: allowedAction);
       return;
     }
     await Navigator.of(context).push<void>(
@@ -30,6 +32,7 @@ Future<void> openHrPerformanceRecord(
             session: session,
             record: record,
             service: service,
+            initialAction: allowedAction,
           ),
         ),
       ),

@@ -95,6 +95,7 @@ class _HrStartService extends _Service {
     String month, {
     List<int> recordIds = const [],
     List<int> departmentIds = const [],
+    DateTime? dueAt,
   }) async {
     startedRecords = recordIds;
     return recordIds.length;

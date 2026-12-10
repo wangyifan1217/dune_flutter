@@ -13,15 +13,17 @@ class HrPerformanceNavigation {
   static DunesNavigationController? controller;
   static int? pendingRecordId;
   static String? pendingMonth;
+  static String? pendingAction;
   static int generation = 0;
 
   static void bind(DunesNavigationController navigation) {
     controller = navigation;
   }
 
-  static void open({int? recordId, String? month}) {
+  static void open({int? recordId, String? month, String? initialAction}) {
     pendingRecordId = recordId;
     pendingMonth = month;
+    pendingAction = initialAction;
     generation++;
     controller?.go(hrPerformanceScreenId);
   }
@@ -45,14 +47,17 @@ class HrPerformanceScreen extends StatefulWidget {
 class _HrPerformanceScreenState extends State<HrPerformanceScreen> {
   String? _month;
   int? _recordId;
+  String? _initialAction;
 
   @override
   void initState() {
     super.initState();
     _month = HrPerformanceNavigation.pendingMonth;
     _recordId = HrPerformanceNavigation.pendingRecordId;
+    _initialAction = HrPerformanceNavigation.pendingAction;
     HrPerformanceNavigation.pendingMonth = null;
     HrPerformanceNavigation.pendingRecordId = null;
+    HrPerformanceNavigation.pendingAction = null;
   }
 
   @override
@@ -119,6 +124,7 @@ class _HrPerformanceScreenState extends State<HrPerformanceScreen> {
                 session: widget.session,
                 initialMonth: _month,
                 initialRecordId: _recordId,
+                initialAction: _initialAction,
               ),
             ),
           ],

@@ -190,6 +190,7 @@ UserWorkProfileModule userWorkProfilePerformanceModule({
   required WorkProfileKpiScore? latestPerformance,
   required String summary,
   required String period,
+  bool performanceUnavailable = false,
 }) {
   final latest = latestPerformance;
   if (latest != null) {
@@ -204,7 +205,7 @@ UserWorkProfileModule userWorkProfilePerformanceModule({
       period: latest.month,
     );
   }
-  if (!profileLoaded) {
+  if (!profileLoaded || performanceUnavailable) {
     return const UserWorkProfileModule(
       type: UserWorkProfileModuleType.performance,
       status: UserWorkProfileModuleStatus.unavailable,
@@ -276,12 +277,12 @@ Future<UserWorkProfileSnapshot> loadUserWorkProfileSnapshot(
   final meta = results[5] as Map<String, dynamic>?;
   final latestPerformanceMonth = '${meta?['latestPerformanceMonth'] ?? ''}'
       .trim();
-  final latestPerformance = latestPerformanceMonth.isEmpty
+  final latestPerformance =
+      latestPerformanceMonth.isEmpty || meta?['latestPerformanceType'] == 'hr'
       ? null
       : await _nullableWorkProfile(
-          WorkProfileKpiService(
-            session: session,
-          ).fetchMyScore(month: latestPerformanceMonth),
+          WorkProfileKpiService(session: session)
+              .fetchMyScore(month: latestPerformanceMonth),
         );
   final trend = (meta?['trend'] as List? ?? const [])
       .whereType<Map>()
@@ -353,8 +354,7 @@ Future<UserWorkProfileSnapshot> loadUserWorkProfileSnapshot(
     final monthlyMeetings = (meetings ?? const <NativeMeetingSummary>[])
         .where((item) => _meetingInWorkProfileMonth(item, month))
         .toList();
-    monthlyMeetingCount =
-        alignedCount('meetings') ?? monthlyMeetings.length;
+    monthlyMeetingCount = alignedCount('meetings') ?? monthlyMeetings.length;
     final minutes =
         alignedCount('minutesGenerated') ??
         monthlyMeetings
@@ -453,6 +453,9 @@ Future<UserWorkProfileSnapshot> loadUserWorkProfileSnapshot(
       latestPerformance: latestPerformance,
       summary: performanceSummary,
       period: performancePeriod,
+      performanceUnavailable:
+          performanceModules.isNotEmpty &&
+          performanceModules.first['status'] == 'unavailable',
     ),
   );
   return UserWorkProfileSnapshot(

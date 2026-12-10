@@ -1019,7 +1019,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: NativeWorkbenchKpiPage(
-            session: _session,
+            session: _session.copyWith(hrPerformanceHrAccess: true),
             service: service,
             now: DateTime(2026, 9, 3),
           ),
@@ -1034,6 +1034,8 @@ void main() {
     await tester.tap(find.byKey(const Key('kpi-publish-select-all')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('kpi-confirm-ok')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('kpi-formal-publish-confirm')));
     await tester.pumpAndSettle();
     expect(service.publishCount, 1);
     expect(service.lastPublishIds, [2, 3]);
@@ -1054,7 +1056,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: NativeWorkbenchKpiPage(
-            session: _session,
+            session: _session.copyWith(hrPerformanceHrAccess: true),
             service: service,
             now: DateTime(2026, 9, 3),
           ),
@@ -1070,6 +1072,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('未评完，这次不发他们'), findsOneWidget);
     await tester.tap(find.byKey(const Key('kpi-confirm-ok')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('kpi-formal-publish-confirm')));
     await tester.pumpAndSettle();
     expect(service.lastPublishIds, [2]);
     await tester.pump(const Duration(seconds: 3));

@@ -81,6 +81,7 @@ Future<Map<String, dynamic>?> hrFormSheet(
   required String title,
   required Map<String, dynamic> values,
   required List<Widget> Function(Map<String, dynamic>, StateSetter) fields,
+  Widget Function(Map<String, dynamic>, StateSetter)? pinnedHeader,
   required Map<String, dynamic> Function(Map<String, dynamic>) submit,
   String submitLabel = '提交',
   String? message,
@@ -88,246 +89,261 @@ Future<Map<String, dynamic>?> hrFormSheet(
   String Function()? confirmationMessage,
   Future<void> Function(Map<String, dynamic>)? submitInSheet,
   double maxWidth = 520,
+  bool fullPage = false,
 }) {
   String? error;
   var submitting = false;
-  return showHrConfigPanel<Map<String, dynamic>>(
-    context,
-    Theme(
-      data: hrConfigTheme(context),
-      child: StatefulBuilder(
-        builder: (context, update) {
-          final isDark = Theme.of(context).brightness == Brightness.dark;
-          final border = DunesColors.resolve(
-            context,
-            const Color(0xFFE5E5EA),
-            role: DunesColorRole.border,
-          );
-          final subtleBg = hrConfigSurface(
-            context,
-            isDark ? const Color(0xFF282538) : const Color(0xFFF5F5F7),
-          );
-          return SizedBox(
-            width: double.infinity,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  padding: const EdgeInsets.fromLTRB(20, 14, 12, 12),
-                  decoration: BoxDecoration(
-                    border: Border(
-                      bottom: BorderSide(
-                        color: border.withValues(alpha: 0.6),
-                        width: 0.5,
-                      ),
+  final panel = Theme(
+    data: hrConfigTheme(context),
+    child: StatefulBuilder(
+      builder: (context, update) {
+        final isDark = Theme.of(context).brightness == Brightness.dark;
+        final border = DunesColors.resolve(
+          context,
+          const Color(0xFFE5E5EA),
+          role: DunesColorRole.border,
+        );
+        final subtleBg = hrConfigSurface(
+          context,
+          isDark ? const Color(0xFF282538) : const Color(0xFFF5F5F7),
+        );
+        return SizedBox(
+          width: double.infinity,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.fromLTRB(20, 14, 12, 12),
+                decoration: BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(
+                      color: border.withValues(alpha: 0.6),
+                      width: 0.5,
                     ),
                   ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          title,
-                          style: DunesTypography.sans(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: DunesColors.resolve(
-                              context,
-                              DunesColors.text,
-                            ),
-                          ),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        title,
+                        style: DunesTypography.sans(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: DunesColors.resolve(context, DunesColors.text),
                         ),
                       ),
-                      IconButton(
-                        onPressed: submitting
-                            ? null
-                            : () => Navigator.pop(context),
-                        icon: const Icon(Icons.close_rounded, size: 20),
-                      ),
-                    ],
-                  ),
+                    ),
+                    IconButton(
+                      onPressed: submitting
+                          ? null
+                          : () => Navigator.pop(context),
+                      icon: const Icon(Icons.close_rounded, size: 20),
+                    ),
+                  ],
                 ),
-                Flexible(
-                  fit: FlexFit.loose,
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (message != null && message.trim().isNotEmpty)
-                          Container(
-                            margin: const EdgeInsets.only(bottom: 14),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 10,
-                            ),
-                            decoration: BoxDecoration(
-                              color: subtleBg,
-                              borderRadius: BorderRadius.circular(11),
-                            ),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Icon(
-                                  Icons.info_outline_rounded,
-                                  size: 16,
-                                  color: hrConfigColor(
-                                    context,
-                                    DunesColors.brandPurple,
-                                  ),
+              ),
+              if (pinnedHeader != null) pinnedHeader(values, update),
+              Flexible(
+                fit: FlexFit.loose,
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (message != null && message.trim().isNotEmpty)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 14),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: subtleBg,
+                            borderRadius: BorderRadius.circular(11),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(
+                                Icons.info_outline_rounded,
+                                size: 16,
+                                color: hrConfigColor(
+                                  context,
+                                  DunesColors.brandPurple,
                                 ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    message,
-                                    style: DunesTypography.sans(
-                                      fontSize: 12.5,
-                                      height: 1.45,
-                                      color: DunesColors.resolve(
-                                        context,
-                                        DunesColors.text2,
-                                      ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  message,
+                                  style: DunesTypography.sans(
+                                    fontSize: 12.5,
+                                    height: 1.45,
+                                    color: DunesColors.resolve(
+                                      context,
+                                      DunesColors.text2,
                                     ),
                                   ),
                                 ),
-                              ],
-                            ),
-                          ),
-                        ...fields(values, update),
-                        if (error != null && submitInSheet == null)
-                          Container(
-                            margin: const EdgeInsets.only(top: 10),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 9,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Theme.of(
-                                context,
-                              ).colorScheme.error.withValues(alpha: 0.08),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Text(
-                              error!,
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: Theme.of(context).colorScheme.error,
                               ),
-                            ),
+                            ],
                           ),
-                      ],
-                    ),
-                  ),
-                ),
-                if (error != null && submitInSheet != null)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 4),
-                    child: Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Theme.of(
-                          context,
-                        ).colorScheme.error.withValues(alpha: 0.08),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        error!,
-                        key: const ValueKey('hr-sheet-submit-error'),
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          color: Theme.of(context).colorScheme.error,
                         ),
-                      ),
-                    ),
-                  ),
-                Container(
-                  padding: const EdgeInsets.fromLTRB(20, 10, 20, 12),
-                  decoration: BoxDecoration(
-                    color: subtleBg.withValues(alpha: 0.65),
-                    border: Border(
-                      top: BorderSide(
-                        color: border.withValues(alpha: 0.6),
-                        width: 0.5,
-                      ),
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      TextButton(
-                        onPressed: submitting
-                            ? null
-                            : () => Navigator.pop(context),
-                        child: const Text('取消'),
-                      ),
-                      const SizedBox(width: 8),
-                      FilledButton(
-                        key: const ValueKey('hr-sheet-submit'),
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size(0, 38),
-                          padding: const EdgeInsets.symmetric(horizontal: 18),
-                          shape: RoundedRectangleBorder(
+                      ...fields(values, update),
+                      if (error != null && submitInSheet == null)
+                        Container(
+                          margin: const EdgeInsets.only(top: 10),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 9,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Theme.of(context).colorScheme.error
+                                .withValues(alpha: 0.08),
                             borderRadius: BorderRadius.circular(10),
                           ),
+                          child: Text(
+                            error!,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: Theme.of(context).colorScheme.error,
+                            ),
+                          ),
                         ),
-                        onPressed: submitting
-                            ? null
-                            : () async {
-                                HapticFeedback.selectionClick();
-                                try {
-                                  final result = submit(values);
-                                  if (submitInSheet != null) {
-                                    update(() {
-                                      submitting = true;
-                                      error = null;
-                                    });
-                                  }
-                                  if (confirmSubmission &&
-                                      !await hrConfirmAction(
-                                        context,
-                                        title: title,
-                                        message:
-                                            confirmationMessage?.call() ??
-                                            '$title\n${message ?? '请核对填写的内容，确认后提交。'}${hrText(result['reason']).isEmpty ? '' : '\n原因：${result['reason']}'}${hrText(result['target']).isEmpty ? '' : '\n目标阶段：${hrPerformanceStageLabels[hrText(result['target'])] ?? result['target']}'}',
-                                      )) {
-                                    return;
-                                  }
-                                  if (!context.mounted) return;
-                                  if (submitInSheet != null) {
-                                    await submitInSheet(result);
-                                  }
-                                  if (!context.mounted) return;
-                                  Navigator.pop(context, result);
-                                } on FormatException catch (e) {
-                                  if (context.mounted) {
-                                    update(() => error = e.message);
-                                  }
-                                } catch (e) {
-                                  if (context.mounted) {
-                                    update(() => error = '$e');
-                                  }
-                                } finally {
-                                  if (context.mounted && submitting) {
-                                    update(() => submitting = false);
-                                  }
-                                }
-                              },
-                        child: Text(submitting ? '提交中…' : submitLabel),
-                      ),
                     ],
                   ),
                 ),
-              ],
-            ),
-          );
-        },
-      ),
+              ),
+              if (error != null && submitInSheet != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 4),
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.error
+                          .withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      error!,
+                      key: const ValueKey('hr-sheet-submit-error'),
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                  ),
+                ),
+              Container(
+                padding: const EdgeInsets.fromLTRB(20, 10, 20, 12),
+                decoration: BoxDecoration(
+                  color: subtleBg.withValues(alpha: 0.65),
+                  border: Border(
+                    top: BorderSide(
+                      color: border.withValues(alpha: 0.6),
+                      width: 0.5,
+                    ),
+                  ),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    TextButton(
+                      onPressed: submitting
+                          ? null
+                          : () => Navigator.pop(context),
+                      child: const Text('取消'),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      key: const ValueKey('hr-sheet-submit'),
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(0, 38),
+                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      onPressed: submitting
+                          ? null
+                          : () async {
+                              HapticFeedback.selectionClick();
+                              try {
+                                final result = submit(values);
+                                if (submitInSheet != null) {
+                                  update(() {
+                                    submitting = true;
+                                    error = null;
+                                  });
+                                }
+                                if (confirmSubmission &&
+                                    !await hrConfirmAction(
+                                      context,
+                                      title: title,
+                                      message:
+                                          confirmationMessage?.call() ??
+                                          '$title\n${message ?? '请核对填写的内容，确认后提交。'}${hrText(result['reason']).isEmpty ? '' : '\n原因：${result['reason']}'}${hrText(result['target']).isEmpty ? '' : '\n目标阶段：${hrPerformanceStageLabels[hrText(result['target'])] ?? result['target']}'}',
+                                    )) {
+                                  return;
+                                }
+                                if (!context.mounted) return;
+                                if (submitInSheet != null) {
+                                  await submitInSheet(result);
+                                }
+                                if (!context.mounted) return;
+                                Navigator.pop(context, result);
+                              } on FormatException catch (e) {
+                                if (context.mounted) {
+                                  update(() => error = e.message);
+                                }
+                              } catch (e) {
+                                if (context.mounted) {
+                                  update(() => error = '$e');
+                                }
+                              } finally {
+                                if (context.mounted && submitting) {
+                                  update(() => submitting = false);
+                                }
+                              }
+                            },
+                      child: Text(submitting ? '提交中…' : submitLabel),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     ),
+  );
+  if (fullPage) {
+    return Navigator.of(context).push<Map<String, dynamic>>(
+      MaterialPageRoute(
+        builder: (context) => Scaffold(
+          resizeToAvoidBottomInset: true,
+          body: SafeArea(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: maxWidth),
+                child: panel,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+  return showHrConfigPanel<Map<String, dynamic>>(
+    context,
+    panel,
     maxWidth: maxWidth,
     fitContent: true,
   );
@@ -515,6 +531,7 @@ Future<Map<String, dynamic>?> showHrScoreSheet(
   required bool initial,
   bool self = false,
   bool hrEdit = false,
+  bool fullPage = false,
   Future<void> Function(Map<String, dynamic>)? submitInSheet,
 }) {
   final lines = [
@@ -522,8 +539,9 @@ Future<Map<String, dynamic>?> showHrScoreSheet(
       {
         ...line,
         'score':
-            '${(self ? line['selfScore'] : line['score']) ?? (hrEdit ? null : line['suggestedScore']) ?? ''}',
-        'remark': '${(self ? line['selfRemark'] : line['remark']) ?? ''}',
+            '${(self ? line['selfScore'] : (line['pendingInnovationScore'] ?? line['score'])) ?? (hrEdit ? null : line['suggestedScore']) ?? ''}',
+        'remark':
+            '${(self ? line['selfRemark'] : (line['pendingInnovationCase'] ?? line['remark'])) ?? ''}',
       },
   ];
   final scoreCtrls = <String, TextEditingController>{
@@ -533,11 +551,8 @@ Future<Map<String, dynamic>?> showHrScoreSheet(
       ),
   };
   final reasonCtrl = TextEditingController();
-  const quickEditReasons = [
-    '部门横向校准',
-    '结合任务佐证微调',
-    '修正评分笔误',
-  ];
+  final innovationPrompted = <String>{};
+  const quickEditReasons = ['部门横向校准', '结合任务佐证微调', '修正评分笔误'];
   final hasSuggestedScores = lines.any((l) => l['suggestedScore'] != null);
   final rules = Map<String, dynamic>.from(config['rules'] as Map? ?? {});
   String? scoreError(Map<String, dynamic> line) {
@@ -558,30 +573,86 @@ Future<Map<String, dynamic>?> showHrScoreSheet(
     return null;
   }
 
-  bool needsRemark(Map<String, dynamic> line) {
-    if (!initial || scoreError(line) != null) return false;
-    final score = double.parse(hrText(line['score']));
-    final max = line['directScore'] == true
-        ? ((line['weight'] as num?)?.toDouble() ?? 0)
-        : 100.0;
-    final suggested = (line['suggestedScore'] as num?)?.toDouble();
-    return suggested == null ||
-        (suggested - score).abs() > 0.00001 ||
-        (line['directScore'] == true && max > 0 ? score * 100 / max : score) <
-            ((rules['remarkBelow'] as num?)?.toDouble() ?? 60);
+  bool needsRemark(Map<String, dynamic> line) => true;
+
+  double estimatedTotal() {
+    final subtotal = lines.fold<double>(
+      0,
+      (n, l) =>
+          n +
+          (double.tryParse('${l['score']}') ?? 0) *
+              (l['directScore'] == true
+                  ? 1
+                  : ((l['weight'] as num?)?.toDouble() ?? 0) / 100),
+    );
+    final bonus = self
+        ? 0.0
+        : record.bonuses.fold<double>(
+            0,
+            (n, b) => n + ((b['points'] as num?)?.toDouble() ?? 0),
+          );
+    final places = (rules['decimalPlaces'] as num?)?.toInt() ?? 1;
+    final scale = math.pow(10, places);
+    return ((subtotal + bonus).clamp(0.0, 100.0) * scale).round() / scale;
   }
 
   return hrFormSheet(
     context,
     title: title,
     maxWidth: 760,
+    fullPage: fullPage,
+    confirmSubmission: !initial,
     values: {'lines': lines, 'reason': ''},
     submitLabel: self ? '提交自评' : (initial ? '提交初评' : '保存并提交'),
     submitInSheet: submitInSheet,
+    pinnedHeader: (v, update) {
+      final total = estimatedTotal();
+      final grades = hrMaps(config['grades']);
+      final matches = grades.where((g) {
+        final min = (g['min'] as num?)?.toDouble();
+        final max = (g['max'] as num?)?.toDouble();
+        return min != null &&
+            max != null &&
+            total >= min &&
+            (total < max || (max == 100 && total == 100));
+      });
+      final grade = matches.isEmpty ? null : matches.first;
+      final complete = lines.every((line) => scoreError(line) == null);
+      final hasPendingInnovation =
+          !(hrEdit && record.stage == 'hr') &&
+          lines.any((line) {
+            if (hrText(line['name']) != '创新与贡献') return false;
+            final original = record.lines.firstWhere(
+              (x) => x['indicatorId'] == line['indicatorId'],
+            );
+            final base =
+                (original[self ? 'selfScore' : 'score'] as num?)?.toDouble() ??
+                0;
+            final value = double.tryParse(hrText(line['score']));
+            return original['pendingInnovationScore'] != null ||
+                (value != null && value != base);
+          });
+      return Container(
+        key: const ValueKey('hr-score-pinned-total'),
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+        color: hrConfigSurface(context, DunesColors.brandPurpleSoft),
+        child: Text(
+          complete && grade != null
+              ? '预估总分 ${total.toStringAsFixed(1)}${hasPendingInnovation ? '（含待审分）' : ''} · ${grade['name']}（${grade['min']}–${grade['max']} 分） · 系数 ${grade['coefficient']}'
+              : '预估总分 ${total.toStringAsFixed(1)} · ${complete ? '等级区间未配置' : '填写完整后显示等级与系数'}',
+          style: DunesTypography.sans(
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            color: hrConfigColor(context, hrConfigPurple),
+          ),
+        ),
+      );
+    },
     message: hrEdit
         ? '可同时核对或修改每项指标得分与备注，并填写改分理由。${hrScoreEditImpact(record)}'
         : initial
-        ? '按每项满分填写得分；无建议分、与建议分不一致或低于备注线时须填写备注。'
+        ? '按每项满分填写得分，每项均须填写评分备注。'
         : '改动任何分数都须填写改分理由。',
     fields: (v, update) => [
       Container(
@@ -601,14 +672,6 @@ Future<Map<String, dynamic>?> showHrScoreSheet(
                   color: hrConfigColor(context, hrConfigPurple),
                   fontWeight: FontWeight.w600,
                 ),
-              ),
-            ),
-            Text(
-              '预估总分 ${(lines.fold<double>(0, (n, l) => n + (double.tryParse('${l['score']}') ?? 0) * (l['directScore'] == true ? 1 : ((l['weight'] as num?)?.toDouble() ?? 0) / 100)) + record.bonuses.fold<double>(0, (n, b) => n + ((b['points'] as num?)?.toDouble() ?? 0))).toStringAsFixed(1)}',
-              style: DunesTypography.sans(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-                color: hrConfigColor(context, hrConfigPurple),
               ),
             ),
             if (hasSuggestedScores) ...[
@@ -731,6 +794,124 @@ Future<Map<String, dynamic>?> showHrScoreSheet(
                     ),
                   ],
                 ),
+                const SizedBox(height: 10),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      width: 112,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            line['directScore'] == true
+                                ? '得分（满分 ${line['weight']}）'
+                                : '得分（满分 100）',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: hrConfigColor(
+                                context,
+                                const Color(0xFF827A8C),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 5),
+                          TextFormField(
+                            key: ValueKey('hr-score-${line['indicatorId']}'),
+                            controller: scoreCtrls['${line['indicatorId']}'],
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            style: const TextStyle(fontSize: 13),
+                            decoration: const InputDecoration(
+                              hintText: '填写得分',
+                              suffixText: '分',
+                              isDense: true,
+                              contentPadding: EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 10,
+                              ),
+                            ),
+                            onChanged: (x) {
+                              update(() => line['score'] = x);
+                              final score = double.tryParse(x);
+                              final original = record.lines.firstWhere(
+                                (item) =>
+                                    item['indicatorId'] == line['indicatorId'],
+                              );
+                              final prior =
+                                  (original[self ? 'selfScore' : 'score']
+                                          as num?)
+                                      ?.toDouble() ??
+                                  0;
+                              final id = '${line['indicatorId']}';
+                              if (hrText(line['name']) == '创新与贡献' &&
+                                  score != null &&
+                                  score != prior &&
+                                  innovationPrompted.add(id)) {
+                                showDialog<void>(
+                                  context: context,
+                                  builder: (ctx) => AlertDialog(
+                                    title: const Text('创新与贡献评分说明'),
+                                    content: Text(
+                                      hrEdit && record.stage == 'hr'
+                                          ? '请在评分备注中填写 20 字以上的实际案例，HR 保存后直接生效。'
+                                          : '请在评分备注中填写 20 字以上的实际案例，提交后由下一节点审核，通过后生效。',
+                                    ),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () => Navigator.pop(ctx),
+                                        child: const Text('知道了'),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              }
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                    ...[
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '评分备注（必填）',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: hrConfigColor(
+                                  context,
+                                  const Color(0xFF827A8C),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 5),
+                            TextFormField(
+                              key: ValueKey('hr-remark-${line['indicatorId']}'),
+                              initialValue: hrText(line['remark']),
+                              style: const TextStyle(fontSize: 13),
+                              decoration: InputDecoration(
+                                hintText: hrEdit ? '可查看或修改该项备注' : '填写评分说明',
+                                isDense: true,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 10,
+                                ),
+                              ),
+                              minLines: 1,
+                              maxLines: 3,
+                              onChanged: (x) =>
+                                  update(() => line['remark'] = x),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
                 if (hrText(line['instructions']).isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 6),
@@ -751,10 +932,7 @@ Future<Map<String, dynamic>?> showHrScoreSheet(
                       vertical: 8,
                     ),
                     decoration: BoxDecoration(
-                      color: hrConfigSurface(
-                        context,
-                        const Color(0xFFF5F5F7),
-                      ),
+                      color: hrConfigSurface(context, const Color(0xFFF5F5F7)),
                       borderRadius: BorderRadius.circular(9),
                     ),
                     child: Column(
@@ -775,94 +953,6 @@ Future<Map<String, dynamic>?> showHrScoreSheet(
                       ],
                     ),
                   ),
-                const SizedBox(height: 10),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SizedBox(
-                      width: 112,
-                      child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '指标得分',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: hrConfigColor(
-                                  context,
-                                  const Color(0xFF827A8C),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 5),
-                            TextFormField(
-                              key: ValueKey('hr-score-${line['indicatorId']}'),
-                              controller: scoreCtrls['${line['indicatorId']}'],
-                              keyboardType:
-                                  const TextInputType.numberWithOptions(
-                                    decimal: true,
-                                  ),
-                              style: const TextStyle(fontSize: 13),
-                              decoration: const InputDecoration(
-                                hintText: '填写得分',
-                                suffixText: '分',
-                                isDense: true,
-                                contentPadding: EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 10,
-                                ),
-                              ),
-                              onChanged: (x) => update(() => line['score'] = x),
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (initial || hrEdit) ...[
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                hrEdit
-                                    ? '指标备注（可查看/修改）'
-                                    : needsRemark(line)
-                                    ? '评分备注（必填）'
-                                    : '评分备注（选填）',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: hrConfigColor(
-                                    context,
-                                    const Color(0xFF827A8C),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 5),
-                              TextFormField(
-                                key: ValueKey(
-                                  'hr-remark-${line['indicatorId']}',
-                                ),
-                                initialValue: hrText(line['remark']),
-                                style: const TextStyle(fontSize: 13),
-                                decoration: InputDecoration(
-                                  hintText: hrEdit ? '可查看或修改该项备注' : '填写评分说明',
-                                  isDense: true,
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 10,
-                                  ),
-                                ),
-                                minLines: 1,
-                                maxLines: 3,
-                                onChanged: (x) =>
-                                    update(() => line['remark'] = x),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
                 if (scoreError(line) != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 5),
@@ -874,13 +964,11 @@ Future<Map<String, dynamic>?> showHrScoreSheet(
                       ),
                     ),
                   ),
-                if (initial &&
-                    needsRemark(line) &&
-                    hrText(line['remark']).isEmpty)
+                if (needsRemark(line) && hrText(line['remark']).isEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 5),
                     child: Text(
-                      '无建议分、与建议分不同或低于备注线时需要说明',
+                      '请填写评分备注',
                       style: TextStyle(
                         fontSize: 11,
                         color: hrConfigColor(context, const Color(0xFF827A8C)),
@@ -935,11 +1023,7 @@ Future<Map<String, dynamic>?> showHrScoreSheet(
               ),
           ],
         ),
-        hrReasonField(
-          v,
-          label: '改分理由（改动时必填）',
-          controller: reasonCtrl,
-        ),
+        hrReasonField(v, label: '改分理由（改动时必填）', controller: reasonCtrl),
       ],
     ],
     submit: (v) {
@@ -969,15 +1053,18 @@ Future<Map<String, dynamic>?> showHrScoreSheet(
             0.00001) {
           throw FormatException('最多 $decimal 位小数');
         }
-        if (initial &&
-            (l['suggestedScore'] == null ||
-                (hrNumber(l['suggestedScore']) - score).abs() > 0.00001 ||
-                (l['directScore'] == true && maxScore > 0
-                        ? score * 100 / maxScore
-                        : score) <
-                    ((rules['remarkBelow'] as num?)?.toDouble() ?? 60)) &&
-            hrText(l['remark']).isEmpty) {
+        if (hrText(l['remark']).isEmpty) {
           throw FormatException('${l['name']}须填写评分备注');
+        }
+        final original = record.lines.firstWhere(
+          (x) => x['indicatorId'] == l['indicatorId'],
+        );
+        final base =
+            (original[self ? 'selfScore' : 'score'] as num?)?.toDouble() ?? 0;
+        if (hrText(l['name']) == '创新与贡献' &&
+            (score != base || original['pendingInnovationScore'] != null) &&
+            hrText(l['remark']).runes.length < 20) {
+          throw const FormatException('创新与贡献分值修改须填写至少 20 字的实际案例');
         }
         result.add({
           'indicatorId': l['indicatorId'],
@@ -1056,8 +1143,10 @@ Future<Map<String, dynamic>?> showHrAdjustmentSheet(
             padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
             decoration: BoxDecoration(
               color: weights.containsKey('${i['id']}')
-                  ? hrConfigSurface(context, DunesColors.brandPurpleSoft)
-                        .withValues(alpha: 0.45)
+                  ? hrConfigSurface(
+                      context,
+                      DunesColors.brandPurpleSoft,
+                    ).withValues(alpha: 0.45)
                   : hrConfigSurface(context, const Color(0xFFF5F5F7)),
               borderRadius: BorderRadius.circular(13),
               border: Border.all(
@@ -1118,10 +1207,11 @@ Future<Map<String, dynamic>?> showHrAdjustmentSheet(
           margin: const EdgeInsets.only(top: 2, bottom: 10),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
-            color: (weightValid
-                    ? const Color(0xFF1F9D76)
-                    : const Color(0xFFD97706))
-                .withValues(alpha: 0.10),
+            color:
+                (weightValid
+                        ? const Color(0xFF1F9D76)
+                        : const Color(0xFFD97706))
+                    .withValues(alpha: 0.10),
             borderRadius: BorderRadius.circular(10),
           ),
           child: Text(
@@ -1199,9 +1289,9 @@ Future<Map<String, dynamic>?> showHrBonusSheet(
     record?.snapshot['singleDeductionCap'] ?? rules['singleDeductionCap'] ?? 5,
   );
   final monthlyCap = hrNumber(rules['monthlyDeductionCap'] ?? 20);
-  final items = hrMaps(
-    config['adjustmentItems'],
-  ).where((i) => i['enabled'] == true).toList();
+  final items = hrMaps(config['adjustmentItems'])
+      .where((i) => i['enabled'] == true)
+      .toList();
   if (items.isEmpty) return Future.value(null);
   return hrFormSheet(
     context,
@@ -1408,9 +1498,9 @@ class _HrSelectState<T> extends State<HrSelect<T>> {
                               for (final item in choices)
                                 ListTile(
                                   selected: item.value == value,
-                                  selectedColor: Theme.of(
-                                    context,
-                                  ).colorScheme.primary,
+                                  selectedColor: Theme.of(context)
+                                      .colorScheme
+                                      .primary,
                                   title: item.child,
                                   trailing: item.value == value
                                       ? const Icon(Icons.check_rounded)

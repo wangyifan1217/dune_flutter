@@ -109,7 +109,7 @@ class _KelivoHostPageState extends State<KelivoHostPage>
     with SingleTickerProviderStateMixin {
   /// 每次 App 会话仅首次进入 Turtle 时播放破壳过场动画，后续进出直接进入。
   static bool _hasShownLaunchSplash = false;
-  static const Duration _kHatchGifDuration = Duration(milliseconds: 1800);
+  static const Duration _kHatchGifDuration = Duration(milliseconds: 2050);
 
   late final Future<Directory> _directoryFuture = _directory();
   late final AnimationController _revealController;
@@ -118,6 +118,7 @@ class _KelivoHostPageState extends State<KelivoHostPage>
   bool _minSplashElapsed = false;
   bool _splashDismissed = false;
   bool _reduceMotionChecked = false;
+  bool _gifTimerStarted = false;
   int _splashReplayEpoch = 0;
 
   @override
@@ -161,12 +162,26 @@ class _KelivoHostPageState extends State<KelivoHostPage>
     } else {
       _hasShownLaunchSplash = true;
       _minSplashElapsed = false;
-      _minSplashTimer = Timer(_kHatchGifDuration, () {
-        if (!mounted) return;
-        _minSplashElapsed = true;
-        _tryStartReveal();
-      });
+      _gifTimerStarted = false;
+      // 兜底定时器：若 GIF 解码异常耗时，最多 4 秒后自动挂载工作区避免卡死
+      _minSplashTimer = Timer(const Duration(milliseconds: 4000), _finishGifSplash);
     }
+  }
+
+  void _handleSplashGifFirstFrame() {
+    if (_gifTimerStarted || _minSplashElapsed || !mounted) return;
+    _gifTimerStarted = true;
+    _minSplashTimer?.cancel();
+    // 从 GIF 首帧实际绘制上屏后开始计时，确保完整播放完一轮（1800ms + 250ms 停顿）
+    _minSplashTimer = Timer(_kHatchGifDuration, _finishGifSplash);
+  }
+
+  void _finishGifSplash() {
+    if (!mounted || _minSplashElapsed) return;
+    setState(() {
+      _minSplashElapsed = true;
+    });
+    _tryStartReveal();
   }
 
   void _replayLaunchSplash() {
@@ -185,12 +200,9 @@ class _KelivoHostPageState extends State<KelivoHostPage>
       _splashReplayEpoch++;
       _splashDismissed = false;
       _minSplashElapsed = false;
+      _gifTimerStarted = false;
     });
-    _minSplashTimer = Timer(_kHatchGifDuration, () {
-      if (!mounted) return;
-      _minSplashElapsed = true;
-      _tryStartReveal();
-    });
+    _minSplashTimer = Timer(const Duration(milliseconds: 4000), _finishGifSplash);
   }
 
   @override
@@ -264,7 +276,8 @@ class _KelivoHostPageState extends State<KelivoHostPage>
             return const Scaffold(body: Center(child: Text('无法打开 AI 工作区')));
           }
 
-          final workspace = !snapshot.hasData
+          // GIF 过场播放期间延后挂载重型工作区，避免冷启动初始化抢占 UI 线程导致掉帧卡顿
+          final workspace = (!snapshot.hasData || !_minSplashElapsed)
               ? const SizedBox.shrink()
               : KelivoEmbeddedView(
                   dataDirectory: snapshot.data!,
@@ -452,6 +465,7 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                   },
                   child: _TurtleLaunchSplash(
                     key: ValueKey<int>(_splashReplayEpoch),
+                    onFirstFrame: _handleSplashGifFirstFrame,
                   ),
                 ),
             ],
@@ -710,7 +724,9 @@ class _TurtleWorkspaceTopBarState extends State<_TurtleWorkspaceTopBar> {
 
 /// Turtle 启动过场幕布：承接入口 Logo Hero 飞行、双环微光波纹、流光扫过与品牌字样淡入。
 class _TurtleLaunchSplash extends StatefulWidget {
-  const _TurtleLaunchSplash({super.key});
+  const _TurtleLaunchSplash({super.key, this.onFirstFrame});
+
+  final VoidCallback? onFirstFrame;
 
   @override
   State<_TurtleLaunchSplash> createState() => _TurtleLaunchSplashState();
@@ -865,6 +881,7 @@ class _TurtleLaunchSplashState extends State<_TurtleLaunchSplash>
                     rawOriginal: !isDark,
                     color: logoBaseColor,
                     heroTag: kTurtleLogoHeroTag,
+                    onFirstFrame: widget.onFirstFrame,
                   ),
                 ),
               ),

@@ -20,6 +20,7 @@ class TurtleLogoMark extends StatelessWidget {
     this.heroTag,
     this.variant = TurtleLogoVariant.outer,
     this.rawOriginal = false,
+    this.onFirstFrame,
   });
 
   final double width;
@@ -29,6 +30,8 @@ class TurtleLogoMark extends StatelessWidget {
   final TurtleLogoVariant variant;
   /// 浅色白底容器上直接展示原图黑线稿，不做颜色矩阵滤镜，保证最锐利清晰。
   final bool rawOriginal;
+  /// 首帧解码完成回调（用于 GIF 动图开始播放后再计时）。
+  final VoidCallback? onFirstFrame;
 
   String get _assetPath {
     switch (variant) {
@@ -62,6 +65,16 @@ class TurtleLogoMark extends StatelessWidget {
       fit: BoxFit.contain,
       filterQuality: FilterQuality.high,
       gaplessPlayback: true,
+      frameBuilder: onFirstFrame == null
+          ? null
+          : (context, child, frame, wasSynchronouslyLoaded) {
+              if (frame != null) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  onFirstFrame?.call();
+                });
+              }
+              return child;
+            },
     );
     if (rawOriginal) return img;
     return ColorFiltered(

@@ -107,6 +107,10 @@ class KelivoHostPage extends StatefulWidget {
 
 class _KelivoHostPageState extends State<KelivoHostPage>
     with SingleTickerProviderStateMixin {
+  /// 每次 App 会话仅首次进入 Turtle 时播放破壳过场动画，后续进出直接进入。
+  static bool _hasShownLaunchSplash = false;
+  static const Duration _kHatchGifDuration = Duration(milliseconds: 3000);
+
   late final Future<Directory> _directoryFuture = _directory();
   late final AnimationController _revealController;
   Timer? _minSplashTimer;
@@ -149,12 +153,14 @@ class _KelivoHostPageState extends State<KelivoHostPage>
   void _startSplashCycle() {
     _minSplashTimer?.cancel();
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    if (reduceMotion) {
+    if (reduceMotion || _hasShownLaunchSplash) {
       _minSplashElapsed = true;
-      _tryStartReveal(instant: true);
+      _splashDismissed = true;
+      _revealController.value = 1.0;
     } else {
+      _hasShownLaunchSplash = true;
       _minSplashElapsed = false;
-      _minSplashTimer = Timer(const Duration(milliseconds: 1400), () {
+      _minSplashTimer = Timer(_kHatchGifDuration, () {
         if (!mounted) return;
         _minSplashElapsed = true;
         _tryStartReveal();
@@ -164,13 +170,14 @@ class _KelivoHostPageState extends State<KelivoHostPage>
 
   void _replayLaunchSplash() {
     _minSplashTimer?.cancel();
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    if (reduceMotion) {
+    // 已播放过首次过场动画后，再次进入直接直达工作区，不再重复等待。
+    if (_hasShownLaunchSplash || MediaQuery.disableAnimationsOf(context)) {
       _minSplashElapsed = true;
       _splashDismissed = true;
       _revealController.value = 1.0;
       return;
     }
+    _hasShownLaunchSplash = true;
     _revealController.stop();
     _revealController.value = 0.0;
     setState(() {
@@ -178,7 +185,7 @@ class _KelivoHostPageState extends State<KelivoHostPage>
       _splashDismissed = false;
       _minSplashElapsed = false;
     });
-    _minSplashTimer = Timer(const Duration(milliseconds: 850), () {
+    _minSplashTimer = Timer(_kHatchGifDuration, () {
       if (!mounted) return;
       _minSplashElapsed = true;
       _tryStartReveal();

@@ -27,6 +27,10 @@ import 'lighthouse_theme.dart';
 //     · 受数据范围限制的账号（restricted=true）直接收起分时，只看近 7 天；
 //     · 前一天没有快照 → 「比昨天同一时刻」退成「已达昨日全天 x%」；再没有 → 退成原来的环比。
 //   快照是账本口径（不含资管损益），大数是主 Hero 口径（可能含损益），所以比较只拿快照比快照。
+//
+//   2026-12-10 · 增量柱可切粒度（30分钟 / 1 / 3 / 6 / 12 / 24小时，横轴刻度跟着走），点任意一根柱
+//   弹出时段卡片：时段增量、累计、占全天、前一日同时段，以及利润构成（产品 · 子项目 · 省份 · 渠道，
+//   前 3 + 其他，后端 /lighthouse/intraday/breakdown，见 lighthouse-go intraday_breakdown.go）。
 // ════════════════════════════════════════════════════════════════════════
 
 /// 快照里有的指标（和后端 IntradayMetrics 的 json 名一致）。
@@ -60,6 +64,114 @@ const kLhIntradayBucketMinutes = 30;
 /// [gapCarry] 为 true 表示该桶首条快照前存在跨长断档（如半路上线或停更 ≥60 分钟后恢复），
 /// 其增量包含多段累计，定标时不计入常规半小时最大值，避免把其余真实半小时柱压扁。
 typedef LhIntradayBucket = ({int startMinute, int endMinute, double? delta, bool gapCarry});
+
+/// 2026-12-10 · 增量柱可选粒度（分钟）。
+const kLhIntradayGranularities = <int>[30, 60, 180, 360, 720, 1440];
+
+/// 默认按 1 小时看。
+const kLhIntradayDefaultGranularity = 60;
+
+/// 粒度短写：30分钟 / 1小时 / 24小时。
+String lhGranularityLabel(int minutes) =>
+    minutes < 60 ? '$minutes分钟' : '${minutes ~/ 60}小时';
+
+/// 横轴刻度（当天第几分钟）：30 分钟每 3 小时一个、1 小时每 4 小时一个，3 小时及以上对齐柱子边界。
+List<int> lhIntradayAxisTicks(int granularity) {
+  final step = switch (granularity) {
+    <= 30 => 180,
+    60 => 240,
+    _ => granularity.clamp(1, 1440),
+  };
+  return [for (var m = 0; m <= 1440; m += step) m];
+}
+
+/// 时段利润构成里的一条（产品 · 子项目 · 省份 · 渠道）。[profit] 带符号（元），[share] 0–1。
+class LhIntradayBreakdownItem {
+  LhIntradayBreakdownItem.fromJson(Map<String, dynamic> j)
+    : product = '${j['product'] ?? ''}',
+      project = '${j['project'] ?? ''}',
+      province = '${j['province'] ?? ''}',
+      channel = '${j['channel'] ?? ''}',
+      profit = (j['profit'] as num?)?.toDouble() ?? 0,
+      share = (j['share'] as num?)?.toDouble() ?? 0;
+
+  const LhIntradayBreakdownItem({
+    required this.product,
+    this.project = '',
+    this.province = '',
+    this.channel = '',
+    required this.profit,
+    required this.share,
+  });
+
+  final String product;
+  final String project;
+  final String province;
+  final String channel;
+  final double profit;
+  final double share;
+
+  /// 「特惠二 · 重庆 · 渠道A」；没挂项目写「无子项目」。
+  String get meta => [
+    project.isEmpty || project == '(无项目名称)' ? '无子项目' : project,
+    if (province.isNotEmpty) province,
+    if (channel.isNotEmpty) channel,
+  ].join(' · ');
+}
+
+/// 一段时间 [start, end)（当天第几分钟）的利润构成。后端只给能看全公司数的人。
+class LhIntradayBreakdown {
+  LhIntradayBreakdown.fromJson(Map<String, dynamic> j)
+    : available = j['available'] == true,
+      restricted = j['restricted'] == true,
+      failed = false,
+      start = (j['start'] as num?)?.toInt() ?? 0,
+      end = (j['end'] as num?)?.toInt() ?? 0,
+      startAt = '${j['startAt'] ?? ''}',
+      endAt = '${j['endAt'] ?? ''}',
+      partial = j['partial'] == true,
+      total = (j['total'] as num?)?.toDouble() ?? 0,
+      items = [
+        if (j['items'] is List)
+          for (final e in j['items'] as List)
+            if (e is Map) LhIntradayBreakdownItem.fromJson(Map<String, dynamic>.from(e)),
+      ],
+      other = j['other'] is Map
+          ? (
+              profit: ((j['other'] as Map)['profit'] as num?)?.toDouble() ?? 0,
+              share: ((j['other'] as Map)['share'] as num?)?.toDouble() ?? 0,
+              count: ((j['other'] as Map)['count'] as num?)?.toInt() ?? 0,
+            )
+          : null;
+
+  /// 前端取数失败（不是后端说没有）。
+  LhIntradayBreakdown.failed({required this.start, required this.end})
+    : available = false,
+      restricted = false,
+      failed = true,
+      startAt = '',
+      endAt = '',
+      partial = false,
+      total = 0,
+      items = const [],
+      other = null;
+
+  final bool available;
+  final bool restricted;
+  final bool failed;
+  final int start;
+  final int end;
+
+  /// 实际相减的两次快照（HH:MM）；[startAt] 为空 = 从 0 起算，[endAt] 为空 = 时段结束前还没有快照。
+  final String startAt;
+  final String endAt;
+
+  /// 那天半路才开始记构成，时段起点前没有快照：构成里含开始记录前的累计。
+  final bool partial;
+  final double total;
+  final List<LhIntradayBreakdownItem> items;
+  final ({double profit, double share, int count})? other;
+}
 
 /// 判断是否停更：返回距上次快照经过的分钟数，未达到阈值或缺少时间返回 null。
 int? lhIntradayStaleFor({
@@ -324,6 +436,40 @@ const _kLinePurpleDeep = Color(0xFF6B4BD4);
 const _kLinePurpleLight = Color(0xFFA48CF0);
 const _kPrevDash = Color(0xFF8E72E0);
 
+/// 时段卡片里利润构成的分段色（前 N 条）和「其他」。
+const _kCompColors = <Color>[
+  Color(0xFF5B3FC4),
+  Color(0xFF8E72E0),
+  Color(0xFFB7A5F0),
+  Color(0xFF7A6CC4),
+  Color(0xFFCFC3F5),
+];
+const _kCompOther = Color(0xFFDCD7E6);
+
+/// 粒度切换条的高度和它与图之间的空隙（卡片按这个往下错开）。
+const double _kGranBarH = 30;
+const double _kGranGap = 8;
+
+/// 前一日同一时段的增量：[upTo] 不为空时只算到那一分钟（今天这段还没走完）。
+/// 取点规则同增量柱：截至时刻（含）最后一次快照 − 时段开始前最后一次快照；前一日这段没快照返回 [fallback]。
+double? _prevSameDelta(List<_Pt> prev, LhIntradayBucket bucket, {double? fallback, int? upTo}) {
+  if (upTo == null) return fallback;
+  double base = 0;
+  double? end;
+  for (final p in prev) {
+    if (p.minute < bucket.startMinute) {
+      base = p.v;
+      continue;
+    }
+    if (p.minute > upTo) break;
+    end = p.v;
+  }
+  return end == null ? null : end - base;
+}
+
+String _ymd(DateTime d) =>
+    '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
 
 String _lhWan(double yuan, {int digits = 2}) {
   final fixed = (yuan.abs() / 10000).toStringAsFixed(digits);
@@ -430,6 +576,7 @@ class LighthouseIntradayHero extends StatefulWidget {
     this.onOpenPnl,
     this.forecastValue,
     this.onOpenForecast,
+    this.fetchBreakdown,
   });
 
   /// 当前指标（利润 / 核销额 / 成本合计…，跟着底下七格走）。
@@ -511,6 +658,10 @@ class LighthouseIntradayHero extends StatefulWidget {
   final double? forecastValue;
   final VoidCallback? onOpenForecast;
 
+  /// 2026-12-10 · 点增量柱时拉那段时间的利润构成：(日期 YYYY-MM-DD, 起始分钟, 结束分钟) → 构成。
+  /// null = 卡片只显示时段增量，不出构成（详情页 / 筛了分类时不传）。只在利润指标下调用。
+  final Future<LhIntradayBreakdown> Function(String date, int start, int end)? fetchBreakdown;
+
   @override
   State<LighthouseIntradayHero> createState() => _LighthouseIntradayHeroState();
 }
@@ -519,8 +670,61 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
   /// 近7天里点开浮层的那一天（days 下标）。
   int? _tipIndex;
 
-  /// 分时里点开浮层的那一个快照点（dayPts 下标）。
-  int? _minTipIndex;
+  /// 分时里点开卡片的那一根增量柱（按当前粒度的桶下标）。
+  int? _bucketTip;
+
+  /// 增量柱粒度（分钟），见 [kLhIntradayGranularities]。
+  int _granularity = kLhIntradayDefaultGranularity;
+
+  /// 正在横向拖动选柱：拖动中不拉构成，松手再拉。
+  bool _dragging = false;
+
+  /// 时段利润构成缓存：键 = 日期|起|止|最新快照分钟（今天有新快照就换键重拉）。
+  final Map<String, LhIntradayBreakdown> _breakdowns = {};
+  final Set<String> _breakdownLoading = {};
+
+  /// 同一时段（日期|起|止）上一次拿到的构成：今天来了新快照重拉时先显示它，不闪「加载中」。
+  final Map<String, LhIntradayBreakdown> _breakdownLatest = {};
+
+  /// 时段卡片画在 Overlay 里（跟着分时图走）：卡片比分时区域高时不会被裁掉、也不会被下面的日期条盖住。
+  final OverlayPortalController _cardPortal = OverlayPortalController();
+  final LayerLink _cardLink = LayerLink();
+
+  /// 分时图上一次布局的宽度（Overlay 里的卡片按它定宽）。
+  double? _chartWidth;
+
+  /// 外层一滚动就收起卡片（卡片浮在 Overlay 上，滚走了还挂着会很怪）。
+  ScrollPosition? _scrollPos;
+
+  @override
+  void initState() {
+    super.initState();
+    _cardPortal.show();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final pos = Scrollable.maybeOf(context)?.position;
+    if (!identical(pos, _scrollPos)) {
+      _scrollPos?.isScrollingNotifier.removeListener(_onScrollActivity);
+      _scrollPos = pos;
+      pos?.isScrollingNotifier.addListener(_onScrollActivity);
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollPos?.isScrollingNotifier.removeListener(_onScrollActivity);
+    super.dispose();
+  }
+
+  void _onScrollActivity() {
+    if (!mounted || _bucketTip == null) return;
+    if (_scrollPos?.isScrollingNotifier.value ?? false) {
+      setState(() => _bucketTip = null);
+    }
+  }
 
   /// 双击判定：两次抬手间隔不超过 320ms、点的是同一天。
   /// 不用 GestureDetector.onDoubleTap —— 那会让单击都多等 300ms 才响应。
@@ -535,17 +739,39 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
         old.monthly != widget.monthly ||
         old.committedOffset != widget.committedOffset) {
       _tipIndex = null;
-      _minTipIndex = null;
+      _bucketTip = null;
     }
     if (old.selectedOffset != widget.selectedOffset ||
         old.data?.date != widget.data?.date) {
-      _minTipIndex = null;
+      _bucketTip = null;
     }
     if (old.monthly != widget.monthly ||
         old.committedOffset != widget.committedOffset) {
       _lastTapOffset = null;
       _lastTapAt = null;
     }
+  }
+
+  /// 缓存键去掉最后的快照分钟 = 同一个时段。
+  static String _breakdownSlot(String key) => key.substring(0, key.lastIndexOf('|'));
+
+  /// 拉一段时间的利润构成（已有或在拉就不重复）；回来后刷新卡片。失败结果下次点柱时清掉重拉。
+  void _ensureBreakdown(String key, String date, int start, int end) {
+    final fetch = widget.fetchBreakdown;
+    if (fetch == null || _breakdowns.containsKey(key) || _breakdownLoading.contains(key)) return;
+    _breakdownLoading.add(key);
+    fetch(date, start, end)
+        .catchError((Object _) => LhIntradayBreakdown.failed(start: start, end: end))
+        .then((v) {
+          _breakdownLoading.remove(key);
+          if (!mounted) return;
+          setState(() {
+            if (_breakdowns.length >= 64) _breakdowns.clear();
+            if (_breakdownLatest.length >= 64) _breakdownLatest.clear();
+            _breakdowns[key] = v;
+            if (!v.failed) _breakdownLatest[_breakdownSlot(key)] = v;
+          });
+        });
   }
 
   /// 单击马上响应；第二下落在同一天、间隔够短 = 双击。
@@ -1350,12 +1576,51 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
     final empty = dayPts.isEmpty;
     final dayWord = isToday ? '今日' : '当日';
     final prevWord = isToday ? '昨日' : '前一日';
-    final increments = empty ? const <LhIntradayBucket>[] : _halfHourIncrementsFromPts(dayPts);
+    final gran = _granularity;
+    final increments = empty
+        ? const <LhIntradayBucket>[]
+        : _halfHourIncrementsFromPts(dayPts, bucketMinutes: gran);
+    final prevIncrements = prevPts.isEmpty
+        ? const <LhIntradayBucket>[]
+        : _halfHourIncrementsFromPts(prevPts, bucketMinutes: gran);
     final effectiveNowMinute = isToday
         ? (clockMinute ?? nowPt?.minute ?? (dayPts.isEmpty ? null : dayPts.last.minute))
         : null;
+    // 还没发生的时段不能点。
+    final limitMin = isToday
+        ? (effectiveNowMinute ?? (dayPts.isEmpty ? 0 : dayPts.last.minute))
+        : 1440;
+
+    // 选中的那根柱（粒度切换 / 换天后可能越界，越界就当没选）。
+    var selBucket = _bucketTip;
+    if (selBucket != null &&
+        (selBucket < 0 || selBucket >= increments.length || increments[selBucket].startMinute >= limitMin)) {
+      selBucket = null;
+    }
+    // 时段末端那次快照：画准星 + 圆环；前一日同一时刻画紫点。
+    int? endIdx;
+    _Pt? selPrev;
+    if (selBucket != null) {
+      final startMin = increments[selBucket].startMinute;
+      final endMin = increments[selBucket].endMinute;
+      for (var i = 0; i < dayPts.length; i++) {
+        if (dayPts[i].minute >= endMin) break;
+        // 只认落在时段里的快照；时段里一条都没有（无快照柱）就不画准星，免得指到时段外。
+        if (dayPts[i].minute >= startMin) endIdx = i;
+      }
+      if (endIdx != null) {
+        final targetMin = dayPts[endIdx].minute;
+        for (final p in prevPts) {
+          if (p.minute > targetMin) break;
+          selPrev = p;
+        }
+      }
+    }
 
     Widget chart;
+    Widget? card;
+    var cardOnRight = false;
+    final hasOverlay = Overlay.maybeOf(context) != null;
     if (widget.isRate) {
       chart = _placeholder('${widget.metricLabel}是比率，没有分时累计 · 看「近7天」');
     } else if (empty) {
@@ -1367,112 +1632,168 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
             : '暂无分时数据',
       );
     } else {
-      final minTip = _minTipIndex != null && _minTipIndex! < dayPts.length ? _minTipIndex : null;
-      _Pt? selPrev;
-      if (minTip != null) {
-        final targetMin = dayPts[minTip].minute;
-        for (final p in prevPts) {
-          if (p.minute > targetMin) break;
-          selPrev = p;
-        }
-      }
-      int? hitMinuteIndex(double dx, double width) {
+      int? hitBucket(double dx, double width) {
         final span = width - _MinutePainter._l - _MinutePainter._r;
-        if (dayPts.isEmpty || span <= 0) return null;
-        double xOf(int minute) => _MinutePainter._l + span * minute.clamp(0, 1440) / 1440;
-        final lastX = xOf(dayPts.last.minute);
-        if (dx > lastX + 28) return null;
-        int? best;
-        var bestDist = double.infinity;
-        for (var i = 0; i < dayPts.length; i++) {
-          final dist = (xOf(dayPts[i].minute) - dx).abs();
-          if (dist < bestDist) {
-            bestDist = dist;
-            best = i;
-          }
-        }
-        return best;
+        if (span <= 0 || increments.isEmpty) return null;
+        if (dx < _MinutePainter._l - 6 || dx > width - _MinutePainter._r + 6) return null;
+        final minute = ((dx - _MinutePainter._l) / span * 1440).clamp(0.0, 1439.0);
+        final b = (minute ~/ gran).clamp(0, increments.length - 1);
+        if (increments[b].startMinute >= limitMin) return null;
+        return b;
       }
 
-      chart = SizedBox(
+      double cardWidthFor(double w) =>
+          math.max(160.0, math.min(240.0, w - _MinutePainter._l - _MinutePainter._r));
+      final plot = SizedBox(
         key: const ValueKey('lh-intraday-minute-chart'),
         height: 246,
         child: LayoutBuilder(
           builder: (context, box) {
             final size = Size(box.maxWidth, 246);
-            return GestureDetector(
+            _chartWidth = size.width;
+            final gesture = GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTapUp: (e) {
-                final hit = hitMinuteIndex(e.localPosition.dx, size.width);
+                final hit = hitBucket(e.localPosition.dx, size.width);
+                // 上次拉失败的，这次点重新拉。
+                _breakdowns.removeWhere((_, v) => v.failed);
                 if (hit == null) {
-                  if (_minTipIndex != null) setState(() => _minTipIndex = null);
+                  if (_bucketTip != null) setState(() => _bucketTip = null);
                   return;
                 }
-                setState(() => _minTipIndex = _minTipIndex == hit ? null : hit);
+                setState(() => _bucketTip = _bucketTip == hit ? null : hit);
               },
+              onHorizontalDragStart: (_) => _dragging = true,
               onHorizontalDragUpdate: (e) {
-                final hit = hitMinuteIndex(e.localPosition.dx, size.width);
-                if (hit != null && hit != _minTipIndex) {
-                  setState(() => _minTipIndex = hit);
+                final hit = hitBucket(e.localPosition.dx, size.width);
+                if (hit != null && hit != _bucketTip) {
+                  setState(() => _bucketTip = hit);
                 }
               },
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Positioned.fill(
-                    child: TweenAnimationBuilder<double>(
-                      key: ValueKey('min|${widget.metricKey}|${day.offset}'),
-                      tween: Tween(begin: 0, end: 1),
-                      duration: const Duration(milliseconds: 900),
-                      curve: Curves.easeOutCubic,
-                      builder: (context, t, _) => CustomPaint(
-                        size: Size.infinite,
-                        painter: _MinutePainter(
-                          day: dayPts,
-                          prev: prevPts,
-                          increments: increments,
-                          isToday: isToday,
-                          nowMinute: effectiveNowMinute,
-                          staleMinutes: staleMinutes,
-                          selectedIndex: minTip,
-                          selectedPrev: selPrev,
-                          prevSame: prevSame?.v,
-                          prevEndLabel: prevPts.isEmpty || prevPts.last.minute < 22 * 60
-                              ? null
-                              : '$prevWord全天 ${_withUnit(prevPts.last.v)}',
-                          progress: t,
-                          fmtAxis: (v) => '${_lhWan(v, digits: (v / 10000 - (v / 10000).roundToDouble()).abs() < 1e-6 ? 0 : 1)}万',
-                          fmtValue: _withUnit,
-                          red: red,
-                          green: green,
-                          prevColor: _c(_kPrevDash),
-                          mute: _c(const Color(0xFF9A95AA)),
-                          grid: _c(const Color(0xFFF0EDF6), role: DunesColorRole.border),
-                          future: _c(const Color(0xFFFAF9FD), role: DunesColorRole.surface),
-                          futureText: _c(const Color(0xFFB8B3C6)),
-                          halo: _c(Colors.white, role: DunesColorRole.surface),
-                          textScale: MediaQuery.textScalerOf(context),
-                        ),
-                      ),
-                    ),
+              onHorizontalDragEnd: (_) => setState(() => _dragging = false),
+              onHorizontalDragCancel: () => setState(() => _dragging = false),
+              child: TweenAnimationBuilder<double>(
+                key: ValueKey('min|${widget.metricKey}|${day.offset}'),
+                tween: Tween(begin: 0, end: 1),
+                duration: const Duration(milliseconds: 900),
+                curve: Curves.easeOutCubic,
+                builder: (context, t, _) => CustomPaint(
+                  size: Size.infinite,
+                  painter: _MinutePainter(
+                    day: dayPts,
+                    prev: prevPts,
+                    increments: increments,
+                    bucketMinutes: gran,
+                    selectedBucket: selBucket,
+                    isToday: isToday,
+                    nowMinute: effectiveNowMinute,
+                    staleMinutes: staleMinutes,
+                    selectedIndex: endIdx,
+                    selectedPrev: selPrev,
+                    prevSame: prevSame?.v,
+                    prevEndLabel: prevPts.isEmpty || prevPts.last.minute < 22 * 60
+                        ? null
+                        : '$prevWord全天 ${_withUnit(prevPts.last.v)}',
+                    progress: t,
+                    fmtAxis: (v) => '${_lhWan(v, digits: (v / 10000 - (v / 10000).roundToDouble()).abs() < 1e-6 ? 0 : 1)}万',
+                    fmtValue: _withUnit,
+                    red: red,
+                    green: green,
+                    accent: _c(_kLinePurpleDeep),
+                    prevColor: _c(_kPrevDash),
+                    mute: _c(const Color(0xFF9A95AA)),
+                    grid: _c(const Color(0xFFF0EDF6), role: DunesColorRole.border),
+                    future: _c(const Color(0xFFFAF9FD), role: DunesColorRole.surface),
+                    futureText: _c(const Color(0xFFB8B3C6)),
+                    halo: _c(Colors.white, role: DunesColorRole.surface),
+                    textScale: MediaQuery.textScalerOf(context),
                   ),
-                  if (minTip != null)
-                    _minuteTip(
-                      size: size,
-                      day: day,
-                      isToday: isToday,
-                      dayPts: dayPts,
-                      prevPts: prevPts,
-                      increments: increments,
-                      index: minTip,
-                      selPrev: selPrev,
-                    ),
-                ],
+                ),
               ),
+            );
+            if (hasOverlay) return gesture;
+            // 没有 Overlay（离屏截图之类）就退回画在图里面。
+            final w = cardWidthFor(size.width);
+            return Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Positioned.fill(child: gesture),
+                if (card != null)
+                  Positioned(
+                    top: 2,
+                    left: cardOnRight ? size.width - _MinutePainter._r - w : _MinutePainter._l,
+                    width: w,
+                    child: card!,
+                  ),
+              ],
             );
           },
         ),
       );
+      // 卡片画在 Overlay 里、跟着分时图走：比分时区域高时不会被裁、也不会被下面的日期条盖住。
+      // 结构不随卡片开关变化（开关卡片不重播入场动画）；卡片宽度取上一帧量到的图宽。
+      chart = !hasOverlay
+          ? plot
+          : OverlayPortal(
+              controller: _cardPortal,
+              overlayChildBuilder: (_) {
+                final c = card;
+                if (c == null) return const SizedBox.shrink();
+                final w = cardWidthFor(_chartWidth ?? 330);
+                return Align(
+                  alignment: Alignment.topLeft,
+                  child: CompositedTransformFollower(
+                    link: _cardLink,
+                    showWhenUnlinked: false,
+                    targetAnchor: cardOnRight ? Alignment.topRight : Alignment.topLeft,
+                    followerAnchor: cardOnRight ? Alignment.topRight : Alignment.topLeft,
+                    offset: Offset(cardOnRight ? -_MinutePainter._r : _MinutePainter._l, 2),
+                    child: SizedBox(width: w, child: c),
+                  ),
+                );
+              },
+              child: CompositedTransformTarget(link: _cardLink, child: plot),
+            );
+
+      if (selBucket != null) {
+        final b = increments[selBucket];
+        cardOnRight = (b.startMinute + b.endMinute) / 2 < 720;
+        LhIntradayBreakdown? breakdown;
+        var loading = false;
+        final wantBreakdown = widget.fetchBreakdown != null &&
+            lhIntradaySnapshotKey(widget.metricKey) == 'profit' &&
+            b.delta != null;
+        if (wantBreakdown) {
+          final date = (d != null && d.date.isNotEmpty) ? d.date : _ymd(day.date);
+          final endMin = math.min(b.endMinute, 1440);
+          final key = '$date|${b.startMinute}|$endMin|${isToday ? dayPts.last.minute : -1}';
+          breakdown = _breakdowns[key];
+          if (breakdown == null) {
+            if (!_dragging) _ensureBreakdown(key, date, b.startMinute, endMin);
+            // 今天来了新快照、同一时段重拉时，先显示上一次的结果。
+            breakdown = _breakdownLatest[_breakdownSlot(key)];
+            loading = breakdown == null;
+          }
+        }
+        card = _bucketCard(
+          day: day,
+          isToday: isToday,
+          bucketIndex: selBucket,
+          bucket: b,
+          prevDelta: _prevSameDelta(
+            prevPts,
+            b,
+            fallback: selBucket < prevIncrements.length ? prevIncrements[selBucket].delta : null,
+            // 今天还没走完的时段：前一日只比到同一时刻，不拿整段比半段。
+            upTo: isToday && b.endMinute > dayPts.last.minute ? dayPts.last.minute : null,
+          ),
+          endPt: endIdx == null ? null : dayPts[endIdx],
+          lastPt: dayPts.last,
+          showBreakdown: wantBreakdown,
+          breakdown: breakdown,
+          loading: loading,
+        );
+      }
     }
 
     // 信息条
@@ -1500,11 +1821,16 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
         ? '双击日期看这天明细'
         : (widget.committedOffset != 0 ? '双击「今天」回到今天' : null);
 
-    return Column(
+    final showGran = !widget.isRate && !empty;
+    final column = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (showGran) ...[
+          _granularityBar(),
+          const SizedBox(height: _kGranGap),
+        ],
         chart,
-        if (!widget.isRate && !empty) ...[
+        if (showGran) ...[
           const SizedBox(height: 6),
           Wrap(
             spacing: 14,
@@ -1523,7 +1849,7 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
                     Container(width: 4, height: 5, color: green.withAlpha(200)),
                   ],
                 ),
-                '半小时增量',
+                '${lhGranularityLabel(gran)}增量',
               ),
               _legend(
                 Container(
@@ -1542,161 +1868,360 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
         ],
       ],
     );
+
+    return column;
   }
 
-  Widget _minuteTip({
-    required Size size,
+  /// 增量柱粒度：30分钟 / 1小时 / 3小时 / 6小时 / 12小时 / 24小时。
+  Widget _granularityBar() {
+    final purple = _c(_kLinePurpleDeep);
+    final ink2 = _c(LhColors.ink2);
+    return Container(
+      key: const ValueKey('lh-intraday-granularity'),
+      height: _kGranBarH,
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: _c(const Color(0xFFF2EFF7), role: DunesColorRole.surface),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        children: [
+          for (final g in kLhIntradayGranularities)
+            Expanded(
+              child: Semantics(
+                button: true,
+                selected: g == _granularity,
+                label: '按${lhGranularityLabel(g)}看增量',
+                excludeSemantics: true,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {
+                    if (g == _granularity) return;
+                    setState(() {
+                      _granularity = g;
+                      _bucketTip = null;
+                    });
+                  },
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOut,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: g == _granularity ? purple : purple.withAlpha(0),
+                      borderRadius: BorderRadius.circular(7),
+                    ),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        lhGranularityLabel(g),
+                        maxLines: 1,
+                        style: LhTypography.sans(
+                          context: context,
+                          size: 11.5,
+                          weight: g == _granularity ? FontWeight.w700 : FontWeight.w500,
+                          color: g == _granularity ? Colors.white : ink2,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// 点一根增量柱弹出的卡片：时段增量、累计、占全天、前一日同时段，以及利润构成。
+  Widget _bucketCard({
     required LhIntradayDay day,
     required bool isToday,
-    required List<_Pt> dayPts,
-    required List<_Pt> prevPts,
-    required List<LhIntradayBucket> increments,
-    required int index,
-    required _Pt? selPrev,
+    required int bucketIndex,
+    required LhIntradayBucket bucket,
+    required double? prevDelta,
+    required _Pt? endPt,
+    required _Pt lastPt,
+    required bool showBreakdown,
+    required LhIntradayBreakdown? breakdown,
+    required bool loading,
   }) {
-    final pt = dayPts[index];
-    final prevSnap = index > 0 ? dayPts[index - 1] : null;
     final red = _c(_kIntradayRed);
     final green = _c(LhColors.pos);
     final ink = _c(LhColors.ink);
     final ink2 = _c(LhColors.ink2);
-    final prevColor = _c(_kPrevDash);
+    final mute = _c(LhColors.mute2);
+    final line = _c(const Color(0xFFF0EDF6), role: DunesColorRole.border);
     TextStyle s(double sz, Color c, {FontWeight w = FontWeight.w500}) =>
         LhTypography.sans(context: context, size: sz, weight: w, color: c);
 
-    final at = pt.at.isEmpty ? _hhmm(pt.minute) : pt.at;
+    final endLabel = bucket.endMinute >= 1440 ? '24:00' : _hhmm(bucket.endMinute);
+    final range = '${_hhmm(bucket.startMinute)}–$endLabel';
     final dayTag = isToday ? '今日' : _md(day.date);
-    final lines = <Widget>[
-      Text(
-        '$dayTag $at${index == dayPts.length - 1 && isToday ? ' · 最新' : ''}',
-        style: s(11, ink2),
-      ),
-      Text.rich(
-        TextSpan(
-          children: [
-            TextSpan(
-              text: _withUnit(pt.v),
-              style: LhTypography.number(context: context, size: 14, color: ink)
-                  .copyWith(fontWeight: FontWeight.w700),
-            ),
-            if (prevSnap != null) ...[
-              () {
-                final stepDiff = pt.v - prevSnap.v;
-                final prevAt = prevSnap.at.isEmpty ? _hhmm(prevSnap.minute) : prevSnap.at;
-                return TextSpan(
-                  text: '  较$prevAt ${_signed(_diff(stepDiff), stepDiff)}',
-                  style: s(11, stepDiff >= 0 ? red : green, w: FontWeight.w600),
-                );
-              }(),
-            ] else
-              TextSpan(text: '  当日首条快照', style: s(11, ink2)),
-          ],
-        ),
-      ),
-    ];
+    final inProgress = isToday && bucket.endMinute > lastPt.minute;
+    final lastAt = lastPt.at.isEmpty ? _hhmm(lastPt.minute) : lastPt.at;
+    final delta = bucket.delta;
+    final prevWord = isToday ? '昨日' : '前一日';
 
-    final bucketIdx = (pt.minute ~/ kLhIntradayBucketMinutes).clamp(0, increments.length - 1);
-    if (increments.isNotEmpty) {
-      final bucket = increments[bucketIdx];
-      final bDelta = bucket.delta;
-      if (bDelta != null && !bucket.gapCarry) {
-        lines.add(
-          Text.rich(
-            TextSpan(
-              children: [
-                TextSpan(
-                  text: '时段 ${_hhmm(bucket.startMinute)}-${_hhmm(bucket.endMinute)} ',
-                  style: s(11, ink2),
-                ),
-                TextSpan(
-                  text: _signed(_diff(bDelta), bDelta),
-                  style: s(11, bDelta >= 0 ? red : green, w: FontWeight.w600),
-                ),
-              ],
+    final children = <Widget>[
+      Row(
+        children: [
+          Expanded(
+            child: Text(
+              '$dayTag $range',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: s(12, ink, w: FontWeight.w700),
             ),
           ),
-        );
-      }
-    }
+          if (inProgress) Text('截至 $lastAt', style: s(10.5, mute)),
+        ],
+      ),
+      const SizedBox(height: 4),
+    ];
 
-    if (selPrev != null) {
-      final diff = pt.v - selPrev.v;
-      final pct = selPrev.v.abs() >= 1 ? diff / selPrev.v.abs() * 100 : null;
-      final prevWord = isToday ? '昨日' : '前一日';
-      final prevAt = selPrev.at.isEmpty ? _hhmm(selPrev.minute) : selPrev.at;
-      lines.add(
+    if (delta == null) {
+      children.add(Text('该时段没有快照', style: s(12, mute)));
+    } else {
+      children.add(
         Text.rich(
           TextSpan(
             children: [
-              TextSpan(text: '$prevWord$prevAt ', style: s(11, ink2)),
-              TextSpan(text: _withUnit(selPrev.v), style: s(11, prevColor, w: FontWeight.w600)),
               TextSpan(
-                text: '  ${_signed(_diff(diff), diff)}'
-                    '${pct == null ? '' : ' (${_signed('${pct.abs().toStringAsFixed(1)}%', pct)})'}',
-                style: s(11, diff >= 0 ? red : green, w: FontWeight.w600),
+                text: _signed('${_num(delta.abs())}$_unit', delta),
+                style: LhTypography.number(context: context, size: 19, color: delta >= 0 ? red : green),
               ),
+              TextSpan(text: '  本时段$_word', style: s(11, ink2)),
             ],
           ),
         ),
       );
-    }
-
-    var lo = 0.0, hi = 0.0;
-    for (final p in [...dayPts, ...prevPts]) {
-      lo = math.min(lo, p.v);
-      hi = math.max(hi, p.v);
-    }
-    final step = _nice((hi - lo) / 3);
-    final top = math.max(step, (hi / step).ceil() * step);
-    final bottom = (lo / step).floor() * step;
-    final range = (top - bottom) <= 0 ? step : top - bottom;
-    final incBottom = size.height - _MinutePainter._b;
-    final incTop = incBottom - _MinutePainter._incH;
-    final base = incTop - _MinutePainter._bandGap;
-    final px = _MinutePainter._l +
-        (size.width - _MinutePainter._l - _MinutePainter._r) * pt.minute.clamp(0, 1440) / 1440;
-    final py = _MinutePainter._t + (top - pt.v) / range * (base - _MinutePainter._t);
-
-    final anchorX = math.min(math.max(px, 92.0), math.max(92.0, size.width - 92.0));
-    const tipH = 88.0;
-    final above = py - 14 - tipH >= 0;
-    return Positioned(
-      left: anchorX,
-      top: above ? py - 14 : math.min(py + 16, base - 24),
-      child: IgnorePointer(
-        child: FractionalTranslation(
-          translation: Offset(-0.5, above ? -1 : 0),
-          child: TweenAnimationBuilder<double>(
-            key: ValueKey('min-tip|$index'),
-            tween: Tween(begin: 0, end: 1),
-            duration: const Duration(milliseconds: 140),
-            curve: Curves.easeOutCubic,
-            builder: (context, t, child) => Opacity(
-              opacity: t,
-              child: Transform.scale(
-                scale: 0.95 + 0.05 * t,
-                alignment: above ? Alignment.bottomCenter : Alignment.topCenter,
-                child: child,
-              ),
-            ),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              decoration: BoxDecoration(
-                color: _c(Colors.white, role: DunesColorRole.surface),
-                borderRadius: BorderRadius.circular(12),
-                boxShadow: const [
-                  BoxShadow(color: Color(0x2E28185A), blurRadius: 24, offset: Offset(0, 8)),
+      final cum = endPt?.v;
+      final total = lastPt.v;
+      final parts = <String>[
+        if (cum != null) '累计 ${_withUnit(cum)}',
+        if (!widget.isRate && total >= 1) '占${isToday ? '今日' : '全天'} ${(delta / total * 100).toStringAsFixed(1)}%',
+      ];
+      if (parts.isNotEmpty) {
+        children
+          ..add(const SizedBox(height: 2))
+          ..add(Text(parts.join(' · '), style: s(11, ink2)));
+      }
+      final pd = prevDelta;
+      if (pd != null) {
+        final diff = delta - pd;
+        final pct = pd.abs() >= 1 ? diff / pd.abs() * 100 : null;
+        children
+          ..add(const SizedBox(height: 2))
+          ..add(
+            Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(text: '$prevWord同时段 ', style: s(11, ink2)),
+                  TextSpan(text: _signed(_diff(pd), pd), style: s(11, _c(_kPrevDash), w: FontWeight.w600)),
+                  if (pct != null)
+                    TextSpan(
+                      text: '  ${lhMomText(pct)}',
+                      style: s(11, diff >= 0 ? red : green, w: FontWeight.w600),
+                    ),
                 ],
               ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: lines,
-              ),
             ),
+          );
+      }
+      if (bucket.gapCarry) {
+        children
+          ..add(const SizedBox(height: 2))
+          ..add(Text('含此前断档的累计', style: s(10.5, _c(LhColors.copper))));
+      }
+    }
+
+    if (showBreakdown) {
+      children
+        ..add(const SizedBox(height: 8))
+        ..add(SizedBox(height: 1, child: ColoredBox(color: line)))
+        ..add(const SizedBox(height: 8))
+        ..add(_breakdownView(breakdown, loading, delta));
+    }
+
+    return IgnorePointer(
+      child: TweenAnimationBuilder<double>(
+        key: ValueKey('bucket-tip|$_granularity|$bucketIndex'),
+        tween: Tween(begin: 0, end: 1),
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOutCubic,
+        builder: (context, t, child) => Opacity(
+          opacity: t,
+          child: Transform.scale(scale: 0.96 + 0.04 * t, alignment: Alignment.topCenter, child: child),
+        ),
+        child: Container(
+          key: const ValueKey('lh-intraday-bucket-card'),
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 11),
+          decoration: BoxDecoration(
+            color: _c(Colors.white, role: DunesColorRole.surface),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: line),
+            boxShadow: const [
+              BoxShadow(color: Color(0x2E28185A), blurRadius: 24, offset: Offset(0, 8)),
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: children,
           ),
         ),
       ),
+    );
+  }
+
+  /// 卡片下半：利润构成（前 N 条 + 其他），带一条按占比分段的色条。
+  Widget _breakdownView(LhIntradayBreakdown? bd, bool loading, double? bucketDelta) {
+    final red = _c(_kIntradayRed);
+    final green = _c(LhColors.pos);
+    final ink = _c(LhColors.ink);
+    final ink2 = _c(LhColors.ink2);
+    final mute = _c(LhColors.mute2);
+    final purple = _c(_kLinePurpleDeep);
+    TextStyle s(double sz, Color c, {FontWeight w = FontWeight.w500}) =>
+        LhTypography.sans(context: context, size: sz, weight: w, color: c);
+
+    Widget note(String text) => Text(text, style: s(11, mute));
+    if (bd == null) {
+      if (!loading) return const SizedBox.shrink();
+      return Row(
+        children: [
+          SizedBox(
+            width: 10,
+            height: 10,
+            child: CircularProgressIndicator(strokeWidth: 1.5, color: purple),
+          ),
+          const SizedBox(width: 6),
+          note('利润构成加载中…'),
+        ],
+      );
+    }
+    if (bd.failed) return note('构成暂时取不到，再点一次重试');
+    if (bd.restricted) return note('当前数据范围看不到构成');
+    if (!bd.available) return note('这一天还没有构成快照');
+    if (bd.items.isEmpty) {
+      return note(bd.endAt.isEmpty ? '该时段还没有构成快照' : '该时段各产品利润没有变化');
+    }
+
+    final other = bd.other;
+    final segs = <({Color color, double share})>[
+      for (var i = 0; i < bd.items.length; i++)
+        (color: _c(_kCompColors[i % _kCompColors.length]), share: bd.items[i].share),
+      if (other != null) (color: _c(_kCompOther), share: other.share),
+    ];
+
+    Widget row(Color color, String title, String meta, double profit, double share) => Padding(
+      padding: const EdgeInsets.only(top: 7),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 7,
+            height: 7,
+            margin: const EdgeInsets.only(top: 5),
+            decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(2)),
+          ),
+          const SizedBox(width: 7),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: s(12, ink, w: FontWeight.w600),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      _signed('${_lhWan(profit.abs())}万', profit),
+                      style: s(12, profit >= 0 ? red : green, w: FontWeight.w700),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 1),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        meta,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: s(10.5, mute),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text('${(share * 100).toStringAsFixed(0)}%', style: s(10.5, ink2)),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                '利润构成 Top ${bd.items.length}${other != null ? ' + 其他' : ''}',
+                style: s(11, purple, w: FontWeight.w700),
+              ),
+            ),
+            Text(
+              bd.partial
+                  ? '含开始记录前累计'
+                  // 构成快照和分时快照偶尔不是同一次（采样失败补采）：对不上时标出明细合计。
+                  : (bucketDelta != null &&
+                          (bucketDelta - bd.total).abs() >= math.max(100.0, bucketDelta.abs() * 0.02))
+                  ? '明细合计 ${_signed('${_lhWan(bd.total.abs())}万', bd.total)}'
+                  : '占本时段',
+              style: s(10, mute),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(3),
+          child: SizedBox(
+            height: 6,
+            child: Row(
+              children: [
+                for (var i = 0; i < segs.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 2),
+                  Expanded(
+                    flex: math.max(1, (segs[i].share * 1000).round()),
+                    child: ColoredBox(color: segs[i].color),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        for (var i = 0; i < bd.items.length; i++)
+          row(
+            segs[i].color,
+            bd.items[i].product,
+            bd.items[i].meta,
+            bd.items[i].profit,
+            bd.items[i].share,
+          ),
+        if (other != null)
+          row(_c(_kCompOther), '其他', '其余 ${other.count} 项', other.profit, other.share),
+      ],
     );
   }
 
@@ -2199,6 +2724,8 @@ class _MinutePainter extends CustomPainter {
     required this.day,
     required this.prev,
     required this.increments,
+    this.bucketMinutes = kLhIntradayBucketMinutes,
+    this.selectedBucket,
     required this.isToday,
     required this.nowMinute,
     required this.staleMinutes,
@@ -2211,6 +2738,7 @@ class _MinutePainter extends CustomPainter {
     required this.fmtValue,
     required this.red,
     required this.green,
+    this.accent = _kLinePurpleDeep,
     required this.prevColor,
     required this.mute,
     required this.grid,
@@ -2223,6 +2751,12 @@ class _MinutePainter extends CustomPainter {
   final List<_Pt> day;
   final List<_Pt> prev;
   final List<LhIntradayBucket> increments;
+
+  /// 增量柱粒度（分钟）；横轴刻度、柱宽跟着走。
+  final int bucketMinutes;
+
+  /// 点开卡片的那根柱（increments 下标）：画浅紫底带、横轴紫色括线，其余柱子变淡。
+  final int? selectedBucket;
   final bool isToday;
   final int? nowMinute;
   final int? staleMinutes;
@@ -2235,6 +2769,7 @@ class _MinutePainter extends CustomPainter {
   final String Function(double) fmtValue;
   final Color red;
   final Color green;
+  final Color accent;
   final Color prevColor;
   final Color mute;
   final Color grid;
@@ -2282,6 +2817,20 @@ class _MinutePainter extends CustomPainter {
       }
     }
 
+    // 选中的时段：浅紫底带贯通累计区与增量区。
+    final selB = selectedBucket != null && selectedBucket! >= 0 && selectedBucket! < increments.length
+        ? increments[selectedBucket!]
+        : null;
+    if (selB != null) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTRB(x(selB.startMinute), _t - 4, x(selB.endMinute), incBottom),
+          const Radius.circular(3),
+        ),
+        Paint()..color = accent.withAlpha(22),
+      );
+    }
+
     // 网格 + 左侧刻度
     final gp = Paint()
       ..color = grid
@@ -2299,12 +2848,34 @@ class _MinutePainter extends CustomPainter {
     final incLabel = _tp(textScale, '增量', 9.5, mute);
     incLabel.paint(canvas, Offset(_l - 6 - incLabel.width, incTop + (_incH - incLabel.height) / 2));
 
-    // 横轴刻度
-    for (final (h, label) in const [(0, '00:00'), (6, '06:00'), (12, '12:00'), (18, '18:00'), (24, '24:00')]) {
-      final tp = _tp(textScale, label, 10, mute);
-      final cx = x(h * 60);
+    // 横轴刻度：跟着粒度走；选中时段的起止刻度标紫，轴上再画一道紫色括线。
+    final ticks = lhIntradayAxisTicks(bucketMinutes);
+    // 窄屏上刻度挤不下就隔一个画一个（选中时段的起止刻度照画）。
+    final tickGap = ticks.length > 1 ? x(ticks[1]) - x(ticks[0]) : double.infinity;
+    final thin = tickGap < _tp(textScale, '00:00', 10, mute).width + 6;
+    for (var ti = 0; ti < ticks.length; ti++) {
+      final m = ticks[ti];
+      final on = selB != null && (m == selB.startMinute || m == math.min(selB.endMinute, 1440));
+      if (thin && ti.isOdd && !on && ti != ticks.length - 1) continue;
+      final tp = _tp(
+        textScale,
+        m >= 1440 ? '24:00' : _hhmm(m),
+        10,
+        on ? accent : mute,
+        weight: on ? FontWeight.w700 : FontWeight.w500,
+      );
+      final cx = x(m);
       final lx = math.min(w - tp.width, math.max(0.0, cx - tp.width / 2));
       tp.paint(canvas, Offset(lx, size.height - tp.height));
+    }
+    if (selB != null) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTRB(x(selB.startMinute), incBottom + 1.5, x(selB.endMinute), incBottom + 3.5),
+          const Radius.circular(1),
+        ),
+        Paint()..color = accent,
+      );
     }
 
     Path stepPath(List<_Pt> ps) {
@@ -2342,7 +2913,7 @@ class _MinutePainter extends CustomPainter {
       }
     }
 
-    // 底部半小时增量柱：跨断档的汇总首柱（gapCarry）不参与常规最大值定标，避免压扁正常半小时柱。
+    // 底部增量柱（按所选粒度）：跨断档的汇总首柱（gapCarry）不参与常规最大值定标，避免压扁正常柱。
     final limitMin = isToday ? (nm ?? (day.isEmpty ? 0 : day.last.minute)) : 1440;
     var normalMax = 0.0;
     var allMax = 0.0;
@@ -2373,16 +2944,22 @@ class _MinutePainter extends CustomPainter {
     final downPaint = Paint()..color = green.withAlpha(200);
     final gapUpPaint = Paint()..color = red.withAlpha(95);
     final gapDownPaint = Paint()..color = green.withAlpha(95);
+    // 选中某根柱时其余柱子变淡，突出选中那根。
+    final dimUpPaint = Paint()..color = red.withAlpha(80);
+    final dimDownPaint = Paint()..color = green.withAlpha(80);
     final revealRight = _l + (w - _l - _r) * progress.clamp(0.0, 1.0);
-    for (final b in increments) {
+    for (var i = 0; i < increments.length; i++) {
+      final b = increments[i];
       if (b.startMinute >= limitMin) break;
       final bx = x((b.startMinute + b.endMinute) ~/ 2);
       if (bx > revealRight + 4) break;
       final d = b.delta;
+      final dim = selB != null && i != selectedBucket;
       if (d == null) {
         canvas.drawCircle(Offset(bx, incZeroY), 1.6, dotPaint);
       } else {
-        final bw = math.max(2.0, (x(b.endMinute) - x(b.startMinute)) * 0.62);
+        // 粒度大时柱子不铺满整段（24 小时只有一根），最宽 28。
+        final bw = math.min(28.0, math.max(2.0, (x(b.endMinute) - x(b.startMinute)) * 0.62));
         if (d >= 0) {
           final bh = d == 0 ? 1.5 : math.min(maxUpH, math.max(2.0, (d / incMax) * maxUpH));
           canvas.drawRRect(
@@ -2391,7 +2968,7 @@ class _MinutePainter extends CustomPainter {
               topLeft: const Radius.circular(1.5),
               topRight: const Radius.circular(1.5),
             ),
-            b.gapCarry ? gapUpPaint : upPaint,
+            dim ? dimUpPaint : (b.gapCarry ? gapUpPaint : upPaint),
           );
         } else {
           final bh = math.min(maxDownH, math.max(2.0, (d.abs() / incMax) * maxDownH));
@@ -2401,7 +2978,7 @@ class _MinutePainter extends CustomPainter {
               bottomLeft: const Radius.circular(1.5),
               bottomRight: const Radius.circular(1.5),
             ),
-            b.gapCarry ? gapDownPaint : downPaint,
+            dim ? dimDownPaint : (b.gapCarry ? gapDownPaint : downPaint),
           );
         }
       }
@@ -2604,6 +3181,8 @@ class _MinutePainter extends CustomPainter {
       old.day != day ||
       old.prev != prev ||
       old.increments != increments ||
+      old.bucketMinutes != bucketMinutes ||
+      old.selectedBucket != selectedBucket ||
       old.nowMinute != nowMinute ||
       old.staleMinutes != staleMinutes ||
       old.selectedIndex != selectedIndex ||

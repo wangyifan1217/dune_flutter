@@ -352,6 +352,21 @@ class LighthouseService {
     );
   }
 
+  /// 2026-12-10 · 分时图点一根增量柱：那段时间 [start, end)（当天第几分钟）的利润构成，
+  /// 按（产品 × 子项目 × 省份 × 渠道）拆，前 [top] 个 + 其他。见 lighthouse-go intraday_breakdown.go。
+  Future<Map<String, dynamic>> fetchIntradayBreakdown({
+    required String date,
+    required int start,
+    required int end,
+    int top = 3,
+  }) {
+    return _getData(
+      '/lighthouse/intraday/breakdown',
+      {'date': date, 'start': '$start', 'end': '$end', 'top': '$top'},
+      '时段利润构成加载失败',
+    );
+  }
+
   /// 今日异动（今天此刻 vs 前 7 天同一时刻；整体 + 产品）。后端算好，见 lighthouse-go intraday_movers.go。
   Future<Map<String, dynamic>> fetchIntradayMovers() {
     return _getData('/lighthouse/intraday/movers', const {}, '今日异动加载失败');

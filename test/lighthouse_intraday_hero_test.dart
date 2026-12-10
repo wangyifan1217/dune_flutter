@@ -60,6 +60,7 @@ void main() {
     List<String>? views,
     bool monthly = false,
     Widget? forecastPanel,
+    Future<LhIntradayBreakdown> Function(String date, int start, int end)? fetchBreakdown,
   }) async {
     final log = <String>[];
     final effectiveData = customData ?? data;
@@ -97,6 +98,7 @@ void main() {
                 onViewChanged: (v) => views?.add(v),
                 onDayTap: (o) => taps?.add(o),
                 onDayCommit: (o) => commits?.add(o),
+                fetchBreakdown: fetchBreakdown,
               ),
             ),
           ),
@@ -289,27 +291,153 @@ void main() {
     expect(lhNearestIntradayIndex(pts, dx: 360, plotLeft: 36, plotRight: 396), isNull);
   });
 
-  testWidgets('分时图点击时间点弹出对应快照浮层，切点切换、再点关闭', (tester) async {
+  test('增量柱粒度：横轴刻度跟着粒度走，按粒度分桶', () {
+    expect(lhIntradayAxisTicks(30), [0, 180, 360, 540, 720, 900, 1080, 1260, 1440]);
+    expect(lhIntradayAxisTicks(60), [0, 240, 480, 720, 960, 1200, 1440]);
+    expect(lhIntradayAxisTicks(180), [0, 180, 360, 540, 720, 900, 1080, 1260, 1440]);
+    expect(lhIntradayAxisTicks(360), [0, 360, 720, 1080, 1440]);
+    expect(lhIntradayAxisTicks(720), [0, 720, 1440]);
+    expect(lhIntradayAxisTicks(1440), [0, 1440]);
+    expect(kLhIntradayGranularities.map(lhGranularityLabel).toList(),
+        ['30分钟', '1小时', '3小时', '6小时', '12小时', '24小时']);
+    final pts = [
+      const LhIntradayPoint('09:10', 550, {'profit': 10000}),
+      const LhIntradayPoint('18:20', 1100, {'profit': 40000}),
+      const LhIntradayPoint('18:50', 1130, {'profit': 51300}),
+    ];
+    final hours = lhHalfHourIncrements(pts, 'profit', bucketMinutes: 60);
+    expect(hours.length, 24);
+    expect(hours[18].delta, 41300); // 18:00-19:00: 51300 - 10000
+    final day = lhHalfHourIncrements(pts, 'profit', bucketMinutes: 1440);
+    expect(day.single.delta, 51300);
+  });
+
+  test('时段利润构成：解析条目、其他、失败兜底', () {
+    final bd = LhIntradayBreakdown.fromJson({
+      'available': true,
+      'start': 1080,
+      'end': 1140,
+      'startAt': '17:58',
+      'endAt': '18:58',
+      'total': 41300,
+      'items': [
+        {'product': '中石油特惠现金券', 'project': '特惠二', 'province': '重庆', 'channel': '渠道A', 'profit': 31500, 'share': 0.76},
+        {'product': '平安亿力-优惠买单', 'project': '(无项目名称)', 'province': '湖北', 'channel': '渠道B', 'profit': 9800, 'share': 0.24},
+      ],
+      'other': {'profit': 120, 'share': 0.003, 'count': 4},
+    });
+    expect(bd.available, isTrue);
+    expect(bd.items.length, 2);
+    expect(bd.items.first.meta, '特惠二 · 重庆 · 渠道A');
+    expect(bd.items.last.meta, '无子项目 · 湖北 · 渠道B');
+    expect(bd.other?.count, 4);
+    final failed = LhIntradayBreakdown.failed(start: 0, end: 60);
+    expect(failed.failed, isTrue);
+    expect(failed.items, isEmpty);
+  });
+
+  LhIntradayBreakdown sampleBreakdown(int start, int end) => LhIntradayBreakdown.fromJson({
+    'available': true,
+    'start': start,
+    'end': end,
+    'endAt': '15:12',
+    'items': [
+      {'product': '中石油特惠现金券', 'project': '特惠二', 'province': '重庆', 'channel': '渠道A', 'profit': 40660, 'share': 0.76},
+      {'product': '平安亿力-优惠买单', 'project': '(无项目名称)', 'province': '湖北', 'channel': '渠道B', 'profit': 12840, 'share': 0.24},
+    ],
+  });
+
+  testWidgets('分时图点增量柱弹出时段卡片，换柱切换、再点关闭', (tester) async {
     await pump(tester, clockMinute: 925);
-    await tester.pumpAndSettle();
     final chart = find.byKey(const ValueKey('lh-intraday-minute-chart'));
     final box = tester.getRect(chart);
-    // 点中 09:00 (minute=540) 附近，弹出 09:00 快照浮层
-    final tap0900 = box.left + 36 + (box.width - 44) * (540 / 1440);
-    await tester.tapAt(Offset(tap0900, box.top + 80));
+    double xOf(int minute) => box.left + 36 + (box.width - 44) * (minute / 1440);
+    // 默认 1 小时粒度：点 09:00–10:00 那根柱
+    await tester.tapAt(Offset(xOf(570), box.top + 80));
     await tester.pumpAndSettle();
-    expect(find.text('今日 09:00'), findsOneWidget);
-    expect(find.textContaining('当日首条快照'), findsOneWidget);
-    // 点中 15:12 (minute=912) 附近，切换到最新点浮层
-    final tap1512 = box.left + 36 + (box.width - 44) * (912 / 1440);
-    await tester.tapAt(Offset(tap1512, box.top + 80));
+    expect(find.byKey(const ValueKey('lh-intraday-bucket-card')), findsOneWidget);
+    expect(find.text('今日 09:00–10:00'), findsOneWidget);
+    expect(find.textContaining('本时段盈利'), findsOneWidget);
+    expect(find.textContaining('昨日同时段'), findsOneWidget);
+    // 换到 15:00–16:00（含最新快照，标「截至」）
+    await tester.tapAt(Offset(xOf(930), box.top + 80));
     await tester.pumpAndSettle();
-    expect(find.text('今日 15:12 · 最新'), findsOneWidget);
-    expect(find.textContaining('较09:00'), findsOneWidget);
-    // 再次点击同一点收起浮层
-    await tester.tapAt(Offset(tap1512, box.top + 80));
+    expect(find.text('今日 15:00–16:00'), findsOneWidget);
+    expect(find.text('截至 15:12'), findsOneWidget);
+    // 还没走完的时段：昨日只比到同一时刻（15:00 前最后 18000 → 15:00 的 61500），不拿整段比
+    expect(find.textContaining('昨日同时段 +4.35万'), findsOneWidget);
+    // 再点同一根收起
+    await tester.tapAt(Offset(xOf(930), box.top + 80));
     await tester.pumpAndSettle();
-    expect(find.text('今日 15:12 · 最新'), findsNothing);
+    expect(find.byKey(const ValueKey('lh-intraday-bucket-card')), findsNothing);
+    // 尚未发生的时段点不出卡片
+    await tester.tapAt(Offset(xOf(1300), box.top + 80));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('lh-intraday-bucket-card')), findsNothing);
+  });
+
+  testWidgets('切粒度：3 小时一根柱，卡片时段跟着变，图例写粒度', (tester) async {
+    await pump(tester, clockMinute: 925);
+    expect(find.text('1小时增量'), findsOneWidget);
+    await tester.tap(find.text('3小时'));
+    await tester.pumpAndSettle();
+    expect(find.text('3小时增量'), findsOneWidget);
+    final box = tester.getRect(find.byKey(const ValueKey('lh-intraday-minute-chart')));
+    await tester.tapAt(Offset(box.left + 36 + (box.width - 44) * (600 / 1440), box.top + 80));
+    await tester.pumpAndSettle();
+    expect(find.text('今日 09:00–12:00'), findsOneWidget);
+    // 切粒度会收起卡片
+    await tester.tap(find.text('24小时'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('lh-intraday-bucket-card')), findsNothing);
+  });
+
+  testWidgets('点柱拉时段利润构成：产品 · 子项目 · 省份 · 渠道', (tester) async {
+    final calls = <String>[];
+    await pump(
+      tester,
+      clockMinute: 925,
+      fetchBreakdown: (date, start, end) async {
+        calls.add('$date|$start|$end');
+        return sampleBreakdown(start, end);
+      },
+    );
+    final box = tester.getRect(find.byKey(const ValueKey('lh-intraday-minute-chart')));
+    await tester.tapAt(Offset(box.left + 36 + (box.width - 44) * (930 / 1440), box.top + 80));
+    await tester.pumpAndSettle();
+    expect(calls, ['2026-11-23|900|960']);
+    expect(find.text('利润构成 Top 2'), findsOneWidget);
+    expect(find.text('中石油特惠现金券'), findsOneWidget);
+    expect(find.text('特惠二 · 重庆 · 渠道A'), findsOneWidget);
+    expect(find.text('无子项目 · 湖北 · 渠道B'), findsOneWidget);
+    expect(find.text('76%'), findsOneWidget);
+    // 同一时段再打开不重复拉
+    await tester.tapAt(Offset(box.left + 36 + (box.width - 44) * (930 / 1440), box.top + 80));
+    await tester.pumpAndSettle();
+    await tester.tapAt(Offset(box.left + 36 + (box.width - 44) * (930 / 1440), box.top + 80));
+    await tester.pumpAndSettle();
+    expect(calls.length, 1);
+  });
+
+  testWidgets('非利润指标不拉构成', (tester) async {
+    var called = false;
+    await pump(
+      tester,
+      metric: 'verifiedSales',
+      label: '核销额',
+      value: 2600000,
+      clockMinute: 925,
+      fetchBreakdown: (date, start, end) async {
+        called = true;
+        return sampleBreakdown(start, end);
+      },
+    );
+    final box = tester.getRect(find.byKey(const ValueKey('lh-intraday-minute-chart')));
+    await tester.tapAt(Offset(box.left + 36 + (box.width - 44) * (930 / 1440), box.top + 80));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('lh-intraday-bucket-card')), findsOneWidget);
+    expect(called, isFalse);
+    expect(find.textContaining('利润构成'), findsNothing);
   });
 
   test('停更判断与中文时长格式化', () {

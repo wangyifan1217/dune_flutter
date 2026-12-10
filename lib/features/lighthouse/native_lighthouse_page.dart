@@ -16279,6 +16279,12 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
             })
           : _intradayByDate[_intradayDateKey(selected)],
       todayData: estimateOnly ? null : _intraday,
+      // 2026-12-10 · 点增量柱的时段利润构成（产品 · 子项目 · 省份 · 渠道）。
+      fetchBreakdown: estimateOnly
+          ? null
+          : (date, start, end) async => LhIntradayBreakdown.fromJson(
+              await _service.fetchIntradayBreakdown(date: date, start: start, end: end),
+            ),
       view: _intradayView,
       onViewChanged: (v) {
         if (v == _intradayView) return;

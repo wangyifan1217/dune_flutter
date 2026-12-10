@@ -505,18 +505,35 @@ class _TurtleWorkspaceTopBarState extends State<_TurtleWorkspaceTopBar> {
         child: SafeArea(
           bottom: false,
           child: SizedBox(
-            height: 46,
+            height: 50,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Row(
                 children: [
-                  TurtleLogoMark(
-                    width: 28,
-                    height: 28,
-                    variant: TurtleLogoVariant.inner,
-                    color: isDark ? Colors.white : const Color(0xFF1D1D1F),
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF211C38) : Colors.white,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: DunesColors.brandPurple.withValues(
+                          alpha: isDark ? 0.28 : 0.14,
+                        ),
+                        width: 0.8,
+                      ),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    alignment: Alignment.center,
+                    child: TurtleLogoMark(
+                      width: 28,
+                      height: 28,
+                      variant: TurtleLogoVariant.inner,
+                      rawOriginal: !isDark,
+                      color: isDark ? Colors.white : const Color(0xFF111113),
+                    ),
                   ),
-                  const SizedBox(width: 9),
+                  const SizedBox(width: 10),
                   Text(
                     'Turtle Workspace',
                     style: TextStyle(
@@ -746,25 +763,31 @@ class _TurtleLaunchSplashState extends State<_TurtleLaunchSplash>
             mainAxisSize: MainAxisSize.min,
             children: [
               SizedBox(
-                width: 210,
-                height: 150,
+                width: 256,
+                height: 216,
                 child: AnimatedBuilder(
-                  animation: _ambientController,
+                  animation: Listenable.merge([
+                    _ambientController,
+                    _introController,
+                  ]),
                   builder: (context, child) {
                     final v = reduceMotion ? 0.0 : _ambientController.value;
+                    final introT = reduceMotion
+                        ? 1.0
+                        : Curves.easeOutBack.transform(_introController.value);
                     return Stack(
                       alignment: Alignment.center,
                       children: [
                         // 柔和中心紫光晕
                         Container(
-                          width: 176,
-                          height: 132,
+                          width: 224,
+                          height: 224,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
                             gradient: RadialGradient(
                               colors: [
                                 DunesColors.brandPurple.withValues(
-                                  alpha: isDark ? 0.28 : 0.16,
+                                  alpha: isDark ? 0.30 : 0.16,
                                 ),
                                 DunesColors.brandPurple.withValues(alpha: 0),
                               ],
@@ -783,20 +806,55 @@ class _TurtleLaunchSplashState extends State<_TurtleLaunchSplash>
                             isDark: isDark,
                           ),
                         ],
-                        child!,
+                        Transform.scale(
+                          scale: 0.90 + 0.10 * introT,
+                          child: Container(
+                            width: 164,
+                            height: 164,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: isDark
+                                  ? const Color(0xFF211C38)
+                                  : Colors.white,
+                              border: Border.all(
+                                color: DunesColors.brandPurple.withValues(
+                                  alpha: isDark ? 0.28 : 0.14,
+                                ),
+                                width: 1.2,
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: DunesColors.brandPurple.withValues(
+                                    alpha: isDark ? 0.28 : 0.12,
+                                  ),
+                                  blurRadius: 28,
+                                  spreadRadius: 2,
+                                ),
+                              ],
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            alignment: Alignment.center,
+                            child: OverflowBox(
+                              maxWidth: 260,
+                              maxHeight: 150,
+                              child: child!,
+                            ),
+                          ),
+                        ),
                       ],
                     );
                   },
                   child: TurtleLogoMark(
-                    width: 176,
-                    height: 100,
+                    width: 256,
+                    height: 144,
                     variant: TurtleLogoVariant.hatch,
+                    rawOriginal: !isDark,
                     color: logoBaseColor,
                     heroTag: kTurtleLogoHeroTag,
                   ),
                 ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 12),
               AnimatedBuilder(
                 animation: _introController,
                 builder: (context, child) {
@@ -892,13 +950,13 @@ class _PulseRing extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final eased = Curves.easeOut.transform(progress);
-    final size = 92 + 114 * eased;
-    final opacity = (1.0 - eased) * (isDark ? 0.30 : 0.22);
+    final size = 164 + 86 * eased;
+    final opacity = (1.0 - eased) * (isDark ? 0.34 : 0.24);
     return Container(
       width: size,
-      height: size * 0.72,
+      height: size,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(size),
+        shape: BoxShape.circle,
         border: Border.all(
           color: color.withValues(alpha: opacity.clamp(0.0, 1.0)),
           width: 1.2,

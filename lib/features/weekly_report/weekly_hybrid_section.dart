@@ -34,7 +34,6 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
   static const _roseBg = Color(0xFFFDEEEF);
 
   String _filter = 'all';
-  final Set<String> _resolvedKeys = <String>{};
 
   List<WeeklyHybridProjectModel> get _filteredProjects {
     return widget.report.projects
@@ -183,7 +182,6 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
     final r = widget.report;
     final ov = r.overview;
     final projects = _filteredProjects;
-    final effectiveReadOnly = widget.readOnly || !r.canConfirm;
     final isMultiPeriod =
         r.period.periodType == 'month' || r.period.periodType == 'quarter';
     final periodTag = r.period.periodType == 'month'
@@ -192,13 +190,13 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
     final statusBadge = switch (r.status) {
       'CONFIRMED' => (
         isMultiPeriod
-            ? '$periodTag自动汇总 · 复用已确认周报（免二次确认）'
-            : '已确认 · 周日20:00自动推给老板',
+            ? '$periodTag自动汇总 · 复用已生效周报'
+            : '审核已通过 · 自动纳入老板汇总',
         _teal,
         _tealBg,
       ),
       'PUBLISHED' => ('已汇总发布', _purple, _purpleSoft),
-      _ => ('AI 草稿 · 待部门负责人确认', _amber, _amberBg),
+      _ => ('待复核 · 部门周报审核通过后自动生效', _amber, _amberBg),
     };
 
     return Column(
@@ -234,39 +232,6 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
                     _pill('部门：${r.sector}', _teal, _tealBg),
                 ],
               ),
-              if (!effectiveReadOnly) ...[
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: _purple,
-                        side: const BorderSide(color: Color(0xFFD5CCF5)),
-                      ),
-                      onPressed: widget.busy ? null : widget.onRegenerate,
-                      icon: const Icon(Icons.auto_awesome_rounded, size: 16),
-                      label: Text(widget.busy ? '分析中...' : '重新 AI 分析'),
-                    ),
-                  if (!isMultiPeriod)
-                    FilledButton.icon(
-                      style: FilledButton.styleFrom(backgroundColor: _teal),
-                      onPressed: widget.busy
-                          ? null
-                          : () => widget.onConfirm?.call(
-                                _resolvedKeys.toList(growable: false),
-                              ),
-                      icon: const Icon(Icons.verified_rounded, size: 16),
-                      label: Text(
-                        r.status == 'CONFIRMED'
-                            ? '重新确认本部门汇报'
-                            : '确认本部门汇报',
-                      ),
-                    ),
-                  ],
-                ),
-              ],
             ],
           ),
         ),
@@ -399,9 +364,8 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
     final (badgeText, badgeInk, badgeBg) = switch (p.sourceType) {
       'proposal_bound' => ('系统绑定（硬数据）', _teal, _tealBg),
       'ai_matched' => ('AI 自动匹配', _purple, _purpleSoft),
-      _ => ('待确认项目', _amber, _amberBg),
+      _ => ('AI 新归集项目', _amber, _amberBg),
     };
-    final resolved = _resolvedKeys.contains(p.projectKey);
 
     return Container(
       padding: const EdgeInsets.all(12),
@@ -508,35 +472,6 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
                 icon: const Icon(Icons.article_outlined, size: 15),
                 label: Text('查看原文 (${p.sources.length})'),
               ),
-              const Spacer(),
-              if (!(widget.readOnly || !widget.report.canConfirm) &&
-                  p.sourceType == 'ai_pending')
-                FilterChip(
-                  selected: resolved,
-                  selectedColor: _purpleSoft,
-                  checkmarkColor: _purple,
-                  backgroundColor: const Color(0xFFF6F5FA),
-                  side: BorderSide(
-                    color: resolved ? _purple : const Color(0xFFE4E0F3),
-                  ),
-                  label: Text(
-                    resolved ? '已确认项目归属' : '确认归属',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w600,
-                      color: resolved ? _purple : const Color(0xFF5D5D78),
-                    ),
-                  ),
-                  onSelected: (v) {
-                    setState(() {
-                      if (v) {
-                        _resolvedKeys.add(p.projectKey);
-                      } else {
-                        _resolvedKeys.remove(p.projectKey);
-                      }
-                    });
-                  },
-                ),
             ],
           ),
         ],

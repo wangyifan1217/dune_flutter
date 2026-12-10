@@ -79,6 +79,9 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
   String? _hybridError;
   bool _hybridMode = true;
   bool _hybridBusy = false;
+  bool _reviewHistoryMode = false;
+  bool _loadingReviewedHistory = false;
+  List<WeeklyReviewedHistoryItemModel> _reviewedHistory = const [];
   final Set<String> _knownSectors = <String>{};
   List<WeeklyReportModel> _pendingReviews = const [];
 
@@ -813,6 +816,46 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                       ],
                     ),
                   ),
+                  if (_tabIdx == 0 || _tabIdx == 1) ...[
+                    const SizedBox(width: 6),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: _tabIdx == 0
+                          ? _openMyHistorySheet
+                          : _openHybridHistorySheet,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: slotBg,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: border, width: 0.7),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.history_rounded,
+                              size: 14,
+                              color: accentText,
+                            ),
+                            const SizedBox(width: 3),
+                            Text(
+                              _tabIdx == 0 ? '历史' : '历史归档',
+                              style: DunesTypography.sans(
+                                context: context,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: accentText,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ],
@@ -2721,9 +2764,15 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Text(
-                                  '三列双树周报汇总',
-                                  style: TextStyle(
+                                Text(
+                                  _hybridMode
+                                      ? (_periodType == 'month'
+                                            ? 'AI 混合月报汇总'
+                                            : (_periodType == 'quarter'
+                                                  ? 'AI 混合季报汇总'
+                                                  : 'AI 混合周报汇总'))
+                                      : '三列双树周报汇总',
+                                  style: const TextStyle(
                                     fontSize: 15.5,
                                     fontWeight: FontWeight.w800,
                                     color: Colors.white,
@@ -2924,48 +2973,50 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                             !_hybridMode,
                             () => setState(() => _hybridMode = false),
                           ),
-                          Container(
-                            width: 1,
-                            height: 16,
-                            color: border,
-                          ),
-                          filterPill(
-                            '管理精简版',
-                            _dualView == 'executive',
-                            () {
-                              setState(() => _dualView = 'executive');
-                              unawaited(_load());
-                            },
-                          ),
-                          filterPill(
-                            '执行明细版',
-                            _dualView == 'detail',
-                            () {
-                              setState(() => _dualView = 'detail');
-                              unawaited(_load());
-                            },
-                          ),
-                          Container(
-                            width: 1,
-                            height: 16,
-                            color: border,
-                          ),
-                          filterPill(
-                            '市场树视角',
-                            _groupBy == 'market',
-                            () {
-                              setState(() => _groupBy = 'market');
-                              unawaited(_load());
-                            },
-                          ),
-                          filterPill(
-                            '科技树视角',
-                            _groupBy == 'tech',
-                            () {
-                              setState(() => _groupBy = 'tech');
-                              unawaited(_load());
-                            },
-                          ),
+                          if (!_hybridMode) ...[
+                            Container(
+                              width: 1,
+                              height: 16,
+                              color: border,
+                            ),
+                            filterPill(
+                              '管理精简版',
+                              _dualView == 'executive',
+                              () {
+                                setState(() => _dualView = 'executive');
+                                unawaited(_load());
+                              },
+                            ),
+                            filterPill(
+                              '执行明细版',
+                              _dualView == 'detail',
+                              () {
+                                setState(() => _dualView = 'detail');
+                                unawaited(_load());
+                              },
+                            ),
+                            Container(
+                              width: 1,
+                              height: 16,
+                              color: border,
+                            ),
+                            filterPill(
+                              '市场树视角',
+                              _groupBy == 'market',
+                              () {
+                                setState(() => _groupBy = 'market');
+                                unawaited(_load());
+                              },
+                            ),
+                            filterPill(
+                              '科技树视角',
+                              _groupBy == 'tech',
+                              () {
+                                setState(() => _groupBy = 'tech');
+                                unawaited(_load());
+                              },
+                            ),
+                          ],
                         ],
                       ),
                       if (sectors.isNotEmpty) ...[
@@ -3026,7 +3077,7 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                           Text(
                             _hybridError != null
                                 ? '加载失败：$_hybridError（若刚更新后端代码，请确认服务端 qianji-svc 已重启并执行 V50 迁移）'
-                                : '当前周期还没有生成混合双树汇总，可点击下方按钮立即触发 AI 重新生成。',
+                                : '当前周期尚未生成混合双树汇总，将于周日定时自动生成一次（或由管理员在后台「汇报推送规则」手动重跑），可先查看双树原表。',
                             style: const TextStyle(
                               fontSize: 12.5,
                               height: 1.5,
@@ -3038,22 +3089,10 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                             spacing: 8,
                             runSpacing: 8,
                             children: [
-                              FilledButton.icon(
-                                onPressed: _hybridBusy
-                                    ? null
-                                    : _regenerateHybrid,
-                                icon: const Icon(
-                                  Icons.auto_awesome_rounded,
-                                  size: 16,
-                                ),
-                                label: Text(
-                                  _hybridBusy ? 'AI 生成中...' : '让 AI 重新生成',
-                                ),
-                              ),
                               OutlinedButton(
                                 onPressed: () =>
                                     setState(() => _hybridMode = false),
-                                child: const Text('先查看双树原表'),
+                                child: const Text('查看双树原表'),
                               ),
                             ],
                           ),
@@ -3291,8 +3330,357 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
     }
   }
 
+  Future<void> _loadReviewedHistory() async {
+    if (_loadingReviewedHistory) return;
+    setState(() => _loadingReviewedHistory = true);
+    try {
+      final list = await _api.fetchReviewedHistory();
+      if (!mounted) return;
+      setState(() => _reviewedHistory = list);
+    } catch (e) {
+      if (mounted) {
+        showDunesToast(context, friendlyErrorText(e, fallback: '加载历史复核失败'));
+      }
+    } finally {
+      if (mounted) setState(() => _loadingReviewedHistory = false);
+    }
+  }
+
+  Future<void> _openMyHistorySheet() async {
+    List<WeeklyReportHistoryItemModel> items = const [];
+    String? err;
+    try {
+      items = await _api.fetchMyHistory();
+    } catch (e) {
+      err = friendlyErrorText(e, fallback: '加载历史周报失败');
+    }
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: DunesColors.resolve(
+        context,
+        Colors.white,
+        role: DunesColorRole.surface,
+      ),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(ctx).size.height * 0.72,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.history_rounded, color: Color(0xFF4324C8)),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        '我提交的历史周报',
+                        style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.of(ctx).pop(),
+                      icon: const Icon(Icons.close_rounded, size: 20),
+                    ),
+                  ],
+                ),
+                const Divider(height: 16),
+                if (err != null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 24),
+                    child: Center(child: Text(err)),
+                  )
+                else if (items.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 28),
+                    child: Center(child: Text('暂无历史周报记录')),
+                  )
+                else
+                  Flexible(
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: items.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 8),
+                      itemBuilder: (_, idx) {
+                        final it = items[idx];
+                        final preview = [
+                          it.summary,
+                          it.highlights,
+                        ].firstWhere((s) => s.trim().isNotEmpty, orElse: () => '点击查看本周填报详情');
+                        return ListTile(
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            side: const BorderSide(color: Color(0xFFE8E4F3)),
+                          ),
+                          title: Text(
+                            '${it.periodStart} ~ ${it.periodEnd}',
+                            style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                          ),
+                          subtitle: Text(
+                            '${it.sector.isEmpty ? '未分板块' : it.sector} · 关联 ${it.itemCount} 项 · $preview',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          trailing: Chip(
+                            label: Text(_historyStatusLabel(it.status), style: const TextStyle(fontSize: 11)),
+                          ),
+                          onTap: () {
+                            final d = DateTime.tryParse(it.periodStart);
+                            Navigator.of(ctx).pop();
+                            if (d != null) {
+                              setState(() {
+                                _tabIdx = 0;
+                                _periodType = 'week';
+                                _anchor = d;
+                              });
+                              unawaited(_load());
+                            }
+                          },
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openHybridHistorySheet() async {
+    List<WeeklyHybridHistoryItemModel> items = const [];
+    String? err;
+    try {
+      items = await _api.fetchHybridHistory(sector: _sectorFilter);
+    } catch (e) {
+      err = friendlyErrorText(e, fallback: '加载历史周报/月报/季报失败');
+    }
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: DunesColors.resolve(
+        context,
+        Colors.white,
+        role: DunesColorRole.surface,
+      ),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(ctx).size.height * 0.72,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.auto_stories_rounded, color: Color(0xFF4324C8)),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        '历史周报 / 月报 / 季报归档',
+                        style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.of(ctx).pop(),
+                      icon: const Icon(Icons.close_rounded, size: 20),
+                    ),
+                  ],
+                ),
+                const Divider(height: 16),
+                if (err != null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 24),
+                    child: Center(child: Text(err)),
+                  )
+                else if (items.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 28),
+                    child: Center(child: Text('暂无历史汇总归档')),
+                  )
+                else
+                  Flexible(
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: items.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 8),
+                      itemBuilder: (_, idx) {
+                        final it = items[idx];
+                        final pTag = it.periodType == 'month'
+                            ? '月报'
+                            : (it.periodType == 'quarter' ? '季报' : '周报');
+                        return ListTile(
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            side: const BorderSide(color: Color(0xFFE8E4F3)),
+                          ),
+                          title: Text(
+                            '[$pTag] ${it.label}${it.sector.isEmpty ? ' · 全公司' : ' · ${it.sector}'}',
+                            style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                          ),
+                          subtitle: Text(
+                            '重点项目 ${it.projectCount} 个 · ${it.summaryText}',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          trailing: Chip(
+                            label: Text(_historyStatusLabel(it.status), style: const TextStyle(fontSize: 11)),
+                          ),
+                          onTap: () {
+                            final d = DateTime.tryParse(it.periodStart);
+                            Navigator.of(ctx).pop();
+                            if (d != null) {
+                              setState(() {
+                                _tabIdx = 1;
+                                _hybridMode = true;
+                                _periodType = it.periodType;
+                                _anchor = d;
+                                _sectorFilter = it.sector;
+                              });
+                              unawaited(_load());
+                            }
+                          },
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _historyStatusLabel(String status) => switch (status.toUpperCase()) {
+    'APPROVED' => '已通过',
+    'PUBLISHED' => '已发布',
+    'CONFIRMED' => '已确认',
+    'SECTOR_REVIEWED' => '部门已复核',
+    'ESCALATED' => '已上报',
+    'SUBMITTED' => '已提交',
+    'RETURNED' => '已退回',
+    _ => '草稿',
+  };
+
   Widget _buildPendingReviewBody() {
     final accent = DunesColors.resolve(context, DunesColors.brandPurple);
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 960),
+              child: Row(
+                children: [
+                  ChoiceChip(
+                    selected: !_reviewHistoryMode,
+                    label: Text('待我复核 (${_pendingReviews.length})'),
+                    onSelected: (_) => setState(() => _reviewHistoryMode = false),
+                  ),
+                  const SizedBox(width: 8),
+                  ChoiceChip(
+                    selected: _reviewHistoryMode,
+                    label: const Text('历史已复核'),
+                    onSelected: (_) {
+                      setState(() => _reviewHistoryMode = true);
+                      unawaited(_loadReviewedHistory());
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        Expanded(
+          child: _reviewHistoryMode
+              ? _buildReviewedHistoryList()
+              : _buildPendingOnlyBody(accent),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildReviewedHistoryList() {
+    if (_loadingReviewedHistory) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_reviewedHistory.isEmpty) {
+      return const Center(child: Text('暂无历史复核记录'));
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
+      itemCount: _reviewedHistory.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 10),
+      itemBuilder: (_, idx) {
+        final it = _reviewedHistory[idx];
+        return Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 960),
+            child: _card(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '${it.authorName.isEmpty ? '成员' : it.authorName} · ${it.sector.isEmpty ? '未分板块' : it.sector}',
+                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      Chip(
+                        label: Text(_historyStatusLabel(it.action), style: const TextStyle(fontSize: 11)),
+                      ),
+                    ],
+                  ),
+                  Text(
+                    '周期：${it.periodStart} ~ ${it.periodEnd} · 审批时间：${it.reviewedAt}',
+                    style: const TextStyle(fontSize: 11.5, color: Colors.grey),
+                  ),
+                  if (it.comment.trim().isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text('我的意见：${it.comment}', style: const TextStyle(fontSize: 12.5)),
+                  ],
+                  if (it.summary.trim().isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      it.summary,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12, color: Color(0xFF5D5D78)),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildPendingOnlyBody(Color accent) {
     if (_pendingReviews.isEmpty) {
       return Center(
         child: Padding(

@@ -512,7 +512,8 @@ class _TurtleWorkspaceTopBarState extends State<_TurtleWorkspaceTopBar> {
                 children: [
                   TurtleLogoMark(
                     width: 28,
-                    height: 16,
+                    height: 28,
+                    variant: TurtleLogoVariant.inner,
                     color: isDark ? Colors.white : const Color(0xFF1D1D1F),
                   ),
                   const SizedBox(width: 9),
@@ -751,9 +752,6 @@ class _TurtleLaunchSplashState extends State<_TurtleLaunchSplash>
                   animation: _ambientController,
                   builder: (context, child) {
                     final v = reduceMotion ? 0.0 : _ambientController.value;
-                    final breathe = reduceMotion
-                        ? 1.0
-                        : 1.0 + 0.025 * math.sin(v * math.pi * 2);
                     return Stack(
                       alignment: Alignment.center,
                       children: [
@@ -785,21 +783,14 @@ class _TurtleLaunchSplashState extends State<_TurtleLaunchSplash>
                             isDark: isDark,
                           ),
                         ],
-                        Transform.scale(
-                          scale: breathe,
-                          child: _ShimmerLogoOverlay(
-                            progress: v,
-                            enabled: !reduceMotion,
-                            isDark: isDark,
-                            child: child!,
-                          ),
-                        ),
+                        child!,
                       ],
                     );
                   },
                   child: TurtleLogoMark(
-                    width: 108,
-                    height: 60,
+                    width: 176,
+                    height: 100,
+                    variant: TurtleLogoVariant.hatch,
                     color: logoBaseColor,
                     heroTag: kTurtleLogoHeroTag,
                   ),
@@ -917,43 +908,6 @@ class _PulseRing extends StatelessWidget {
   }
 }
 
-class _ShimmerLogoOverlay extends StatelessWidget {
-  const _ShimmerLogoOverlay({
-    required this.progress,
-    required this.enabled,
-    required this.isDark,
-    required this.child,
-  });
-
-  final double progress;
-  final bool enabled;
-  final bool isDark;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    if (!enabled) return child;
-    final slide = -1.6 + progress * 3.2;
-    final glow = isDark ? const Color(0xFFEAEAEA) : Colors.white;
-    return ShaderMask(
-      blendMode: BlendMode.srcATop,
-      shaderCallback: (bounds) {
-        return LinearGradient(
-          begin: Alignment(slide - 0.55, -0.4),
-          end: Alignment(slide + 0.55, 0.4),
-          colors: [
-            glow.withValues(alpha: 0.0),
-            glow.withValues(alpha: isDark ? 0.55 : 0.48),
-            glow.withValues(alpha: 0.0),
-          ],
-          stops: const [0.15, 0.5, 0.85],
-        ).createShader(bounds);
-      },
-      child: child,
-    );
-  }
-}
-
 /// 从 Turtle 浮岛跳出回消息，或退回沙丘时 Turtle 仍在后台工作时展示的轻量悬浮胶囊。
 class TurtleQuickReturnPill extends StatelessWidget {
   const TurtleQuickReturnPill({
@@ -1028,7 +982,8 @@ class TurtleQuickReturnPill extends StatelessWidget {
                     ],
                     const TurtleLogoMark(
                       width: 20,
-                      height: 12,
+                      height: 20,
+                      variant: TurtleLogoVariant.inner,
                       color: Colors.white,
                     ),
                     const SizedBox(width: 7),

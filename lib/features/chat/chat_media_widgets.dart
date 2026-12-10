@@ -202,6 +202,7 @@ class _ChatAuthImageBubbleState extends State<ChatAuthImageBubble> {
         onLongPressStart: widget.onLongPressStart,
         error: () => _errorBubble(),
         placeholder: () => _isGif ? _gifPlaceholder() : _staticPlaceholder(),
+        onUrlError: _onAuthUrlFailed,
       );
     }
 
@@ -547,6 +548,7 @@ class _ChatInlineImageState extends State<_ChatInlineImage> {
           fit: BoxFit.contain,
           // 会话气泡需要点击预览；HtmlElementView 会吃掉点击。
           hitTestOverlay: true,
+          onError: widget.onUrlError,
         );
       } else {
         image = Image.network(

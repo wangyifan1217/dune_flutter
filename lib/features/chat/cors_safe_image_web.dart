@@ -4,6 +4,8 @@ import 'dart:ui_web' as ui_web;
 import 'package:flutter/widgets.dart';
 
 final Set<String> _registeredViewTypes = <String>{};
+final Map<String, VoidCallback?> _corsImageErrorCallbacks =
+    <String, VoidCallback?>{};
 
 Widget buildCorsSafeImageImpl({
   required String url,
@@ -11,9 +13,11 @@ Widget buildCorsSafeImageImpl({
   required double height,
   required BoxFit fit,
   bool hitTestOverlay = false,
+  VoidCallback? onError,
 }) {
   final viewType =
       'dunes-cors-img-${url.hashCode}-${fit.name}-${width.toInt()}-${height.toInt()}';
+  _corsImageErrorCallbacks[viewType] = onError;
   if (!_registeredViewTypes.contains(viewType)) {
     _registeredViewTypes.add(viewType);
     ui_web.platformViewRegistry.registerViewFactory(viewType, (int _) {
@@ -29,6 +33,9 @@ Widget buildCorsSafeImageImpl({
         ..style.objectFit = _cssObjectFit(fit)
         ..style.pointerEvents = 'none'
         ..style.display = 'block';
+      img.onError.listen((_) {
+        _corsImageErrorCallbacks[viewType]?.call();
+      });
       root.append(img);
       return root;
     });

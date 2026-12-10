@@ -1,40 +1,82 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../core/theme/dunes_theme.dart';
 
-const String kTurtleLogoAsset = 'assets/turtle/turtle.svg';
+const String kTurtleLogoOuterAsset = 'assets/turtle/turtle_outer.png';
+const String kTurtleLogoInnerAsset = 'assets/turtle/turtle_inner.png';
+const String kTurtleLogoHatchAsset = 'assets/turtle/turtle_hatch.gif';
 const String kTurtleLogoHeroTag = 'turtle_workspace_logo_hero';
 
-/// 可复用的 Turtle 品牌图标（保持原始宽幅比例，避免正方形裁切压扁）。
+enum TurtleLogoVariant { outer, inner, hatch }
+
+/// Turtle 品牌图标（外层破壳龟 / 入场孵化动效 / 内层小龟）。
 class TurtleLogoMark extends StatelessWidget {
   const TurtleLogoMark({
     super.key,
-    this.width = 38,
-    this.height = 22,
+    this.width = 36,
+    this.height = 36,
     this.color,
     this.heroTag,
+    this.variant = TurtleLogoVariant.outer,
+    this.rawOriginal = false,
   });
 
   final double width;
   final double height;
   final Color? color;
   final Object? heroTag;
+  final TurtleLogoVariant variant;
+  /// 浅色白底容器上直接展示原图黑线稿，不做颜色矩阵滤镜，保证最锐利清晰。
+  final bool rawOriginal;
+
+  String get _assetPath {
+    switch (variant) {
+      case TurtleLogoVariant.outer:
+        return kTurtleLogoOuterAsset;
+      case TurtleLogoVariant.inner:
+        return kTurtleLogoInnerAsset;
+      case TurtleLogoVariant.hatch:
+        return kTurtleLogoHatchAsset;
+    }
+  }
+
+  /// 将白底黑线稿转换为透明底单色线稿，适配深色或渐变背景。
+  static ColorFilter _lineArtFilter(Color target) {
+    final r = (target.r * 255.0).roundToDouble();
+    final g = (target.g * 255.0).roundToDouble();
+    final b = (target.b * 255.0).roundToDouble();
+    return ColorFilter.matrix(<double>[
+      0, 0, 0, 0, r,
+      0, 0, 0, 0, g,
+      0, 0, 0, 0, b,
+      -0.2126, -0.7152, -0.0722, 0, 255,
+    ]);
+  }
+
+  Widget _buildImage(double w, double h, Color resolvedColor) {
+    final img = Image.asset(
+      _assetPath,
+      width: w,
+      height: h,
+      fit: BoxFit.contain,
+      filterQuality: FilterQuality.high,
+      gaplessPlayback: true,
+    );
+    if (rawOriginal) return img;
+    return ColorFiltered(
+      colorFilter: _lineArtFilter(resolvedColor),
+      child: img,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final resolvedColor =
-        color ?? (isDark ? Colors.white : const Color(0xFF1D1D1F));
-    final svg = SvgPicture.asset(
-      kTurtleLogoAsset,
-      width: width,
-      height: height,
-      fit: BoxFit.contain,
-      colorFilter: ColorFilter.mode(resolvedColor, BlendMode.srcIn),
-    );
-    if (heroTag == null) return svg;
+        color ?? (isDark ? Colors.white : const Color(0xFF111113));
+    final mark = _buildImage(width, height, resolvedColor);
+    if (heroTag == null) return mark;
     return Hero(
       tag: heroTag!,
       flightShuttleBuilder:
@@ -54,30 +96,26 @@ class TurtleLogoMark extends StatelessWidget {
               builder: (context, _) {
                 final t = curved.value;
                 final isPush = flightDirection == HeroFlightDirection.push;
+                final targetW = variant == TurtleLogoVariant.hatch ? 176.0 : 108.0;
+                final targetH = variant == TurtleLogoVariant.hatch ? 100.0 : 108.0;
                 final w = isPush
-                    ? width + (108 - width) * t
-                    : 108 - (108 - width) * t;
+                    ? width + (targetW - width) * t
+                    : targetW - (targetW - width) * t;
                 final h = isPush
-                    ? height + (60 - height) * t
-                    : 60 - (60 - height) * t;
+                    ? height + (targetH - height) * t
+                    : targetH - (targetH - height) * t;
                 final isFlightDark =
                     Theme.of(flightContext).brightness == Brightness.dark;
                 final c = isFlightDark
                     ? Colors.white
                     : const Color(0xFF1D1D1F);
                 return Center(
-                  child: SvgPicture.asset(
-                    kTurtleLogoAsset,
-                    width: w,
-                    height: h,
-                    fit: BoxFit.contain,
-                    colorFilter: ColorFilter.mode(c, BlendMode.srcIn),
-                  ),
+                  child: _buildImage(w, h, c),
                 );
               },
             );
           },
-      child: svg,
+      child: mark,
     );
   }
 }
@@ -221,17 +259,20 @@ class _TurtleEntryCardState extends State<TurtleEntryCard> {
                     ),
                     child: Row(
                       children: [
-                        // 左侧宽幅徽章容器，让带尾巴的 Turtle Logo 舒展呈现
+                        // 左侧徽章容器，浅色下用纯白底直接渲染原图，保证线稿最锐利
                         Container(
-                          width: 56,
-                          height: 44,
+                          width: 54,
+                          height: 54,
                           decoration: BoxDecoration(
                             borderRadius: BorderRadius.circular(14),
-                            gradient: LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: [badgeBgStart, badgeBgEnd],
-                            ),
+                            color: isDark ? null : Colors.white,
+                            gradient: isDark
+                                ? LinearGradient(
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                    colors: [badgeBgStart, badgeBgEnd],
+                                  )
+                                : null,
                             border: Border.all(
                               color: DunesColors.brandPurple.withValues(
                                 alpha: isDark ? 0.28 : 0.16,
@@ -239,12 +280,14 @@ class _TurtleEntryCardState extends State<TurtleEntryCard> {
                               width: 0.8,
                             ),
                           ),
+                          clipBehavior: Clip.antiAlias,
                           alignment: Alignment.center,
                           child: TurtleLogoMark(
-                            width: 40,
-                            height: 22,
+                            width: 44,
+                            height: 44,
                             color: logoColor,
                             heroTag: kTurtleLogoHeroTag,
+                            rawOriginal: !isDark,
                           ),
                         ),
                         const SizedBox(width: 14),

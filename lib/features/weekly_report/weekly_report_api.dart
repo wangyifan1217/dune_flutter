@@ -165,7 +165,7 @@ class WeeklyReportApi {
     );
   }
 
-  Future<WeeklyHybridReportModel> fetchHybrid({
+  Future<WeeklyHybridReportModel?> fetchHybrid({
     required String periodType,
     required String date,
     String sector = '',
@@ -180,8 +180,10 @@ class WeeklyReportApi {
       }),
       headers: _headers,
     );
+    final raw = _unwrap(resp);
+    if (raw is! Map) return null;
     return WeeklyHybridReportModel.fromJson(
-      Map<String, dynamic>.from(_unwrap(resp) as Map),
+      Map<String, dynamic>.from(raw),
     );
   }
 
@@ -223,6 +225,66 @@ class WeeklyReportApi {
     return WeeklyHybridReportModel.fromJson(
       Map<String, dynamic>.from(_unwrap(resp) as Map),
     );
+  }
+
+  Future<List<WeeklyReportHistoryItemModel>> fetchMyHistory({
+    int limit = 30,
+  }) async {
+    final resp = await http.get(
+      _uri('weekly-reports/my-history', {'limit': '$limit'}),
+      headers: _headers,
+    );
+    final data = Map<String, dynamic>.from(_unwrap(resp) as Map);
+    return (data['items'] as List? ?? const [])
+        .whereType<Map>()
+        .map(
+          (e) => WeeklyReportHistoryItemModel.fromJson(
+            Map<String, dynamic>.from(e),
+          ),
+        )
+        .toList(growable: false);
+  }
+
+  Future<List<WeeklyReviewedHistoryItemModel>> fetchReviewedHistory({
+    int limit = 30,
+  }) async {
+    final resp = await http.get(
+      _uri('weekly-reports/reviewed-history', {'limit': '$limit'}),
+      headers: _headers,
+    );
+    final data = Map<String, dynamic>.from(_unwrap(resp) as Map);
+    return (data['items'] as List? ?? const [])
+        .whereType<Map>()
+        .map(
+          (e) => WeeklyReviewedHistoryItemModel.fromJson(
+            Map<String, dynamic>.from(e),
+          ),
+        )
+        .toList(growable: false);
+  }
+
+  Future<List<WeeklyHybridHistoryItemModel>> fetchHybridHistory({
+    String periodType = '',
+    String sector = '',
+    int limit = 24,
+  }) async {
+    final resp = await http.get(
+      _uri('weekly-reports/hybrid/history', {
+        if (periodType.trim().isNotEmpty) 'periodType': periodType.trim(),
+        if (sector.trim().isNotEmpty) 'sector': sector.trim(),
+        'limit': '$limit',
+      }),
+      headers: _headers,
+    );
+    final data = Map<String, dynamic>.from(_unwrap(resp) as Map);
+    return (data['items'] as List? ?? const [])
+        .whereType<Map>()
+        .map(
+          (e) => WeeklyHybridHistoryItemModel.fromJson(
+            Map<String, dynamic>.from(e),
+          ),
+        )
+        .toList(growable: false);
   }
 
   Future<List<WeeklyReportModel>> fetchPendingReviews() async {

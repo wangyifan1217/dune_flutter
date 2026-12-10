@@ -635,3 +635,132 @@ class WeeklyHybridReportModel {
     );
   }
 }
+
+class WeeklyReportHistoryItemModel {
+  const WeeklyReportHistoryItemModel({
+    required this.id,
+    required this.periodType,
+    required this.periodStart,
+    required this.periodEnd,
+    required this.sector,
+    required this.status,
+    required this.summary,
+    required this.highlights,
+    required this.risks,
+    required this.nextPlan,
+    required this.itemCount,
+    required this.updatedAt,
+  });
+
+  final int id;
+  final String periodType;
+  final String periodStart;
+  final String periodEnd;
+  final String sector;
+  final String status;
+  final String summary;
+  final String highlights;
+  final String risks;
+  final String nextPlan;
+  final int itemCount;
+  final String updatedAt;
+
+  factory WeeklyReportHistoryItemModel.fromJson(Map<String, dynamic> json) {
+    return WeeklyReportHistoryItemModel(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      periodType: '${json['periodType'] ?? 'week'}',
+      periodStart: '${json['periodStart'] ?? ''}',
+      periodEnd: '${json['periodEnd'] ?? ''}',
+      sector: '${json['sector'] ?? ''}',
+      status: '${json['status'] ?? 'draft'}',
+      summary: '${json['summary'] ?? ''}',
+      highlights: '${json['highlights'] ?? ''}',
+      risks: '${json['risks'] ?? ''}',
+      nextPlan: '${json['nextPlan'] ?? ''}',
+      itemCount: (json['itemCount'] as num?)?.toInt() ?? 0,
+      updatedAt: '${json['updatedAt'] ?? ''}',
+    );
+  }
+}
+
+class WeeklyReviewedHistoryItemModel {
+  const WeeklyReviewedHistoryItemModel({
+    required this.reportId,
+    required this.periodStart,
+    required this.periodEnd,
+    required this.sector,
+    required this.authorName,
+    required this.reportStatus,
+    required this.action,
+    required this.comment,
+    required this.reviewedAt,
+    required this.summary,
+  });
+
+  final int reportId;
+  final String periodStart;
+  final String periodEnd;
+  final String sector;
+  final String authorName;
+  final String reportStatus;
+  final String action;
+  final String comment;
+  final String reviewedAt;
+  final String summary;
+
+  factory WeeklyReviewedHistoryItemModel.fromJson(Map<String, dynamic> json) {
+    return WeeklyReviewedHistoryItemModel(
+      reportId: (json['reportId'] as num?)?.toInt() ?? 0,
+      periodStart: '${json['periodStart'] ?? ''}',
+      periodEnd: '${json['periodEnd'] ?? ''}',
+      sector: '${json['sector'] ?? ''}',
+      authorName: '${json['authorName'] ?? ''}',
+      reportStatus: '${json['reportStatus'] ?? ''}',
+      action: '${json['action'] ?? ''}',
+      comment: '${json['comment'] ?? ''}',
+      reviewedAt: '${json['reviewedAt'] ?? ''}',
+      summary: '${json['summary'] ?? ''}',
+    );
+  }
+}
+
+class WeeklyHybridHistoryItemModel {
+  const WeeklyHybridHistoryItemModel({
+    required this.periodType,
+    required this.periodStart,
+    required this.periodEnd,
+    required this.label,
+    required this.sector,
+    required this.status,
+    required this.generatedBy,
+    required this.projectCount,
+    required this.summaryText,
+    required this.updatedAt,
+  });
+
+  final String periodType;
+  final String periodStart;
+  final String periodEnd;
+  final String label;
+  final String sector;
+  final String status;
+  final String generatedBy;
+  final int projectCount;
+  final String summaryText;
+  final String updatedAt;
+
+  factory WeeklyHybridHistoryItemModel.fromJson(Map<String, dynamic> json) {
+    return WeeklyHybridHistoryItemModel(
+      periodType: '${json['periodType'] ?? 'week'}',
+      periodStart: '${json['periodStart'] ?? ''}',
+      periodEnd: '${json['periodEnd'] ?? ''}',
+      label: '${json['label'] ?? ''}',
+      sector: '${json['sector'] ?? ''}',
+      status: '${json['status'] ?? 'DRAFT'}',
+      generatedBy: '${json['generatedBy'] ?? 'ai'}',
+      projectCount: (json['projectCount'] as num?)?.toInt() ?? 0,
+      summaryText: '${json['summaryText'] ?? ''}',
+      updatedAt: '${json['updatedAt'] ?? ''}',
+    );
+  }
+}

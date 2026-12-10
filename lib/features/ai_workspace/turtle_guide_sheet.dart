@@ -123,8 +123,9 @@ class _TurtleGuideSurface extends StatelessWidget {
                   ),
                   alignment: Alignment.center,
                   child: TurtleLogoMark(
-                    width: 24,
-                    height: 15,
+                    width: 26,
+                    height: 26,
+                    variant: TurtleLogoVariant.inner,
                     color: isDark ? Colors.white : const Color(0xFF2B2440),
                   ),
                 ),

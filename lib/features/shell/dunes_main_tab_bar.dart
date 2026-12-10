@@ -402,7 +402,7 @@ class _DunesMainTabBarState extends State<DunesMainTabBar> {
   Widget _buildAiButton({required bool isDark}) {
     final orbGlassTint = isDark
         ? const Color(0xFF232234).withValues(alpha: 0.68)
-        : const Color(0xFFFAF9FE).withValues(alpha: 0.70);
+        : Colors.white;
     final orbShadows = isDark
         ? const [
             BoxShadow(
@@ -469,11 +469,12 @@ class _DunesMainTabBarState extends State<DunesMainTabBar> {
                           child: ExcludeSemantics(
                             child: Center(
                               child: TurtleLogoMark(
-                                width: 36,
-                                height: 22,
+                                width: 42,
+                                height: 42,
+                                rawOriginal: !isDark,
                                 color: isDark
                                     ? Colors.white
-                                    : const Color(0xFF1D1D1F),
+                                    : const Color(0xFF111113),
                               ),
                             ),
                           ),
@@ -627,7 +628,7 @@ class _DunesMainTabBarState extends State<DunesMainTabBar> {
     final badgeBorder = isDark
         ? const Color(0xFFB69BFF).withValues(alpha: 0.24)
         : const Color(0xFF7B5CD8).withValues(alpha: 0.20);
-    final logoColor = isDark ? Colors.white : const Color(0xFF2B2440);
+    final logoColor = isDark ? Colors.white : const Color(0xFF111113);
     return Tooltip(
       message: thinking ? 'Turtle · 工作中' : 'Turtle',
       child: InkWell(
@@ -644,14 +645,14 @@ class _DunesMainTabBarState extends State<DunesMainTabBar> {
               button: true,
               label: thinking ? 'Turtle，正在后台处理任务' : 'Turtle',
               child: SizedBox.square(
-                dimension: 40,
+                dimension: 44,
                 child: Stack(
                   clipBehavior: Clip.none,
                   alignment: Alignment.center,
                   children: [
                     Container(
-                      width: 38,
-                      height: 38,
+                      width: 42,
+                      height: 42,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         color: badgeBg,
@@ -666,10 +667,12 @@ class _DunesMainTabBarState extends State<DunesMainTabBar> {
                           ),
                         ],
                       ),
+                      clipBehavior: Clip.antiAlias,
                       alignment: Alignment.center,
                       child: TurtleLogoMark(
-                        width: 24,
-                        height: 15,
+                        width: 34,
+                        height: 34,
+                        rawOriginal: !isDark,
                         color: logoColor,
                       ),
                     ),

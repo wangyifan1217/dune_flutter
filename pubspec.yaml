@@ -127,6 +127,9 @@ flutter:
   uses-material-design: true
   assets:
     - assets/turtle/turtle.svg
+    - assets/turtle/turtle_outer.png
+    - assets/turtle/turtle_inner.png
+    - assets/turtle/turtle_hatch.gif
     - assets/kelivo/list.svg
     - assets/images/im_eggs/
     - assets/images/app_logo.png

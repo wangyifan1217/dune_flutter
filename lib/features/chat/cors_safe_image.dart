@@ -10,6 +10,7 @@ Widget buildCorsSafeImage({
   required BoxFit fit,
   /// Web 的 HtmlElementView 会吃掉点击；气泡等需要外层 GestureDetector 时打开。
   bool hitTestOverlay = false,
+  VoidCallback? onError,
 }) {
   return buildCorsSafeImageImpl(
     url: url,
@@ -17,5 +18,6 @@ Widget buildCorsSafeImage({
     height: height,
     fit: fit,
     hitTestOverlay: hitTestOverlay,
+    onError: onError,
   );
 }

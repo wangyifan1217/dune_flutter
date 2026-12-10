@@ -358,14 +358,24 @@ void main() {
     expect(find.byKey(const ValueKey('lh-intraday-bucket-card')), findsOneWidget);
     expect(find.text('今日 09:00–10:00'), findsOneWidget);
     expect(find.textContaining('本时段盈利'), findsOneWidget);
-    expect(find.textContaining('昨日同时段'), findsOneWidget);
+    // 对比小框：上一时段（08:00–09:00）没有快照就不比；昨日同时段、累计较昨日同刻都在
+    expect(find.text('较上一时段'), findsNothing);
+    expect(find.text('较昨日同时段'), findsOneWidget);
+    expect(find.text('昨日 09:00–10:00 +1.80万'), findsOneWidget);
+    expect(find.text('累计较昨日同刻'), findsOneWidget);
+    expect(find.text('昨日 09:00 累计 1.80万'), findsOneWidget);
+    expect(find.text('+0.20万 ▲11%'), findsNWidgets(2));
     // 换到 15:00–16:00（含最新快照，标「截至」）
     await tester.tapAt(Offset(xOf(930), box.top + 80));
     await tester.pumpAndSettle();
     expect(find.text('今日 15:00–16:00'), findsOneWidget);
     expect(find.text('截至 15:12'), findsOneWidget);
     // 还没走完的时段：昨日只比到同一时刻（15:00 前最后 18000 → 15:00 的 61500），不拿整段比
-    expect(find.textContaining('昨日同时段 +4.35万'), findsOneWidget);
+    expect(find.text('昨日 15:00–15:12 +4.35万'), findsOneWidget);
+    expect(find.text('+1.00万 ▲23%'), findsOneWidget);
+    // 累计：今天 15:12 的 7.35万 vs 昨日 15:00 的 6.15万（≥10% 不留小数）
+    expect(find.text('昨日 15:00 累计 6.15万'), findsOneWidget);
+    expect(find.text('+1.20万 ▲20%'), findsOneWidget);
     // 再点同一根收起
     await tester.tapAt(Offset(xOf(930), box.top + 80));
     await tester.pumpAndSettle();
@@ -374,6 +384,55 @@ void main() {
     await tester.tapAt(Offset(xOf(1300), box.top + 80));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('lh-intraday-bucket-card')), findsNothing);
+  });
+
+  testWidgets('往前某一天：卡片三种对比（较上一时段 / 较前一日同时段 / 累计较前一日同刻）', (tester) async {
+    final past = LhIntradayData.fromJson({
+      'available': true,
+      'date': '2026-11-22',
+      'today': [
+        {'at': '09:50', 'minute': 590, 'profit': 4000},
+        {'at': '10:30', 'minute': 630, 'profit': 10000},
+        {'at': '11:30', 'minute': 690, 'profit': 25000},
+        {'at': '23:50', 'minute': 1430, 'profit': 60000},
+      ],
+      'prev': [
+        {'at': '09:50', 'minute': 590, 'profit': 3000},
+        {'at': '10:30', 'minute': 630, 'profit': 10000},
+        {'at': '11:40', 'minute': 700, 'profit': 20000},
+        {'at': '23:50', 'minute': 1430, 'profit': 50000},
+      ],
+    });
+    await pump(tester, selected: -1, value: 60000, customData: past);
+    final box = tester.getRect(find.byKey(const ValueKey('lh-intraday-minute-chart')));
+    await tester.tapAt(Offset(box.left + 36 + (box.width - 44) * (700 / 1440), box.top + 80));
+    await tester.pumpAndSettle();
+    expect(find.text('11/22 11:00–12:00'), findsOneWidget);
+    expect(find.byKey(const ValueKey('lh-intraday-bucket-compare')), findsOneWidget);
+    // ① 较上一时段：本段 15000 vs 10:00–11:00 的 6000
+    expect(find.text('较上一时段'), findsOneWidget);
+    expect(find.text('10:00–11:00 +0.60万'), findsOneWidget);
+    expect(find.text('+0.90万 ▲150%'), findsOneWidget);
+    // ② 较前一日同时段：15000 vs 前一日 11:00–12:00 的 10000
+    expect(find.text('较前一日同时段'), findsOneWidget);
+    expect(find.text('11/21 11:00–12:00 +1.00万'), findsOneWidget);
+    expect(find.text('+0.50万 ▲50%'), findsOneWidget);
+    // ③ 累计较前一日同刻：11:30 的 25000 vs 前一日 11:30 前最后一次（10:30 的 10000）
+    expect(find.text('累计较前一日同刻'), findsOneWidget);
+    expect(find.text('11/21 10:30 累计 1.00万'), findsOneWidget);
+    expect(find.text('+1.50万 ▲150%'), findsOneWidget);
+  });
+
+  testWidgets('上一根柱没有快照时不比「较上一时段」', (tester) async {
+    await pump(tester, clockMinute: 925);
+    final box = tester.getRect(find.byKey(const ValueKey('lh-intraday-minute-chart')));
+    // 3 小时：点 15:00–18:00，上一根 12:00–15:00 没有快照，不出「较上一时段」
+    await tester.tap(find.text('3小时'));
+    await tester.pumpAndSettle();
+    await tester.tapAt(Offset(box.left + 36 + (box.width - 44) * (930 / 1440), box.top + 80));
+    await tester.pumpAndSettle();
+    expect(find.text('今日 15:00–18:00'), findsOneWidget);
+    expect(find.text('较上一时段'), findsNothing);
   });
 
   testWidgets('切粒度：3 小时一根柱，卡片时段跟着变，图例写粒度', (tester) async {

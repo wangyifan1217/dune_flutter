@@ -1787,6 +1787,8 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
             // 今天还没走完的时段：前一日只比到同一时刻，不拿整段比半段。
             upTo: isToday && b.endMinute > dayPts.last.minute ? dayPts.last.minute : null,
           ),
+          lastBucket: selBucket > 0 ? increments[selBucket - 1] : null,
+          prevCumPt: selPrev,
           endPt: endIdx == null ? null : dayPts[endIdx],
           lastPt: dayPts.last,
           showBreakdown: wantBreakdown,
@@ -1939,6 +1941,8 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
     required int bucketIndex,
     required LhIntradayBucket bucket,
     required double? prevDelta,
+    required LhIntradayBucket? lastBucket,
+    required _Pt? prevCumPt,
     required _Pt? endPt,
     required _Pt lastPt,
     required bool showBreakdown,
@@ -2006,23 +2010,77 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
           ..add(const SizedBox(height: 2))
           ..add(Text(parts.join(' · '), style: s(11, ink2)));
       }
+      // 2026-12-10 · 三种对比收进一个浅底小框：每行「对比名 … 差额 涨跌%」，下面一行小字写拿谁比（紫色）。
+      final cmp = <Widget>[];
+      void addCmp(String label, String base, double diff, double baseValue) {
+        final pct = baseValue.abs() >= 1 ? diff / baseValue.abs() * 100 : null;
+        cmp.add(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: s(11, ink, w: FontWeight.w600)),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    '${_signed(_diff(diff), diff)}${pct == null ? '' : ' ${lhMomText(pct)}'}',
+                    style: s(11, diff >= 0 ? red : green, w: FontWeight.w700),
+                  ),
+                ],
+              ),
+              Text(base, maxLines: 1, overflow: TextOverflow.ellipsis, style: s(10, _c(_kPrevDash))),
+            ],
+          ),
+        );
+      }
+
+      // ① 较上一时段：上一根柱有快照、且不是跨断档的汇总柱才比。
+      final lb = lastBucket;
+      final ld = lb?.delta;
+      if (lb != null && ld != null && !lb.gapCarry) {
+        final lbEnd = lb.endMinute >= 1440 ? '24:00' : _hhmm(lb.endMinute);
+        addCmp(
+          '较上一时段',
+          '${_hhmm(lb.startMinute)}–$lbEnd${inProgress ? ' 整段' : ''} ${_signed(_diff(ld), ld)}',
+          delta - ld,
+          ld,
+        );
+      }
+      // ② 较前一日同时段：今天没走完的时段只比到同一时刻（见 _prevSameDelta）。
       final pd = prevDelta;
       if (pd != null) {
-        final diff = delta - pd;
-        final pct = pd.abs() >= 1 ? diff / pd.abs() * 100 : null;
+        final prevTag = isToday ? '昨日' : _md(day.date.subtract(const Duration(days: 1)));
+        final prevRange = inProgress ? '${_hhmm(bucket.startMinute)}–$lastAt' : range;
+        addCmp('较$prevWord同时段', '$prevTag $prevRange ${_signed(_diff(pd), pd)}', delta - pd, pd);
+      }
+      // ③ 累计较前一日同刻：时段末那次快照的累计 vs 前一日同一时刻（含）最近一次快照的累计。
+      final pc = prevCumPt;
+      final ec = endPt;
+      if (pc != null && ec != null) {
+        final prevTag = isToday ? '昨日' : _md(day.date.subtract(const Duration(days: 1)));
+        final at = pc.at.isEmpty ? _hhmm(pc.minute) : pc.at;
+        addCmp('累计较$prevWord同刻', '$prevTag $at 累计 ${_withUnit(pc.v)}', ec.v - pc.v, pc.v);
+      }
+      if (cmp.isNotEmpty) {
         children
-          ..add(const SizedBox(height: 2))
+          ..add(const SizedBox(height: 6))
           ..add(
-            Text.rich(
-              TextSpan(
+            Container(
+              key: const ValueKey('lh-intraday-bucket-compare'),
+              padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+              decoration: BoxDecoration(
+                color: _c(const Color(0xFFF7F5FC), role: DunesColorRole.surface),
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  TextSpan(text: '$prevWord同时段 ', style: s(11, ink2)),
-                  TextSpan(text: _signed(_diff(pd), pd), style: s(11, _c(_kPrevDash), w: FontWeight.w600)),
-                  if (pct != null)
-                    TextSpan(
-                      text: '  ${lhMomText(pct)}',
-                      style: s(11, diff >= 0 ? red : green, w: FontWeight.w600),
-                    ),
+                  for (var i = 0; i < cmp.length; i++) ...[
+                    if (i > 0) const SizedBox(height: 5),
+                    cmp[i],
+                  ],
                 ],
               ),
             ),

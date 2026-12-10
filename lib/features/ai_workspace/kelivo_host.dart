@@ -109,13 +109,11 @@ class _KelivoHostPageState extends State<KelivoHostPage>
     with SingleTickerProviderStateMixin {
   /// 每次 App 会话仅首次进入 Turtle 时播放破壳过场动画，后续进出直接进入。
   static bool _hasShownLaunchSplash = false;
-  static const Duration _kHatchGifDuration = Duration(milliseconds: 1820);
-  static const Duration _kWorkspaceMountDelay = Duration(milliseconds: 650);
+  static const Duration _kHatchGifDuration = Duration(milliseconds: 1800);
 
   late final Future<Directory> _directoryFuture = _directory();
   late final AnimationController _revealController;
   Timer? _minSplashTimer;
-  Timer? _workspaceMountTimer;
   bool _runtimeReady = false;
   bool _workspaceMountReady = false;
   bool _minSplashElapsed = false;
@@ -157,7 +155,6 @@ class _KelivoHostPageState extends State<KelivoHostPage>
 
   void _startSplashCycle() {
     _minSplashTimer?.cancel();
-    _workspaceMountTimer?.cancel();
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     if (reduceMotion || _hasShownLaunchSplash) {
       _workspaceMountReady = true;
@@ -170,10 +167,6 @@ class _KelivoHostPageState extends State<KelivoHostPage>
       _minSplashElapsed = false;
       _gifTimerStarted = false;
       // 兜底定时器：若 GIF 解码异常耗时，最多 3.5 秒后自动挂载并进入
-      _workspaceMountTimer = Timer(const Duration(milliseconds: 1200), () {
-        if (!mounted || _workspaceMountReady) return;
-        setState(() => _workspaceMountReady = true);
-      });
       _minSplashTimer = Timer(
         const Duration(milliseconds: 3500),
         _finishGifSplash,
@@ -185,12 +178,7 @@ class _KelivoHostPageState extends State<KelivoHostPage>
     if (_gifTimerStarted || _minSplashElapsed || !mounted) return;
     _gifTimerStarted = true;
     _minSplashTimer?.cancel();
-    _workspaceMountTimer?.cancel();
-    // GIF 首帧上屏并顺滑播放 650ms 后在后台预挂载工作区，这样 GIF 1820ms 播完时工作区刚好就绪，无需额外等待
-    _workspaceMountTimer = Timer(_kWorkspaceMountDelay, () {
-      if (!mounted || _workspaceMountReady) return;
-      setState(() => _workspaceMountReady = true);
-    });
+    // 完整播完 1800ms 破壳动作后再挂载工作区，避免中途同步初始化卡住 GIF 最后几帧
     _minSplashTimer = Timer(_kHatchGifDuration, _finishGifSplash);
   }
 
@@ -205,7 +193,6 @@ class _KelivoHostPageState extends State<KelivoHostPage>
 
   void _replayLaunchSplash() {
     _minSplashTimer?.cancel();
-    _workspaceMountTimer?.cancel();
     // 已播放过首次过场动画后，再次进入直接直达工作区，不再重复等待。
     if (_hasShownLaunchSplash || MediaQuery.disableAnimationsOf(context)) {
       _workspaceMountReady = true;
@@ -224,10 +211,6 @@ class _KelivoHostPageState extends State<KelivoHostPage>
       _minSplashElapsed = false;
       _gifTimerStarted = false;
     });
-    _workspaceMountTimer = Timer(const Duration(milliseconds: 1200), () {
-      if (!mounted || _workspaceMountReady) return;
-      setState(() => _workspaceMountReady = true);
-    });
     _minSplashTimer = Timer(
       const Duration(milliseconds: 3500),
       _finishGifSplash,
@@ -237,7 +220,6 @@ class _KelivoHostPageState extends State<KelivoHostPage>
   @override
   void dispose() {
     _minSplashTimer?.cancel();
-    _workspaceMountTimer?.cancel();
     _revealController.dispose();
     super.dispose();
   }
@@ -306,7 +288,7 @@ class _KelivoHostPageState extends State<KelivoHostPage>
             return const Scaffold(body: Center(child: Text('无法打开 AI 工作区')));
           }
 
-          // GIF 先顺滑播完前 650ms 再后台预挂载工作区，避免首帧卡顿且 1820ms 动作结束即刻直进
+          // 完整播完破壳 GIF 后再挂载重型工作区，保证动画全程不被主线程初始化卡住
           final workspace = (!snapshot.hasData || !_workspaceMountReady)
               ? const SizedBox.shrink()
               : KelivoEmbeddedView(

@@ -109,7 +109,7 @@ class _KelivoHostPageState extends State<KelivoHostPage>
     with SingleTickerProviderStateMixin {
   /// 每次 App 会话仅首次进入 Turtle 时播放破壳过场动画，后续进出直接进入。
   static bool _hasShownLaunchSplash = false;
-  static const Duration _kHatchGifDuration = Duration(milliseconds: 3000);
+  static const Duration _kHatchGifDuration = Duration(milliseconds: 1800);
 
   late final Future<Directory> _directoryFuture = _directory();
   late final AnimationController _revealController;
@@ -139,6 +139,7 @@ class _KelivoHostPageState extends State<KelivoHostPage>
     super.didChangeDependencies();
     if (_reduceMotionChecked) return;
     _reduceMotionChecked = true;
+    precacheImage(const AssetImage(kTurtleLogoHatchAsset), context);
     _startSplashCycle();
   }
 
@@ -802,49 +803,55 @@ class _TurtleLaunchSplashState extends State<_TurtleLaunchSplash>
                           ),
                         ),
                         if (!reduceMotion) ...[
-                          _PulseRing(
-                            progress: v,
-                            color: DunesColors.brandPurple,
-                            isDark: isDark,
+                          RepaintBoundary(
+                            child: _PulseRing(
+                              progress: v,
+                              color: DunesColors.brandPurple,
+                              isDark: isDark,
+                            ),
                           ),
-                          _PulseRing(
-                            progress: (v + 0.5) % 1.0,
-                            color: DunesColors.brandPurple,
-                            isDark: isDark,
+                          RepaintBoundary(
+                            child: _PulseRing(
+                              progress: (v + 0.5) % 1.0,
+                              color: DunesColors.brandPurple,
+                              isDark: isDark,
+                            ),
                           ),
                         ],
-                        Transform.scale(
-                          scale: 0.90 + 0.10 * introT,
-                          child: Container(
-                            width: 164,
-                            height: 164,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: isDark
-                                  ? const Color(0xFF211C38)
-                                  : Colors.white,
-                              border: Border.all(
-                                color: DunesColors.brandPurple.withValues(
-                                  alpha: isDark ? 0.28 : 0.14,
-                                ),
-                                width: 1.2,
-                              ),
-                              boxShadow: [
-                                BoxShadow(
+                        RepaintBoundary(
+                          child: Transform.scale(
+                            scale: 0.90 + 0.10 * introT,
+                            child: Container(
+                              width: 164,
+                              height: 164,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: isDark
+                                    ? const Color(0xFF211C38)
+                                    : Colors.white,
+                                border: Border.all(
                                   color: DunesColors.brandPurple.withValues(
-                                    alpha: isDark ? 0.28 : 0.12,
+                                    alpha: isDark ? 0.28 : 0.14,
                                   ),
-                                  blurRadius: 28,
-                                  spreadRadius: 2,
+                                  width: 1.2,
                                 ),
-                              ],
-                            ),
-                            clipBehavior: Clip.antiAlias,
-                            alignment: Alignment.center,
-                            child: OverflowBox(
-                              maxWidth: 260,
-                              maxHeight: 150,
-                              child: child!,
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: DunesColors.brandPurple.withValues(
+                                      alpha: isDark ? 0.28 : 0.12,
+                                    ),
+                                    blurRadius: 28,
+                                    spreadRadius: 2,
+                                  ),
+                                ],
+                              ),
+                              clipBehavior: Clip.antiAlias,
+                              alignment: Alignment.center,
+                              child: OverflowBox(
+                                maxWidth: 260,
+                                maxHeight: 150,
+                                child: child!,
+                              ),
                             ),
                           ),
                         ),

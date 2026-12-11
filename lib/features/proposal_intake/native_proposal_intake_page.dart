@@ -14,6 +14,7 @@ import '../../core/navigation/navigation_controller.dart';
 import '../../core/platform/desktop_features.dart';
 import '../../core/theme/dunes_theme.dart';
 import '../../core/util/friendly_error.dart';
+import '../ai_workspace/turtle_bridge.dart';
 import '../auth/auth_session.dart';
 import '../chat/file_download.dart' as file_dl;
 import '../tasks/native_task_home_pane.dart';
@@ -681,6 +682,7 @@ class _NativeProposalIntakePageState extends State<NativeProposalIntakePage> {
         status: row.status,
         code: row.code,
         submitterName: row.initiatorDisplayName(_people),
+        kind: row.kind,
       ),
     );
   }
@@ -9966,6 +9968,7 @@ class _ProposalIntakeFormState extends State<ProposalIntakeForm> {
         status: _row.status,
         code: _row.code,
         submitterName: _row.initiatorDisplayName(widget.people),
+        kind: _row.kind,
       );
       await forwardApprovalToConversation(
         context: context,
@@ -11761,6 +11764,25 @@ class _ProposalIntakeFormState extends State<ProposalIntakeForm> {
           danger: true,
         ),
       ],
+      if (_row.id > 0 && widget.session.effectiveTurtleAccess)
+        (
+          label: 'Turtle 辅审对标',
+          onPressed: () {
+            final title = _row.title.trim().isEmpty
+                ? '提案 #${_row.id}'
+                : _row.title.trim();
+            TurtleBridge.instance.ask(
+              context,
+              TurtleContextRequest(
+                source: 'proposal',
+                title: '提案辅审 · $title',
+                prompt:
+                    '【沙丘提案上下文】\n提案标题：$title\n提案 ID：${_row.id}\n当前状态：${_row.status}\n\n请调用 dunes_proposal_detail(proposal_id: ${_row.id}) 获取完整报价、成本、毛利与 SLA 状态，并结合沙丘知识库历史同类案例做对标分析：1）标出异常成本项或毛利风险；2）检查是否有超时或待补材料；3）如需压力测试或催办，可切换 grill-me 或生成催办确认卡片。',
+              ),
+            );
+          },
+          danger: false,
+        ),
       // 归档 Excel 一期先屏蔽：没跑 V315 时读 revision 会让提案页报错。
       if (kProposalIntakeArchiveExportEnabled && _row.id > 0)
         (

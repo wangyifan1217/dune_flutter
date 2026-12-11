@@ -276,7 +276,13 @@ class _ProposalIntakeOverlayHostState
           ),
           Expanded(
             child: Text(
-              fromApproval ? '返回审批' : '协作提案',
+              fromApproval
+                  ? '返回审批'
+                  : (_row != null
+                        ? (proposalIntakeIsPurchase(_row!.kind)
+                              ? '采购提案'
+                              : '销售提案')
+                        : '业务提案'),
               style: const TextStyle(fontWeight: FontWeight.w700),
             ),
           ),

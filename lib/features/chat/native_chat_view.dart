@@ -28,6 +28,8 @@ import '../../core/util/friendly_error.dart';
 import '../../core/util/native_permissions.dart';
 import '../../core/widgets/cached_network_image.dart';
 import '../am_sso/am_sso_service.dart';
+import '../ai_workspace/turtle_bridge.dart';
+import '../ai_workspace/turtle_nudge_strip.dart';
 import '../auth/auth_session.dart';
 import '../contacts/contact_service.dart';
 import '../meeting/meeting_live_controller.dart';
@@ -44,6 +46,9 @@ import '../conversation/inbox_format.dart';
 import '../conversation/inbox_widgets.dart' show WorkgroupTag;
 import '../desktop/windows_desktop_tray.dart';
 import '../drive/chat_save_to_drive.dart';
+import '../docs/native_docs_page.dart';
+import '../docs/native_office_editor_page.dart';
+import '../docs/office_doc_chat_share.dart';
 import '../kb/kb_chat_share.dart';
 import '../kb/kb_document_coordinator.dart';
 import '../kb/native_kb_service.dart';
@@ -778,6 +783,7 @@ class _NativeChatViewState extends State<NativeChatView>
   final ConversationRealtimeDedup _realtimeDedup = ConversationRealtimeDedup();
   final ImagePicker _imagePicker = ImagePicker();
   final TextEditingController _inputController = TextEditingController();
+  late int _turtleEntryUnreadCount = widget.conversationHint?.unreadCount ?? 0;
   final FocusNode _inputFocusNode = FocusNode();
   final ScrollController _scrollController = ScrollController();
 
@@ -2341,7 +2347,7 @@ class _NativeChatViewState extends State<NativeChatView>
 
   bool get _mediaBusy => _uploading;
 
-  bool get _supportsDesktopFileDrop => !kIsWeb && isDesktopCommOnly;
+  bool get _supportsDesktopFileDrop => isDesktopCommOnly || kIsWeb;
 
   /// 列表是 reverse 的：离最旧一端还有距离，说明有消息滚到了标题栏下面。
   void _syncHeaderDivider(ScrollMetrics metrics) {
@@ -4539,7 +4545,7 @@ class _NativeChatViewState extends State<NativeChatView>
     required bool isImage,
     required String sourceLabel,
   }) {
-    if (!isDesktopCommOnly) return;
+    if (!isDesktopCommOnly && !kIsWeb) return;
     if (_desktopComposerAttachments.length >= _maxDesktopComposerAttachments) {
       _showToast('一次最多添加 $_maxDesktopComposerAttachments 个附件');
       return;
@@ -5431,15 +5437,16 @@ class _NativeChatViewState extends State<NativeChatView>
             if (ok) accessed.add(bookmark);
           } catch (_) {}
         }
-        files.add(XFile(item.path, name: item.name));
+        files.add(item);
       }
       if (files.isEmpty) {
         _showToast('请拖入文件或图片（不支持文件夹）');
         return;
       }
-      if (ChatDesktopFileDragSession.shouldIgnoreChatDrop(
-        files.map((f) => f.path),
-      )) {
+      if (!kIsWeb &&
+          ChatDesktopFileDragSession.shouldIgnoreChatDrop(
+            files.map((f) => f.path),
+          )) {
         return;
       }
       const maxDrop = 20;
@@ -5447,7 +5454,6 @@ class _NativeChatViewState extends State<NativeChatView>
         _showToast('一次最多拖入 $maxDrop 个文件');
       }
       final toSend = files.take(maxDrop).toList();
-      final imageDrafts = <ChatImageDraft>[];
       for (var i = 0; i < toSend.length; i++) {
         if (!mounted || _conversation == null || _conversation!.dissolved) {
           return;
@@ -5456,35 +5462,59 @@ class _NativeChatViewState extends State<NativeChatView>
         final fileName = file.name.isNotEmpty
             ? file.name
             : file.path.replaceAll('\\', '/').split('/').last;
-        if (!_isChatImageFileName(fileName) &&
-            !isChatVideoXFile(file) &&
-            !isChatVideoFileName(fileName)) {
-          await _sendFileSource(
-            await ChatFileUploadSource.fromFile(file),
-            fileName: fileName,
-          );
+        final isImg = _isChatImageFileName(fileName);
+        final isVid = isChatVideoXFile(file) || isChatVideoFileName(fileName);
+        if (isVid) {
+          await _sendVideoXFile(file, sourceLabel: '拖入');
           continue;
         }
-        final bytes = await file.readAsBytes();
-        if (bytes.isEmpty) {
-          _showToast('$fileName 无法读取');
-          continue;
-        }
-        if (_isChatImageFileName(fileName)) {
+        if (isImg) {
+          final bytes = await file.readAsBytes();
+          if (bytes.isEmpty) {
+            _showToast('$fileName 无法读取');
+            continue;
+          }
           if (!_checkSizeLimit(bytes.length, _maxImageBytes, fileName)) {
             continue;
           }
-          imageDrafts.add(ChatImageDraft(bytes: bytes, fileName: fileName));
-        } else if (isChatVideoXFile(file) || isChatVideoFileName(fileName)) {
-          await _sendVideoXFile(file, sourceLabel: '拖入');
-        } else {
-          await _sendFileBytes(bytes, fileName: fileName);
+          _stageDesktopAttachment(
+            bytes: bytes,
+            fileName: fileName,
+            mimeType: file.mimeType ?? lookupMimeType(fileName) ?? 'image/jpeg',
+            isImage: true,
+            sourceLabel: '拖入',
+          );
+          continue;
         }
-      }
-      if (imageDrafts.isNotEmpty) {
-        final confirmed = await _confirmImageDrafts(imageDrafts);
-        if (confirmed != null && confirmed.isNotEmpty) {
-          await _emitPreparedImageDrafts(confirmed, sourceLabel: '拖入');
+        if (!kIsWeb) {
+          final uploadSource = await ChatFileUploadSource.fromFile(file);
+          _stageDesktopAttachment(
+            bytes: Uint8List(0),
+            uploadSource: uploadSource,
+            fileName: fileName,
+            mimeType:
+                file.mimeType ??
+                lookupMimeType(fileName) ??
+                'application/octet-stream',
+            isImage: false,
+            sourceLabel: '拖入',
+          );
+        } else {
+          final bytes = await file.readAsBytes();
+          if (bytes.isEmpty) {
+            _showToast('$fileName 无法读取');
+            continue;
+          }
+          _stageDesktopAttachment(
+            bytes: bytes,
+            fileName: fileName,
+            mimeType:
+                file.mimeType ??
+                lookupMimeType(fileName) ??
+                'application/octet-stream',
+            isImage: false,
+            sourceLabel: '拖入',
+          );
         }
       }
     } catch (e) {
@@ -6236,6 +6266,12 @@ class _NativeChatViewState extends State<NativeChatView>
           label: '引用',
           icon: Icons.format_quote_outlined,
         ),
+        if (widget.session.effectiveTurtleAccess)
+          const _MessageQuickAction(
+            id: 'ask_turtle',
+            label: '问 Turtle',
+            icon: Icons.auto_awesome_rounded,
+          ),
         const _MessageQuickAction(
           id: 'forward',
           label: '转发',
@@ -6331,6 +6367,29 @@ class _NativeChatViewState extends State<NativeChatView>
         break;
       case 'quote':
         _startQuote(m);
+        break;
+      case 'ask_turtle':
+        final conv = _conversation;
+        final convTitle = conv?.title.trim().isNotEmpty == true
+            ? conv!.title.trim()
+            : '当前会话';
+        final msgText = _messageCopyText(m).trim();
+        TurtleBridge.instance.ask(
+          context,
+          TurtleContextRequest(
+            source: 'im',
+            title: '消息助手 · ${m.senderName}',
+            prompt:
+                '【沙丘 IM 单条消息上下文】\n会话：$convTitle${conv != null ? ' (#${conv.id})' : ''}\n发送人：${m.senderName}\n消息内容：\n$msgText\n\n请帮我：1）快速提炼这条消息的核心诉求；2）如涉及具体待办，调用 dunes_task_create_draft 生成千机任务确认卡片；3）给出一版简明得体的回复（我可以直接点击「回填沙丘」填入当前聊天框）。',
+            onFillBack: (reply) {
+              if (!mounted) return;
+              _inputController.value = TextEditingValue(
+                text: reply,
+                selection: TextSelection.collapsed(offset: reply.length),
+              );
+            },
+          ),
+        );
         break;
       case 'forward':
         _forwardMessage(m);
@@ -7340,6 +7399,10 @@ class _NativeChatViewState extends State<NativeChatView>
                     onApproval: locked || _mediaBusy
                         ? () {}
                         : () => unawaited(_forwardApprovalToChat()),
+                    onCloudDoc:
+                        locked || _mediaBusy || widget.session.isExternalUser
+                        ? null
+                        : () => unawaited(_openCloudDocForChat()),
                     onAt: locked ? null : _pickAtMember,
                     onCreateTask: canCreateTask
                         ? () => unawaited(_createChatTask(assign: false))
@@ -7521,6 +7584,10 @@ class _NativeChatViewState extends State<NativeChatView>
                     onApproval: locked || _mediaBusy
                         ? () {}
                         : () => unawaited(_forwardApprovalToChat()),
+                    onCloudDoc:
+                        locked || _mediaBusy || widget.session.isExternalUser
+                        ? null
+                        : () => unawaited(_openCloudDocForChat()),
                     onAt: locked ? null : _pickAtMember,
                     onVideo: null,
                     onCreateTask: canCreateTask
@@ -8934,6 +9001,57 @@ class _NativeChatViewState extends State<NativeChatView>
     _showToast('无法打开审批详情', error: true);
   }
 
+  Future<void> _openCloudDocForChat() async {
+    final conv = _conversation;
+    if (conv == null) {
+      _showToast('会话未就绪', error: true);
+      return;
+    }
+    if (widget.session.isExternalUser) {
+      _showToast('外部用户无权访问内部云文档', error: true);
+      return;
+    }
+    if (_toolsOpen) {
+      setState(() => _toolsOpen = false);
+    }
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (routeCtx) => NativeDocsPage(
+          session: widget.session,
+          onBack: () => Navigator.of(routeCtx).pop(),
+          sendToChatLabel: '发到当前会话',
+          onSendToChat: (share) async {
+            await _service.sendText(
+              conv.id,
+              share.bodyText,
+              payload: share.toMessagePayload(),
+            );
+            if (mounted) _showToast('已发送云文档');
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openOfficeDocShare(OfficeDocChatShare share) async {
+    if (widget.session.isExternalUser) {
+      _showToast('外部用户无权访问内部云文档', error: true);
+      return;
+    }
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (routeCtx) => NativeOfficeEditorPage(
+          session: widget.session,
+          itemId: share.itemId,
+          fileName: share.displayName,
+          mimeType: share.mimeType,
+          sizeBytes: share.sizeBytes,
+          onBack: () => Navigator.of(routeCtx).pop(),
+        ),
+      ),
+    );
+  }
+
   void _openTaskShare(TaskChatShare share) {
     final open = widget.onOpenTaskShare;
     if (open != null) {
@@ -10141,7 +10259,7 @@ class _NativeChatViewState extends State<NativeChatView>
         brandLabel: approvalShare.isFundingProposal
             ? '资金提案'
             : approvalShare.isProposalIntake
-            ? '协作提案'
+            ? approvalShare.proposalBrandLabel
             : '沙丘审批',
         subtitleMaxLines:
             approvalShare.isProposalIntake || approvalShare.isFundingProposal
@@ -10166,6 +10284,25 @@ class _NativeChatViewState extends State<NativeChatView>
             ? (details) =>
                   _onMessageActions(m, mine, anchor: details.globalPosition)
             : null,
+      );
+    }
+    final officeDoc = OfficeDocChatShare.fromPayload(m.payload);
+    if (officeDoc != null && kind == 'TEXT') {
+      return _wrapQuotedContent(
+        m,
+        mine,
+        ChatOfficeDocCard(
+          share: officeDoc,
+          onTap: () => unawaited(_openOfficeDocShare(officeDoc)),
+          onLongPressStart: _messageMultiSelectMode
+              ? null
+              : (details) =>
+                    _onMessageActions(m, mine, anchor: details.globalPosition),
+          onSecondaryTapDown: isDesktopCommOnly && !_messageMultiSelectMode
+              ? (details) =>
+                    _onMessageActions(m, mine, anchor: details.globalPosition)
+              : null,
+        ),
       );
     }
     final quote = ChatMessageQuote.fromPayload(m.payload);
@@ -11739,6 +11876,9 @@ class _NativeChatViewState extends State<NativeChatView>
           onDragEntered: (_) {
             if (!_fileDropHovering) setState(() => _fileDropHovering = true);
           },
+          onDragUpdated: (_) {
+            if (!_fileDropHovering) setState(() => _fileDropHovering = true);
+          },
           onDragExited: (_) {
             if (_fileDropHovering) setState(() => _fileDropHovering = false);
           },
@@ -11855,6 +11995,67 @@ class _NativeChatViewState extends State<NativeChatView>
                                       ),
                                     ),
                                   ),
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 4),
+                                  child: TurtleAskButton(
+                                    label: '问 Turtle',
+                                    compact: true,
+                                    tooltip: '带入本会话近期聊天记录交给 Turtle 总结、提炼待办或拟回复',
+                                    onTap: () {
+                                      final recent = _messages
+                                          .where(
+                                            (m) => m.bodyText.trim().isNotEmpty,
+                                          )
+                                          .toList();
+                                      final tail = recent.length > 20
+                                          ? recent.sublist(recent.length - 20)
+                                          : recent;
+                                      final buf = StringBuffer()
+                                        ..writeln('【沙丘 IM 会话上下文】')
+                                        ..writeln('会话名称：$title')
+                                        ..writeln('会话 ID：${conv.id}')
+                                        ..writeln(
+                                          '类型：${conv.isGroup ? '群聊' : '单聊'}',
+                                        );
+                                      if (tail.isNotEmpty) {
+                                        buf.writeln('最近 ${tail.length} 条消息：');
+                                        for (final m in tail) {
+                                          final text = m.bodyText
+                                              .replaceAll('\n', ' ')
+                                              .trim();
+                                          final clipped = text.length > 140
+                                              ? '${text.substring(0, 140)}…'
+                                              : text;
+                                          buf.writeln(
+                                            '- ${m.senderName}: $clipped',
+                                          );
+                                        }
+                                      }
+                                      buf.writeln(
+                                        '\n请帮我：1）快速总结当前讨论要点与结论；2）提炼明确待办（如需建千机任务可调用 dunes_task_create_draft）；3）给出一版得体的回复建议（如需直接发送可调用 dunes_im_send_draft 发往会话 ${conv.id}）。',
+                                      );
+                                      TurtleBridge.instance.ask(
+                                        context,
+                                        TurtleContextRequest(
+                                          source: 'im',
+                                          title: 'IM 助手 · $title',
+                                          prompt: buf.toString(),
+                                          onFillBack: (reply) {
+                                            if (!mounted) return;
+                                            _inputController.value =
+                                                TextEditingValue(
+                                              text: reply,
+                                              selection:
+                                                  TextSelection.collapsed(
+                                                offset: reply.length,
+                                              ),
+                                            );
+                                          },
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ),
                                 // 私聊：三点进资料（历史/免打扰/置顶在资料页）
                                 if (_isPrivate && widget.onOpenProfile != null)
                                   IconButton(
@@ -11874,6 +12075,56 @@ class _NativeChatViewState extends State<NativeChatView>
                             ),
                           if (!selecting && !isDesktopCommOnly)
                             _buildScrollAwareHeaderDivider(),
+                          if (!selecting &&
+                              conv.isGroup &&
+                              (_turtleEntryUnreadCount >= 15 ||
+                                  conv.unreadCount >= 15) &&
+                              widget.session.effectiveTurtleAccess &&
+                              !widget.session.isExternalUser)
+                            TurtleNudgeStrip(
+                              message:
+                                  '本群有 ${_turtleEntryUnreadCount >= conv.unreadCount ? _turtleEntryUnreadCount : conv.unreadCount} 条未读，10 秒帮你划重点？',
+                              actionLabel: '10秒总结',
+                              onAction: () {
+                                final recent = _messages
+                                    .where((m) => m.bodyText.trim().isNotEmpty)
+                                    .toList();
+                                final tail = recent.length > 25
+                                    ? recent.sublist(recent.length - 25)
+                                    : recent;
+                                final buf = StringBuffer()
+                                  ..writeln('【沙丘 IM 群聊未读速览】')
+                                  ..writeln('群名：$title (#${conv.id})')
+                                  ..writeln('未读数：${conv.unreadCount} 条');
+                                if (tail.isNotEmpty) {
+                                  buf.writeln('近期消息：');
+                                  for (final m in tail) {
+                                    final t = m.bodyText.replaceAll('\n', ' ').trim();
+                                    buf.writeln('- ${m.senderName}: ${t.length > 120 ? '${t.substring(0, 120)}…' : t}');
+                                  }
+                                }
+                                buf.writeln(
+                                  '\n请用 3–5 条精简要点帮我总结本群讨论的核心结论、与我相关的事项和待办；如有明确待办可调用 dunes_task_batch_create_draft。',
+                                );
+                                TurtleBridge.instance.ask(
+                                  context,
+                                  TurtleContextRequest(
+                                    source: 'im',
+                                    title: '群聊总结 · $title',
+                                    prompt: buf.toString(),
+                                    onFillBack: (reply) {
+                                      if (!mounted) return;
+                                      _inputController.value = TextEditingValue(
+                                        text: reply,
+                                        selection: TextSelection.collapsed(
+                                          offset: reply.length,
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                );
+                              },
+                            ),
                           if (!selecting && _pinnedMessages.isNotEmpty)
                             TapRegion(
                               groupId: 'chat-pinned-bar',
@@ -12852,7 +13103,7 @@ class _NativeChatViewState extends State<NativeChatView>
                               ),
                               const SizedBox(width: 10),
                               Text(
-                                '松开以发送文件 / 图片',
+                                '松开添加到输入框',
                                 style: DunesTypography.sans(
                                   fontSize: 14,
                                   fontWeight: FontWeight.w600,

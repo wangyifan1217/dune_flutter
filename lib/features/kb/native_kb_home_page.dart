@@ -11,6 +11,7 @@ import '../../core/theme/dunes_theme.dart';
 import '../../core/util/friendly_error.dart';
 import '../../core/widgets/dunes_motion_kit.dart';
 import '../../core/widgets/org_folder_bar.dart';
+import '../ai_workspace/turtle_bridge.dart';
 import '../auth/auth_session.dart';
 import '../chat/chat_file_preview_page.dart';
 import '../chat/chat_pdf_preview.dart';
@@ -1273,6 +1274,25 @@ class _NativeKbHomePageState extends State<NativeKbHomePage> {
     final rightActions = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
+        Padding(
+          padding: const EdgeInsets.only(right: 8),
+          child: TurtleAskButton(
+            label: 'Turtle 研读',
+            tooltip: '结合当前知识库目录交给 Turtle 深度检索、跨文档对比或沉淀新文档',
+            onTap: () {
+              const scopeHint = '当前知识库';
+              TurtleBridge.instance.ask(
+                context,
+                TurtleContextRequest(
+                  source: 'kb',
+                  title: '知识库研读 · $scopeHint',
+                  prompt:
+                      '【沙丘知识库上下文】\n当前范围：$scopeHint（共 $_displayDocumentCount 篇文档）\n\n请准备基于沙丘知识库（优先调用 dunes_kb_retrieve / dunes_kb_search_documents / dunes_kb_read_document）帮我做深度检索、跨文档对比或制度条款核查；如有新产出的分析结论，可调用 dunes_kb_save_document_draft 沉淀回知识库。\n\n请先问我想查什么主题，或直接告诉我这个目录下最核心的文档清单。',
+                ),
+              );
+            },
+          ),
+        ),
         Tooltip(
           message: _syncStatus.isEmpty
               ? '手动同步知识库索引'

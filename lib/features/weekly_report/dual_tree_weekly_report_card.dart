@@ -271,6 +271,12 @@ class _DualTreeWeeklyReportCardState extends State<DualTreeWeeklyReportCard> {
               .where((g) => g.marketSector.contains(_sectorFilter))
               .toList(growable: false);
 
+    final rawHybrid = widget.payload?['hybridSummary'];
+    final WeeklyHybridReportModel? hybrid = rawHybrid is Map
+        ? WeeklyHybridReportModel.fromJson(
+            Map<String, dynamic>.from(rawHybrid),
+          )
+        : null;
     final textReports = parseWeeklyTextReportsFromPayload(widget.payload);
     final textSectors = textReports
         .map((r) => r.sector.trim())
@@ -478,8 +484,18 @@ class _DualTreeWeeklyReportCardState extends State<DualTreeWeeklyReportCard> {
                   ),
                 ),
 
-              // 3. True 3-Column Dual-Tree Matrix on wide screens, stacked cards on mobile
-              if (visibleGroups.isNotEmpty)
+              // 3. 优先只看 AI 混合汇总；原始文字周报默认折叠；无 AI 汇总时兜底展示原双树明细
+              if (hybrid != null) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+                  child: WeeklyHybridSection(report: hybrid, readOnly: true),
+                ),
+                if (textReports.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                    child: _CollapsibleRawTextReports(reports: textReports),
+                  ),
+              ] else if (visibleGroups.isNotEmpty)
                 LayoutBuilder(
                   builder: (context, constraints) {
                     if (constraints.maxWidth < 560) {
@@ -542,13 +558,12 @@ class _DualTreeWeeklyReportCardState extends State<DualTreeWeeklyReportCard> {
                   child: RobotMarkdown(markdown: widget.markdown),
                 ),
 
-              if (visibleGroups.isNotEmpty && textReports.isNotEmpty)
+              if (hybrid == null &&
+                  visibleGroups.isNotEmpty &&
+                  textReports.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
-                  child: WeeklyTextReportDeck(
-                    reports: textReports,
-                    initiallyExpandFirst: false,
-                  ),
+                  child: _CollapsibleRawTextReports(reports: textReports),
                 ),
 
               if (widget.onForward != null)
@@ -1736,12 +1751,18 @@ class DualTreeWeeklyReportShareTile extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            if (hybrid != null)
+                            if (hybrid != null) ...[
                               WeeklyHybridSection(
                                 report: hybrid,
                                 readOnly: true,
-                              )
-                            else
+                              ),
+                              if (textReports.isNotEmpty) ...[
+                                const SizedBox(height: 12),
+                                _CollapsibleRawTextReports(
+                                  reports: textReports,
+                                ),
+                              ],
+                            ] else
                               DualTreeWeeklyReportCard._reading(
                                 markdown: markdown,
                                 payload: payload,
@@ -2006,4 +2027,110 @@ class DualTreeWeeklyReportShareTile extends StatelessWidget {
       style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: ink),
     ),
   );
+}
+
+/// 默认折叠的原始文字周报收纳区：IM 汇报详情优先呈现 AI 汇总，按需一键展开核对全文。
+class _CollapsibleRawTextReports extends StatefulWidget {
+  const _CollapsibleRawTextReports({required this.reports});
+
+  final List<WeeklyTextReportModel> reports;
+
+  @override
+  State<_CollapsibleRawTextReports> createState() =>
+      _CollapsibleRawTextReportsState();
+}
+
+class _CollapsibleRawTextReportsState
+    extends State<_CollapsibleRawTextReports> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final surface = isDark ? const Color(0xFF1B1926) : Colors.white;
+    final border = isDark
+        ? Colors.white.withValues(alpha: 0.08)
+        : const Color(0xFFE6E1F4);
+    final ink = isDark ? Colors.white : const Color(0xFF1D1B29);
+    final sub = isDark
+        ? Colors.white.withValues(alpha: 0.60)
+        : const Color(0xFF6B6680);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: border, width: 0.85),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            onTap: () => setState(() => _expanded = !_expanded),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              child: Row(
+                children: [
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      color: DunesColors.brandPurple.withValues(
+                        alpha: isDark ? 0.22 : 0.10,
+                      ),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    alignment: Alignment.center,
+                    child: const Icon(
+                      Icons.description_outlined,
+                      size: 15,
+                      color: DunesColors.brandPurple,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '原始文字周报（${widget.reports.length} 份）',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: ink,
+                          ),
+                        ),
+                        Text(
+                          _expanded ? '点击收起成员原始填报全文' : '默认折叠 · 点击展开核对各成员原话',
+                          style: TextStyle(fontSize: 11, color: sub),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(
+                    _expanded
+                        ? Icons.keyboard_arrow_up_rounded
+                        : Icons.keyboard_arrow_down_rounded,
+                    size: 20,
+                    color: sub,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_expanded) ...[
+            Divider(height: 1, color: border),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+              child: WeeklyTextReportDeck(
+                reports: widget.reports,
+                initiallyExpandFirst: false,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 }

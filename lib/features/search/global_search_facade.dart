@@ -7,6 +7,7 @@ import '../conversation/conversation_service.dart';
 import '../drive/native_drive_service.dart';
 import '../kb/native_kb_service.dart';
 import '../meeting/native_meeting_service.dart';
+import '../proposal_intake/proposal_intake_models.dart';
 import '../proposal_intake/proposal_intake_service.dart';
 import '../tasks/task_api.dart';
 import '../xflow/approval_list_cache.dart';
@@ -1111,12 +1112,13 @@ class GlobalSearchFacade {
   }
 
   GlobalSearchHit _intakeHit(dynamic row) {
+    final kindLabel = proposalIntakeKindShortLabel('${row.kind ?? ''}');
     return GlobalSearchHit(
       kind: GlobalSearchHitKind.proposalIntake,
       id: '${row.id}',
       title: '${row.title}',
       subtitle: [
-        '协作提案',
+        kindLabel,
         if ('${row.code}'.trim().isNotEmpty) '${row.code}',
         if ('${row.status}'.trim().isNotEmpty) '${row.status}',
       ].join(' · '),

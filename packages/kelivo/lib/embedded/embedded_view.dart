@@ -6,10 +6,12 @@ import 'package:flutter/material.dart';
 
 import '../main.dart' show MyApp, resetEmbeddedStartupFlags;
 import '../core/providers/settings_provider.dart' show ProviderConfig;
+import 'embedded_navigation_scope.dart' show EmbeddedPromptPayload;
 import 'embedded_runtime.dart';
 import 'embedded_asset_bundle.dart';
 import 'host_inmemory_mcp.dart';
 
+export 'embedded_navigation_scope.dart' show EmbeddedPromptPayload;
 export 'host_inmemory_mcp.dart' show HostInMemoryMcpServer, InMemoryMcpEngine;
 
 /// Displays Kelivo's original app inside a host route with isolated storage.
@@ -29,6 +31,9 @@ class KelivoEmbeddedView extends StatefulWidget {
     this.onWorkingStateChanged,
     this.onTaskCompleted,
     this.focusConversationRequest,
+    this.onHostUriTap,
+    this.promptRequest,
+    this.assistantFooterActionsBuilder,
   });
 
   final Directory dataDirectory;
@@ -49,6 +54,16 @@ class KelivoEmbeddedView extends StatefulWidget {
 
   /// 宿主请求定位到指定会话（如点击完成浮岛直达结果）。
   final ValueListenable<String?>? focusConversationRequest;
+
+  /// 宿主自定义 DeepLink（如 `dunes://...`）点击回调。
+  final bool Function(Uri uri)? onHostUriTap;
+
+  /// 宿主发来的上下文提问请求（自动新建会话并发送或预填）。
+  final ValueListenable<EmbeddedPromptPayload?>? promptRequest;
+
+  /// 宿主注入到每条 AI 回答底部的快捷微按钮（如回填沙丘、存知识库、存微盘）。
+  final List<Widget> Function(BuildContext context, String messageText)?
+  assistantFooterActionsBuilder;
 
   @visibleForTesting
   final Future<KelivoEmbeddedRuntime> Function(Directory)? openRuntime;
@@ -247,6 +262,9 @@ class _KelivoEmbeddedViewState extends State<KelivoEmbeddedView> {
           hostAvatarBuilder: widget.hostAvatarBuilder,
           hostModel: widget.hostModel,
           hostMcpServers: widget.hostMcpServers,
+          onHostUriTap: widget.onHostUriTap,
+          hostPromptRequest: widget.promptRequest,
+          assistantFooterActionsBuilder: widget.assistantFooterActionsBuilder,
         ),
       );
     },

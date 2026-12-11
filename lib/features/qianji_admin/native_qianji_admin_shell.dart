@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import '../../core/navigation/navigation_controller.dart';
 import '../../core/theme/dunes_page_transition.dart';
 import '../../core/theme/dunes_theme.dart';
+import '../ai_workspace/turtle_nudge_strip.dart';
 import '../auth/auth_session.dart';
 import '../auth/auth_session_coordinator.dart';
 import '../administrative_notice/native_administrative_notice_page.dart';
@@ -27,6 +28,7 @@ import '../hr_performance/hr_performance_service.dart';
 import '../hr_performance/native_hr_performance_page.dart';
 import '../payment_invoice/native_payment_invoice_page.dart';
 import '../payment_invoice/payment_invoice_preview.dart';
+import '../permission_console/native_permission_console_page.dart';
 import '../payroll/native_payroll_report_page.dart';
 import '../payroll/employee_payroll_page.dart';
 import '../payroll/payroll_report_service.dart';
@@ -114,6 +116,7 @@ enum _WorkbenchView {
   employeePayroll,
   paymentInvoice,
   reimbursementSummary,
+  permissionConsole,
 }
 
 class _NativeQianjiAdminShellState extends State<NativeQianjiAdminShell> {
@@ -168,6 +171,7 @@ class _NativeQianjiAdminShellState extends State<NativeQianjiAdminShell> {
     _WorkbenchView.employeePayroll: '工资报表',
     _WorkbenchView.paymentInvoice: '付款发票审批',
     _WorkbenchView.reimbursementSummary: '报销汇总',
+    _WorkbenchView.permissionConsole: '权限控制台',
   };
 
   bool get _isQianjiAdmin => _session.effectiveQianjiAdminAccess;
@@ -1056,6 +1060,15 @@ class _NativeQianjiAdminShellState extends State<NativeQianjiAdminShell> {
           staticPreview: kPaymentInvoiceStaticPreview,
           onChromeChanged: _onTaskChrome,
         );
+      case _WorkbenchView.permissionConsole:
+        if (!_session.effectivePermissionConsoleAccess) {
+          return const Center(child: Text('无权访问权限控制台'));
+        }
+        return NativePermissionConsolePage(
+          key: const ValueKey<String>('workbench-permission-console'),
+          session: _session,
+          embedded: true,
+        );
       case _WorkbenchView.overview:
         return _buildOverviewPage();
     }
@@ -1231,9 +1244,27 @@ class _NativeQianjiAdminShellState extends State<NativeQianjiAdminShell> {
           enabled: true,
           onTap: () => _open(_WorkbenchView.employeePayroll),
         ),
+      if (_session.effectivePermissionConsoleAccess)
+        _WorkbenchTile(
+          title: '权限控制台',
+          subtitle: '按功能查人 · 按人配权（不含灯塔）',
+          icon: Icons.admin_panel_settings_outlined,
+          color: DunesColors.resolve(context, _themePurple),
+          enabled: true,
+          onTap: () => _open(_WorkbenchView.permissionConsole),
+        ),
     ];
 
     final toolTiles = <_WorkbenchTile>[
+      if (!_session.isExternalUser)
+        _WorkbenchTile(
+          title: '云文档',
+          subtitle: '在线协同 · 实时同步',
+          icon: Icons.description_outlined,
+          color: DunesColors.resolve(context, const Color(0xFF2563EB)),
+          enabled: true,
+          onTap: () => widget.navigation.go('OD1'),
+        ),
       if (!_session.isExternalUser)
         _WorkbenchTile(
           title: '携程商旅',
@@ -1364,7 +1395,16 @@ class _NativeQianjiAdminShellState extends State<NativeQianjiAdminShell> {
                       toolCount: toolTiles.length,
                       adminCount: businessTiles.length + peopleTiles.length,
                     ),
-                    const SizedBox(height: 20),
+                    if (_session.effectiveTurtleAccess &&
+                        !_session.isExternalUser &&
+                        q.isEmpty) ...[
+                      const SizedBox(height: 12),
+                      const TurtleQuickPromptStrip(
+                        prefix: 'Turtle 帮我',
+                        padding: EdgeInsets.zero,
+                      ),
+                    ],
+                    const SizedBox(height: 16),
                     if (sections.isEmpty && q.isNotEmpty)
                       Container(
                         padding: const EdgeInsets.symmetric(

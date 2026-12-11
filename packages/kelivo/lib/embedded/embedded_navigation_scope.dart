@@ -1,4 +1,20 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
+
+/// Host-originated prompt request forwarded into embedded Kelivo chat.
+class EmbeddedPromptPayload {
+  const EmbeddedPromptPayload({
+    required this.id,
+    required this.prompt,
+    this.autoSend = true,
+    this.startNewChat = true,
+  });
+
+  final String id;
+  final String prompt;
+  final bool autoSend;
+  final bool startNewChat;
+}
 
 /// Exposes the host's return action without making Kelivo depend on the host.
 class EmbeddedNavigationScope extends InheritedWidget {
@@ -7,12 +23,19 @@ class EmbeddedNavigationScope extends InheritedWidget {
     required this.onReturn,
     required this.returnLabel,
     this.avatarBuilder,
+    this.onHostUriTap,
+    this.promptRequest,
+    this.assistantFooterActionsBuilder,
     required super.child,
   });
 
   final VoidCallback onReturn;
   final String returnLabel;
   final Widget Function(BuildContext context, double size)? avatarBuilder;
+  final bool Function(Uri uri)? onHostUriTap;
+  final ValueListenable<EmbeddedPromptPayload?>? promptRequest;
+  final List<Widget> Function(BuildContext context, String messageText)?
+  assistantFooterActionsBuilder;
 
   static EmbeddedNavigationScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<EmbeddedNavigationScope>();
@@ -21,5 +44,8 @@ class EmbeddedNavigationScope extends InheritedWidget {
   bool updateShouldNotify(EmbeddedNavigationScope oldWidget) =>
       oldWidget.onReturn != onReturn ||
       oldWidget.returnLabel != returnLabel ||
-      oldWidget.avatarBuilder != avatarBuilder;
+      oldWidget.avatarBuilder != avatarBuilder ||
+      oldWidget.onHostUriTap != onHostUriTap ||
+      oldWidget.promptRequest != promptRequest ||
+      oldWidget.assistantFooterActionsBuilder != assistantFooterActionsBuilder;
 }

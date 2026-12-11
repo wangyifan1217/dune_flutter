@@ -2911,6 +2911,17 @@ class _ChatMessageWidgetState extends State<ChatMessageWidget> {
                 : () async {
                     try {
                       final uri = d.uri.trim();
+                      if (uri.startsWith('dunes://')) {
+                        final parsed = Uri.tryParse(uri);
+                        if (parsed != null) {
+                          final handled =
+                              EmbeddedNavigationScope.maybeOf(
+                                context,
+                              )?.onHostUriTap?.call(parsed) ??
+                              false;
+                          if (handled) return;
+                        }
+                      }
                       if (uri.startsWith('http://') ||
                           uri.startsWith('https://')) {
                         final normalized = linkDestinationUri(uri);
@@ -4274,6 +4285,14 @@ class _ChatMessageWidgetState extends State<ChatMessageWidget> {
                                 );
                               },
                             ),
+                            if (!widget.message.isStreaming &&
+                                widget.message.content.trim().isNotEmpty)
+                              ...?EmbeddedNavigationScope.maybeOf(
+                                context,
+                              )?.assistantFooterActionsBuilder?.call(
+                                context,
+                                widget.message.content,
+                              ),
                             SizedBox(
                               width: 28,
                               height: 28,
@@ -4476,6 +4495,12 @@ class _ChatMessageWidgetState extends State<ChatMessageWidget> {
         type: NotificationType.error,
       );
       return;
+    }
+    if (uri.scheme.toLowerCase() == 'dunes') {
+      final handled =
+          EmbeddedNavigationScope.maybeOf(context)?.onHostUriTap?.call(uri) ??
+          false;
+      if (handled) return;
     }
     try {
       final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);

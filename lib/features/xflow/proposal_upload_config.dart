@@ -445,7 +445,7 @@ String proposalKindLabel({String? templateKey, String? businessType}) {
 
   final bt = (businessType ?? '').trim().toUpperCase();
   if (bt == 'CONTRACT_SEAL') return '合同用印';
-  if (bt == 'PROPOSAL_INTAKE') return '协作提案';
+  if (bt == 'PROPOSAL_INTAKE') return '业务提案';
   if (bt == 'FUNDING_PROPOSAL') return '资金提案';
   if (bt == 'PROPOSAL') return '销售提案';
 
@@ -478,7 +478,7 @@ String? _proposalKindLabelByKey(String key) {
     case 'contract-seal':
       return '合同用印';
     case 'proposal-intake':
-      return '协作提案';
+      return '业务提案';
     case 'funding-proposal':
       return '资金提案';
     default:

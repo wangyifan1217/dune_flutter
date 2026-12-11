@@ -60,6 +60,7 @@ class AuthSession {
     this.payrollReportAccess = false,
     this.paymentInvoiceAccess = false,
     this.tag4Scope = '',
+    this.permissionConsoleAccess = false,
   });
 
   final String phone;
@@ -170,6 +171,15 @@ class AuthSession {
 
   /// 「标签四」视角范围：none（隐藏）/ self（仅本人，默认）/ team（本人+主管团队）/ all（全局三视角）。
   final String tag4Scope;
+
+  /// 工作台「权限控制台」入口开关（不含灯塔）。
+  final bool permissionConsoleAccess;
+
+  /// 严格由后端 `org_user.permission_console_access` 控制展示。
+  bool get effectivePermissionConsoleAccess {
+    if (isExternalUser) return false;
+    return permissionConsoleAccess || DunesDefaults.localLighthouseAccessBypass;
+  }
 
   String get effectiveTag4Scope {
     if (isExternalUser) return 'none';
@@ -401,6 +411,7 @@ class AuthSession {
     bool? payrollReportAccess,
     bool? paymentInvoiceAccess,
     String? tag4Scope,
+    bool? permissionConsoleAccess,
   }) {
     return AuthSession(
       phone: phone ?? this.phone,
@@ -471,6 +482,8 @@ class AuthSession {
       payrollReportAccess: payrollReportAccess ?? this.payrollReportAccess,
       paymentInvoiceAccess: paymentInvoiceAccess ?? this.paymentInvoiceAccess,
       tag4Scope: tag4Scope ?? this.tag4Scope,
+      permissionConsoleAccess:
+          permissionConsoleAccess ?? this.permissionConsoleAccess,
     );
   }
 
@@ -571,6 +584,7 @@ class AuthSession {
       payrollReportAccess: data['payrollReportAccess'] == true,
       paymentInvoiceAccess: data['paymentInvoiceAccess'] == true,
       tag4Scope: (data['tag4Scope'] ?? data['tag4_scope'] ?? '').toString(),
+      permissionConsoleAccess: data['permissionConsoleAccess'] == true,
     );
   }
 
@@ -644,6 +658,7 @@ class AuthSession {
       payrollReportAccess: claims['payrollReportAccess'] == true,
       paymentInvoiceAccess: claims['paymentInvoiceAccess'] == true,
       tag4Scope: (claims['tag4Scope'] ?? claims['tag4_scope'] ?? '').toString(),
+      permissionConsoleAccess: claims['permissionConsoleAccess'] == true,
     );
   }
 
@@ -722,6 +737,7 @@ class AuthSession {
       'payrollReportAccess': payrollReportAccess,
       'paymentInvoiceAccess': paymentInvoiceAccess,
       'tag4Scope': tag4Scope,
+      'permissionConsoleAccess': permissionConsoleAccess,
     };
   }
 
@@ -789,6 +805,7 @@ class AuthSession {
       payrollReportAccess: json['payrollReportAccess'] == true,
       paymentInvoiceAccess: json['paymentInvoiceAccess'] == true,
       tag4Scope: (json['tag4Scope'] ?? json['tag4_scope'] ?? '').toString(),
+      permissionConsoleAccess: json['permissionConsoleAccess'] == true,
     );
   }
 

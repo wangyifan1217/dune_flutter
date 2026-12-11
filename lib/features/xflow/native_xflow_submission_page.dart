@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import '../../core/navigation/navigation_controller.dart';
 import '../../core/util/friendly_error.dart';
 import '../../core/widgets/dunes_motion_kit.dart';
+import '../ai_workspace/turtle_bridge.dart';
+import '../ai_workspace/turtle_nudge_strip.dart';
 import '../auth/auth_session.dart';
 import '../shell/dunes_toast.dart';
 import 'approval_chat_forward.dart';
@@ -681,11 +683,86 @@ class _NativeXflowSubmissionPageState extends State<NativeXflowSubmissionPage> {
               crumb: '动态审批 · 返回列表',
               title: formTitle,
               onBack: () => widget.navigation.popTo(widget.backScreen),
+              extraAction: detail == null
+                  ? null
+                  : TurtleAskButton(
+                      label: 'Turtle 辅审',
+                      compact: true,
+                      tooltip: '带入当前审批单详情交给 Turtle 辅助审查与风控提示',
+                      onTap: () {
+                        final buf = StringBuffer()
+                          ..writeln('【沙丘审批单上下文】')
+                          ..writeln('单据标题：$titledForm')
+                          ..writeln('单据 ID：${detail.id}')
+                          ..writeln('状态：${detail.status}');
+                        if (detail.formData.isNotEmpty) {
+                          buf.writeln('表单字段：');
+                          var count = 0;
+                          for (final e in detail.formData.entries) {
+                            if (count >= 18) break;
+                            final val = '${e.value ?? ''}'.trim();
+                            if (val.isEmpty) continue;
+                            buf.writeln('- ${e.key}: ${val.length > 160 ? '${val.substring(0, 160)}…' : val}');
+                            count++;
+                          }
+                        }
+                        buf.writeln(
+                          '\n请帮我做审批辅助核查：1）梳理核心金额、关键事实与合理性；2）指出潜在风险点或需要补充确认的问题；3）给出简要审批意见参考。',
+                        );
+                        TurtleBridge.instance.ask(
+                          context,
+                          TurtleContextRequest(
+                            source: 'approval',
+                            title: '审批辅审 · $formTitle',
+                            prompt: buf.toString(),
+                          ),
+                        );
+                      },
+                    ),
               onForward: detail == null
                   ? null
                   : () => unawaited(_forwardApproval()),
               forwarding: _forwarding,
             ),
+            if (detail != null &&
+                detail.status.toUpperCase() == 'PENDING' &&
+                widget.session.effectiveTurtleAccess &&
+                !widget.session.isExternalUser)
+              TurtleNudgeStrip(
+                message: '单据字段较多，先让 Turtle 划重点查风险？',
+                actionLabel: '帮我辅审',
+                onAction: () {
+                  final buf = StringBuffer()
+                    ..writeln('【沙丘待办审批上下文】')
+                    ..writeln('单据标题：$titledForm')
+                    ..writeln('单据 ID：${detail.id}')
+                    ..writeln('状态：${detail.status}');
+                  if (detail.formData.isNotEmpty) {
+                    buf.writeln('表单字段：');
+                    var count = 0;
+                    for (final e in detail.formData.entries) {
+                      if (count >= 18) break;
+                      final val = '${e.value ?? ''}'.trim();
+                      if (val.isEmpty) continue;
+                      buf.writeln(
+                        '- ${e.key}: ${val.length > 160 ? '${val.substring(0, 160)}…' : val}',
+                      );
+                      count++;
+                    }
+                  }
+                  buf.writeln(
+                    '\n请帮我做审批辅助核查：1）梳理核心金额与事实；2）指出潜在风险点；3）给出简要审批意见参考。',
+                  );
+                  TurtleBridge.instance.ask(
+                    context,
+                    TurtleContextRequest(
+                      source: 'approval',
+                      title: '审批辅审 · $formTitle',
+                      prompt: buf.toString(),
+                    ),
+                  );
+                },
+              ),
             Expanded(
               child: _loading
                   ? const Center(
@@ -698,105 +775,192 @@ class _NativeXflowSubmissionPageState extends State<NativeXflowSubmissionPage> {
                         behavior: HitTestBehavior.translucent,
                         onTap: () =>
                             FocusManager.instance.primaryFocus?.unfocus(),
-                        child: ListView(
-                          keyboardDismissBehavior:
-                              ScrollViewKeyboardDismissBehavior.onDrag,
-                          padding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
-                          children: [
-                            if (hero != null) XfDetHero(detail: hero),
-                            if (bundle != null) ...[
-                              XfDetClosedBanner(detail: bundle.detail),
-                              XfDetRejectBanner(
-                                detail: bundle.detail,
-                                info: lastRejectStep(
-                                  bundle.trail,
-                                  bundle.assigneeNames,
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            final isWide = constraints.maxWidth >= 960;
+                            final heroCard = hero == null
+                                ? null
+                                : XfDetHero(
+                                    detail: hero,
+                                    queueBadge:
+                                        _myTodo != null && _pendingTotal > 1
+                                        ? '待审 $_pendingTotal 项'
+                                        : null,
+                                  );
+                            final mainColumnChildren = <Widget>[
+                              ?heroCard,
+                              if (bundle != null) ...[
+                                XfDetClosedBanner(detail: bundle.detail),
+                                XfDetRejectBanner(
+                                  detail: bundle.detail,
+                                  info: lastRejectStep(
+                                    bundle.trail,
+                                    bundle.assigneeNames,
+                                  ),
                                 ),
-                              ),
-                              if (_todoEnabled)
-                                XfDetTaskTodoBanner(
-                                  subStatus: detail?.subStatus ?? '',
-                                  myTask: _myTask,
-                                ),
-                            ],
-                            if (_billTotal > 0)
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 10),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        _billRefreshing
-                                            ? '正在更新账单信息…'
-                                            : _billUpdated == _billTotal
-                                            ? '账单信息已更新 · 审批金额以提交时为准'
-                                            : '账单更新 $_billUpdated / $_billTotal，未更新项显示提交时数据',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: DunesColors.resolve(
-                                            context,
-                                            DunesColors.text2,
+                                if (_todoEnabled)
+                                  XfDetTaskTodoBanner(
+                                    subStatus: detail?.subStatus ?? '',
+                                    myTask: _myTask,
+                                  ),
+                              ],
+                              if (_billTotal > 0)
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 10),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          _billRefreshing
+                                              ? '正在更新账单信息…'
+                                              : _billUpdated == _billTotal
+                                              ? '账单信息已更新 · 审批金额以提交时为准'
+                                              : '账单更新 $_billUpdated / $_billTotal，未更新项显示提交时数据',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: DunesColors.resolve(
+                                              context,
+                                              DunesColors.text2,
+                                            ),
                                           ),
                                         ),
                                       ),
-                                    ),
-                                    if (!_billRefreshing)
-                                      TextButton(
-                                        onPressed: _refreshBills,
-                                        child: Text(
-                                          _billUpdated < _billTotal
-                                              ? '重试'
-                                              : '刷新账单',
+                                      if (!_billRefreshing)
+                                        TextButton(
+                                          onPressed: _refreshBills,
+                                          child: Text(
+                                            _billUpdated < _billTotal
+                                                ? '重试'
+                                                : '刷新账单',
+                                          ),
                                         ),
-                                      ),
-                                  ],
+                                    ],
+                                  ),
+                                ),
+                              XflowFormCard(
+                                title: titledForm,
+                                child: XfDetFormSections(
+                                  sections: buildFieldSections(
+                                    _template!.fields,
+                                    _liveBillForm ?? detail!.formData,
+                                    bundle!.detail,
+                                  ),
+                                  service: _service,
+                                  onOpenLinkedProposal:
+                                      (proposalId, source, businessType) {
+                                        openLinkedProposalDetail(
+                                          context: context,
+                                          session: widget.session,
+                                          proposalId: proposalId,
+                                          source: source,
+                                          businessType: businessType,
+                                        );
+                                      },
                                 ),
                               ),
-                            XflowFormCard(
-                              title: titledForm,
-                              child: XfDetFormSections(
-                                sections: buildFieldSections(
-                                  _template!.fields,
-                                  _liveBillForm ?? detail!.formData,
-                                  bundle!.detail,
-                                ),
+                              XfDetTaskCompletionCard(
+                                form:
+                                    detail?.formData ??
+                                    const <String, dynamic>{},
                                 service: _service,
-                                onOpenLinkedProposal:
-                                    (proposalId, source, businessType) {
-                                      openLinkedProposalDetail(
-                                        context: context,
-                                        session: widget.session,
-                                        proposalId: proposalId,
-                                        source: source,
-                                        businessType: businessType,
-                                      );
-                                    },
+                                fields: _template?.fields ?? const [],
                               ),
-                            ),
-                            XfDetTaskCompletionCard(
-                              form:
-                                  detail?.formData ?? const <String, dynamic>{},
-                              service: _service,
-                              fields: _template?.fields ?? const [],
-                            ),
-                            XfDetCommentsSection(
+                            ];
+                            final trackCard = XflowFormCard(
+                              title: '审批进度',
+                              tag: _trail == null ? '待同步' : '流程追踪',
+                              child: XfDetTrackTimeline(bundle: bundle),
+                            );
+                            final commentsCard = XfDetCommentsSection(
                               service: _service,
                               businessType: widget.businessType,
                               businessId: widget.businessId,
                               fallbackPeople: _fallbackStakeholders(bundle),
-                            ),
-                            XflowFormCard(
-                              title: '审批进度',
-                              tag: _trail == null ? '待同步' : '流程追踪',
-                              child: XfDetTrackTimeline(bundle: bundle),
-                            ),
-                            XfDetActions(
+                            );
+                            final actionsCard = XfDetActions(
                               detail: bundle.detail,
                               canReedit: bundle.canReedit,
                               onReedit: widget.onEdit,
                               onVoid: _voidSubmission,
-                            ),
-                          ],
+                            );
+
+                            if (isWide) {
+                              return RefreshIndicator(
+                                color: DunesColors.brandPurple,
+                                onRefresh: _load,
+                                child: SingleChildScrollView(
+                                  physics:
+                                      const AlwaysScrollableScrollPhysics(),
+                                  keyboardDismissBehavior:
+                                      ScrollViewKeyboardDismissBehavior.onDrag,
+                                  padding: const EdgeInsets.fromLTRB(
+                                    20,
+                                    14,
+                                    20,
+                                    20,
+                                  ),
+                                  child: Center(
+                                    child: ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        maxWidth: 1180,
+                                      ),
+                                      child: Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Expanded(
+                                            flex: 13,
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.stretch,
+                                              children: [
+                                                ...mainColumnChildren,
+                                                actionsCard,
+                                              ],
+                                            ),
+                                          ),
+                                          const SizedBox(width: 16),
+                                          Expanded(
+                                            flex: 8,
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.stretch,
+                                              children: [
+                                                trackCard,
+                                                commentsCard,
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }
+
+                            return RefreshIndicator(
+                              color: DunesColors.brandPurple,
+                              onRefresh: _load,
+                              child: ListView(
+                                physics: const AlwaysScrollableScrollPhysics(),
+                                keyboardDismissBehavior:
+                                    ScrollViewKeyboardDismissBehavior.onDrag,
+                                padding: const EdgeInsets.fromLTRB(
+                                  12,
+                                  12,
+                                  12,
+                                  16,
+                                ),
+                                children: [
+                                  ...mainColumnChildren,
+                                  commentsCard,
+                                  trackCard,
+                                  actionsCard,
+                                ],
+                              ),
+                            );
+                          },
                         ),
                       ),
                     ),

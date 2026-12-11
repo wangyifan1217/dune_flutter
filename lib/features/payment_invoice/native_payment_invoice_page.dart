@@ -53,7 +53,7 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
   final _vScroll = ScrollController();
   Timer? _debounce;
   int _tab = 0;
-  bool _filtersExpanded = true;
+  bool _filtersExpanded = false;
 
   bool _loading = true;
   String? _error;
@@ -699,10 +699,11 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
 
   Widget _buildAdvancedFilterCard() {
     final isPay = _kind == PaymentInvoiceKind.payment;
+    final screenH = MediaQuery.sizeOf(context).height;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
       child: Container(
-        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
         decoration: BoxDecoration(
           color: DunesColors.resolve(
             context,
@@ -718,14 +719,19 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
             ),
           ),
         ),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final cols = constraints.maxWidth >= 1040
-                ? 4
-                : (constraints.maxWidth >= 600 ? 2 : 1);
-            const spacing = 12.0;
-            final itemWidth =
-                (constraints.maxWidth - spacing * (cols - 1)) / cols;
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: math.min(240.0, screenH * 0.34),
+          ),
+          child: SingleChildScrollView(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final cols = constraints.maxWidth >= 960
+                    ? 4
+                    : (constraints.maxWidth >= 520 ? 2 : 1);
+                const spacing = 10.0;
+                final itemWidth =
+                    (constraints.maxWidth - spacing * (cols - 1)) / cols;
 
             final fields = <Widget>[
               _gridInputField(
@@ -835,8 +841,8 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Wrap(spacing: spacing, runSpacing: 10, children: fields),
-                const SizedBox(height: 12),
+                Wrap(spacing: spacing, runSpacing: 8, children: fields),
+                const SizedBox(height: 10),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
@@ -855,9 +861,10 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
                           ),
                         ),
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 8,
+                          horizontal: 14,
+                          vertical: 6,
                         ),
+                        minimumSize: const Size(0, 32),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(8),
                         ),
@@ -870,14 +877,15 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
                       style: FilledButton.styleFrom(
                         backgroundColor: _themePurple,
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 8,
+                          horizontal: 14,
+                          vertical: 6,
                         ),
+                        minimumSize: const Size(0, 32),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(8),
                         ),
                       ),
-                      icon: const Icon(Icons.search_rounded, size: 16),
+                      icon: const Icon(Icons.search_rounded, size: 15),
                       label: const Text('查询', style: TextStyle(fontSize: 12.5)),
                     ),
                   ],
@@ -885,6 +893,8 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
               ],
             );
           },
+        ),
+          ),
         ),
       ),
     );

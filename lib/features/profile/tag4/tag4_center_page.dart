@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/theme/dunes_island.dart';
 import '../../../core/theme/dunes_theme.dart';
+import '../../ai_workspace/turtle_bridge.dart';
 import '../../../core/widgets/dunes_month_picker.dart';
 import '../../auth/auth_session.dart';
 import '../../chat/user_avatar_widget.dart';
@@ -17,6 +19,21 @@ import 'tag4_service.dart';
 import 'tag4_visualizations.dart';
 
 const List<FontFeature> _kTnum = <FontFeature>[FontFeature.tabularFigures()];
+
+class _Tag4HorizontalScrollBehavior extends MaterialScrollBehavior {
+  const _Tag4HorizontalScrollBehavior();
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => const <PointerDeviceKind>{
+    PointerDeviceKind.touch,
+    PointerDeviceKind.mouse,
+    PointerDeviceKind.trackpad,
+    PointerDeviceKind.stylus,
+    PointerDeviceKind.unknown,
+  };
+}
+
+const _kTag4HorizontalScrollBehavior = _Tag4HorizontalScrollBehavior();
 
 /// 标签四中心页：支持「员工本人 / 主管团队 / 老板·HR 全局」三个视角无缝切换，
 /// 整合沙丘四维人才标签、月度工资结构明细、奖惩账本与组织效能看板。
@@ -67,7 +84,8 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
     _service = Tag4Service(widget.session);
     _avatarService = ConversationService(session: widget.session);
     final now = DateTime.now();
-    _monthKey = _formatMonthKey(DateTime(now.year, now.month));
+    // 默认展示上一个月（工资与绩效已归档）
+    _monthKey = _formatMonthKey(DateTime(now.year, now.month - 1));
     _loadMonth(_monthKey);
   }
 
@@ -392,6 +410,25 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
                           ),
                         ),
                       ),
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: TurtleAskButton(
+                          label: 'Turtle 诊断',
+                          compact: true,
+                          tooltip: '结合当前月份与筛选视角交给 Turtle 诊断分析',
+                          onTap: () {
+                            TurtleBridge.instance.ask(
+                              context,
+                              TurtleContextRequest(
+                                source: 'tag4',
+                                title: '标签四诊断 · $_monthKey',
+                                prompt:
+                                    '【沙丘标签四上下文】\n月份：$_monthKey\n\n请帮我结合人效、考勤、薪资与奖惩维度梳理分析框架，指出最值得关注的异常指标或管理跟进重点；如有需要跟进的事项，可调用 dunes_task_create_draft 生成「创建千机任务」确认卡片。',
+                              ),
+                            );
+                          },
+                        ),
+                      ),
                       // 月份步进与原生年月选择器（对齐沙丘全局 DunesMonthPicker）
                       Container(
                         height: 32,
@@ -589,45 +626,48 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
                 color: DunesColors.brandPurple,
                 backgroundColor: Color(0xFFEDE7FA),
               ),
-            // 主内容滚动区
+            // 主内容滚动区（支持下拉刷新）
             Expanded(
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final isWide = constraints.maxWidth >= 780;
-                  return SingleChildScrollView(
-                    padding: EdgeInsets.fromLTRB(
-                      isWide ? 24 : 16,
-                      16,
-                      isWide ? 24 : 16,
-                      36,
-                    ),
-                    child: Center(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 960),
-                        child: AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 240),
-                          switchInCurve: Curves.easeOutCubic,
-                          switchOutCurve: Curves.easeInCubic,
-                          child: KeyedSubtree(
-                            key: ValueKey<String>(
-                              '${(_access.allows(_perspective) ? _perspective : Tag4Perspective.personal).name}-$_monthKey',
+                  return RefreshIndicator(
+                    color: DunesColors.brandPurple,
+                    onRefresh: () => _loadMonth(_monthKey, showToast: true),
+                    child: SingleChildScrollView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: EdgeInsets.fromLTRB(
+                        isWide ? 24 : 16,
+                        16,
+                        isWide ? 24 : 16,
+                        36,
+                      ),
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 960),
+                          child: AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 240),
+                            switchInCurve: Curves.easeOutCubic,
+                            switchOutCurve: Curves.easeInCubic,
+                            child: KeyedSubtree(
+                              key: ValueKey<String>(
+                                '${(_access.allows(_perspective) ? _perspective : Tag4Perspective.personal).name}-$_monthKey',
+                              ),
+                              child: switch (_access.allows(_perspective)
+                                  ? _perspective
+                                  : Tag4Perspective.personal) {
+                                Tag4Perspective.personal => _buildPersonalView(
+                                  data,
+                                  isWide: isWide,
+                                ),
+                                Tag4Perspective.manager => _buildManagerView(
+                                  data,
+                                  isWide: isWide,
+                                ),
+                                Tag4Perspective.executive =>
+                                  _buildExecutiveView(data, isWide: isWide),
+                              },
                             ),
-                            child: switch (_access.allows(_perspective)
-                                ? _perspective
-                                : Tag4Perspective.personal) {
-                              Tag4Perspective.personal => _buildPersonalView(
-                                data,
-                                isWide: isWide,
-                              ),
-                              Tag4Perspective.manager => _buildManagerView(
-                                data,
-                                isWide: isWide,
-                              ),
-                              Tag4Perspective.executive => _buildExecutiveView(
-                                data,
-                                isWide: isWide,
-                              ),
-                            },
                           ),
                         ),
                       ),
@@ -651,6 +691,7 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
       masked: _masked,
       session: widget.session,
       avatarService: _avatarService,
+      onToggleMask: () => unawaited(_toggleMask()),
     );
     final dimensions = _DimensionsCard(dimensions: data.dimensions);
     final salary = PayslipCard(
@@ -692,9 +733,20 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
         const SizedBox(height: 14),
         Tag4StaggerReveal(index: 2, child: gantt),
         const SizedBox(height: 14),
-        Tag4StaggerReveal(index: 3, child: dimensions),
-        const SizedBox(height: 14),
-        Tag4StaggerReveal(index: 4, child: rewards),
+        if (isWide)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Expanded(child: Tag4StaggerReveal(index: 3, child: dimensions)),
+              const SizedBox(width: 14),
+              Expanded(child: Tag4StaggerReveal(index: 4, child: rewards)),
+            ],
+          )
+        else ...<Widget>[
+          Tag4StaggerReveal(index: 3, child: dimensions),
+          const SizedBox(height: 14),
+          Tag4StaggerReveal(index: 4, child: rewards),
+        ],
       ],
     );
   }
@@ -1486,15 +1538,23 @@ class _PersonalHeroCard extends StatelessWidget {
     required this.masked,
     required this.session,
     required this.avatarService,
+    required this.onToggleMask,
   });
 
   final Tag4MonthSnapshot data;
   final bool masked;
   final AuthSession session;
   final ConversationService avatarService;
+  final VoidCallback onToggleMask;
 
   @override
   Widget build(BuildContext context) {
+    final rpColor = data.rewardPenaltyNet > 0
+        ? const Color(0xFF7CE8AE)
+        : (data.rewardPenaltyNet < 0
+              ? const Color(0xFFFFA3A3)
+              : Colors.white.withValues(alpha: 0.85));
+
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
@@ -1503,10 +1563,14 @@ class _PersonalHeroCard extends StatelessWidget {
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: <Color>[
-            Color(0xFF1D1732),
-            Color(0xFF2D2156),
-            Color(0xFF45327F),
+            Color(0xFF1B1530),
+            Color(0xFF2E2258),
+            Color(0xFF473385),
           ],
+        ),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.10),
+          width: 0.9,
         ),
         boxShadow: <BoxShadow>[
           BoxShadow(
@@ -1525,7 +1589,7 @@ class _PersonalHeroCard extends StatelessWidget {
               ImUserAvatar(
                 initial: data.userName.characters.first,
                 seed: session.userId,
-                size: 42,
+                size: 44,
                 avatarPreset: session.avatarPreset,
                 avatarUrl: session.avatarUrl,
                 avatarService: avatarService,
@@ -1540,7 +1604,7 @@ class _PersonalHeroCard extends StatelessWidget {
                     Text(
                       data.userName,
                       style: const TextStyle(
-                        fontSize: 16,
+                        fontSize: 16.5,
                         fontWeight: FontWeight.w700,
                         color: Colors.white,
                       ),
@@ -1550,7 +1614,7 @@ class _PersonalHeroCard extends StatelessWidget {
                       data.userTitle,
                       style: TextStyle(
                         fontSize: 12,
-                        color: Colors.white.withValues(alpha: 0.68),
+                        color: Colors.white.withValues(alpha: 0.70),
                       ),
                     ),
                   ],
@@ -1580,83 +1644,137 @@ class _PersonalHeroCard extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 18),
-          Wrap(
-            spacing: 24,
-            runSpacing: 12,
-            children: <Widget>[
-              _HeroStat(
-                label: '${data.monthLabel} 实发薪资',
-                value: masked
-                    ? '¥****'
-                    : (data.hasPayrollData
-                          ? formatTag4Currency(data.netSalary, masked: false)
-                          : '待同步'),
-                valueWidget: !masked && data.hasPayrollData
-                    ? Tag4AnimatedCurrency(
-                        value: data.netSalary,
-                        masked: false,
-                        style: const TextStyle(
-                          fontSize: 26,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
-                          height: 1.15,
-                        ),
-                      )
-                    : null,
-                large: true,
+          const SizedBox(height: 16),
+          // 玻璃态三指标概览条
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.12),
+                width: 0.8,
               ),
-              _HeroStat(
-                label: '奖惩净额',
-                value: data.hasRewardSource
-                    ? formatTag4Currency(
-                        data.rewardPenaltyNet,
-                        masked: masked,
-                        showSign: true,
-                      )
-                    : (masked ? '¥****' : '待同步'),
-                valueWidget: !data.hasRewardSource
-                    ? null
-                    : Tag4AnimatedCurrency(
-                        value: data.rewardPenaltyNet,
-                        masked: masked,
-                        showSign: true,
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xFF7CE8AE),
-                          height: 1.15,
+            ),
+            child: Wrap(
+              spacing: 24,
+              runSpacing: 12,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: <Widget>[
+                _HeroStat(
+                  label: '${data.monthLabel} 实发薪资',
+                  value: masked
+                      ? '¥****'
+                      : (data.hasPayrollData
+                            ? formatTag4Currency(data.netSalary, masked: false)
+                            : '待导入'),
+                  valueWidget: !masked && data.hasPayrollData
+                      ? Tag4AnimatedCurrency(
+                          value: data.netSalary,
+                          masked: false,
+                          style: const TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                            height: 1.15,
+                          ),
+                        )
+                      : null,
+                ),
+                _HeroStat(
+                  label: '奖惩净额',
+                  value: data.hasRewardSource
+                      ? formatTag4Currency(
+                          data.rewardPenaltyNet,
+                          masked: masked,
+                          showSign: true,
+                        )
+                      : (masked ? '¥****' : '待导入'),
+                  valueWidget: !data.hasRewardSource
+                      ? null
+                      : Tag4AnimatedCurrency(
+                          value: data.rewardPenaltyNet,
+                          masked: masked,
+                          showSign: true,
+                          style: TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w700,
+                            color: rpColor,
+                            height: 1.15,
+                          ),
                         ),
-                      ),
-                valueColor: const Color(0xFF7CE8AE),
-              ),
-              _HeroStat(label: '任务按期率', value: '${data.taskOnTimeRate}%'),
-            ],
+                  valueColor: rpColor,
+                ),
+                _HeroStat(label: '任务按期率', value: '${data.taskOnTimeRate}%'),
+              ],
+            ),
           ),
           const SizedBox(height: 14),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: <Widget>[
-              for (final tag in data.personalTags)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 9,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.11),
-                    borderRadius: BorderRadius.circular(99),
-                  ),
-                  child: Text(
-                    '# $tag',
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w500,
-                      color: Color(0xFFE7DEFF),
+          Row(
+            children: [
+              Expanded(
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: <Widget>[
+                    for (final tag in data.personalTags)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.11),
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: Text(
+                          '# $tag',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w500,
+                            color: Color(0xFFE7DEFF),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Material(
+                color: Colors.white.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(99),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: onToggleMask,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          masked
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                          size: 13.5,
+                          color: Colors.white,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          masked ? '点击解锁金额' : '隐藏金额',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
+              ),
             ],
           ),
         ],
@@ -1697,7 +1815,7 @@ class _HeroStat extends StatelessWidget {
             Text(
               value,
               style: TextStyle(
-                fontSize: large ? 26 : 18,
+                fontSize: large ? 22 : 20,
                 fontWeight: FontWeight.w700,
                 color: valueColor,
                 fontFeatures: _kTnum,
@@ -3135,48 +3253,72 @@ class _SectionCard extends StatelessWidget {
         color: bg,
         borderRadius: BorderRadius.circular(20),
         border: Border.all(color: border, width: 0.85),
-        boxShadow: const <BoxShadow>[
-          BoxShadow(
-            color: Color(0x0A1D1B29),
-            blurRadius: 16,
-            offset: Offset(0, 6),
-          ),
-        ],
+        boxShadow: isDark
+            ? null
+            : const <BoxShadow>[
+                BoxShadow(
+                  color: Color(0x0A1D1B29),
+                  blurRadius: 16,
+                  offset: Offset(0, 6),
+                ),
+              ],
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final stackTrailing =
+              trailing is _FilterChipRow && constraints.maxWidth < 540;
+          return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w700,
-                        color: ink,
-                      ),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 3.5,
+                    height: 16,
+                    margin: const EdgeInsets.only(top: 2, right: 8),
+                    decoration: BoxDecoration(
+                      color: DunesColors.brandPurple,
+                      borderRadius: BorderRadius.circular(99),
                     ),
-                    if (subtitle != null) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        subtitle!,
-                        style: TextStyle(fontSize: 11.5, color: sub),
-                      ),
-                    ],
+                  ),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w700,
+                            color: ink,
+                          ),
+                        ),
+                        if (subtitle != null) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            subtitle!,
+                            style: TextStyle(fontSize: 11.5, color: sub),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  if (trailing != null && !stackTrailing) ...[
+                    const SizedBox(width: 8),
+                    Flexible(child: trailing!),
                   ],
-                ),
+                ],
               ),
-              if (trailing != null) ...[const SizedBox(width: 8), trailing!],
+              if (trailing != null && stackTrailing) ...[
+                const SizedBox(height: 10),
+                SizedBox(width: double.infinity, child: trailing!),
+              ],
+              const SizedBox(height: 14),
+              child,
             ],
-          ),
-          const SizedBox(height: 14),
-          child,
-        ],
+          );
+        },
       ),
     );
   }
@@ -3216,22 +3358,49 @@ class _KpiStrip extends StatelessWidget {
         color: bg,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(color: border, width: 0.85),
+        boxShadow: isDark
+            ? null
+            : const <BoxShadow>[
+                BoxShadow(
+                  color: Color(0x071D1B29),
+                  blurRadius: 12,
+                  offset: Offset(0, 4),
+                ),
+              ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            d.label,
-            style: TextStyle(
-              fontSize: 11.5,
-              color: isDark ? Colors.white60 : const Color(0xFF6B6680),
-            ),
+          Row(
+            children: [
+              Container(
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(
+                  color: d.accent,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  d.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: isDark ? Colors.white70 : const Color(0xFF6B6680),
+                  ),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 5),
+          const SizedBox(height: 6),
           Text(
             d.value,
             style: TextStyle(
-              fontSize: 19,
+              fontSize: 19.5,
               fontWeight: FontWeight.w800,
               color: d.accent,
               fontFeatures: _kTnum,
@@ -3297,36 +3466,48 @@ class _FilterChipRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Wrap(
-      spacing: 6,
-      children: <Widget>[
-        for (var i = 0; i < labels.length; i++)
-          GestureDetector(
-            onTap: () => onSelect(i),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 150),
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-              decoration: BoxDecoration(
-                color: selectedIndex == i
-                    ? DunesColors.brandPurple
-                    : (isDark
-                          ? Colors.white.withValues(alpha: 0.08)
-                          : const Color(0xFFF1EEF8)),
-                borderRadius: BorderRadius.circular(99),
-              ),
-              child: Text(
-                labels[i],
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                  color: selectedIndex == i
-                      ? Colors.white
-                      : (isDark ? Colors.white70 : const Color(0xFF5D5674)),
+    return ScrollConfiguration(
+      behavior: _kTag4HorizontalScrollBehavior,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            for (var i = 0; i < labels.length; i++) ...[
+              if (i > 0) const SizedBox(width: 6),
+              GestureDetector(
+                onTap: () => onSelect(i),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 150),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: selectedIndex == i
+                        ? DunesColors.brandPurple
+                        : (isDark
+                              ? Colors.white.withValues(alpha: 0.08)
+                              : const Color(0xFFF1EEF8)),
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                  child: Text(
+                    labels[i],
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: selectedIndex == i
+                          ? Colors.white
+                          : (isDark ? Colors.white70 : const Color(0xFF5D5674)),
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ),
-      ],
+            ],
+          ],
+        ),
+      ),
     );
   }
 }
@@ -3536,26 +3717,30 @@ class _Tag4SpotlightSearchBar extends StatelessWidget {
           ),
           if (showDepartmentChips) ...[
             const SizedBox(height: 10),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: <Widget>[
-                  _DeptFilterPill(
-                    label: '全部部门',
-                    selected: selectedDeptName == null,
-                    onTap: () => onSelectDept(null),
-                  ),
-                  for (final dept in departments) ...[
-                    const SizedBox(width: 7),
+            ScrollConfiguration(
+              behavior: _kTag4HorizontalScrollBehavior,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                physics: const BouncingScrollPhysics(),
+                child: Row(
+                  children: <Widget>[
                     _DeptFilterPill(
-                      label: '${dept.name} (${dept.headcount})',
-                      selected: selectedDeptName == dept.name,
-                      onTap: () => onSelectDept(
-                        selectedDeptName == dept.name ? null : dept.name,
-                      ),
+                      label: '全部部门',
+                      selected: selectedDeptName == null,
+                      onTap: () => onSelectDept(null),
                     ),
+                    for (final dept in departments) ...[
+                      const SizedBox(width: 7),
+                      _DeptFilterPill(
+                        label: '${dept.name} (${dept.headcount})',
+                        selected: selectedDeptName == dept.name,
+                        onTap: () => onSelectDept(
+                          selectedDeptName == dept.name ? null : dept.name,
+                        ),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ],

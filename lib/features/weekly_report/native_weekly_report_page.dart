@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import '../../core/platform/desktop_features.dart';
 import '../../core/theme/dunes_theme.dart';
 import '../../core/util/friendly_error.dart';
+import '../ai_workspace/turtle_bridge.dart';
+import '../ai_workspace/turtle_nudge_strip.dart';
 import '../auth/auth_session.dart';
 import '../chat/im_ui_kit.dart';
 import '../conversation/conversation_picker_sheet.dart';
@@ -82,6 +84,9 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
   bool _reviewHistoryMode = false;
   bool _loadingReviewedHistory = false;
   List<WeeklyReviewedHistoryItemModel> _reviewedHistory = const [];
+  String _reviewHistoryQuery = '';
+  String _reviewHistoryActionFilter = '';
+  int _reviewHistorySearchResetEpoch = 0;
   final Set<String> _knownSectors = <String>{};
   List<WeeklyReportModel> _pendingReviews = const [];
 
@@ -495,6 +500,32 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
           ),
         ),
         actions: [
+          Center(
+            child: Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: TurtleAskButton(
+                label: 'Turtle 深挖',
+                compact: true,
+                tooltip: '带入当前周期周报上下文交给 Turtle 分析',
+                onTap: () {
+                  final summaryBuf = StringBuffer()
+                    ..writeln('【沙丘双树周报上下文】')
+                    ..writeln('周期：$periodLabel')
+                    ..writeln(
+                      '\n请帮我梳理本期周报的关键亮点、潜在风险和需要重点跟进的部门/事项；如有明确待办，可调用 dunes_task_create_draft 生成「创建千机任务」确认卡片。',
+                    );
+                  TurtleBridge.instance.ask(
+                    context,
+                    TurtleContextRequest(
+                      source: 'weekly_report',
+                      title: '周报深挖 · $periodLabel',
+                      prompt: summaryBuf.toString(),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
           IconButton(
             tooltip: '刷新',
             onPressed: _loading ? null : _load,
@@ -505,6 +536,23 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
       body: Column(
         children: [
           _buildTopToolbar(periodLabel),
+          if (widget.session.effectiveTurtleAccess &&
+              !widget.session.isExternalUser)
+            TurtleNudgeStrip(
+              message: '不想从零写周报？按本周任务和会议先拟草稿',
+              actionLabel: '拟草稿',
+              onAction: () {
+                TurtleBridge.instance.ask(
+                  context,
+                  TurtleContextRequest(
+                    source: 'weekly_report',
+                    title: '拟周报草稿 · $periodLabel',
+                    prompt:
+                        '请并行调用 dunes_tasks_list(scope="mine") 和 dunes_meetings_list，结合我本期（$periodLabel）的千机任务与会议纪要，帮我按「本周完成 / 推进中 / 风险阻塞 / 下周计划」草拟一份可直接提交的周报。',
+                  ),
+                );
+              },
+            ),
           Expanded(
             child: _loading
                 ? Center(
@@ -825,11 +873,11 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                           : _openHybridHistorySheet,
                       child: Container(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 9,
+                          horizontal: 10,
                           vertical: 6,
                         ),
                         decoration: BoxDecoration(
-                          color: slotBg,
+                          color: activeBg,
                           borderRadius: BorderRadius.circular(10),
                           border: Border.all(color: border, width: 0.7),
                         ),
@@ -841,7 +889,7 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                               size: 14,
                               color: accentText,
                             ),
-                            const SizedBox(width: 3),
+                            const SizedBox(width: 4),
                             Text(
                               _tabIdx == 0 ? '历史' : '历史归档',
                               style: DunesTypography.sans(
@@ -3346,6 +3394,309 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
     }
   }
 
+  Future<void> _showUnifiedReportModal({
+    required Widget Function(BuildContext ctx, bool isDialog) builder,
+  }) async {
+    final callerTheme = Theme.of(context);
+    final isDark = ImVisualTokens.isDark(context);
+    final isWide = MediaQuery.sizeOf(context).width >= 640;
+    if (isWide) {
+      await showDialog<void>(
+        context: context,
+        barrierColor: Colors.black.withValues(alpha: isDark ? 0.44 : 0.28),
+        builder: (ctx) => Theme(
+          data: callerTheme,
+          child: Dialog(
+            backgroundColor: Colors.transparent,
+            surfaceTintColor: Colors.transparent,
+            insetPadding: const EdgeInsets.symmetric(
+              horizontal: 24,
+              vertical: 28,
+            ),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: 640,
+                maxHeight: MediaQuery.sizeOf(ctx).height * 0.80,
+              ),
+              child: builder(ctx, true),
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Theme(
+        data: callerTheme,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.82,
+          ),
+          child: builder(ctx, false),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHistoryModalShell({
+    required BuildContext ctx,
+    required bool isDialog,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required Widget body,
+  }) {
+    final dark = ImVisualTokens.isDark(context);
+    final accent = ImVisualTokens.accent(context);
+    final border = ImVisualTokens.hairlineBorder(context);
+    final surface = dark ? const Color(0xFF1A1826) : Colors.white;
+    final radius = isDialog
+        ? BorderRadius.circular(20)
+        : const BorderRadius.vertical(top: Radius.circular(22));
+    return Material(
+      color: surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: radius,
+        side: BorderSide(color: border, width: 0.9),
+      ),
+      clipBehavior: Clip.antiAlias,
+      elevation: isDialog ? 18 : 0,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (!isDialog)
+            Padding(
+              padding: const EdgeInsets.only(top: 10, bottom: 2),
+              child: Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: DunesColors.resolve(
+                    context,
+                    DunesColors.text3,
+                  ).withValues(alpha: 0.32),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 14, 12, 12),
+            child: Row(
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: ImVisualTokens.accentSoftSurface(context),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(icon, size: 18, color: accent),
+                ),
+                const SizedBox(width: 11),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: DunesTypography.sans(
+                          context: context,
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w700,
+                          color: DunesColors.resolve(context, DunesColors.text),
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        style: DunesTypography.sans(
+                          context: context,
+                          fontSize: 11.5,
+                          color: DunesColors.resolve(
+                            context,
+                            DunesColors.text3,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: '关闭',
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  icon: Icon(
+                    Icons.close_rounded,
+                    size: 20,
+                    color: DunesColors.resolve(context, DunesColors.text2),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Divider(height: 1, color: border),
+          Flexible(child: body),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildUnifiedSearchField({
+    required String hint,
+    required String value,
+    required ValueChanged<String> onChanged,
+    required VoidCallback onClear,
+    Key? fieldKey,
+  }) {
+    final dark = ImVisualTokens.isDark(context);
+    final accent = ImVisualTokens.accent(context);
+    final border = ImVisualTokens.hairlineBorder(context);
+    final fill = dark
+        ? Colors.white.withValues(alpha: 0.06)
+        : const Color(0xFFF6F4FB);
+    return SizedBox(
+      height: 36,
+      child: TextFormField(
+        key: fieldKey,
+        initialValue: value,
+        onChanged: onChanged,
+        style: DunesTypography.sans(
+          context: context,
+          fontSize: 12.5,
+          color: DunesColors.resolve(context, DunesColors.text),
+        ),
+        decoration: InputDecoration(
+          hintText: hint,
+          hintStyle: DunesTypography.sans(
+            context: context,
+            fontSize: 12,
+            color: DunesColors.resolve(context, DunesColors.text3),
+          ),
+          isDense: true,
+          filled: true,
+          fillColor: fill,
+          prefixIcon: Icon(
+            Icons.search_rounded,
+            size: 16,
+            color: DunesColors.resolve(context, DunesColors.text3),
+          ),
+          prefixIconConstraints: const BoxConstraints(minWidth: 34),
+          suffixIcon: value.isEmpty
+              ? null
+              : IconButton(
+                  tooltip: '清空',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 30),
+                  onPressed: onClear,
+                  icon: Icon(
+                    Icons.close_rounded,
+                    size: 15,
+                    color: DunesColors.resolve(context, DunesColors.text3),
+                  ),
+                ),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 10,
+            vertical: 8,
+          ),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: BorderSide(color: border, width: 0.8),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: BorderSide(color: border, width: 0.8),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: BorderSide(color: accent, width: 1.2),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildUnifiedFilterPill({
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    final accent = ImVisualTokens.accent(context);
+    final accentText = ImVisualTokens.accentText(context);
+    final border = ImVisualTokens.hairlineBorder(context);
+    return ImTapScale(
+      onTap: () {
+        HapticFeedback.selectionClick();
+        onTap();
+      },
+      borderRadius: BorderRadius.circular(999),
+      pressedScale: 0.96,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+        decoration: BoxDecoration(
+          color: selected
+              ? ImVisualTokens.accentSoftSurface(context)
+              : ImVisualTokens.cardSurface(context),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: selected ? accent.withValues(alpha: 0.45) : border,
+            width: 0.8,
+          ),
+        ),
+        child: Text(
+          label,
+          style: DunesTypography.sans(
+            context: context,
+            fontSize: 12,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            color: selected
+                ? accentText
+                : DunesColors.resolve(context, DunesColors.text2),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHistoryStatusPill(String status) {
+    final code = status.toUpperCase();
+    final label = _historyStatusLabel(code);
+    final Color tone = switch (code) {
+      'APPROVED' || 'PUBLISHED' => DunesColors.resolve(
+        context,
+        DunesColors.green,
+      ),
+      'CONFIRMED' || 'SECTOR_REVIEWED' || 'ESCALATED' || 'SUBMITTED' =>
+        ImVisualTokens.accent(context),
+      'RETURNED' || 'REJECTED' => DunesColors.resolve(
+        context,
+        DunesColors.amber,
+      ),
+      _ => DunesColors.resolve(context, DunesColors.text3),
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: tone.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: tone.withValues(alpha: 0.25), width: 0.7),
+      ),
+      child: Text(
+        label,
+        style: DunesTypography.sans(
+          context: context,
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: tone,
+        ),
+      ),
+    );
+  }
+
   Future<void> _openMyHistorySheet() async {
     List<WeeklyReportHistoryItemModel> items = const [];
     String? err;
@@ -3355,85 +3706,175 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
       err = friendlyErrorText(e, fallback: '加载历史周报失败');
     }
     if (!mounted) return;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: DunesColors.resolve(
-        context,
-        Colors.white,
-        role: DunesColorRole.surface,
-      ),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.of(ctx).size.height * 0.72,
-          ),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-            child: Column(
+    var query = '';
+    var statusFilter = '';
+    var resetEpoch = 0;
+    await _showUnifiedReportModal(
+      builder: (ctx, isDialog) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final q = query.trim().toLowerCase();
+          final filtered = items.where((it) {
+            if (statusFilter.isNotEmpty &&
+                it.status.toUpperCase() != statusFilter) {
+              return false;
+            }
+            if (q.isNotEmpty) {
+              final hay =
+                  '${it.periodStart} ${it.periodEnd} ${it.sector} ${it.summary} ${it.highlights}'
+                      .toLowerCase();
+              if (!hay.contains(q)) return false;
+            }
+            return true;
+          }).toList(growable: false);
+
+          final border = ImVisualTokens.hairlineBorder(context);
+          final cardBg = ImVisualTokens.cardSurface(context);
+
+          return _buildHistoryModalShell(
+            ctx: ctx,
+            isDialog: isDialog,
+            icon: Icons.history_rounded,
+            title: '我提交的历史周报',
+            subtitle: '共 ${items.length} 期记录 · 点击任意一期切换查看完整内容',
+            body: Column(
               mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    const Icon(Icons.history_rounded, color: Color(0xFF4324C8)),
-                    const SizedBox(width: 8),
-                    const Expanded(
-                      child: Text(
-                        '我提交的历史周报',
-                        style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
-                      ),
+                if (err == null && items.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _buildUnifiedSearchField(
+                          fieldKey: ValueKey('my_hist_search_$resetEpoch'),
+                          hint: '按日期、板块或摘要关键词搜索...',
+                          value: query,
+                          onChanged: (v) => setModalState(() => query = v),
+                          onClear: () => setModalState(() {
+                            query = '';
+                            resetEpoch++;
+                          }),
+                        ),
+                        const SizedBox(height: 8),
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              for (final opt in const <(String, String)>[
+                                ('', '全部'),
+                                ('APPROVED', '已通过'),
+                                ('SUBMITTED', '已提交'),
+                                ('RETURNED', '已退回'),
+                                ('DRAFT', '草稿'),
+                              ]) ...[
+                                _buildUnifiedFilterPill(
+                                  label: opt.$2,
+                                  selected: statusFilter == opt.$1,
+                                  onTap: () => setModalState(
+                                    () => statusFilter = opt.$1,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
-                    IconButton(
-                      onPressed: () => Navigator.of(ctx).pop(),
-                      icon: const Icon(Icons.close_rounded, size: 20),
-                    ),
-                  ],
-                ),
-                const Divider(height: 16),
+                  ),
                 if (err != null)
                   Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 24),
-                    child: Center(child: Text(err)),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 32,
+                    ),
+                    child: Center(
+                      child: Text(
+                        err,
+                        style: DunesTypography.sans(
+                          context: context,
+                          fontSize: 13,
+                          color: DunesColors.resolve(
+                            context,
+                            DunesColors.text2,
+                          ),
+                        ),
+                      ),
+                    ),
                   )
                 else if (items.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 28),
-                    child: Center(child: Text('暂无历史周报记录')),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 36),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.inbox_outlined,
+                          size: 36,
+                          color: DunesColors.resolve(
+                            context,
+                            DunesColors.text3,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          '暂无历史周报记录',
+                          style: DunesTypography.sans(
+                            context: context,
+                            fontSize: 13,
+                            color: DunesColors.resolve(
+                              context,
+                              DunesColors.text3,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                else if (filtered.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 32),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '没有符合筛选条件的历史周报',
+                          style: DunesTypography.sans(
+                            context: context,
+                            fontSize: 13,
+                            color: DunesColors.resolve(
+                              context,
+                              DunesColors.text3,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        TextButton(
+                          onPressed: () => setModalState(() {
+                            query = '';
+                            statusFilter = '';
+                            resetEpoch++;
+                          }),
+                          child: const Text('重置筛选'),
+                        ),
+                      ],
+                    ),
                   )
                 else
                   Flexible(
                     child: ListView.separated(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 18),
                       shrinkWrap: true,
-                      itemCount: items.length,
+                      itemCount: filtered.length,
                       separatorBuilder: (_, _) => const SizedBox(height: 8),
                       itemBuilder: (_, idx) {
-                        final it = items[idx];
-                        final preview = [
-                          it.summary,
-                          it.highlights,
-                        ].firstWhere((s) => s.trim().isNotEmpty, orElse: () => '点击查看本周填报详情');
-                        return ListTile(
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            side: const BorderSide(color: Color(0xFFE8E4F3)),
-                          ),
-                          title: Text(
-                            '${it.periodStart} ~ ${it.periodEnd}',
-                            style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
-                          ),
-                          subtitle: Text(
-                            '${it.sector.isEmpty ? '未分板块' : it.sector} · 关联 ${it.itemCount} 项 · $preview',
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                          trailing: Chip(
-                            label: Text(_historyStatusLabel(it.status), style: const TextStyle(fontSize: 11)),
-                          ),
+                        final it = filtered[idx];
+                        final preview = [it.summary, it.highlights].firstWhere(
+                          (s) => s.trim().isNotEmpty,
+                          orElse: () => '点击查看本周填报详情',
+                        );
+                        return InkWell(
+                          borderRadius: BorderRadius.circular(14),
                           onTap: () {
                             final d = DateTime.tryParse(it.periodStart);
                             Navigator.of(ctx).pop();
@@ -3446,14 +3887,110 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                               unawaited(_load());
                             }
                           },
+                          child: Container(
+                            padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+                            decoration: BoxDecoration(
+                              color: cardBg,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: border, width: 0.8),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        '${it.periodStart} ~ ${it.periodEnd}',
+                                        style: DunesTypography.sans(
+                                          context: context,
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: DunesColors.resolve(
+                                            context,
+                                            DunesColors.text,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    _buildHistoryStatusPill(it.status),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                Row(
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 7,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: ImVisualTokens.accentSoftSurface(
+                                          context,
+                                        ),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Text(
+                                        it.sector.isEmpty ? '未分板块' : it.sector,
+                                        style: DunesTypography.sans(
+                                          context: context,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                          color: ImVisualTokens.accentText(
+                                            context,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      '关联 ${it.itemCount} 项',
+                                      style: DunesTypography.sans(
+                                        context: context,
+                                        fontSize: 11.5,
+                                        color: DunesColors.resolve(
+                                          context,
+                                          DunesColors.text3,
+                                        ),
+                                      ),
+                                    ),
+                                    const Spacer(),
+                                    Icon(
+                                      Icons.chevron_right_rounded,
+                                      size: 16,
+                                      color: DunesColors.resolve(
+                                        context,
+                                        DunesColors.text3,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  preview,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: DunesTypography.sans(
+                                    context: context,
+                                    fontSize: 12.2,
+                                    height: 1.45,
+                                    color: DunesColors.resolve(
+                                      context,
+                                      DunesColors.text2,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         );
                       },
                     ),
                   ),
               ],
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }
@@ -3467,84 +4004,172 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
       err = friendlyErrorText(e, fallback: '加载历史周报/月报/季报失败');
     }
     if (!mounted) return;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: DunesColors.resolve(
-        context,
-        Colors.white,
-        role: DunesColorRole.surface,
-      ),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.of(ctx).size.height * 0.72,
-          ),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-            child: Column(
+    var query = '';
+    var periodFilter = '';
+    var resetEpoch = 0;
+    await _showUnifiedReportModal(
+      builder: (ctx, isDialog) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final q = query.trim().toLowerCase();
+          final filtered = items.where((it) {
+            if (periodFilter.isNotEmpty && it.periodType != periodFilter) {
+              return false;
+            }
+            if (q.isNotEmpty) {
+              final hay =
+                  '${it.label} ${it.sector} ${it.summaryText} ${it.periodStart}'
+                      .toLowerCase();
+              if (!hay.contains(q)) return false;
+            }
+            return true;
+          }).toList(growable: false);
+
+          final border = ImVisualTokens.hairlineBorder(context);
+          final cardBg = ImVisualTokens.cardSurface(context);
+
+          return _buildHistoryModalShell(
+            ctx: ctx,
+            isDialog: isDialog,
+            icon: Icons.auto_stories_rounded,
+            title: '历史周报 / 月报 / 季报归档',
+            subtitle: '共 ${items.length} 期 AI 混合汇总归档 · 点击直达该期双树面板',
+            body: Column(
               mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    const Icon(Icons.auto_stories_rounded, color: Color(0xFF4324C8)),
-                    const SizedBox(width: 8),
-                    const Expanded(
-                      child: Text(
-                        '历史周报 / 月报 / 季报归档',
-                        style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
-                      ),
+                if (err == null && items.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _buildUnifiedSearchField(
+                          fieldKey: ValueKey('hyb_hist_search_$resetEpoch'),
+                          hint: '按周期、板块或摘要内容搜索...',
+                          value: query,
+                          onChanged: (v) => setModalState(() => query = v),
+                          onClear: () => setModalState(() {
+                            query = '';
+                            resetEpoch++;
+                          }),
+                        ),
+                        const SizedBox(height: 8),
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              for (final opt in const <(String, String)>[
+                                ('', '全部周期'),
+                                ('week', '周报'),
+                                ('month', '月报'),
+                                ('quarter', '季报'),
+                              ]) ...[
+                                _buildUnifiedFilterPill(
+                                  label: opt.$2,
+                                  selected: periodFilter == opt.$1,
+                                  onTap: () => setModalState(
+                                    () => periodFilter = opt.$1,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
-                    IconButton(
-                      onPressed: () => Navigator.of(ctx).pop(),
-                      icon: const Icon(Icons.close_rounded, size: 20),
-                    ),
-                  ],
-                ),
-                const Divider(height: 16),
+                  ),
                 if (err != null)
                   Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 24),
-                    child: Center(child: Text(err)),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 32,
+                    ),
+                    child: Center(
+                      child: Text(
+                        err,
+                        style: DunesTypography.sans(
+                          context: context,
+                          fontSize: 13,
+                          color: DunesColors.resolve(
+                            context,
+                            DunesColors.text2,
+                          ),
+                        ),
+                      ),
+                    ),
                   )
                 else if (items.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 28),
-                    child: Center(child: Text('暂无历史汇总归档')),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 36),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.auto_stories_outlined,
+                          size: 36,
+                          color: DunesColors.resolve(
+                            context,
+                            DunesColors.text3,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          '暂无历史汇总归档',
+                          style: DunesTypography.sans(
+                            context: context,
+                            fontSize: 13,
+                            color: DunesColors.resolve(
+                              context,
+                              DunesColors.text3,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                else if (filtered.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 32),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '没有符合筛选条件的历史归档',
+                          style: DunesTypography.sans(
+                            context: context,
+                            fontSize: 13,
+                            color: DunesColors.resolve(
+                              context,
+                              DunesColors.text3,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        TextButton(
+                          onPressed: () => setModalState(() {
+                            query = '';
+                            periodFilter = '';
+                            resetEpoch++;
+                          }),
+                          child: const Text('重置筛选'),
+                        ),
+                      ],
+                    ),
                   )
                 else
                   Flexible(
                     child: ListView.separated(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 18),
                       shrinkWrap: true,
-                      itemCount: items.length,
+                      itemCount: filtered.length,
                       separatorBuilder: (_, _) => const SizedBox(height: 8),
                       itemBuilder: (_, idx) {
-                        final it = items[idx];
+                        final it = filtered[idx];
                         final pTag = it.periodType == 'month'
                             ? '月报'
                             : (it.periodType == 'quarter' ? '季报' : '周报');
-                        return ListTile(
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            side: const BorderSide(color: Color(0xFFE8E4F3)),
-                          ),
-                          title: Text(
-                            '[$pTag] ${it.label}${it.sector.isEmpty ? ' · 全公司' : ' · ${it.sector}'}',
-                            style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
-                          ),
-                          subtitle: Text(
-                            '重点项目 ${it.projectCount} 个 · ${it.summaryText}',
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                          trailing: Chip(
-                            label: Text(_historyStatusLabel(it.status), style: const TextStyle(fontSize: 11)),
-                          ),
+                        return InkWell(
+                          borderRadius: BorderRadius.circular(14),
                           onTap: () {
                             final d = DateTime.tryParse(it.periodStart);
                             Navigator.of(ctx).pop();
@@ -3559,12 +4184,239 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                               unawaited(_load());
                             }
                           },
+                          child: Container(
+                            padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+                            decoration: BoxDecoration(
+                              color: cardBg,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: border, width: 0.8),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 7,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: ImVisualTokens.accentSoftSurface(
+                                          context,
+                                        ),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Text(
+                                        pTag,
+                                        style: DunesTypography.sans(
+                                          context: context,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          color: ImVisualTokens.accentText(
+                                            context,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 7),
+                                    Expanded(
+                                      child: Text(
+                                        '${it.label}${it.sector.isEmpty ? ' · 全公司' : ' · ${it.sector}'}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: DunesTypography.sans(
+                                          context: context,
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: DunesColors.resolve(
+                                            context,
+                                            DunesColors.text,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    _buildHistoryStatusPill(it.status),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                Row(
+                                  children: [
+                                    Icon(
+                                      Icons.folder_special_outlined,
+                                      size: 13.5,
+                                      color: DunesColors.resolve(
+                                        context,
+                                        DunesColors.text3,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      '重点项目 ${it.projectCount} 个',
+                                      style: DunesTypography.sans(
+                                        context: context,
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: DunesColors.resolve(
+                                          context,
+                                          DunesColors.text2,
+                                        ),
+                                      ),
+                                    ),
+                                    const Spacer(),
+                                    Icon(
+                                      Icons.chevron_right_rounded,
+                                      size: 16,
+                                      color: DunesColors.resolve(
+                                        context,
+                                        DunesColors.text3,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                if (it.summaryText.trim().isNotEmpty) ...[
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    it.summaryText,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: DunesTypography.sans(
+                                      context: context,
+                                      fontSize: 12.2,
+                                      height: 1.45,
+                                      color: DunesColors.resolve(
+                                        context,
+                                        DunesColors.text2,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
                         );
                       },
                     ),
                   ),
               ],
             ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _openReviewedHistoryDetail(
+    WeeklyReviewedHistoryItemModel it,
+  ) async {
+    final border = ImVisualTokens.hairlineBorder(context);
+    final cardBg = ImVisualTokens.cardSurface(context);
+    await _showUnifiedReportModal(
+      builder: (ctx, isDialog) => _buildHistoryModalShell(
+        ctx: ctx,
+        isDialog: isDialog,
+        icon: Icons.fact_check_outlined,
+        title:
+            '${it.authorName.isEmpty ? '成员' : it.authorName} · ${it.sector.isEmpty ? '未分板块' : it.sector}',
+        subtitle: '周期 ${it.periodStart} ~ ${it.periodEnd}',
+        body: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(18, 14, 18, 20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  _buildHistoryStatusPill(it.action),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '复核时间：${it.reviewedAt}',
+                      style: DunesTypography.sans(
+                        context: context,
+                        fontSize: 12,
+                        color: DunesColors.resolve(context, DunesColors.text3),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (it.comment.trim().isNotEmpty) ...[
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: ImVisualTokens.accentSoftSurface(context),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: ImVisualTokens.accent(
+                        context,
+                      ).withValues(alpha: 0.25),
+                      width: 0.8,
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '我的复核意见',
+                        style: DunesTypography.sans(
+                          context: context,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: ImVisualTokens.accentText(context),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        it.comment.trim(),
+                        style: DunesTypography.sans(
+                          context: context,
+                          fontSize: 13,
+                          height: 1.5,
+                          color: DunesColors.resolve(context, DunesColors.text),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: cardBg,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: border, width: 0.8),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '周报摘要内容',
+                      style: DunesTypography.sans(
+                        context: context,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: DunesColors.resolve(context, DunesColors.text2),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      it.summary.trim().isEmpty
+                          ? '该期未填写总结正文'
+                          : it.summary.trim(),
+                      style: DunesTypography.sans(
+                        context: context,
+                        fontSize: 13,
+                        height: 1.6,
+                        color: DunesColors.resolve(context, DunesColors.text),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -3583,30 +4435,122 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
   };
 
   Widget _buildPendingReviewBody() {
+    final dark = ImVisualTokens.isDark(context);
     final accent = DunesColors.resolve(context, DunesColors.brandPurple);
+    final accentText = ImVisualTokens.accentText(context);
+    final slotBg = dark
+        ? Colors.white.withValues(alpha: 0.06)
+        : const Color(0xFFE7E2F3);
+    final activeBg = ImVisualTokens.cardSurface(context);
+
+    Widget modeTab(String label, bool active, VoidCallback onTap) {
+      return Expanded(
+        child: ImTapScale(
+          onTap: () {
+            if (active) return;
+            HapticFeedback.selectionClick();
+            onTap();
+          },
+          borderRadius: BorderRadius.circular(9),
+          pressedScale: 0.97,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 10),
+            decoration: BoxDecoration(
+              color: active ? activeBg : Colors.transparent,
+              borderRadius: BorderRadius.circular(9),
+              boxShadow: active ? ImVisualTokens.softCardShadow(context) : null,
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              label,
+              style: DunesTypography.sans(
+                context: context,
+                fontSize: 12.5,
+                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                color: active
+                    ? accentText
+                    : DunesColors.resolve(context, DunesColors.text2),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 960),
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  ChoiceChip(
-                    selected: !_reviewHistoryMode,
-                    label: Text('待我复核 (${_pendingReviews.length})'),
-                    onSelected: (_) => setState(() => _reviewHistoryMode = false),
+                  Container(
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                      color: slotBg,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      children: [
+                        modeTab(
+                          '待我复核 (${_pendingReviews.length})',
+                          !_reviewHistoryMode,
+                          () => setState(() => _reviewHistoryMode = false),
+                        ),
+                        modeTab(
+                          _reviewedHistory.isEmpty
+                              ? '历史已复核'
+                              : '历史已复核 (${_reviewedHistory.length})',
+                          _reviewHistoryMode,
+                          () {
+                            setState(() => _reviewHistoryMode = true);
+                            unawaited(_loadReviewedHistory());
+                          },
+                        ),
+                      ],
+                    ),
                   ),
-                  const SizedBox(width: 8),
-                  ChoiceChip(
-                    selected: _reviewHistoryMode,
-                    label: const Text('历史已复核'),
-                    onSelected: (_) {
-                      setState(() => _reviewHistoryMode = true);
-                      unawaited(_loadReviewedHistory());
-                    },
-                  ),
+                  if (_reviewHistoryMode) ...[
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _buildUnifiedSearchField(
+                            fieldKey: ValueKey(
+                              'rev_hist_search_$_reviewHistorySearchResetEpoch',
+                            ),
+                            hint: '按成员姓名、板块、摘要或审批意见搜索...',
+                            value: _reviewHistoryQuery,
+                            onChanged: (v) =>
+                                setState(() => _reviewHistoryQuery = v),
+                            onClear: () => setState(() {
+                              _reviewHistoryQuery = '';
+                              _reviewHistorySearchResetEpoch++;
+                            }),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        for (final opt in const <(String, String)>[
+                          ('', '全部'),
+                          ('APPROVED', '已通过'),
+                          ('RETURNED', '已退回'),
+                        ]) ...[
+                          _buildUnifiedFilterPill(
+                            label: opt.$2,
+                            selected: _reviewHistoryActionFilter == opt.$1,
+                            onTap: () => setState(
+                              () => _reviewHistoryActionFilter = opt.$1,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                      ],
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -3626,52 +4570,238 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
       return const Center(child: CircularProgressIndicator());
     }
     if (_reviewedHistory.isEmpty) {
-      return const Center(child: Text('暂无历史复核记录'));
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.fact_check_outlined,
+              size: 38,
+              color: DunesColors.resolve(context, DunesColors.text3),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '暂无历史复核记录',
+              style: DunesTypography.sans(
+                context: context,
+                fontSize: 13.5,
+                color: DunesColors.resolve(context, DunesColors.text3),
+              ),
+            ),
+          ],
+        ),
+      );
     }
+    final q = _reviewHistoryQuery.trim().toLowerCase();
+    final filtered = _reviewedHistory.where((it) {
+      if (_reviewHistoryActionFilter.isNotEmpty &&
+          it.action.toUpperCase() != _reviewHistoryActionFilter) {
+        return false;
+      }
+      if (q.isNotEmpty) {
+        final hay =
+            '${it.authorName} ${it.sector} ${it.comment} ${it.summary} ${it.periodStart}'
+                .toLowerCase();
+        if (!hay.contains(q)) return false;
+      }
+      return true;
+    }).toList(growable: false);
+
+    if (filtered.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '没有符合筛选条件的复核记录',
+              style: DunesTypography.sans(
+                context: context,
+                fontSize: 13,
+                color: DunesColors.resolve(context, DunesColors.text3),
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: () => setState(() {
+                _reviewHistoryQuery = '';
+                _reviewHistoryActionFilter = '';
+                _reviewHistorySearchResetEpoch++;
+              }),
+              child: const Text('重置筛选'),
+            ),
+          ],
+        ),
+      );
+    }
+
     return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
-      itemCount: _reviewedHistory.length,
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
+      itemCount: filtered.length,
       separatorBuilder: (_, _) => const SizedBox(height: 10),
       itemBuilder: (_, idx) {
-        final it = _reviewedHistory[idx];
+        final it = filtered[idx];
+        final name = it.authorName.isEmpty ? '成员' : it.authorName;
+        final initial = name.characters.first;
         return Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 960),
-            child: _card(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
+            child: InkWell(
+              borderRadius: BorderRadius.circular(16),
+              onTap: () => unawaited(_openReviewedHistoryDetail(it)),
+              child: _card(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 32,
+                          height: 32,
+                          decoration: BoxDecoration(
+                            color: ImVisualTokens.accentSoftSurface(context),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          alignment: Alignment.center,
+                          child: Text(
+                            initial,
+                            style: DunesTypography.sans(
+                              context: context,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: ImVisualTokens.accentText(context),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: DunesTypography.sans(
+                                        context: context,
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w700,
+                                        color: DunesColors.resolve(
+                                          context,
+                                          DunesColors.text,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 1.5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: ImVisualTokens.accentSoftSurface(
+                                        context,
+                                      ),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text(
+                                      it.sector.isEmpty ? '未分板块' : it.sector,
+                                      style: DunesTypography.sans(
+                                        context: context,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: ImVisualTokens.accentText(
+                                          context,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '周期 ${it.periodStart} ~ ${it.periodEnd} · 审批于 ${it.reviewedAt}',
+                                style: DunesTypography.sans(
+                                  context: context,
+                                  fontSize: 11.5,
+                                  color: DunesColors.resolve(
+                                    context,
+                                    DunesColors.text3,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        _buildHistoryStatusPill(it.action),
+                      ],
+                    ),
+                    if (it.comment.trim().isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          color: ImVisualTokens.accentSoftSurface(context),
+                          borderRadius: BorderRadius.circular(9),
+                        ),
                         child: Text(
-                          '${it.authorName.isEmpty ? '成员' : it.authorName} · ${it.sector.isEmpty ? '未分板块' : it.sector}',
-                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+                          '我的意见：${it.comment.trim()}',
+                          style: DunesTypography.sans(
+                            context: context,
+                            fontSize: 12.2,
+                            fontWeight: FontWeight.w500,
+                            color: ImVisualTokens.accentText(context),
+                          ),
                         ),
                       ),
-                      Chip(
-                        label: Text(_historyStatusLabel(it.action), style: const TextStyle(fontSize: 11)),
+                    ],
+                    if (it.summary.trim().isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        it.summary.trim(),
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: DunesTypography.sans(
+                          context: context,
+                          fontSize: 12.5,
+                          height: 1.5,
+                          color: DunesColors.resolve(
+                            context,
+                            DunesColors.text2,
+                          ),
+                        ),
                       ),
                     ],
-                  ),
-                  Text(
-                    '周期：${it.periodStart} ~ ${it.periodEnd} · 审批时间：${it.reviewedAt}',
-                    style: const TextStyle(fontSize: 11.5, color: Colors.grey),
-                  ),
-                  if (it.comment.trim().isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Text('我的意见：${it.comment}', style: const TextStyle(fontSize: 12.5)),
-                  ],
-                  if (it.summary.trim().isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Text(
-                      it.summary,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12, color: Color(0xFF5D5D78)),
+                    const SizedBox(height: 8),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        Text(
+                          '查看完整详情',
+                          style: DunesTypography.sans(
+                            context: context,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: ImVisualTokens.accentText(context),
+                          ),
+                        ),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          size: 15,
+                          color: ImVisualTokens.accentText(context),
+                        ),
+                      ],
                     ),
                   ],
-                ],
+                ),
               ),
             ),
           ),

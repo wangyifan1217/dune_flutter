@@ -275,12 +275,14 @@ class ChatQuickActions extends StatelessWidget {
     this.onHeightDrag,
     this.onCreateTask,
     this.onAssignTask,
+    this.onCloudDoc,
   });
 
   /// PC：拖动工具栏上沿调整输入区高度（deltaDy>0 为向下拖）。
   final ValueChanged<double>? onHeightDrag;
   final VoidCallback? onCreateTask;
   final VoidCallback? onAssignTask;
+  final VoidCallback? onCloudDoc;
 
   final VoidCallback onCamera;
   final VoidCallback onAlbum;
@@ -333,6 +335,12 @@ class ChatQuickActions extends StatelessWidget {
         label: '转发审批',
         onTap: onApproval,
       ),
+      if (onCloudDoc != null)
+        _QaCell(
+          icon: Icons.description_outlined,
+          label: '云文档',
+          onTap: onCloudDoc!,
+        ),
       if (onCreateTask != null)
         _QaCell(icon: Icons.group_add_outlined, label: '协同任务', onTap: onCreateTask!),
       if (onAssignTask != null)

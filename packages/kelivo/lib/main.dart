@@ -12,6 +12,7 @@ import 'core/services/auth/provider_oauth_service.dart';
 import 'package:Kelivo/core/services/sandbox/workspace_channel.dart';
 import 'package:Kelivo/core/providers/external_mounts_provider.dart';
 import 'package:Kelivo/core/services/sandbox/environment_dependencies.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart'
     show debugPrint, kIsWeb, defaultTargetPlatform, TargetPlatform;
@@ -969,6 +970,9 @@ class MyApp extends StatelessWidget {
     this.hostAvatarBuilder,
     this.hostModel,
     this.hostMcpServers = const [],
+    this.onHostUriTap,
+    this.hostPromptRequest,
+    this.assistantFooterActionsBuilder,
   });
 
   final SafeChatStart? safeChat;
@@ -978,6 +982,10 @@ class MyApp extends StatelessWidget {
   final Widget Function(BuildContext context, double size)? hostAvatarBuilder;
   final ProviderConfig Function()? hostModel;
   final List<HostInMemoryMcpServer> hostMcpServers;
+  final bool Function(Uri uri)? onHostUriTap;
+  final ValueListenable<EmbeddedPromptPayload?>? hostPromptRequest;
+  final List<Widget> Function(BuildContext context, String messageText)?
+  assistantFooterActionsBuilder;
   bool get embedded => onReturnToHost != null;
   final ChatDatabaseLease databaseLease;
   final ChatService chatService;
@@ -1584,6 +1592,10 @@ class MyApp extends StatelessWidget {
                                     onReturn: onReturnToHost!,
                                     returnLabel: returnToHostLabel,
                                     avatarBuilder: hostAvatarBuilder,
+                                    onHostUriTap: onHostUriTap,
+                                    promptRequest: hostPromptRequest,
+                                    assistantFooterActionsBuilder:
+                                        assistantFooterActionsBuilder,
                                     child: PlatformUtils.isMobile
                                         ? SafeLaunchHost(child: child!)
                                         : child ?? const SizedBox.shrink(),

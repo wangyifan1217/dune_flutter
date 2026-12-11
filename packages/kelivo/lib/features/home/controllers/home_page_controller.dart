@@ -22,6 +22,7 @@ import '../../scheduled_tasks/scheduled_task_runner.dart';
 import 'dart:async';
 import '../../../desktop/chat_history_dialog.dart';
 import 'package:flutter/foundation.dart' show listEquals, defaultTargetPlatform;
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -1648,6 +1649,7 @@ class HomePageController extends ChangeNotifier {
 
   Future<void> _attachChatBindings() async {
     if (!_context.mounted) return;
+    _attachHostPromptBridge();
     if (ScheduledTasksService.supported) {
       if (ScheduledTasksService.instance.isIOS) {
         final binding = _scheduledPreparation = ScheduledTaskPreparationBinding(
@@ -1665,6 +1667,48 @@ class HomePageController extends ChangeNotifier {
             onConversation,
           );
       await ScheduledTasksService.instance.attach(executor);
+    }
+  }
+
+  ValueListenable<EmbeddedPromptPayload?>? _hostPromptListenable;
+  String? _lastHandledHostPromptId;
+
+  void _attachHostPromptBridge() {
+    final listenable = EmbeddedNavigationScope.maybeOf(_context)?.promptRequest;
+    if (identical(listenable, _hostPromptListenable)) {
+      _handleHostPromptRequest();
+      return;
+    }
+    _hostPromptListenable?.removeListener(_handleHostPromptRequest);
+    _hostPromptListenable = listenable;
+    _hostPromptListenable?.addListener(_handleHostPromptRequest);
+    _handleHostPromptRequest();
+  }
+
+  void _handleHostPromptRequest() {
+    final payload = _hostPromptListenable?.value;
+    if (payload == null || payload.id == _lastHandledHostPromptId) return;
+    final text = payload.prompt.trim();
+    if (text.isEmpty) return;
+    _lastHandledHostPromptId = payload.id;
+    unawaited(_dispatchHostPrompt(payload, text));
+  }
+
+  Future<void> _dispatchHostPrompt(
+    EmbeddedPromptPayload payload,
+    String text,
+  ) async {
+    if (!_context.mounted) return;
+    if (payload.startNewChat) {
+      try {
+        await startSafeChat(null);
+      } catch (_) {}
+      if (!_context.mounted) return;
+    }
+    if (payload.autoSend) {
+      await sendMessage(ChatInputData(text: text));
+    } else {
+      _replaceInputWithSuggestion(text);
     }
   }
 
@@ -4607,6 +4651,8 @@ class HomePageController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _hostPromptListenable?.removeListener(_handleHostPromptRequest);
+    _hostPromptListenable = null;
     _switchSerial++;
     uiSearchNavigation.dispose();
     final owner = _composerOwner;

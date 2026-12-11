@@ -1897,6 +1897,7 @@ class XflowDsBar extends StatelessWidget {
     this.onMore,
     this.onForward,
     this.forwarding = false,
+    this.extraAction,
   });
 
   final String crumb;
@@ -1905,6 +1906,7 @@ class XflowDsBar extends StatelessWidget {
   final VoidCallback? onMore;
   final VoidCallback? onForward;
   final bool forwarding;
+  final Widget? extraAction;
 
   @override
   Widget build(BuildContext context) {
@@ -1957,6 +1959,10 @@ class XflowDsBar extends StatelessWidget {
               ],
             ),
           ),
+          if (extraAction != null) ...[
+            extraAction!,
+            const SizedBox(width: 6),
+          ],
           if (onForward != null)
             forwarding
                 ? const Padding(

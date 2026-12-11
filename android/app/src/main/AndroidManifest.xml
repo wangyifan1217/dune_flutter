@@ -89,6 +89,11 @@
             android:stopWithTask="false"
             android:foregroundServiceType="microphone" />
         <service
+            android:name=".MeetingUploadForegroundService"
+            android:exported="false"
+            android:stopWithTask="false"
+            android:foregroundServiceType="dataSync" />
+        <service
             android:name=".TauVoiceCallForegroundService"
             android:exported="false"
             android:foregroundServiceType="microphone" />

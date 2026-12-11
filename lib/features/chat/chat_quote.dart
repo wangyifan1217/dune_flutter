@@ -113,6 +113,11 @@ class ChatMessageQuote {
           final title = (kb['title'] ?? kb['fileName'] ?? '').toString().trim();
           return title.isEmpty ? '[知识库]' : '[知识库] $title';
         }
+        final officeDoc = payload?['officeDoc'];
+        if (officeDoc is Map) {
+          final name = (officeDoc['name'] ?? '').toString().trim();
+          return name.isEmpty ? '[在线文档]' : '[在线文档] $name';
+        }
         if (upper == 'WEEKLY_SUMMARY' ||
             (payload?['type'] ?? '').toString() == 'weeklySummary') {
           final text = bodyText.trim();

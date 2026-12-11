@@ -1726,7 +1726,10 @@ class _CostLine extends StatelessWidget {
     final item = category.resolveItem(line.name);
     final formula = line.formula;
     final canChoose = _canPickFormula(category, line, onFormula != null);
-    if (!showEstimates && !item.tiered && !canChoose) {
+    if (category.key != kProposalCostCategoryBusiness &&
+        !showEstimates &&
+        !item.tiered &&
+        !canChoose) {
       // 简单行（表格里的一行）：项目名固定宽度一列，公式一列，上下对齐。
       return Padding(
         padding: const EdgeInsets.fromLTRB(10, 6, 4, 6),

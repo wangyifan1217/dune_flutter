@@ -641,70 +641,55 @@ class _NativeProposalListPageState extends State<_NativeProposalListPage> {
                                     ('已上线', '${counts['LIVE']}', null),
                                   ],
                           ),
-                          const SizedBox(height: 10),
-                          SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            child: Row(
-                              children: [
-                                ApprovalListFilterChip(
-                                  label: '全部 ${counts['ALL'] ?? 0}',
-                                  active: _statusFilter == 'ALL',
-                                  showDot: true,
-                                  onTap: () => _selectStatusFilter('ALL'),
-                                ),
-                                const SizedBox(width: 6),
-                                for (final key in _chipKeys) ...[
+                          const SizedBox(height: 8),
+                          ScrollConfiguration(
+                            behavior: kApprovalHorizontalScrollBehavior,
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              physics: const BouncingScrollPhysics(),
+                              child: Row(
+                                children: [
                                   ApprovalListFilterChip(
-                                    label:
-                                        '${_statusLabel(key)} ${counts[key] ?? 0}',
-                                    active: _statusFilter == key,
-                                    onTap: () => _selectStatusFilter(key),
+                                    label: '全部 ${counts['ALL'] ?? 0}',
+                                    active: _statusFilter == 'ALL',
+                                    showDot: true,
+                                    onTap: () => _selectStatusFilter('ALL'),
                                   ),
                                   const SizedBox(width: 6),
+                                  for (final key in _chipKeys) ...[
+                                    ApprovalListFilterChip(
+                                      label:
+                                          '${_statusLabel(key)} ${counts[key] ?? 0}',
+                                      active: _statusFilter == key,
+                                      onTap: () => _selectStatusFilter(key),
+                                    ),
+                                    const SizedBox(width: 6),
+                                  ],
                                 ],
-                              ],
+                              ),
                             ),
                           ),
                           const SizedBox(height: 8),
                           LayoutBuilder(
                             builder: (context, constraints) {
-                              final selector = Row(
-                                children: [
-                                  Text(
-                                    '审批模板',
-                                    style: DunesTypography.sans(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                      color: DunesColors.resolve(
-                                        context,
-                                        DunesColors.text2,
+                              final templateField = ProposalSelectField<String>(
+                                value: _templateFilter == 'ALL'
+                                    ? null
+                                    : _templateFilter,
+                                hint: '全部模板',
+                                searchable: true,
+                                options: _templateOptions
+                                    .where((key) => key != 'ALL')
+                                    .map(
+                                      (key) => ProposalSelectOption(
+                                        value: key,
+                                        label: _templateLabel(key),
+                                        meta: key,
                                       ),
-                                      context: context,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: ProposalSelectField<String>(
-                                      value: _templateFilter == 'ALL'
-                                          ? null
-                                          : _templateFilter,
-                                      hint: '全部模板',
-                                      searchable: true,
-                                      options: _templateOptions
-                                          .where((key) => key != 'ALL')
-                                          .map(
-                                            (key) => ProposalSelectOption(
-                                              value: key,
-                                              label: _templateLabel(key),
-                                              meta: key,
-                                            ),
-                                          )
-                                          .toList(growable: false),
-                                      onSelected: (key) =>
-                                          _selectTemplateFilter(key ?? 'ALL'),
-                                    ),
-                                  ),
-                                ],
+                                    )
+                                    .toList(growable: false),
+                                onSelected: (key) =>
+                                    _selectTemplateFilter(key ?? 'ALL'),
                               );
                               final search = XflowWfListSearch(
                                 controller: _search,
@@ -713,39 +698,43 @@ class _NativeProposalListPageState extends State<_NativeProposalListPage> {
                               if (constraints.maxWidth >= 680) {
                                 return Row(
                                   children: [
-                                    SizedBox(width: 300, child: selector),
-                                    const SizedBox(width: 12),
+                                    SizedBox(
+                                      width: 260,
+                                      child: templateField,
+                                    ),
+                                    const SizedBox(width: 10),
                                     Expanded(child: search),
                                   ],
                                 );
                               }
-                              return Column(
+                              return Row(
                                 children: [
-                                  search,
-                                  const SizedBox(height: 8),
-                                  selector,
+                                  Expanded(child: search),
+                                  const SizedBox(width: 8),
+                                  SizedBox(
+                                    width: 126,
+                                    child: templateField,
+                                  ),
                                 ],
                               );
                             },
                           ),
-                          const SizedBox(height: 10),
+                          const SizedBox(height: 8),
                           XflowSectionLabel(
                             accent: widget.type == _ListType.p1 ? '抄送' : '审批',
                             title: '${visible.length} 项 · 最新发起优先',
                           ),
-                          if (_refreshing) ...[
-                            const SizedBox(height: 10),
-                            const Center(
-                              child: SizedBox(
-                                width: 22,
-                                height: 22,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              ),
-                            ),
-                          ],
-                          const SizedBox(height: 8),
+                          SizedBox(
+                            height: 2,
+                            child: _refreshing
+                                ? const LinearProgressIndicator(
+                                    minHeight: 2,
+                                    color: DunesColors.brandPurple,
+                                    backgroundColor: Color(0xFFEDE7FA),
+                                  )
+                                : null,
+                          ),
+                          const SizedBox(height: 6),
                           AnimatedSwitcher(
                             duration: const Duration(milliseconds: 200),
                             switchInCurve: Curves.easeOutCubic,
@@ -769,6 +758,15 @@ class _NativeProposalListPageState extends State<_NativeProposalListPage> {
                                         _search.text.trim().isNotEmpty ||
                                         _statusFilter != 'ALL' ||
                                         _templateFilter != 'ALL',
+                                    onReset: () {
+                                      _search.clear();
+                                      setState(() {
+                                        _statusFilter = 'ALL';
+                                        _templateFilter = 'ALL';
+                                      });
+                                      _persistListSnapshot();
+                                      unawaited(_load(silent: true));
+                                    },
                                   )
                                 : Column(
                                     key: ValueKey<String>(
@@ -778,76 +776,80 @@ class _NativeProposalListPageState extends State<_NativeProposalListPage> {
                                       for (final item in visible)
                                         Padding(
                                           padding: const EdgeInsets.only(
-                                            bottom: 7,
+                                            bottom: 8,
                                           ),
-                                          child: XflowProposalListCard(
-                                            item: item,
-                                            mode: _cardMode,
-                                            onTap: () => _openProposal(item),
-                                            onPrimaryAction:
-                                                widget.type == _ListType.b13 &&
-                                                    (_isMyOpenTodo(item) ||
-                                                        _isCompletedIssueInvoice(
-                                                          item,
-                                                        ) ||
-                                                        _isCompletedPromotionPayment(
-                                                          item,
-                                                        ))
-                                                ? () => _completeB13Task(
-                                                    item,
-                                                    verifyPassed:
-                                                        (item.primaryAction ??
-                                                                    '')
-                                                                .toUpperCase() ==
-                                                            'VERIFY_INVOICE'
-                                                        ? true
-                                                        : null,
-                                                  )
-                                                : null,
-                                            primaryActionLabel:
-                                                _isCompletedIssueInvoice(item)
-                                                ? '发票红冲'
-                                                : _isCompletedPromotionPayment(
-                                                    item,
-                                                  )
-                                                ? '付款记录'
-                                                : (item.primaryAction ?? '')
-                                                          .toUpperCase() ==
-                                                      'VERIFY_INVOICE'
-                                                ? '核验通过'
-                                                : item.actionTitle,
-                                            onDangerAction:
-                                                widget.type == _ListType.b13 &&
-                                                    _isMyOpenTodo(item) &&
-                                                    (item.primaryAction ?? '')
+                                          child: ApprovalListCardShell(
+                                            status: item.status,
+                                            child: XflowProposalListCard(
+                                              item: item,
+                                              mode: _cardMode,
+                                              onTap: () => _openProposal(item),
+                                              onPrimaryAction:
+                                                  widget.type == _ListType.b13 &&
+                                                      (_isMyOpenTodo(item) ||
+                                                          _isCompletedIssueInvoice(
+                                                            item,
+                                                          ) ||
+                                                          _isCompletedPromotionPayment(
+                                                            item,
+                                                          ))
+                                                  ? () => _completeB13Task(
+                                                      item,
+                                                      verifyPassed:
+                                                          (item.primaryAction ??
+                                                                      '')
+                                                                  .toUpperCase() ==
+                                                              'VERIFY_INVOICE'
+                                                          ? true
+                                                          : null,
+                                                    )
+                                                  : null,
+                                              primaryActionLabel:
+                                                  _isCompletedIssueInvoice(item)
+                                                  ? '发票红冲'
+                                                  : _isCompletedPromotionPayment(
+                                                      item,
+                                                    )
+                                                  ? '付款记录'
+                                                  : (item.primaryAction ?? '')
                                                             .toUpperCase() ==
                                                         'VERIFY_INVOICE'
-                                                ? () => _completeB13Task(
-                                                    item,
-                                                    verifyPassed: false,
-                                                  )
-                                                : null,
-                                            dangerActionLabel: '核验失败',
-                                            onCopy: widget.type == _ListType.b14
-                                                ? () => unawaited(
-                                                    _copyApproval(item),
-                                                  )
-                                                : null,
-                                            copying:
-                                                widget.type == _ListType.b14 &&
-                                                _copyingId == item.id,
-                                            onDeleteDraft:
-                                                widget.type == _ListType.b14 &&
-                                                    (_normalizeStatus(
-                                                              item.status,
-                                                            ) ==
-                                                            'DRAFT' ||
-                                                        _normalizeStatus(
-                                                              item.status,
-                                                            ) ==
-                                                            'VOIDED')
-                                                ? () => _deleteDraft(item)
-                                                : null,
+                                                  ? '核验通过'
+                                                  : item.actionTitle,
+                                              onDangerAction:
+                                                  widget.type == _ListType.b13 &&
+                                                      _isMyOpenTodo(item) &&
+                                                      (item.primaryAction ?? '')
+                                                              .toUpperCase() ==
+                                                          'VERIFY_INVOICE'
+                                                  ? () => _completeB13Task(
+                                                      item,
+                                                      verifyPassed: false,
+                                                    )
+                                                  : null,
+                                              dangerActionLabel: '核验失败',
+                                              onCopy:
+                                                  widget.type == _ListType.b14
+                                                  ? () => unawaited(
+                                                      _copyApproval(item),
+                                                    )
+                                                  : null,
+                                              copying:
+                                                  widget.type == _ListType.b14 &&
+                                                  _copyingId == item.id,
+                                              onDeleteDraft:
+                                                  widget.type == _ListType.b14 &&
+                                                      (_normalizeStatus(
+                                                                item.status,
+                                                              ) ==
+                                                              'DRAFT' ||
+                                                          _normalizeStatus(
+                                                                item.status,
+                                                              ) ==
+                                                              'VOIDED')
+                                                  ? () => _deleteDraft(item)
+                                                  : null,
+                                            ),
                                           ),
                                         ),
                                     ],

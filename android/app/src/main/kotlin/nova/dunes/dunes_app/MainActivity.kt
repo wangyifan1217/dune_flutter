@@ -267,6 +267,17 @@ class MainActivity : FlutterActivity() {
                             }
                         }.start()
                     }
+                    "startUploadForeground" -> {
+                        val title = call.argument<String>("title")?.trim().orEmpty()
+                            .ifEmpty { "正在上传会议录音" }
+                        val progress = call.argument<Int>("progress") ?: -1
+                        MeetingUploadForegroundService.startOrUpdate(applicationContext, title, progress)
+                        result.success(true)
+                    }
+                    "stopUploadForeground" -> {
+                        MeetingUploadForegroundService.stop(applicationContext)
+                        result.success(true)
+                    }
                     else -> result.notImplemented()
                 }
             }

@@ -96,6 +96,7 @@ bool isDesktopAllowedCommScreen(String screenId) {
     'CT1',
     'XR1',
     'AM1',
+    'OD1',
     'QJT',
     'QJP',
     'QJM',

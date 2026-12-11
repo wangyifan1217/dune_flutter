@@ -8,6 +8,8 @@ import '../../core/platform/desktop_features.dart';
 import '../../core/theme/dunes_theme.dart';
 import '../../core/util/friendly_error.dart';
 import '../auth/auth_session.dart';
+import '../docs/native_office_editor_page.dart';
+import '../docs/office_docs_service.dart';
 import '../chat/chat_file_type_icon.dart';
 import '../chat/file_download.dart' as file_dl;
 import '../shell/dunes_toast.dart';
@@ -52,6 +54,23 @@ Future<void> openDriveFile({
       service: service,
       item: item,
       session: session,
+    );
+    return;
+  }
+
+  if (session != null && isOfficeFileName(fileName)) {
+    if (!context.mounted) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (routeCtx) => NativeOfficeEditorPage(
+          session: session,
+          itemId: item.id,
+          fileName: fileName,
+          mimeType: item.mimeType,
+          sizeBytes: item.sizeBytes,
+          onBack: () => Navigator.of(routeCtx).pop(),
+        ),
+      ),
     );
     return;
   }

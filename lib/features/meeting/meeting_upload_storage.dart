@@ -4,6 +4,91 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 enum MeetingUploadPhase { pending, uploading, attaching, done, failed }
 
+/// 分片上传断点记录：持久化 uploadId、objectKey 与已完成分片的 ETag，
+/// 避免安卓切网/切后台后重置为 0% 从头重传。
+class MeetingMultipartCheckpoint {
+  const MeetingMultipartCheckpoint({
+    required this.uploadId,
+    required this.objectKey,
+    required this.partSize,
+    required this.fileSize,
+    required this.filePath,
+    this.uploadedParts = const <int, String>{},
+  });
+
+  final String uploadId;
+  final String objectKey;
+  final int partSize;
+  final int fileSize;
+  final String filePath;
+  final Map<int, String> uploadedParts;
+
+  bool matches({required String filePath, required int fileSize}) {
+    return uploadId.trim().isNotEmpty &&
+        objectKey.trim().isNotEmpty &&
+        partSize > 0 &&
+        this.filePath == filePath &&
+        this.fileSize == fileSize;
+  }
+
+  MeetingMultipartCheckpoint copyWithPart(int partNumber, String etag) {
+    return MeetingMultipartCheckpoint(
+      uploadId: uploadId,
+      objectKey: objectKey,
+      partSize: partSize,
+      fileSize: fileSize,
+      filePath: filePath,
+      uploadedParts: <int, String>{...uploadedParts, partNumber: etag},
+    );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'uploadId': uploadId,
+    'objectKey': objectKey,
+    'partSize': partSize,
+    'fileSize': fileSize,
+    'filePath': filePath,
+    'uploadedParts': <String, String>{
+      for (final e in uploadedParts.entries) '${e.key}': e.value,
+    },
+  };
+
+  static MeetingMultipartCheckpoint? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final uploadId = '${raw['uploadId'] ?? ''}'.trim();
+    final objectKey = '${raw['objectKey'] ?? ''}'.trim();
+    final partSize = (raw['partSize'] as num?)?.toInt() ?? 0;
+    final fileSize = (raw['fileSize'] as num?)?.toInt() ?? 0;
+    final filePath = '${raw['filePath'] ?? ''}'.trim();
+    if (uploadId.isEmpty ||
+        objectKey.isEmpty ||
+        partSize <= 0 ||
+        fileSize <= 0 ||
+        filePath.isEmpty) {
+      return null;
+    }
+    final parts = <int, String>{};
+    final rawParts = raw['uploadedParts'];
+    if (rawParts is Map) {
+      for (final entry in rawParts.entries) {
+        final numPart = int.tryParse('${entry.key}');
+        final etag = '${entry.value ?? ''}'.trim();
+        if (numPart != null && numPart > 0 && etag.isNotEmpty) {
+          parts[numPart] = etag;
+        }
+      }
+    }
+    return MeetingMultipartCheckpoint(
+      uploadId: uploadId,
+      objectKey: objectKey,
+      partSize: partSize,
+      fileSize: fileSize,
+      filePath: filePath,
+      uploadedParts: parts,
+    );
+  }
+}
+
 class MeetingUploadJob {
   const MeetingUploadJob({
     required this.meetingId,
@@ -19,6 +104,7 @@ class MeetingUploadJob {
     this.error,
     this.recordingDurationSeconds = 0,
     this.sourceFilePath = '',
+    this.multipartCheckpoint,
   });
 
   final int meetingId;
@@ -37,6 +123,9 @@ class MeetingUploadJob {
   /// 录音结束时原生层交出的原始文件。拷贝丢失时用它兜底，不参与上传。
   final String sourceFilePath;
 
+  /// 大文件分片上传断点状态（完成后清空）。
+  final MeetingMultipartCheckpoint? multipartCheckpoint;
+
   bool get isActive =>
       phase == MeetingUploadPhase.pending ||
       phase == MeetingUploadPhase.uploading ||
@@ -52,7 +141,9 @@ class MeetingUploadJob {
     String? localFilePath,
     int? recordingDurationSeconds,
     String? sourceFilePath,
+    MeetingMultipartCheckpoint? multipartCheckpoint,
     bool clearError = false,
+    bool clearMultipartCheckpoint = false,
   }) {
     return MeetingUploadJob(
       meetingId: meetingId ?? this.meetingId,
@@ -71,6 +162,9 @@ class MeetingUploadJob {
       recordingDurationSeconds:
           recordingDurationSeconds ?? this.recordingDurationSeconds,
       sourceFilePath: sourceFilePath ?? this.sourceFilePath,
+      multipartCheckpoint: clearMultipartCheckpoint
+          ? null
+          : (multipartCheckpoint ?? this.multipartCheckpoint),
     );
   }
 
@@ -88,6 +182,8 @@ class MeetingUploadJob {
     'recordingDurationSeconds': recordingDurationSeconds,
     if (sourceFilePath.isNotEmpty) 'sourceFilePath': sourceFilePath,
     if (error != null && error!.isNotEmpty) 'error': error,
+    if (multipartCheckpoint != null)
+      'multipartCheckpoint': multipartCheckpoint!.toJson(),
   };
 
   factory MeetingUploadJob.fromJson(Map<String, dynamic> json) {
@@ -116,6 +212,9 @@ class MeetingUploadJob {
       error: (json['error'] ?? '').toString().trim().isEmpty
           ? null
           : (json['error'] ?? '').toString(),
+      multipartCheckpoint: MeetingMultipartCheckpoint.fromJson(
+        json['multipartCheckpoint'],
+      ),
     );
   }
 

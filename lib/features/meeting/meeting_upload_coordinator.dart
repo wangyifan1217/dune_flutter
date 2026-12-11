@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
@@ -93,11 +94,72 @@ class MeetingUploadCoordinator extends ChangeNotifier {
 
   static const int _maxRetries = 8;
   static const Duration _pendingWatchdogDelay = Duration(seconds: 15);
+  static const MethodChannel _androidUploadChannel = MethodChannel(
+    'dunes/meeting_audio',
+  );
 
   AuthSession? _session;
   NativeMeetingService? _service;
   List<MeetingUploadJob> _jobs = const [];
   final Set<int> _runningMeetingIds = <int>{};
+  bool _androidFgRunning = false;
+  int _lastFgProgress = -2;
+  String _lastFgTitle = '';
+
+  @override
+  void notifyListeners() {
+    super.notifyListeners();
+    _syncAndroidForegroundUploadService();
+  }
+
+  void _syncAndroidForegroundUploadService() {
+    if (kIsWeb || !Platform.isAndroid) return;
+    final active = _jobs
+        .where(
+          (job) =>
+              job.phase == MeetingUploadPhase.uploading ||
+              job.phase == MeetingUploadPhase.attaching,
+        )
+        .toList(growable: false);
+    if (active.isEmpty) {
+      if (!_androidFgRunning) return;
+      _androidFgRunning = false;
+      _lastFgProgress = -2;
+      _lastFgTitle = '';
+      unawaited(
+        _androidUploadChannel
+            .invokeMethod<void>('stopUploadForeground')
+            .catchError((_) {}),
+      );
+      return;
+    }
+    final primary = active.first;
+    final title = active.length > 1
+        ? '正在后台上传 ${active.length} 条会议录音'
+        : (primary.title.trim().isNotEmpty
+              ? '上传会议录音：${primary.title.trim()}'
+              : '正在上传会议录音');
+    final progress = primary.phase == MeetingUploadPhase.attaching
+        ? 100
+        : primary.uploadProgressPercent;
+    if (_androidFgRunning &&
+        _lastFgTitle == title &&
+        (progress - _lastFgProgress).abs() < 2 &&
+        progress < 100) {
+      return;
+    }
+    _androidFgRunning = true;
+    _lastFgTitle = title;
+    _lastFgProgress = progress;
+    unawaited(
+      _androidUploadChannel
+          .invokeMethod<void>('startUploadForeground', <String, dynamic>{
+            'title': title,
+            'progress': progress,
+          })
+          .catchError((_) {}),
+    );
+  }
 
   /// 已上传完、已丢弃或离线草稿转正前的旧 id。读盘拿到的旧数据不能把它们复活。
   final Set<int> _retiredMeetingIds = <int>{};
@@ -508,6 +570,9 @@ class MeetingUploadCoordinator extends ChangeNotifier {
       final upload = await svc.uploadAudioFile(
         filePath: uploadPath,
         fileName: fileName,
+        initialCheckpoint: job.multipartCheckpoint,
+        onCheckpointChanged: (cp) => _saveMultipartCheckpoint(job.meetingId, cp),
+        onCheckpointInvalidated: () => _clearMultipartCheckpoint(job.meetingId),
         onProgress: (progress) {
           _updateProgress(job.meetingId, progress);
         },
@@ -529,6 +594,7 @@ class MeetingUploadCoordinator extends ChangeNotifier {
       job = _jobs[attachIdx].copyWith(
         phase: MeetingUploadPhase.attaching,
         uploadProgressPercent: 100,
+        clearMultipartCheckpoint: true,
       );
       _jobs = List<MeetingUploadJob>.from(_jobs)..[attachIdx] = job;
       await _persistJobs();
@@ -567,6 +633,25 @@ class MeetingUploadCoordinator extends ChangeNotifier {
       final permanent = latest.retryCount + 1 >= _maxRetries;
       await _markFailed(latestIdx, latest, message, permanent: permanent);
     }
+  }
+
+  Future<void> _saveMultipartCheckpoint(
+    int meetingId,
+    MeetingMultipartCheckpoint checkpoint,
+  ) async {
+    final index = _indexOfJob(meetingId);
+    if (index < 0) return;
+    _jobs = List<MeetingUploadJob>.from(_jobs)
+      ..[index] = _jobs[index].copyWith(multipartCheckpoint: checkpoint);
+    await _persistJobs();
+  }
+
+  Future<void> _clearMultipartCheckpoint(int meetingId) async {
+    final index = _indexOfJob(meetingId);
+    if (index < 0) return;
+    _jobs = List<MeetingUploadJob>.from(_jobs)
+      ..[index] = _jobs[index].copyWith(clearMultipartCheckpoint: true);
+    await _persistJobs();
   }
 
   Future<void> _retireJob(int meetingId) async {

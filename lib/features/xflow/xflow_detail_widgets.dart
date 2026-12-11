@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/platform/desktop_features.dart';
 import '../../core/theme/dunes_theme.dart';
@@ -128,12 +129,20 @@ class XfDetCard extends StatelessWidget {
 
 /// 审批详情页主信息卡片。
 class XfDetHero extends StatelessWidget {
-  const XfDetHero({super.key, required this.detail, this.showStatus = true});
+  const XfDetHero({
+    super.key,
+    required this.detail,
+    this.showStatus = true,
+    this.queueBadge,
+  });
 
   final XflowProposalDetail detail;
 
   /// 可选隐藏状态角标；详情页默认同时展示状态和流程进度。
   final bool showStatus;
+
+  /// 待审连审队列提示（如「待审 5 项」）。
+  final String? queueBadge;
 
   @override
   Widget build(BuildContext context) {
@@ -200,19 +209,84 @@ class XfDetHero extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                detail.code,
-                style: DunesTypography.mono(
-                  fontSize: 10,
-                  color: DunesColors.resolve(context, const Color(0xFFCFC6EA)),
-                  context: context,
+              Material(
+                color: Colors.white.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(99),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: detail.code.trim().isEmpty || detail.code == '—'
+                      ? null
+                      : () {
+                          Clipboard.setData(
+                            ClipboardData(text: detail.code.trim()),
+                          );
+                          HapticFeedback.selectionClick();
+                          showDunesToast(context, '已复制单号 ${detail.code.trim()}');
+                        },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          detail.code,
+                          style: DunesTypography.mono(
+                            fontSize: 10.5,
+                            color: DunesColors.resolve(
+                              context,
+                              const Color(0xFFE5DEF8),
+                            ),
+                            context: context,
+                          ),
+                        ),
+                        if (detail.code.trim().isNotEmpty &&
+                            detail.code != '—') ...[
+                          const SizedBox(width: 4),
+                          Icon(
+                            Icons.copy_rounded,
+                            size: 11,
+                            color: Colors.white.withValues(alpha: 0.72),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
                 ),
               ),
-              if (showStatus)
-                _StatusPill(
-                  label: detailStatusLabel(detail.status),
-                  tone: tone,
-                ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (queueBadge != null && queueBadge!.trim().isNotEmpty) ...[
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                      child: Text(
+                        queueBadge!,
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  if (showStatus)
+                    _StatusPill(
+                      label: detailStatusLabel(detail.status),
+                      tone: tone,
+                    ),
+                ],
+              ),
             ],
           ),
           const SizedBox(height: 8),

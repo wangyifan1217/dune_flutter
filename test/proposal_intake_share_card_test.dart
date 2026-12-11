@@ -24,7 +24,8 @@ void main() {
         ),
       ),
     );
-    expect(find.text('协作提案'), findsWidgets);
+    expect(find.text('协作提案'), findsOneWidget);
+    expect(find.text('业务提案'), findsOneWidget);
     await tester.pumpAndSettle();
     expect(find.text('广西卡品提案'), findsOneWidget);
     expect(find.text('李博睿 提交'), findsOneWidget);

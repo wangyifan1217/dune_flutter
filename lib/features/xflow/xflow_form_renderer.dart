@@ -914,7 +914,7 @@ class _XflowFormRendererState extends State<XflowFormRenderer> {
     final hint = field.placeholder.isEmpty
         ? (field.raw['dataSource']?.toString() == kApprovedMineDataSource
               ? '选择自己已通过的单据'
-              : '搜索已完成的协作提案')
+              : '搜索已完成的销售或采购提案')
         : field.placeholder;
     final meta = field.raw['meta'];
     return _fieldWrap(

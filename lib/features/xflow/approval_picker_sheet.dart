@@ -220,7 +220,7 @@ class _ApprovalPickerSheetState extends State<_ApprovalPickerSheet>
             tabs: const [
               Tab(text: '我审批的'),
               Tab(text: '我发起的'),
-              Tab(text: '协作提案'),
+              Tab(text: '销售/采购提案'),
             ],
           ),
           Expanded(
@@ -235,7 +235,7 @@ class _ApprovalPickerSheetState extends State<_ApprovalPickerSheet>
                       _list(_filtered(_mineInitiated)),
                       _list(
                         _filtered(_proposalIntakes),
-                        emptyText: '暂无可转发的协作提案',
+                        emptyText: '暂无可转发的销售或采购提案',
                       ),
                     ],
                   ),

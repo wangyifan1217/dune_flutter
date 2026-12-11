@@ -452,7 +452,7 @@ void main() {
       tester.getSize(find.byKey(const ValueKey('proposal-top-save'))).height,
       28,
     );
-    expect(find.byTooltip('协作提案流程'), findsOneWidget);
+    expect(find.byTooltip('销售提案流程'), findsOneWidget);
     expect(find.text('通知财务填写'), findsNothing);
     expect(find.text('删除'), findsNothing);
     await _openTopMore(tester);
@@ -472,11 +472,11 @@ void main() {
     await tester.pumpWidget(_harness(1440));
     await tester.pump();
 
-    expect(find.byTooltip('协作提案流程'), findsOneWidget);
-    await tester.tap(find.byTooltip('协作提案流程'));
+    expect(find.byTooltip('销售提案流程'), findsOneWidget);
+    await tester.tap(find.byTooltip('销售提案流程'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
-    expect(find.text('协作提案流程'), findsWidgets);
+    expect(find.text('销售提案流程'), findsWidgets);
     expect(find.textContaining('通知财务部负责人二填写财务技术接口'), findsOneWidget);
     expect(find.textContaining('财务部负责人一整板块复核财务'), findsOneWidget);
     expect(find.text('催办与转发'), findsOneWidget);
@@ -508,10 +508,10 @@ void main() {
     );
     await tester.pump();
 
-    await tester.tap(find.byTooltip('协作提案流程'));
+    await tester.tap(find.byTooltip('采购提案流程'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
-    expect(find.text('协作提案流程'), findsWidgets);
+    expect(find.text('采购提案流程'), findsWidgets);
     expect(find.textContaining('财务板块暂不复核'), findsWidgets);
     expect(find.textContaining('财务部负责人一整板块复核财务'), findsNothing);
     expect(find.textContaining('逐条复核财务'), findsNothing);

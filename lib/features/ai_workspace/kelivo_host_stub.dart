@@ -25,6 +25,8 @@ class KelivoHostPage extends StatelessWidget {
     this.onWorkingStateChanged,
     this.onTaskCompleted,
     this.focusConversationRequest,
+    this.isDrawer = false,
+    this.onToggleExpandDrawer,
   });
 
   final AuthSession session;
@@ -36,6 +38,8 @@ class KelivoHostPage extends StatelessWidget {
   final void Function(bool working, String? activeTitle)? onWorkingStateChanged;
   final void Function(String conversationId, String title)? onTaskCompleted;
   final ValueListenable<String?>? focusConversationRequest;
+  final bool isDrawer;
+  final VoidCallback? onToggleExpandDrawer;
 
   @override
   Widget build(BuildContext context) {

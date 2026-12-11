@@ -10,6 +10,7 @@ import '../../core/http/session_http.dart';
 import '../../core/widgets/org_folder_bar.dart';
 import '../auth/auth_session.dart';
 import 'meeting_storage_multipart.dart';
+import 'meeting_upload_storage.dart';
 import 'native_meeting_models.dart';
 
 class NativeMeetingService {
@@ -254,13 +255,22 @@ class NativeMeetingService {
     return meetingId;
   }
 
+  static const int _multipartConcurrency = 2;
+
   Future<Map<String, dynamic>> uploadAudioFile({
     required String filePath,
     required String fileName,
     String bucket = 'meeting-audio',
     void Function(double progress)? onProgress,
+    MeetingMultipartCheckpoint? initialCheckpoint,
+    Future<void> Function(MeetingMultipartCheckpoint checkpoint)?
+    onCheckpointChanged,
+    Future<void> Function()? onCheckpointInvalidated,
   }) async {
-    onProgress?.call(0);
+    var activeCheckpoint = initialCheckpoint;
+    if (activeCheckpoint == null || activeCheckpoint.uploadedParts.isEmpty) {
+      onProgress?.call(0);
+    }
     const maxAttempts = 5;
     Object? lastError;
     for (var attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -270,21 +280,46 @@ class NativeMeetingService {
           fileName: fileName,
           bucket: bucket,
           onProgress: onProgress,
+          initialCheckpoint: activeCheckpoint,
+          onCheckpointChanged: (cp) async {
+            activeCheckpoint = cp;
+            await onCheckpointChanged?.call(cp);
+          },
+          onCheckpointInvalidated: () async {
+            activeCheckpoint = null;
+            await onCheckpointInvalidated?.call();
+          },
         );
       } catch (e) {
         lastError = e;
         debugPrint(
           'Meeting audio upload attempt $attempt/$maxAttempts failed: $e',
         );
+        if (_isStaleMultipartUploadError(e) && activeCheckpoint != null) {
+          activeCheckpoint = null;
+          await onCheckpointInvalidated?.call();
+          onProgress?.call(0);
+          if (attempt < maxAttempts) continue;
+        }
         if (attempt >= maxAttempts || !_isRetryableUploadError(e)) break;
-        onProgress?.call(0);
+        if (activeCheckpoint == null ||
+            activeCheckpoint!.uploadedParts.isEmpty) {
+          onProgress?.call(0);
+        }
         final jitter = math.Random().nextInt(2000);
         final baseMs = _retryDelayMsForError(e, attempt);
         await Future<void>.delayed(Duration(milliseconds: baseMs + jitter));
       }
     }
-    if (lastError is Exception) throw lastError as Exception;
+    if (lastError is Exception) throw lastError;
     throw Exception('$lastError');
+  }
+
+  bool _isStaleMultipartUploadError(Object error) {
+    final msg = error.toString().toLowerCase();
+    return msg.contains('nosuchupload') ||
+        msg.contains('upload failed: 404') ||
+        msg.contains('invalidpart');
   }
 
   int _retryDelayMsForError(Object error, int attempt) {
@@ -325,6 +360,10 @@ class NativeMeetingService {
     required String fileName,
     required String bucket,
     void Function(double progress)? onProgress,
+    MeetingMultipartCheckpoint? initialCheckpoint,
+    Future<void> Function(MeetingMultipartCheckpoint checkpoint)?
+    onCheckpointChanged,
+    Future<void> Function()? onCheckpointInvalidated,
   }) async {
     final localFile = io.File(filePath);
     if (!await localFile.exists()) {
@@ -350,6 +389,9 @@ class NativeMeetingService {
         fileSize: fileSize,
         bucket: bucket,
         onProgress: onProgress,
+        initialCheckpoint: initialCheckpoint,
+        onCheckpointChanged: onCheckpointChanged,
+        onCheckpointInvalidated: onCheckpointInvalidated,
       );
     } catch (e) {
       if (!MeetingStorageMultipart.isUnsupported(e)) rethrow;
@@ -370,53 +412,134 @@ class NativeMeetingService {
     required int fileSize,
     required String bucket,
     void Function(double progress)? onProgress,
+    MeetingMultipartCheckpoint? initialCheckpoint,
+    Future<void> Function(MeetingMultipartCheckpoint checkpoint)?
+    onCheckpointChanged,
+    Future<void> Function()? onCheckpointInvalidated,
   }) async {
     final contentType = contentTypeForPath(filePath);
-    final init = await _storageJsonPost('/storage/multipart/init', {
-      'bucket': bucket,
-      'fileName': fileName,
-      'contentType': contentType,
-    });
-    final objectKey = '${init['objectKey'] ?? ''}'.trim();
-    final uploadId = '${init['uploadId'] ?? ''}'.trim();
-    final partSize =
-        (init['partSize'] as num?)?.toInt() ??
-        MeetingStorageMultipart.defaultPartSize;
-    if (objectKey.isEmpty || uploadId.isEmpty) {
-      throw Exception('初始化分片上传失败');
+    MeetingMultipartCheckpoint checkpoint;
+    if (initialCheckpoint != null &&
+        initialCheckpoint.matches(filePath: filePath, fileSize: fileSize)) {
+      checkpoint = initialCheckpoint;
+      debugPrint(
+        'Meeting multipart resume uploadId=${checkpoint.uploadId} '
+        'doneParts=${checkpoint.uploadedParts.length}',
+      );
+    } else {
+      if (initialCheckpoint != null) {
+        await onCheckpointInvalidated?.call();
+      }
+      final init = await _storageJsonPost('/storage/multipart/init', {
+        'bucket': bucket,
+        'fileName': fileName,
+        'contentType': contentType,
+      });
+      final objectKey = '${init['objectKey'] ?? ''}'.trim();
+      final uploadId = '${init['uploadId'] ?? ''}'.trim();
+      final partSize =
+          (init['partSize'] as num?)?.toInt() ??
+          MeetingStorageMultipart.defaultPartSize;
+      if (objectKey.isEmpty || uploadId.isEmpty) {
+        throw Exception('初始化分片上传失败');
+      }
+      checkpoint = MeetingMultipartCheckpoint(
+        uploadId: uploadId,
+        objectKey: objectKey,
+        partSize: partSize,
+        fileSize: fileSize,
+        filePath: filePath,
+      );
+      await onCheckpointChanged?.call(checkpoint);
     }
+
     final plans = MeetingStorageMultipart.planParts(
       fileSize,
-      partSize: partSize,
+      partSize: checkpoint.partSize,
     );
     if (plans.isEmpty) {
       throw Exception('录音文件为空');
     }
-    final parts = <Map<String, dynamic>>[];
-    var uploaded = 0;
-    for (final plan in plans) {
-      final etag = await _putMultipartPart(
-        bucket: bucket,
-        objectKey: objectKey,
-        uploadId: uploadId,
-        plan: plan,
-        file: file,
-      );
-      parts.add({'partNumber': plan.partNumber, 'etag': etag});
-      uploaded += plan.length;
-      onProgress?.call((uploaded / fileSize).clamp(0.0, 0.99));
+
+    final partLengthByNumber = <int, int>{
+      for (final p in plans) p.partNumber: p.length,
+    };
+    var uploadedBytes = checkpoint.uploadedParts.keys.fold<int>(
+      0,
+      (sum, partNum) => sum + (partLengthByNumber[partNum] ?? 0),
+    );
+    if (uploadedBytes > 0) {
+      onProgress?.call((uploadedBytes / fileSize).clamp(0.0, 0.99));
     }
-    final done = await _storageJsonPost('/storage/multipart/complete', {
-      'bucket': bucket,
-      'objectKey': objectKey,
-      'uploadId': uploadId,
-      'contentType': contentType,
-      'fileName': fileName,
-      'fileSize': fileSize,
-      'parts': parts,
-    });
+
+    final pendingPlans = plans
+        .where((p) => !checkpoint.uploadedParts.containsKey(p.partNumber))
+        .toList(growable: false);
+
+    // 2 路并发分片上传，显著缩短长录音上传总耗时；每片完成即持久化断点。
+    var nextIdx = 0;
+    Object? workerError;
+    Future<void> persistChain = Future<void>.value();
+    Future<void> runWorker() async {
+      while (workerError == null) {
+        if (nextIdx >= pendingPlans.length) return;
+        final plan = pendingPlans[nextIdx++];
+        try {
+          final etag = await _putMultipartPart(
+            bucket: bucket,
+            objectKey: checkpoint.objectKey,
+            uploadId: checkpoint.uploadId,
+            plan: plan,
+            file: file,
+          );
+          checkpoint = checkpoint.copyWithPart(plan.partNumber, etag);
+          uploadedBytes += plan.length;
+          onProgress?.call((uploadedBytes / fileSize).clamp(0.0, 0.99));
+          final snapshot = checkpoint;
+          persistChain = persistChain.then(
+            (_) => onCheckpointChanged?.call(snapshot),
+          );
+          await persistChain;
+        } catch (e) {
+          workerError ??= e;
+          return;
+        }
+      }
+    }
+
+    final workerCount = math.min(_multipartConcurrency, pendingPlans.length);
+    if (workerCount > 0) {
+      await Future.wait(List.generate(workerCount, (_) => runWorker()));
+    }
+    await persistChain;
+    final err = workerError;
+    if (err != null) {
+      if (err is Exception) throw err;
+      throw Exception('$err');
+    }
+
+    final parts = <Map<String, dynamic>>[
+      for (final plan in plans)
+        {
+          'partNumber': plan.partNumber,
+          'etag': checkpoint.uploadedParts[plan.partNumber] ?? '',
+        },
+    ];
+    final done = await _storageJsonPost(
+      '/storage/multipart/complete',
+      {
+        'bucket': bucket,
+        'objectKey': checkpoint.objectKey,
+        'uploadId': checkpoint.uploadId,
+        'contentType': contentType,
+        'fileName': fileName,
+        'fileSize': fileSize,
+        'parts': parts,
+      },
+      timeout: const Duration(seconds: 120),
+    );
     onProgress?.call(1);
-    final key = '${done['objectKey'] ?? objectKey}'.trim();
+    final key = '${done['objectKey'] ?? checkpoint.objectKey}'.trim();
     if (key.isEmpty) {
       throw Exception('录音上传失败，未获得文件标识');
     }
@@ -458,7 +581,7 @@ class NativeMeetingService {
               body: bytes,
             )
             .timeout(
-              const Duration(minutes: 10),
+              const Duration(seconds: 90),
               onTimeout: () => throw Exception('分片上传超时，请检查网络后重试'),
             );
         if (put.statusCode < 200 || put.statusCode >= 300) {
@@ -478,7 +601,7 @@ class NativeMeetingService {
         await Future<void>.delayed(Duration(milliseconds: 700 * attempt));
       }
     }
-    if (lastError is Exception) throw lastError as Exception;
+    if (lastError is Exception) throw lastError;
     throw Exception('$lastError');
   }
 
@@ -494,13 +617,14 @@ class NativeMeetingService {
 
   Future<Map<String, dynamic>> _storageJsonPost(
     String path,
-    Map<String, dynamic> body,
-  ) async {
+    Map<String, dynamic> body, {
+    Duration timeout = const Duration(seconds: 45),
+  }) async {
     final resp = await dunesHttpPost(
       session,
       path,
       body: jsonEncode(body),
-    ).timeout(const Duration(seconds: 45));
+    ).timeout(timeout);
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
       throw Exception('upload failed: ${resp.statusCode} ${resp.body}');
     }

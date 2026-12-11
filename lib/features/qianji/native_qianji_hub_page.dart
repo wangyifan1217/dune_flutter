@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/theme/dunes_theme.dart';
 import '../../core/widgets/dunes_choice_panel.dart';
+import '../ai_workspace/turtle_quick_hub_panel.dart';
 import '../auth/auth_session.dart';
 import '../chat/im_ui_kit.dart';
 import '../robots/robot_character.dart';
@@ -384,12 +385,19 @@ class _NativeQianjiHubPageState extends State<NativeQianjiHubPage>
                         offstage: !_newLayout,
                         child: TickerMode(
                           enabled: _newLayout,
-                          child: QianjiChatPanel(
-                            session: widget.session,
-                            chatService: widget.chatService,
-                            scopeGroups: _chatScopeGroups(),
-                            onSwitchLegacy: () => _switchLayout(false),
-                          ),
+                          child: (widget.session != null &&
+                                  widget.session!.effectiveTurtleAccess &&
+                                  !widget.session!.isExternalUser)
+                              ? TurtleQuickHubPanel(
+                                  session: widget.session!,
+                                  onSwitchLegacy: () => _switchLayout(false),
+                                )
+                              : QianjiChatPanel(
+                                  session: widget.session,
+                                  chatService: widget.chatService,
+                                  scopeGroups: _chatScopeGroups(),
+                                  onSwitchLegacy: () => _switchLayout(false),
+                                ),
                         ),
                       ),
                     ],

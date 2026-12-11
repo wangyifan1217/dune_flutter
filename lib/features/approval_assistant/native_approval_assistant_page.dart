@@ -760,7 +760,7 @@ class _NativeApprovalAssistantPageState
           : share.isFundingProposal
           ? '资金提案'
           : share.isProposalIntake
-          ? '协作提案'
+          ? share.proposalBrandLabel
           : '沙丘审批',
       subtitleMaxLines:
           share.isProposalIntake || share.isFundingProposal || share.isTaskTodo

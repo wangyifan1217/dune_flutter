@@ -2410,7 +2410,7 @@ Future<void> showProposalIntakeProcessHelp(
       final maxWidth = MediaQuery.sizeOf(ctx).width - 48;
       final steps = proposalIntakeProcessStepsOf(purchase: purchase);
       return AlertDialog(
-        title: const Text('协作提案流程'),
+        title: Text(purchase ? '采购提案流程' : '销售提案流程'),
         insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
         content: SizedBox(
           width: maxWidth < 420 ? maxWidth : 420,
@@ -2657,7 +2657,7 @@ class ProposalIntakeProcessHelpButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return IconButton(
-      tooltip: '协作提案流程',
+      tooltip: purchase ? '采购提案流程' : '销售提案流程',
       visualDensity: VisualDensity.compact,
       padding: EdgeInsets.zero,
       constraints: BoxConstraints(

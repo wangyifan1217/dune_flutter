@@ -106,6 +106,8 @@ class SkillsService extends ChangeNotifier {
     'data-analyst': ['SKILL.md'],
     'deep-research': ['SKILL.md'],
     'dunes-kb-research': ['SKILL.md'],
+    'dunes-workflow-copilot': ['SKILL.md'],
+    'grill-me': ['SKILL.md'],
   };
 
   static const _zhRefreshedOfficeSkills = <String>{

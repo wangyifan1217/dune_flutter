@@ -16,11 +16,16 @@ import '../../core/widgets/cached_network_image.dart';
 import '../workbench/native_avatar_sheet.dart';
 import '../auth/auth_session.dart';
 import '../auth/auth_session_coordinator.dart';
+import '../shell/dunes_toast.dart';
 import 'dunes_kb_mcp_engine.dart';
 import 'dunes_meeting_mcp_engine.dart';
 import 'dunes_lighthouse_mcp_engine.dart';
+import 'dunes_workbench_mcp_engine.dart';
+import 'turtle_action_dock.dart';
+import 'turtle_bridge.dart';
 import 'turtle_entry_card.dart';
 import 'turtle_guide_sheet.dart';
+import 'turtle_nudge_strip.dart';
 
 bool turtleSessionMatches(AuthSession original, AuthSession? current) {
   if (current == null ||
@@ -78,9 +83,13 @@ class KelivoHostPage extends StatefulWidget {
     this.onWorkingStateChanged,
     this.onTaskCompleted,
     this.focusConversationRequest,
+    this.isDrawer = false,
+    this.onToggleExpandDrawer,
   });
   final AuthSession session;
   final VoidCallback? onReturn;
+  final bool isDrawer;
+  final VoidCallback? onToggleExpandDrawer;
 
   /// 每次重新进入 Turtle 时递增，用于在不销毁工作区的前提下重播启动 Logo 画面。
   final int launchToken;
@@ -113,6 +122,8 @@ class _KelivoHostPageState extends State<KelivoHostPage>
 
   late final Future<Directory> _directoryFuture = _directory();
   late final AnimationController _revealController;
+  final ValueNotifier<EmbeddedPromptPayload?> _embeddedPromptNotifier =
+      ValueNotifier<EmbeddedPromptPayload?>(null);
   Timer? _minSplashTimer;
   bool _runtimeReady = false;
   bool _workspaceMountReady = false;
@@ -125,6 +136,8 @@ class _KelivoHostPageState extends State<KelivoHostPage>
   @override
   void initState() {
     super.initState();
+    TurtleBridge.instance.promptRequest.addListener(_syncBridgePrompt);
+    _syncBridgePrompt();
     _revealController =
         AnimationController(
           vsync: this,
@@ -217,8 +230,21 @@ class _KelivoHostPageState extends State<KelivoHostPage>
     );
   }
 
+  void _syncBridgePrompt() {
+    final req = TurtleBridge.instance.promptRequest.value;
+    if (req == null) return;
+    _embeddedPromptNotifier.value = EmbeddedPromptPayload(
+      id: req.id,
+      prompt: req.prompt,
+      autoSend: req.autoSend,
+      startNewChat: req.startNewChat,
+    );
+  }
+
   @override
   void dispose() {
+    TurtleBridge.instance.promptRequest.removeListener(_syncBridgePrompt);
+    _embeddedPromptNotifier.dispose();
     _minSplashTimer?.cancel();
     _revealController.dispose();
     super.dispose();
@@ -301,6 +327,35 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                   onWorkingStateChanged: widget.onWorkingStateChanged,
                   onTaskCompleted: widget.onTaskCompleted,
                   focusConversationRequest: widget.focusConversationRequest,
+                  onHostUriTap: TurtleBridge.instance.openDunesUri,
+                  promptRequest: _embeddedPromptNotifier,
+                  assistantFooterActionsBuilder: (ctx, messageText) => [
+                    if (TurtleBridge.instance.canFillBack)
+                      _TurtleReplyActionPill(
+                        icon: Icons.reply_rounded,
+                        label: '回填沙丘',
+                        onTap: () {
+                          final ok = TurtleBridge.instance.fillBackToDunes(
+                            messageText.trim(),
+                          );
+                          if (ok) {
+                            showDunesToast(ctx, '已回填到沙丘输入框');
+                          }
+                        },
+                      ),
+                    _TurtleReplyActionPill(
+                      icon: Icons.menu_book_outlined,
+                      label: '存知识库',
+                      onTap: () =>
+                          TurtleBridge.instance.queueSaveReplyToKb(messageText),
+                    ),
+                    _TurtleReplyActionPill(
+                      icon: Icons.cloud_upload_outlined,
+                      label: '存微盘',
+                      onTap: () => TurtleBridge.instance
+                          .queueSaveReplyToDrive(messageText),
+                    ),
+                  ],
                   hostModel: () {
                     final base = session.apiBase.trim().replaceAll(
                       RegExp(r'/+$'),
@@ -354,6 +409,13 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                       name: DunesKbMcpEngine.serverName,
                       engineFactory: () =>
                           DunesKbMcpEngine(originalSession: widget.session),
+                    ),
+                    HostInMemoryMcpServer(
+                      id: DunesWorkbenchMcpEngine.serverId,
+                      name: DunesWorkbenchMcpEngine.serverName,
+                      engineFactory: () => DunesWorkbenchMcpEngine(
+                        originalSession: widget.session,
+                      ),
                     ),
                   ],
                   hostName:
@@ -446,12 +508,48 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                       unreadBadgeCount: widget.unreadBadgeCount,
                       focusMuted: widget.focusMuted,
                       onToggleFocusMuted: widget.onToggleFocusMuted,
+                      isDrawer: widget.isDrawer,
+                      onToggleExpandDrawer: widget.onToggleExpandDrawer,
+                      onTriggerRadar: () =>
+                          TurtleBridge.instance.triggerManagementRadar(
+                            context,
+                            forceFullWorkspace: true,
+                          ),
                     ),
+                    const _TurtleContextChipsBar(),
+                    if (session.effectiveTurtleAccess && !session.isExternalUser)
+                      Container(
+                        padding: const EdgeInsets.symmetric(vertical: 5),
+                        decoration: BoxDecoration(
+                          color: Theme.of(context).brightness == Brightness.dark
+                              ? const Color(0xFF15131E)
+                              : const Color(0xFFFAF8FD),
+                          border: Border(
+                            bottom: BorderSide(
+                              color: Theme.of(context).brightness ==
+                                      Brightness.dark
+                                  ? const Color(0xFF282436)
+                                  : const Color(0xFFECE6F6),
+                              width: 0.7,
+                            ),
+                          ),
+                        ),
+                        child: const TurtleQuickPromptStrip(
+                          prefix: '快捷指令',
+                          padding: EdgeInsets.symmetric(horizontal: 12),
+                        ),
+                      ),
                     Expanded(
-                      child: MediaQuery.removePadding(
-                        context: context,
-                        removeTop: true,
-                        child: workspace,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          MediaQuery.removePadding(
+                            context: context,
+                            removeTop: true,
+                            child: workspace,
+                          ),
+                          const TurtlePendingActionDock(),
+                        ],
                       ),
                     ),
                   ],
@@ -496,6 +594,9 @@ class _TurtleWorkspaceTopBar extends StatefulWidget {
     this.unreadBadgeCount = 0,
     this.focusMuted = false,
     this.onToggleFocusMuted,
+    this.isDrawer = false,
+    this.onToggleExpandDrawer,
+    this.onTriggerRadar,
   });
 
   final VoidCallback onReturn;
@@ -503,6 +604,9 @@ class _TurtleWorkspaceTopBar extends StatefulWidget {
   final int unreadBadgeCount;
   final bool focusMuted;
   final VoidCallback? onToggleFocusMuted;
+  final bool isDrawer;
+  final VoidCallback? onToggleExpandDrawer;
+  final VoidCallback? onTriggerRadar;
 
   @override
   State<_TurtleWorkspaceTopBar> createState() => _TurtleWorkspaceTopBarState();
@@ -578,6 +682,67 @@ class _TurtleWorkspaceTopBarState extends State<_TurtleWorkspaceTopBar> {
                     ),
                   ),
                   const Spacer(),
+                  if (widget.onTriggerRadar != null) ...[
+                    Tooltip(
+                      message: '今日管理雷达（待办审批 · 超时提案 · 逾期任务 · 会议跟进）',
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(9),
+                        onTap: widget.onTriggerRadar,
+                        child: Container(
+                          height: 28,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          decoration: BoxDecoration(
+                            color: DunesColors.brandPurple.withValues(
+                              alpha: isDark ? 0.22 : 0.10,
+                            ),
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.radar_rounded,
+                                size: 14,
+                                color: DunesColors.brandPurple,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                '雷达',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: DunesColors.brandPurple,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  if (widget.onToggleExpandDrawer != null &&
+                      MediaQuery.sizeOf(context).width >= 1024) ...[
+                    Tooltip(
+                      message: widget.isDrawer ? '展开全屏' : '切换为右侧伴随抽屉',
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(9),
+                        onTap: widget.onToggleExpandDrawer,
+                        child: SizedBox(
+                          width: 30,
+                          height: 30,
+                          child: Icon(
+                            widget.isDrawer
+                                ? Icons.open_in_full_rounded
+                                : Icons.view_sidebar_outlined,
+                            size: 16,
+                            color: titleColor.withValues(alpha: 0.72),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
                   if (widget.onOpenGuide != null) ...[
                     Tooltip(
                       message: 'Turtle 使用指南',
@@ -1027,20 +1192,33 @@ class TurtleQuickReturnPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bg = isDark ? const Color(0xF01C1A29) : const Color(0xF5151320);
+    final bg = isDark ? const Color(0xF01C1A29) : const Color(0xFAFFFFFF);
+    final textColor =
+        isDark ? const Color(0xFFF5F3FF) : const Color(0xFF1D1B29);
+    final dividerColor = isDark
+        ? Colors.white.withValues(alpha: 0.14)
+        : const Color(0xFFE6E1F2);
+    final closeColor = isDark
+        ? Colors.white.withValues(alpha: 0.65)
+        : const Color(0xFF6B6680);
+    final accentBorder = isWorking
+        ? const Color(0xFF34C759)
+        : (isDark ? const Color(0xFFB69BFF) : DunesColors.brandPurple);
     final label = isWorking ? 'Turtle 工作中…' : '返回 Turtle';
     final pill = DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(24),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.28),
+            color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.08),
             blurRadius: 18,
             spreadRadius: -4,
             offset: const Offset(0, 8),
           ),
           BoxShadow(
-            color: DunesColors.brandPurple.withValues(alpha: 0.24),
+            color: DunesColors.brandPurple.withValues(
+              alpha: isDark ? 0.24 : 0.14,
+            ),
             blurRadius: 14,
             spreadRadius: -4,
             offset: const Offset(0, 3),
@@ -1052,11 +1230,8 @@ class TurtleQuickReturnPill extends StatelessWidget {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(24),
           side: BorderSide(
-            color: (isWorking
-                    ? const Color(0xFF34C759)
-                    : const Color(0xFFB69BFF))
-                .withValues(alpha: 0.36),
-            width: 0.85,
+            color: accentBorder.withValues(alpha: isDark ? 0.36 : 0.28),
+            width: 0.9,
           ),
         ),
         clipBehavior: Clip.antiAlias,
@@ -1081,19 +1256,20 @@ class TurtleQuickReturnPill extends StatelessWidget {
                       ),
                       const SizedBox(width: 7),
                     ],
-                    const TurtleLogoMark(
-                      width: 20,
-                      height: 20,
+                    TurtleLogoMark(
+                      width: 22,
+                      height: 22,
                       variant: TurtleLogoVariant.inner,
-                      color: Colors.white,
+                      rawOriginal: !isDark,
+                      color: isDark ? Colors.white : const Color(0xFF111113),
                     ),
                     const SizedBox(width: 7),
                     Text(
                       label,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w600,
-                        color: Color(0xFFF5F3FF),
+                        color: textColor,
                         height: 1.15,
                       ),
                     ),
@@ -1104,7 +1280,7 @@ class TurtleQuickReturnPill extends StatelessWidget {
             Container(
               width: 0.8,
               height: 14,
-              color: Colors.white.withValues(alpha: 0.14),
+              color: dividerColor,
             ),
             InkWell(
               onTap: onDismiss,
@@ -1113,7 +1289,7 @@ class TurtleQuickReturnPill extends StatelessWidget {
                 child: Icon(
                   Icons.close_rounded,
                   size: 14,
-                  color: Colors.white.withValues(alpha: 0.65),
+                  color: closeColor,
                 ),
               ),
             ),
@@ -1126,5 +1302,184 @@ class TurtleQuickReturnPill extends StatelessWidget {
       return Tooltip(message: '正在处理「$tip」', child: pill);
     }
     return pill;
+  }
+}
+
+
+class _TurtleReplyActionPill extends StatelessWidget {
+  const _TurtleReplyActionPill({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Padding(
+      padding: const EdgeInsets.only(left: 4),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: Container(
+          height: 24,
+          padding: const EdgeInsets.symmetric(horizontal: 7),
+          decoration: BoxDecoration(
+            color: kTurtleBridgePurple.withValues(alpha: isDark ? 0.22 : 0.09),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: kTurtleBridgePurple.withValues(
+                alpha: isDark ? 0.42 : 0.24,
+              ),
+              width: 0.8,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 12, color: kTurtleBridgePurple),
+              const SizedBox(width: 3),
+              Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: kTurtleBridgePurple,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TurtleContextChipsBar extends StatelessWidget {
+  const _TurtleContextChipsBar();
+
+  IconData _iconForSource(String source) => switch (source) {
+    'im' => Icons.chat_bubble_outline_rounded,
+    'approval' => Icons.fact_check_outlined,
+    'proposal' => Icons.assignment_outlined,
+    'drive' => Icons.cloud_outlined,
+    'kb' => Icons.menu_book_outlined,
+    'meeting' => Icons.mic_none_rounded,
+    'weekly_report' => Icons.analytics_outlined,
+    'tag4' => Icons.insights_rounded,
+    _ => Icons.attach_file_rounded,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bg = isDark ? const Color(0xFF171522) : const Color(0xFFF8F6FC);
+    final border = isDark ? const Color(0xFF2B263B) : const Color(0xFFEBE5F5);
+
+    return ValueListenableBuilder<List<TurtleContextChip>>(
+      valueListenable: TurtleBridge.instance.attachedContexts,
+      builder: (context, chips, _) {
+        if (chips.isEmpty) return const SizedBox.shrink();
+        return Container(
+          height: 36,
+          width: double.infinity,
+          decoration: BoxDecoration(
+            color: bg,
+            border: Border(bottom: BorderSide(color: border, width: 0.8)),
+          ),
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+            children: [
+              for (final chip in chips)
+                Container(
+                  margin: const EdgeInsets.only(right: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  decoration: BoxDecoration(
+                    color: isDark ? const Color(0xFF242034) : Colors.white,
+                    borderRadius: BorderRadius.circular(13),
+                    border: Border.all(color: border),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        _iconForSource(chip.source),
+                        size: 12,
+                        color: kTurtleBridgePurple,
+                      ),
+                      const SizedBox(width: 4),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 140),
+                        child: Text(
+                          chip.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      GestureDetector(
+                        onTap: () =>
+                            TurtleBridge.instance.removeContextChip(chip.id),
+                        child: Icon(
+                          Icons.close_rounded,
+                          size: 13,
+                          color: Theme.of(context)
+                              .colorScheme
+                              .onSurface
+                              .withValues(alpha: 0.45),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              if (chips.length >= 2)
+                InkWell(
+                  borderRadius: BorderRadius.circular(13),
+                  onTap: () => TurtleBridge.instance.compareAttachedContexts(
+                    context,
+                    forceFullWorkspace: true,
+                  ),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 9),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: kTurtleBridgePurple,
+                      borderRadius: BorderRadius.circular(13),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.compare_arrows_rounded,
+                          size: 13,
+                          color: Colors.white,
+                        ),
+                        SizedBox(width: 3),
+                        Text(
+                          '交叉对比',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
   }
 }

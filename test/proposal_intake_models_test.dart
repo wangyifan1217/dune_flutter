@@ -2599,7 +2599,27 @@ void main() {
         title: '测试',
         status: 'reviewing',
       ).proposalCardLine,
-      '协作提案 · 复核中',
+      '业务提案 · 复核中',
+    );
+    expect(
+      ApprovalChatShare(
+        businessType: 'PROPOSAL_INTAKE',
+        businessId: 8,
+        title: '测试',
+        status: 'reviewing',
+        kind: 'purchase',
+      ).proposalCardLine,
+      '采购提案 · 复核中',
+    );
+    expect(
+      ApprovalChatShare(
+        businessType: 'PROPOSAL_INTAKE',
+        businessId: 8,
+        title: '测试',
+        status: 'reviewing',
+        kind: 'sales',
+      ).proposalCardLine,
+      '销售提案 · 复核中',
     );
     expect(
       proposalIntakeCardTitle(storedTitle: '协作提案', fetchedTitle: '广西卡品提案'),

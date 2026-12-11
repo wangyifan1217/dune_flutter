@@ -34,6 +34,7 @@ import '../kpi_assistant/native_kpi_assistant_page.dart';
 import '../reconciliation/native_reconciliation_assistant_page.dart';
 import '../auth/auth_session.dart';
 import '../ai_workspace/kelivo_host_export.dart';
+import '../ai_workspace/turtle_bridge.dart';
 import '../auth/invite_qr_page.dart';
 import '../auth/qr_login_scan_page.dart';
 import '../chat/native_broadcast_page.dart';
@@ -62,6 +63,7 @@ import '../ctrip/native_ctrip_pc_page.dart';
 import '../xrxs/native_xrxs_h5_page.dart';
 import '../xrxs/native_xrxs_pc_page.dart';
 import '../am_sso/native_am_sso_page.dart';
+import '../docs/native_docs_page.dart';
 import '../conversation/chat_dual_pane_shell.dart';
 import '../conversation/comm_unread_notifier.dart';
 import '../conversation/conversation_inbox_cache.dart';
@@ -442,6 +444,7 @@ class _NativeScreenHostState extends State<NativeScreenHost>
   /// Turtle AI 工作区保活覆盖层：返回沙丘时仅隐藏，不中断后台流式回答与工具执行。
   bool _turtleMounted = false;
   bool _turtleVisible = false;
+  bool _turtleDrawerMode = false;
   int _turtleLaunchToken = 0;
 
   /// Turtle 专注/演示免打扰：开启后不弹消息浮岛，仅静默累加顶栏未读角标。
@@ -571,6 +574,11 @@ class _NativeScreenHostState extends State<NativeScreenHost>
   void initState() {
     super.initState();
     HrPerformanceNavigation.bind(widget.navigation);
+    TurtleBridge.instance.registerHost(
+      onOpenTurtle: ({bool preferDrawer = false}) =>
+          _openAiWorkspace(preferDrawer: preferDrawer),
+      onOpenDunesUri: _handleTurtleDunesUri,
+    );
     WidgetsBinding.instance.addObserver(this);
     // 首次从服务端拿到完整未读快照时，服务端结果可以校正上一次设备
     // 留下的系统角标（例如 PC 已读、APP 当时处于后台的情况）。
@@ -918,6 +926,7 @@ class _NativeScreenHostState extends State<NativeScreenHost>
 
   @override
   void dispose() {
+    TurtleBridge.instance.unregisterHost();
     WidgetsBinding.instance.removeObserver(this);
     setWindowsTrayOnInactiveChanged(null);
     windowsTrayWindowObscuredListenable().removeListener(
@@ -2232,7 +2241,7 @@ class _NativeScreenHostState extends State<NativeScreenHost>
     });
   }
 
-  void _openAiWorkspace() {
+  void _openAiWorkspace({bool preferDrawer = false}) {
     if (widget.session.isExternalUser) return;
     if (!widget.session.effectiveTurtleAccess) {
       showDunesToast(context, '暂未授权访问');
@@ -2241,9 +2250,12 @@ class _NativeScreenHostState extends State<NativeScreenHost>
     _turtleIdleUnloadTimer?.cancel();
     _turtleIdleUnloadTimer = null;
     FocusManager.instance.primaryFocus?.unfocus();
+    final canUseDrawer =
+        preferDrawer && MediaQuery.sizeOf(context).width >= 1024;
     setState(() {
       _turtleMounted = true;
       _turtleVisible = true;
+      _turtleDrawerMode = canUseDrawer;
       _turtleQuickReturnVisible = false;
       _turtleWorkingPillDismissed = false;
       _turtleLaunchToken++;
@@ -2251,11 +2263,32 @@ class _NativeScreenHostState extends State<NativeScreenHost>
     _syncActiveViewReport();
   }
 
+  void _handleTurtleDunesUri(Uri uri) {
+    if (!mounted) return;
+    final host = uri.host.toLowerCase();
+    final segs = uri.pathSegments.where((s) => s.trim().isNotEmpty).toList();
+    if (host == 'screen' && segs.isNotEmpty) {
+      widget.navigation.go(segs.first.toUpperCase());
+    } else if (host == 'workbench') {
+      widget.navigation.go('W1');
+    } else if (host == 'approval') {
+      widget.navigation.go('B1');
+    } else if (host == 'im') {
+      widget.navigation.go('C1');
+    } else {
+      widget.navigation.go('W1');
+    }
+    if (_turtleVisible && !_turtleDrawerMode) {
+      _closeAiWorkspace(showQuickReturn: true);
+    }
+  }
+
   void _closeAiWorkspace({bool showQuickReturn = false}) {
     if (!_turtleVisible) return;
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       _turtleVisible = false;
+      _turtleDrawerMode = false;
       _turtleQuickReturnVisible = showQuickReturn;
       _turtleWorkingPillDismissed = false;
     });
@@ -5105,6 +5138,26 @@ class _NativeScreenHostState extends State<NativeScreenHost>
           title: _ssoAppTitle.isEmpty ? '免登' : _ssoAppTitle,
           onBack: amBack,
         );
+      case 'OD1':
+        final docsKey = ValueKey<String>(
+          'docs-${widget.navigation.history.length}-'
+          '${widget.navigation.history.where((e) => e == 'OD1').length}',
+        );
+        void docsBack() {
+          if (widget.navigation.history.contains('QJA')) {
+            widget.navigation.popTo('QJA');
+          } else if (widget.navigation.canGoBack) {
+            widget.navigation.back();
+          } else {
+            widget.navigation.popTo(isDesktopCommOnly ? 'QJA' : 'B2');
+          }
+        }
+        return NativeDocsPage(
+          key: docsKey,
+          session: widget.session,
+          navigation: widget.navigation,
+          onBack: docsBack,
+        );
       case 'QJD':
         final entity =
             _selectedQianjiEntity ?? QianjiStaticCatalog.entities.first;
@@ -5965,29 +6018,71 @@ class _NativeScreenHostState extends State<NativeScreenHost>
               ),
             ),
           if (_turtleMounted && !widget.session.isExternalUser)
-            Offstage(
-              offstage: !_turtleVisible,
-              child: TickerMode(
-                enabled: _turtleVisible,
-                child: AnimatedBuilder(
-                  animation: Listenable.merge(<Listenable>[
-                    _commUnread,
-                    _workbenchBadge,
-                  ]),
-                  builder: (context, _) => KelivoHostPage(
-                    key: ValueKey<String>(
-                      'turtle-host-${widget.session.userId}-${widget.session.apiBase}',
+            Positioned(
+              top: 0,
+              bottom: 0,
+              right: 0,
+              left: (_turtleVisible &&
+                      _turtleDrawerMode &&
+                      MediaQuery.sizeOf(context).width >= 1024)
+                  ? null
+                  : 0,
+              width: (_turtleVisible &&
+                      _turtleDrawerMode &&
+                      MediaQuery.sizeOf(context).width >= 1024)
+                  ? 460
+                  : null,
+              child: Offstage(
+                offstage: !_turtleVisible,
+                child: TickerMode(
+                  enabled: _turtleVisible,
+                  child: DecoratedBox(
+                    decoration: (_turtleDrawerMode &&
+                            MediaQuery.sizeOf(context).width >= 1024)
+                        ? BoxDecoration(
+                            border: Border(
+                              left: BorderSide(
+                                color: Theme.of(context)
+                                    .dividerColor
+                                    .withValues(alpha: 0.45),
+                              ),
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.16),
+                                blurRadius: 24,
+                                offset: const Offset(-4, 0),
+                              ),
+                            ],
+                          )
+                        : const BoxDecoration(),
+                    child: AnimatedBuilder(
+                      animation: Listenable.merge(<Listenable>[
+                        _commUnread,
+                        _workbenchBadge,
+                      ]),
+                      builder: (context, _) => KelivoHostPage(
+                        key: ValueKey<String>(
+                          'turtle-host-${widget.session.userId}-${widget.session.apiBase}',
+                        ),
+                        session: widget.session,
+                        onReturn: _closeAiWorkspace,
+                        isDrawer: _turtleDrawerMode &&
+                            MediaQuery.sizeOf(context).width >= 1024,
+                        onToggleExpandDrawer: () {
+                          if (!mounted) return;
+                          setState(() => _turtleDrawerMode = !_turtleDrawerMode);
+                        },
+                        launchToken: _turtleLaunchToken,
+                        unreadBadgeCount:
+                            _commUnread.total + _workbenchBadge.pendingForMe,
+                        focusMuted: _turtleFocusMuted,
+                        onToggleFocusMuted: _toggleTurtleFocusMuted,
+                        onWorkingStateChanged: _handleTurtleWorkingStateChanged,
+                        onTaskCompleted: _handleTurtleTaskCompleted,
+                        focusConversationRequest: _turtleFocusConversation,
+                      ),
                     ),
-                    session: widget.session,
-                    onReturn: _closeAiWorkspace,
-                    launchToken: _turtleLaunchToken,
-                    unreadBadgeCount:
-                        _commUnread.total + _workbenchBadge.pendingForMe,
-                    focusMuted: _turtleFocusMuted,
-                    onToggleFocusMuted: _toggleTurtleFocusMuted,
-                    onWorkingStateChanged: _handleTurtleWorkingStateChanged,
-                    onTaskCompleted: _handleTurtleTaskCompleted,
-                    focusConversationRequest: _turtleFocusConversation,
                   ),
                 ),
               ),
@@ -6685,7 +6780,8 @@ class _NativeScreenHostState extends State<NativeScreenHost>
         (screen == 'QJA' ||
             screen == 'CT1' ||
             screen == 'XR1' ||
-            screen == 'AM1')) {
+            screen == 'AM1' ||
+            screen == 'OD1')) {
       return 'B2';
     }
     // 企业微盘从工作台进入：PC 归工作台 Tab，APP 归「我的」。
@@ -6737,7 +6833,8 @@ class _NativeScreenHostState extends State<NativeScreenHost>
     if (screen == 'QJA' ||
         screen == 'CT1' ||
         screen == 'XR1' ||
-        screen == 'AM1') {
+        screen == 'AM1' ||
+        screen == 'OD1') {
       return 'QJA';
     }
     if (screen == 'LH' || screen == 'LM') return 'LH';

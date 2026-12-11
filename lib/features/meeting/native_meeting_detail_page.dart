@@ -11,6 +11,8 @@ import '../../core/platform/desktop_features.dart';
 import '../../core/theme/dunes_theme.dart';
 import '../../core/util/friendly_error.dart';
 import '../../core/widgets/dunes_motion_kit.dart';
+import '../ai_workspace/turtle_bridge.dart';
+import '../ai_workspace/turtle_nudge_strip.dart';
 import '../auth/auth_session.dart';
 import '../chat/file_download.dart' as file_dl;
 import '../conversation/conversation_picker_sheet.dart';
@@ -1450,6 +1452,44 @@ class _NativeMeetingDetailPageState extends State<NativeMeetingDetailPage> {
         leading: BackButton(onPressed: widget.onBack),
         title: Text(summaryOnly ? '会议摘要' : '会议纪要'),
         actions: [
+          if (d != null)
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: TurtleAskButton(
+                  label: 'Turtle 拆任务',
+                  compact: true,
+                  tooltip: '把本场会议纪要交给 Turtle 提炼待办并生成千机任务',
+                  onTap: () {
+                    final summaryText = d.summary.trim();
+                    final prompt = StringBuffer()
+                      ..writeln('【沙丘会议纪要上下文】')
+                      ..writeln('会议标题：${d.title}')
+                      ..writeln('会议 ID：${widget.meetingId}');
+                    if (summaryText.isNotEmpty) {
+                      prompt
+                        ..writeln('会议摘要：')
+                        ..writeln(
+                          summaryText.length > 1800
+                              ? '${summaryText.substring(0, 1800)}…'
+                              : summaryText,
+                        );
+                    }
+                    prompt.writeln(
+                      '\n请帮我提炼本场会议的核心结论与全部行动项，并优先调用 dunes_task_batch_create_draft（自动填好负责人姓名、截止日与优先级）一次性生成可勾选的「批量创建千机任务」待确认清单。',
+                    );
+                    TurtleBridge.instance.ask(
+                      context,
+                      TurtleContextRequest(
+                        source: 'meeting',
+                        title: '会议拆任务 · ${d.title}',
+                        prompt: prompt.toString(),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
           if (!summaryOnly && !isDesktopCommOnly)
             _buildAppDetailMenu(d, readOnly)
           else if (!summaryOnly) ...[
@@ -1580,7 +1620,43 @@ class _NativeMeetingDetailPageState extends State<NativeMeetingDetailPage> {
       ),
       body: Stack(
         children: [
-          _buildBody(d),
+          Column(
+            children: [
+              if (d != null &&
+                  d.summary.trim().isNotEmpty &&
+                  widget.session.effectiveTurtleAccess &&
+                  !widget.session.isExternalUser)
+                TurtleNudgeStrip(
+                  message: '会议行动项太多？一键批量拆成千机任务',
+                  actionLabel: '批量拆任务',
+                  onAction: () {
+                    final summaryText = d.summary.trim();
+                    final prompt = StringBuffer()
+                      ..writeln('【沙丘会议纪要上下文】')
+                      ..writeln('会议标题：${d.title}')
+                      ..writeln('会议 ID：${widget.meetingId}')
+                      ..writeln('会议摘要：')
+                      ..writeln(
+                        summaryText.length > 1800
+                            ? '${summaryText.substring(0, 1800)}…'
+                            : summaryText,
+                      )
+                      ..writeln(
+                        '\n请帮我提炼本场会议的核心结论与全部行动项，并优先调用 dunes_task_batch_create_draft（自动填好负责人姓名、截止日与优先级）一次性生成可勾选的「批量创建千机任务」待确认清单。',
+                      );
+                    TurtleBridge.instance.ask(
+                      context,
+                      TurtleContextRequest(
+                        source: 'meeting',
+                        title: '会议拆任务 · ${d.title}',
+                        prompt: prompt.toString(),
+                      ),
+                    );
+                  },
+                ),
+              Expanded(child: _buildBody(d)),
+            ],
+          ),
           if (_downloadingAudio || _forwarding || _savingToDrive)
             _buildDownloadOverlay(),
         ],

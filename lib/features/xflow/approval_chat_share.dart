@@ -116,7 +116,34 @@ class ApprovalChatShare {
   bool get proposalTitleNeedsLookup =>
       isProposalIntake && approvalCardTitleIsWeak(title);
 
-  /// 协作提案名片副标题：谁提交的 + 需要填写/复核/最终确认。
+  /// 业务提案名片品牌标签：优先按 kind/templateKey/tag 区分采购提案或销售提案。
+  String get proposalBrandLabel {
+    if (!isProposalIntake) return '业务提案';
+    final normalizedKind = kind.trim().toLowerCase();
+    final normalizedKey = templateKey.trim().toLowerCase();
+    if (normalizedKind == 'purchase' ||
+        normalizedKind == 'procurement' ||
+        normalizedKind == 'purchase-proposal' ||
+        normalizedKind == 'procurement-proposal' ||
+        normalizedKind == '采购' ||
+        normalizedKind == '采购提案' ||
+        normalizedKey == 'purchase-proposal' ||
+        normalizedKey == 'procurement-proposal' ||
+        tag.contains('采购')) {
+      return '采购提案';
+    }
+    if (normalizedKind == 'sales' ||
+        normalizedKind == 'sales-proposal' ||
+        normalizedKind == '销售' ||
+        normalizedKind == '销售提案' ||
+        normalizedKey == 'sales-proposal' ||
+        tag.contains('销售')) {
+      return '销售提案';
+    }
+    return '业务提案';
+  }
+
+  /// 业务提案名片副标题：谁提交的 + 需要填写/复核/最终确认。
   String get proposalCardLine {
     if (changeId > 0) {
       final action = actionLabel.trim();
@@ -127,12 +154,13 @@ class ApprovalChatShare {
       if (actionLabel.trim().isNotEmpty) actionLabel.trim(),
     ];
     if (parts.isNotEmpty) return parts.join(' · ');
+    final label = proposalBrandLabel;
     return switch (status.trim().toLowerCase()) {
-      'reviewing' => '协作提案 · 复核中',
-      'pending_president' => '协作提案 · 待最终确认',
-      'filling' || 'draft' => '协作提案 · 填写中',
-      'done' => '协作提案 · 已完成',
-      _ => '协作提案',
+      'reviewing' => '$label · 复核中',
+      'pending_president' => '$label · 待最终确认',
+      'filling' || 'draft' => '$label · 填写中',
+      'done' => '$label · 已完成',
+      _ => label,
     };
   }
 
@@ -226,16 +254,32 @@ class ApprovalChatShare {
     required String status,
     String code = '',
     String submitterName = '',
+    String kind = '',
   }) {
     final t = title.trim();
+    final k = kind.trim().toLowerCase();
+    final isPurchase =
+        k == 'purchase' ||
+        k == 'procurement' ||
+        k == 'purchase-proposal' ||
+        k == 'procurement-proposal' ||
+        k == '采购' ||
+        k == '采购提案';
+    final fallbackTitle = isPurchase ? '未命名采购业务提案' : '未命名销售业务提案';
+    final resolvedTemplateKey = isPurchase
+        ? 'purchase-proposal'
+        : (k == 'sales' || k == 'sales-proposal' || k == '销售' || k == '销售提案')
+        ? 'sales-proposal'
+        : 'proposal-intake';
     return ApprovalChatShare(
       businessType: 'PROPOSAL_INTAKE',
       businessId: id,
-      title: t.isEmpty ? '未命名销售业务提案' : t,
+      title: t.isEmpty ? fallbackTitle : t,
       status: status,
-      templateKey: 'proposal-intake',
+      templateKey: resolvedTemplateKey,
       code: code,
       submitterName: submitterName.trim(),
+      kind: kind.trim(),
     );
   }
 
@@ -324,9 +368,12 @@ bool approvalCardTitleIsWeak(String title) {
   if (t.isEmpty) return true;
   const kinds = {
     '协作提案',
+    '业务提案',
+    '采购提案',
     '销售提案',
     '未命名提案',
     '未命名销售业务提案',
+    '未命名采购业务提案',
     '审批单',
     '审批单据',
   };
@@ -347,11 +394,12 @@ bool approvalCardTitleIsWeak(String title) {
 String proposalIntakeCardTitle({
   required String storedTitle,
   String? fetchedTitle,
+  String fallbackLabel = '业务提案',
 }) {
   final fetched = (fetchedTitle ?? '').trim();
   if (fetched.isNotEmpty && !approvalCardTitleIsWeak(fetched)) return fetched;
   final stored = storedTitle.trim();
   if (!approvalCardTitleIsWeak(stored)) return stored;
   if (fetched.isNotEmpty) return fetched;
-  return stored.isEmpty ? '协作提案' : stored;
+  return stored.isEmpty ? fallbackLabel : stored;
 }

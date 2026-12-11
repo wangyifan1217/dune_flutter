@@ -261,6 +261,8 @@ flutter:
     - assets/skills/data-analyst/
     - assets/skills/deep-research/
     - assets/skills/dunes-kb-research/
+    - assets/skills/dunes-workflow-copilot/
+    - assets/skills/grill-me/
     - assets/model_catalog/models_dev.json
   #   - images/a_dot_ham.jpeg
 

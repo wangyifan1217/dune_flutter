@@ -19,14 +19,12 @@ class Tag4Service {
   Tag4Service(this.session)
     : _workProfile = WorkProfileService(session: session),
       _hrPerf = HrPerformanceService(session),
-      _payroll = PayrollReportService(session: session),
       _tasks = TaskApi(session),
       _contacts = ContactService(session: session);
 
   final AuthSession session;
   final WorkProfileService _workProfile;
   final HrPerformanceService _hrPerf;
-  final PayrollReportService _payroll;
   final TaskApi _tasks;
   final ContactService _contacts;
   List<NativeContact>? _contactsCache;
@@ -66,10 +64,11 @@ class Tag4Service {
     });
   }
 
-  /// 轻量拉取入口卡片所需的当月摘要（带静默容错）。
+  /// 轻量拉取入口卡片所需的默认月份（上一个月）摘要（带静默容错）。
   Future<Tag4EntrySummary> loadEntrySummary() async {
     final now = DateTime.now();
-    final monthKey = '${now.year}-${now.month.toString().padLeft(2, '0')}';
+    final prev = DateTime(now.year, now.month - 1, 1);
+    final monthKey = '${prev.year}-${prev.month.toString().padLeft(2, '0')}';
     final snap = await loadMonth(monthKey: monthKey);
     return Tag4EntrySummary(
       monthLabel: snap.monthLabel,
@@ -91,7 +90,6 @@ class Tag4Service {
     final isCurrentMonth = now.year == parsed.year && now.month == parsed.month;
     final todayDay = isCurrentMonth ? now.day.clamp(1, totalDays) : totalDays;
     final monthLabel = '${parsed.year}年${parsed.month}月';
-    final yearmo = '${parsed.year}${parsed.month.toString().padLeft(2, '0')}';
 
     final userName = (session.displayName ?? '').trim().isNotEmpty
         ? session.displayName!.trim()
@@ -100,7 +98,6 @@ class Tag4Service {
     final resolvedAccess = resolveSessionAccess(session);
     final canExec = resolvedAccess.canViewExecutive;
     final canManager = resolvedAccess.canViewManager;
-    final canPayroll = resolvedAccess.canViewPayrollReport;
 
     // 1. 按组织用户配置的 tag4Scope 严格并行拉取对应范围数据（未授权不发起越权请求）
     final probe = await Future.wait<Object?>(<Future<Object?>>[
@@ -134,7 +131,7 @@ class Tag4Service {
     final contacts =
         (probe[3] as List<NativeContact>?) ?? const <NativeContact>[];
 
-    // 2. 按已解析权限并行拉取对应范围的绩效、任务与工资报表数据
+    // 2. 按已解析权限并行拉取对应范围的绩效、任务与 HR 导入薪酬/奖惩数据（不混用财务工资报表）
     final privileged = await Future.wait<Object?>(<Future<Object?>>[
       _safe<List<HrPerformanceRecord>>(
         () => _fetchScopedHrRecords(
@@ -147,8 +144,10 @@ class Tag4Service {
         _safe<List<Map<String, dynamic>>>(() => _hrPerf.alerts())
       else
         Future<Object?>.value(null),
-      if (canPayroll)
-        _safe<PayrollReportTable?>(() => _fetchPayrollTable(yearmo))
+      if (canManager || canExec)
+        _safe<Map<String, dynamic>>(
+          () => PayslipService(session).scopedPayroll(monthKey),
+        )
       else
         Future<Object?>.value(null),
       if (canManager)
@@ -167,26 +166,25 @@ class Tag4Service {
     final hrAlerts =
         (privileged[1] as List<Map<String, dynamic>>?) ??
         const <Map<String, dynamic>>[];
-    final payrollTable = privileged[2] as PayrollReportTable?;
+    final scopedPayroll = privileged[2] as Map<String, dynamic>?;
     final teamTasks =
         (privileged[3] as TaskListPage?)?.items ?? const <TaskItem>[];
     final allTasks =
         (privileged[4] as TaskListPage?)?.items ?? const <TaskItem>[];
 
+    final parsedPayrolls = _parseScopedHrPayroll(scopedPayroll);
     final loadedSources = <String>[
       if (meMap != null || teamSnap != null) '工作画像',
       if (hrRecords.isNotEmpty) '绩效考核',
       if (mineTasks.isNotEmpty || teamTasks.isNotEmpty || allTasks.isNotEmpty)
         '千机任务',
-      if (payrollTable != null && payrollTable.rows.isNotEmpty) '用工成本',
-      if (importedAmounts != null) '导入工资',
-      if (personalPayroll != null) '导入奖惩',
+      if (parsedPayrolls.isNotEmpty || importedAmounts != null) 'HR导入工资',
+      if (personalPayroll != null || scopedPayroll != null) 'HR导入奖惩',
     ];
 
-    // 2. 解析当前员工的真实工作画像 + 绩效 + 工资条
+    // 2. 解析当前员工的真实工作画像 + 绩效 + HR 导入工资条
     final myProfile = _extractMyProfile(meMap, teamSnap, userName);
     final myHrRecord = _findMyHrRecord(hrRecords, userName);
-    final parsedPayrolls = _parsePayrollRows(payrollTable);
     final myPayroll = importedAmounts == null
         ? null
         : _ParsedPayrollRow(
@@ -228,7 +226,6 @@ class Tag4Service {
 
     final salaryItems = _buildPersonalSalaryItems(myPayroll);
     final rewardPenaltyRecords = _buildPersonalRewardPenalties(
-      myHrRecord: myHrRecord,
       importedRows: (personalPayroll?['rewards'] as List? ?? const [])
           .whereType<Map>()
           .map((row) => Map<String, dynamic>.from(row))
@@ -417,17 +414,6 @@ class Tag4Service {
     return const <HrPerformanceRecord>[];
   }
 
-  Future<PayrollReportTable?> _fetchPayrollTable(String yearmo) async {
-    final sheets = await _payroll.listSheets(yearmo);
-    if (sheets.isEmpty) return null;
-    // 优先选择含“工资”或“汇总”的表单
-    final preferred = sheets.firstWhere(
-      (s) => s.name.contains('工资') || s.name.contains('汇总'),
-      orElse: () => sheets.first,
-    );
-    return _payroll.fetchRows(yearmo: yearmo, sheet: preferred);
-  }
-
   DateTime _parseMonth(String monthKey) {
     final parts = monthKey.split('-');
     if (parts.length == 2) {
@@ -610,134 +596,92 @@ class Tag4Service {
     return tags;
   }
 
-  List<_ParsedPayrollRow> _parsePayrollRows(PayrollReportTable? table) {
-    if (table == null || table.rows.isEmpty) return const <_ParsedPayrollRow>[];
-    final colMap = <String, String>{
-      for (final c in table.columns) c.key: c.name,
-    };
-
-    String? findKey(List<String> keywords) {
-      for (final c in table.columns) {
-        final label = c.name;
-        if (keywords.any((kw) => label.contains(kw))) return c.key;
-      }
-      return null;
+  /// 严格从 HR 导入的员工工资（employee_payslip）与奖惩（employee_payroll_reward）汇总，
+  /// 不混用财务外部工资报表。
+  List<_ParsedPayrollRow> _parseScopedHrPayroll(Map<String, dynamic>? payload) {
+    if (payload == null) return const <_ParsedPayrollRow>[];
+    final payslips = (payload['payslips'] as List? ?? const [])
+        .whereType<Map>()
+        .map((row) => Map<String, dynamic>.from(row))
+        .toList();
+    final rewards = (payload['rewards'] as List? ?? const [])
+        .whereType<Map>()
+        .map((row) => Map<String, dynamic>.from(row))
+        .toList();
+    if (payslips.isEmpty && rewards.isEmpty) {
+      return const <_ParsedPayrollRow>[];
     }
 
-    final nameKey = findKey(const ['姓名', '人员', '员工']);
-    final deptKey = findKey(const ['部门', '中心', '组织', '团队']);
-    final netKey = findKey(const ['实发']);
-    final grossKey = findKey(const ['应发']);
-    final baseKey = findKey(const ['基本工资', '基本薪', '岗位工资', '固定工资']);
-    final perfKey = findKey(const ['绩效']);
-    final bonusKey = findKey(const ['奖金', '奖励', '激励', '补贴', '津贴']);
-    final socialKey = findKey(const ['五险', '社保', '公积金']);
-    final taxKey = findKey(const ['个税', '所得税']);
-    final penaltyKey = findKey(const ['扣款', '扣罚', '惩戒', '缺勤扣']);
+    final netByName = <String, double>{};
+    final grossByName = <String, double>{};
+    final bonusByName = <String, double>{};
+    final penaltyByName = <String, double>{};
+    final deptByName = <String, String>{};
 
-    final out = <_ParsedPayrollRow>[];
-    for (final row in table.rows) {
-      final name = nameKey == null ? '' : '${row[nameKey] ?? ''}'.trim();
-      if (name.isEmpty || name == '合计' || name == '总计') continue;
-      final dept = deptKey == null ? '' : '${row[deptKey] ?? ''}'.trim();
-      final net = _toDouble(netKey == null ? null : row[netKey]);
-      final gross = _toDouble(grossKey == null ? null : row[grossKey]);
-      final base = _toDouble(baseKey == null ? null : row[baseKey]);
-      final perf = _toDouble(perfKey == null ? null : row[perfKey]);
-      final bonus = _toDouble(bonusKey == null ? null : row[bonusKey]);
-      final social = _toDouble(socialKey == null ? null : row[socialKey]).abs();
-      final tax = _toDouble(taxKey == null ? null : row[taxKey]).abs();
-      final penalty = _toDouble(penaltyKey == null ? null : row[penaltyKey])
-          .abs();
+    const grossKeys = <String>[
+      '基本工资',
+      '绩效工资',
+      '交通补贴',
+      '差旅补贴',
+      '社保补贴',
+      '通讯补贴',
+      '全勤奖励',
+      '岗位津贴',
+      '其他应发',
+    ];
 
-      // 收集原始数值列以便详情展示
-      final extraItems = <Tag4SalaryItem>[];
-      if (base > 0) {
-        extraItems.add(
-          Tag4SalaryItem(
-            label: colMap[baseKey] ?? '基本薪资',
-            amount: base,
-            note: '工资报表同步',
-            accentColor: const Color(0xFF7B5CD8),
-          ),
-        );
-      }
-      if (perf > 0) {
-        extraItems.add(
-          Tag4SalaryItem(
-            label: colMap[perfKey] ?? '绩效工资',
-            amount: perf,
-            note: '关联月度绩效核算',
-            accentColor: const Color(0xFF3B6E96),
-          ),
-        );
-      }
-      if (bonus > 0) {
-        extraItems.add(
-          Tag4SalaryItem(
-            label: colMap[bonusKey] ?? '奖金与补贴',
-            amount: bonus,
-            note: '含专项激励与津贴',
-            accentColor: const Color(0xFFB07A2B),
-          ),
-        );
-      }
-      if (extraItems.isEmpty && gross > 0) {
-        extraItems.add(
-          Tag4SalaryItem(
-            label: '应发合计',
-            amount: gross,
-            note: '工资报表同步',
-            accentColor: const Color(0xFF7B5CD8),
-          ),
-        );
-      }
-      if (social > 0) {
-        extraItems.add(
-          Tag4SalaryItem(
-            label: colMap[socialKey] ?? '社保公积金代扣',
-            amount: social,
-            note: '个人承担部分',
-            isDeduction: true,
-          ),
-        );
-      }
-      if (tax > 0) {
-        extraItems.add(
-          Tag4SalaryItem(
-            label: colMap[taxKey] ?? '个人所得税',
-            amount: tax,
-            note: '累计预扣法',
-            isDeduction: true,
-          ),
-        );
-      }
-      if (penalty > 0) {
-        extraItems.add(
-          Tag4SalaryItem(
-            label: colMap[penaltyKey] ?? '扣款项',
-            amount: penalty,
-            note: '工资报表扣减项',
-            isDeduction: true,
-          ),
-        );
-      }
-
-      out.add(
-        _ParsedPayrollRow(
-          name: name,
-          department: dept,
-          netSalary: net > 0
-              ? net
-              : math.max(0, gross - social - tax - penalty),
-          grossSalary: gross > 0 ? gross : net,
-          bonusTotal: bonus,
-          penaltyTotal: penalty,
-          items: extraItems,
-        ),
+    for (final row in payslips) {
+      final name = '${row['name'] ?? ''}'.trim();
+      if (name.isEmpty) continue;
+      final dept = '${row['department'] ?? ''}'.trim();
+      if (dept.isNotEmpty) deptByName[name] = dept;
+      final amounts = row['amounts'] is Map
+          ? Map<String, dynamic>.from(row['amounts'] as Map)
+          : const <String, dynamic>{};
+      final net = _toDouble(amounts['实发金额']);
+      final gross = grossKeys.fold<double>(
+        0,
+        (sum, key) => sum + _toDouble(amounts[key]),
       );
+      netByName[name] = net;
+      grossByName[name] = gross > 0 ? gross : net;
     }
-    return out;
+
+    for (final row in rewards) {
+      final name = '${row['name'] ?? ''}'.trim();
+      if (name.isEmpty) continue;
+      final dept = '${row['department'] ?? ''}'.trim();
+      if (dept.isNotEmpty && !deptByName.containsKey(name)) {
+        deptByName[name] = dept;
+      }
+      if (row['amount'] == null) continue;
+      final amount = _toDouble(row['amount']).abs();
+      if (amount <= 0) continue;
+      if ('${row['kind'] ?? ''}' == '惩罚') {
+        penaltyByName[name] = (penaltyByName[name] ?? 0) + amount;
+      } else {
+        bonusByName[name] = (bonusByName[name] ?? 0) + amount;
+      }
+    }
+
+    final names = <String>{
+      ...netByName.keys,
+      ...bonusByName.keys,
+      ...penaltyByName.keys,
+    };
+    return names
+        .map(
+          (name) => _ParsedPayrollRow(
+            name: name,
+            department: deptByName[name] ?? '',
+            netSalary: netByName[name] ?? 0,
+            grossSalary: grossByName[name] ?? (netByName[name] ?? 0),
+            bonusTotal: bonusByName[name] ?? 0,
+            penaltyTotal: penaltyByName[name] ?? 0,
+            items: const <Tag4SalaryItem>[],
+          ),
+        )
+        .toList(growable: false);
   }
 
   List<Tag4SalaryItem> _buildPersonalSalaryItems(_ParsedPayrollRow? payroll) {
@@ -746,7 +690,6 @@ class Tag4Service {
   }
 
   List<Tag4RewardPenaltyRecord> _buildPersonalRewardPenalties({
-    required HrPerformanceRecord? myHrRecord,
     required List<Map<String, dynamic>> importedRows,
     required String monthKey,
   }) {
@@ -772,32 +715,6 @@ class Tag4Service {
           issuer: 'HR 奖惩导入',
         ),
       );
-    }
-    if (myHrRecord != null && myHrRecord.scoresVisible) {
-      for (var i = 0; i < myHrRecord.bonuses.length; i++) {
-        final b = myHrRecord.bonuses[i];
-        // HR bonuses represent assessment adjustments; never mix them into cash.
-        final points = _toDouble(b['points'] ?? b['score'] ?? b['amount']);
-        final isPenalty = points < 0 || '${b['type'] ?? ''}'.contains('扣');
-        final date = '${b['at'] ?? b['createdAt'] ?? monthKey}';
-        list.add(
-          Tag4RewardPenaltyRecord(
-            id: 'hr-${myHrRecord.id}-$i',
-            date: date.substring(0, math.min(10, date.length)),
-            title: '${b['name'] ?? b['title'] ?? b['reason'] ?? '绩效调整'}',
-            kind: isPenalty
-                ? RewardPenaltyKind.penalty
-                : RewardPenaltyKind.reward,
-            amount: points.abs(),
-            valueType: RewardPenaltyValueType.points,
-            category: myHrRecord.released ? '绩效加扣分' : '绩效加扣分 · 未发布',
-            refCode: 'HR-${myHrRecord.id}-$i',
-            detail:
-                '${b['source'] ?? b['detail'] ?? b['reason'] ?? '来源于绩效考核记录'}',
-            issuer: '${b['byName'] ?? '绩效考核流程'}',
-          ),
-        );
-      }
     }
     String sortDate(String date) {
       final parts = date.replaceAll('/', '-').split('-');

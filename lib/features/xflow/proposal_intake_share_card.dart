@@ -86,7 +86,7 @@ class _ProposalIntakeShareCardState extends State<ProposalIntakeShareCard> {
       ),
       statusLabel: '',
       subtitle: share.proposalCardLine,
-      brandLabel: '协作提案',
+      brandLabel: share.proposalBrandLabel,
       subtitleMaxLines: 2,
       onTap: widget.onTap,
       onSecondaryTapDown: widget.onSecondaryTapDown,

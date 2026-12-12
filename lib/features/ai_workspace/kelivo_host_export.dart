@@ -1,2 +1,2 @@
-export 'kelivo_host_stub.dart'
-    if (dart.library.io) 'kelivo_host.dart';
+export 'kelivo_host.dart'
+    if (dart.library.js_interop) 'kelivo_host_stub.dart';

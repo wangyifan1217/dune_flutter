@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:Kelivo/embedded/embedded_view.dart' show InMemoryMcpEngine;
+import 'package:Kelivo/embedded/host_inmemory_mcp.dart' show InMemoryMcpEngine;
 import 'package:http/http.dart' as http;
 
 import '../../core/http/session_http.dart';
@@ -10,7 +10,7 @@ import '../drive/native_drive_service.dart';
 import '../kb/native_kb_service.dart';
 import '../tasks/native_task_quick_create.dart';
 import '../tasks/task_api.dart';
-import 'kelivo_host.dart' show turtleSessionMatches;
+import 'kelivo_host_export.dart' show turtleSessionMatches;
 import 'turtle_bridge.dart';
 
 /// 沙丘业务双向互通 MCP 引擎：

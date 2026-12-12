@@ -1,11 +1,11 @@
 import 'dart:convert';
 
-import 'package:Kelivo/embedded/embedded_view.dart' show InMemoryMcpEngine;
+import 'package:Kelivo/embedded/host_inmemory_mcp.dart' show InMemoryMcpEngine;
 
 import '../auth/auth_session.dart';
 import '../auth/auth_session_coordinator.dart';
 import '../kb/native_kb_service.dart';
-import 'kelivo_host.dart' show turtleSessionMatches;
+import 'kelivo_host_export.dart' show turtleSessionMatches;
 
 /// 沙丘知识库进程内 MCP 引擎：
 /// 每次调用均基于当前登录用户的沙丘 Session 鉴权，由后端严格按用户权限返回

@@ -1707,7 +1707,7 @@ class DualTreeWeeklyReportShareTile extends StatelessWidget {
     final range = hybrid?.period;
     final date =
         range != null && range.startDate.isNotEmpty && range.endDate.isNotEmpty
-        ? '\${range.startDate} 至 \${range.endDate}'
+        ? '${range.startDate} 至 ${range.endDate}'
         : range != null && range.label.isNotEmpty
         ? range.label
         : lines.length > 1 && !lines[1].startsWith('#')
@@ -1716,13 +1716,10 @@ class DualTreeWeeklyReportShareTile extends StatelessWidget {
     final period = [date, scope].where((v) => v.isNotEmpty).join(' · ');
     final summary = hybrid?.overview.summaryText.trim() ?? '';
     final preview = summary.isNotEmpty ? summary : textPreview;
+    final groups = hybrid == null ? null : reportAreas(hybrid);
     final stats = [
-      if (hybrid != null) ...[
-        '重点项目 \${hybrid.overview.projectCount} 个',
-        if (hybrid.overview.coordinationCount > 0)
-          '待协调 \${hybrid.overview.coordinationCount} 项',
-      ] else ...[
-        if (textReports.isNotEmpty) '文字周报 \${textReports.length} 份',
+      if (hybrid == null) ...[
+        if (textReports.isNotEmpty) '文字周报 ${textReports.length} 份',
         if (hl > 0) '重点 $hl 项',
         if (overdue > 0) '逾期 $overdue 项',
       ],
@@ -1908,7 +1905,9 @@ class DualTreeWeeklyReportShareTile extends StatelessWidget {
                   ],
                 ),
               ),
-              if (preview.isNotEmpty || stats.isNotEmpty)
+              if (preview.isNotEmpty ||
+                  stats.isNotEmpty ||
+                  groups?.isNotEmpty == true)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(15, 12, 15, 12),
                   child: Column(
@@ -1921,6 +1920,46 @@ class DualTreeWeeklyReportShareTile extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(fontSize: 14, height: 1.55),
                         ),
+                      if (groups != null && groups.isNotEmpty) ...[
+                        if (preview.isNotEmpty) const SizedBox(height: 10),
+                        for (final group in groups.entries)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  group.key.icon,
+                                  size: 17,
+                                  color: DunesColors.resolve(
+                                    context,
+                                    group.key.color,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    group.key.label,
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  '${group.value.length} 项',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: DunesColors.resolve(
+                                      context,
+                                      group.key.color,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
                       if (stats.isNotEmpty) ...[
                         if (preview.isNotEmpty) const SizedBox(height: 10),
                         Wrap(

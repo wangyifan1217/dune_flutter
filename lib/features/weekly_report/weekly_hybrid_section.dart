@@ -3,6 +3,87 @@ import 'package:flutter/material.dart';
 import '../../core/theme/dunes_theme.dart';
 import 'weekly_report_models.dart';
 
+bool _filled(String v) => v.trim().isNotEmpty && v.trim() != '本期未填报';
+
+enum ReportArea {
+  market('业务进展', Icons.business_center_outlined, Color(0xFF2367B7)),
+  tech('科技进展', Icons.code_rounded, Color(0xFF6742C3)),
+  results('经营成果', Icons.trending_up_rounded, Color(0xFF087964)),
+  risks('风险与决策', Icons.flag_outlined, Color(0xFFAB5509));
+
+  const ReportArea(this.label, this.icon, this.color);
+  final String label;
+  final IconData icon;
+  final Color color;
+}
+
+typedef AreaEntry = ({
+  String title,
+  String body,
+  WeeklyHybridProjectModel? project,
+});
+
+/// IM 预览与详情共享同一份分组，空字段不计数。
+Map<ReportArea, List<AreaEntry>> reportAreas(WeeklyHybridReportModel report) {
+  final groups = {for (final area in ReportArea.values) area: <AreaEntry>[]};
+  final requests = {
+    for (final c in report.coordinations)
+      (c.projectName.trim(), c.content.trim()),
+  };
+  for (final p in report.projects) {
+    final fields = <ReportArea, String>{
+      if (_filled(p.marketProgress)) ReportArea.market: p.marketProgress.trim(),
+      if (_filled(p.techProgress)) ReportArea.tech: p.techProgress.trim(),
+      if (_filled(p.businessResult) || p.receivableTotal > 0)
+        ReportArea.results: [
+          if (_filled(p.businessResult)) p.businessResult.trim(),
+          if (p.receivableTotal > 0 && !p.businessResult.contains('预计应收'))
+            '预计应收 ¥${p.receivableTotal.toStringAsFixed(2)}',
+        ].join('\n'),
+    };
+    final risk = [
+      if (_filled(p.risks)) p.risks.trim(),
+      if (p.hasConflict)
+        _filled(p.conflictNote) ? '口径分歧：${p.conflictNote}' : '项目口径存在分歧，需确认',
+      for (final c in p.coordinations.where(_filled).toSet())
+        if (!requests.contains((p.projectName.trim(), c.trim()))) '待协调：$c',
+    ];
+    if (risk.isNotEmpty) fields[ReportArea.risks] = risk.join('\n');
+    if (_filled(p.nextStep)) {
+      final target = fields.containsKey(ReportArea.risks) || fields.isEmpty
+          ? ReportArea.risks
+          : fields.keys.first;
+      fields[target] = [
+        if (fields.containsKey(target)) fields[target]!,
+        '下一步：${p.nextStep.trim()}',
+      ].join('\n');
+    }
+    for (final field in fields.entries) {
+      groups[field.key]!.add((
+        title: p.projectName,
+        body: field.value,
+        project: p,
+      ));
+    }
+  }
+  for (final c in report.coordinations) {
+    if (!_filled(c.content) ||
+        !requests.remove((c.projectName.trim(), c.content.trim()))) {
+      continue;
+    }
+    groups[ReportArea.risks]!.add((
+      title: _filled(c.projectName) ? c.projectName : '待协调事项',
+      body: [
+        '${c.urgency == 'high' ? '紧急协调' : '待协调'}：${c.content}',
+        if (_filled(c.owner)) '责任人：${c.owner}',
+      ].join('\n'),
+      project: null,
+    ));
+  }
+  groups.removeWhere((_, items) => items.isEmpty);
+  return groups;
+}
+
 class WeeklyHybridSection extends StatefulWidget {
   const WeeklyHybridSection({
     super.key,
@@ -35,7 +116,131 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
 
   String _filter = 'all';
 
-  static bool _filled(String v) => v.trim().isNotEmpty && v.trim() != '本期未填报';
+  final _anchors = {for (final a in ReportArea.values) a: GlobalKey()};
+  final _collapsed = <ReportArea>{};
+
+  void _jump(ReportArea area) {
+    setState(() => _collapsed.remove(area));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final target = _anchors[area]?.currentContext;
+      if (target != null) {
+        Scrollable.ensureVisible(
+          target,
+          duration: const Duration(milliseconds: 280),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  Widget _areaCard(ReportArea area, List<AreaEntry> entries) {
+    final closed = _collapsed.contains(area);
+    final ink = DunesColors.resolve(context, area.color);
+    return Card(
+      key: _anchors[area],
+      margin: const EdgeInsets.only(top: 12),
+      elevation: 0,
+      color: Theme.of(context).colorScheme.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: ink.withValues(alpha: 0.17)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Ink(
+            color: ink.withValues(alpha: 0.07),
+            child: InkWell(
+              onTap: () => setState(() {
+                if (closed) {
+                  _collapsed.remove(area);
+                } else {
+                  _collapsed.add(area);
+                }
+              }),
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Row(
+                  children: [
+                    Icon(area.icon, color: ink, size: 21),
+                    const SizedBox(width: 9),
+                    Expanded(
+                      child: Text(
+                        area.label,
+                        style: TextStyle(
+                          color: ink,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '${entries.length} 项',
+                      style: TextStyle(color: ink, fontSize: 13),
+                    ),
+                    const SizedBox(width: 6),
+                    Icon(
+                      closed ? Icons.expand_more : Icons.expand_less,
+                      color: ink,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (!closed)
+            for (final (index, entry) in entries.indexed) ...[
+              if (index > 0)
+                const Divider(height: 1, indent: 16, endIndent: 16),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 15, 16, 14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      entry.title,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    SelectableText(
+                      entry.body,
+                      style: const TextStyle(fontSize: 14, height: 1.65),
+                    ),
+                    if (entry.project case final p?)
+                      Wrap(
+                        spacing: 10,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (p.progressPct != null)
+                            Text(
+                              '进度 ${p.progressPct}%',
+                              style: TextStyle(color: ink, fontSize: 12),
+                            ),
+                          if (_filled(p.dueLabel))
+                            Text(
+                              p.dueLabel,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          if (p.sources.isNotEmpty)
+                            TextButton(
+                              onPressed: () => _showSourcesSheet(p),
+                              child: Text('查看原文 (${p.sources.length})'),
+                            ),
+                        ],
+                      ),
+                  ],
+                ),
+              ),
+            ],
+        ],
+      ),
+    );
+  }
 
   List<WeeklyHybridProjectModel> get _visibleProjects => widget.report.projects
       .where(
@@ -194,6 +399,7 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
     final r = widget.report;
     final ov = r.overview;
     final projects = _filteredProjects;
+    final groups = widget.readOnly ? reportAreas(r) : null;
     final periodTag = switch (r.period.periodType) {
       'month' => '本月',
       'quarter' => '本季度',
@@ -216,23 +422,45 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
                 ),
                 const SizedBox(height: 14),
               ],
-              Wrap(
-                spacing: 10,
-                runSpacing: 8,
-                children: [
-                  _metricChip('重点项目', '${_visibleProjects.length} 个', _purple),
-                  if (r.coordinations.isNotEmpty)
-                    _metricChip('待协调', '${r.coordinations.length} 项', _amber),
-                  if (ov.receivableTotal > 0)
+              if (groups != null)
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final area in groups.keys)
+                      ActionChip(
+                        avatar: Icon(
+                          area.icon,
+                          size: 16,
+                          color: DunesColors.resolve(context, area.color),
+                        ),
+                        label: Text(area.label),
+                        onPressed: () => _jump(area),
+                      ),
+                  ],
+                )
+              else
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  children: [
                     _metricChip(
-                      '预计应收',
-                      '¥${ov.receivableTotal.toStringAsFixed(0)}',
-                      _teal,
+                      '重点项目',
+                      '${_visibleProjects.length} 个',
+                      _purple,
                     ),
-                  if (ov.conflictCount > 0)
-                    _metricChip('口径分歧', '${ov.conflictCount} 处', _rose),
-                ],
-              ),
+                    if (r.coordinations.isNotEmpty)
+                      _metricChip('待协调', '${r.coordinations.length} 项', _amber),
+                    if (ov.receivableTotal > 0)
+                      _metricChip(
+                        '预计应收',
+                        '¥${ov.receivableTotal.toStringAsFixed(0)}',
+                        _teal,
+                      ),
+                    if (ov.conflictCount > 0)
+                      _metricChip('口径分歧', '${ov.conflictCount} 处', _rose),
+                  ],
+                ),
               if (ov.confirmedSectors.isNotEmpty ||
                   ov.omittedSectors.isNotEmpty) ...[
                 const SizedBox(height: 8),
@@ -258,62 +486,66 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
             ],
           ),
         ),
-        const SizedBox(height: 12),
-
-        // 2. 重点项目
-        _sectionCard(
-          context,
-          title: '重点项目 · ${projects.length}',
-          icon: Icons.folder_special_rounded,
-          trailing: widget.readOnly
-              ? null
-              : SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      _filterChip('all', '全部'),
-                      _filterChip('bound', '系统绑定'),
-                      _filterChip('matched', 'AI匹配'),
-                      _filterChip('pending', '待确认'),
-                      _filterChip('conflict', '有分歧'),
-                    ],
-                  ),
-                ),
-          child: projects.isEmpty
-              ? const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 16),
-                  child: Center(
-                    child: Text(
-                      '当前筛选条件下暂无重点项目',
-                      style: TextStyle(fontSize: 12.5, color: Colors.grey),
-                    ),
-                  ),
-                )
-              : Column(
-                  children: [
-                    for (var i = 0; i < projects.length; i++) ...[
-                      if (i > 0) const SizedBox(height: 10),
-                      _buildProjectCard(context, projects[i]),
-                    ],
-                  ],
-                ),
-        ),
-        if (r.coordinations.isNotEmpty) ...[
+        if (groups != null)
+          for (final group in groups.entries) _areaCard(group.key, group.value)
+        else ...[
           const SizedBox(height: 12),
+
+          // 2. 重点项目
           _sectionCard(
             context,
-            title: '待协调事项 · ${r.coordinations.length}',
-            icon: Icons.handshake_outlined,
-            child: Column(
-              children: [
-                for (final item in r.coordinations)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: _buildCoordinationTile(context, item),
+            title: '重点项目 · ${projects.length}',
+            icon: Icons.folder_special_rounded,
+            trailing: widget.readOnly
+                ? null
+                : SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        _filterChip('all', '全部'),
+                        _filterChip('bound', '系统绑定'),
+                        _filterChip('matched', 'AI匹配'),
+                        _filterChip('pending', '待确认'),
+                        _filterChip('conflict', '有分歧'),
+                      ],
+                    ),
                   ),
-              ],
-            ),
+            child: projects.isEmpty
+                ? const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 16),
+                    child: Center(
+                      child: Text(
+                        '当前筛选条件下暂无重点项目',
+                        style: TextStyle(fontSize: 12.5, color: Colors.grey),
+                      ),
+                    ),
+                  )
+                : Column(
+                    children: [
+                      for (var i = 0; i < projects.length; i++) ...[
+                        if (i > 0) const SizedBox(height: 10),
+                        _buildProjectCard(context, projects[i]),
+                      ],
+                    ],
+                  ),
           ),
+          if (r.coordinations.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            _sectionCard(
+              context,
+              title: '待协调事项 · ${r.coordinations.length}',
+              icon: Icons.handshake_outlined,
+              child: Column(
+                children: [
+                  for (final item in r.coordinations)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: _buildCoordinationTile(context, item),
+                    ),
+                ],
+              ),
+            ),
+          ],
         ],
       ],
     );

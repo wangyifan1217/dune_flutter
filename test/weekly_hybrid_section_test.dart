@@ -5,6 +5,33 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('同一项目按四个维度分别展示，协调事项不重复', () {
+    final groups = reportAreas(
+      WeeklyHybridReportModel.fromJson({
+        'projects': [
+          {
+            'projectName': '能源平台',
+            'marketProgress': '客户确认',
+            'techProgress': '联调完成',
+            'businessResult': '合同已签',
+            'risks': '验收延迟',
+            'nextStep': '协调排期',
+            'coordinations': ['确认日期'],
+          },
+        ],
+        'coordinations': [
+          {'projectName': '能源平台', 'content': '确认日期', 'owner': '业务组'},
+        ],
+      }),
+    );
+    expect(groups.keys, ReportArea.values);
+    expect(groups[ReportArea.market]!.single.body, '客户确认');
+    expect(groups[ReportArea.tech]!.single.body, '联调完成');
+    expect(groups[ReportArea.results]!.single.body, '合同已签');
+    expect(groups[ReportArea.risks]!.first.body, '验收延迟\n下一步：协调排期');
+    expect(groups[ReportArea.risks]!.last.body, contains('责任人：业务组'));
+  });
+
   testWidgets('周报隐藏空项目、缺失字段和无来源入口', (tester) async {
     final report = WeeklyHybridReportModel.fromJson({
       'projects': [
@@ -69,7 +96,13 @@ void main() {
     expect(find.text('本周概览'), findsOneWidget);
     expect(find.textContaining('待复核'), findsNothing);
     expect(find.text('AI 结构化融合'), findsNothing);
-    expect(find.text('科技进展'), findsOneWidget);
+    expect(find.text('科技进展'), findsNWidgets(2));
+    await tester.tap(find.text('科技进展').last);
+    await tester.pumpAndSettle();
+    expect(find.text('主流程验证通过'), findsNothing);
+    await tester.tap(find.text('科技进展').first);
+    await tester.pumpAndSettle();
+    expect(find.text('主流程验证通过'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.tap(find.byTooltip('关闭周报'));
     await tester.pumpAndSettle();

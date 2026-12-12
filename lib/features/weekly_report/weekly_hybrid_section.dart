@@ -5,84 +5,46 @@ import 'weekly_report_models.dart';
 
 bool _filled(String v) => v.trim().isNotEmpty && v.trim() != '本期未填报';
 
-enum ReportArea {
-  market('业务进展', Icons.business_center_outlined, Color(0xFF2367B7)),
-  tech('科技进展', Icons.code_rounded, Color(0xFF6742C3)),
-  results('经营成果', Icons.trending_up_rounded, Color(0xFF087964)),
-  risks('风险与决策', Icons.flag_outlined, Color(0xFFAB5509));
+bool _hasContent(WeeklyHybridProjectModel p) =>
+    p.receivableTotal > 0 ||
+    p.hasConflict ||
+    [
+      p.marketProgress,
+      p.techProgress,
+      p.businessResult,
+      p.risks,
+      p.nextStep,
+      ...p.coordinations,
+      p.conflictNote,
+    ].any(_filled);
 
-  const ReportArea(this.label, this.icon, this.color);
-  final String label;
-  final IconData icon;
-  final Color color;
-}
-
-typedef AreaEntry = ({
-  String title,
-  String body,
-  WeeklyHybridProjectModel? project,
-});
-
-/// IM 预览与详情共享同一份分组，空字段不计数。
-Map<ReportArea, List<AreaEntry>> reportAreas(WeeklyHybridReportModel report) {
-  final groups = {for (final area in ReportArea.values) area: <AreaEntry>[]};
-  final requests = {
-    for (final c in report.coordinations)
-      (c.projectName.trim(), c.content.trim()),
-  };
-  for (final p in report.projects) {
-    final fields = <ReportArea, String>{
-      if (_filled(p.marketProgress)) ReportArea.market: p.marketProgress.trim(),
-      if (_filled(p.techProgress)) ReportArea.tech: p.techProgress.trim(),
-      if (_filled(p.businessResult) || p.receivableTotal > 0)
-        ReportArea.results: [
-          if (_filled(p.businessResult)) p.businessResult.trim(),
-          if (p.receivableTotal > 0 && !p.businessResult.contains('预计应收'))
-            '预计应收 ¥${p.receivableTotal.toStringAsFixed(2)}',
-        ].join('\n'),
-    };
-    final risk = [
-      if (_filled(p.risks)) p.risks.trim(),
-      if (p.hasConflict)
-        _filled(p.conflictNote) ? '口径分歧：${p.conflictNote}' : '项目口径存在分歧，需确认',
-      for (final c in p.coordinations.where(_filled).toSet())
-        if (!requests.contains((p.projectName.trim(), c.trim()))) '待协调：$c',
-    ];
-    if (risk.isNotEmpty) fields[ReportArea.risks] = risk.join('\n');
-    if (_filled(p.nextStep)) {
-      final target = fields.containsKey(ReportArea.risks) || fields.isEmpty
-          ? ReportArea.risks
-          : fields.keys.first;
-      fields[target] = [
-        if (fields.containsKey(target)) fields[target]!,
-        '下一步：${p.nextStep.trim()}',
-      ].join('\n');
-    }
-    for (final field in fields.entries) {
-      groups[field.key]!.add((
-        title: p.projectName,
-        body: field.value,
-        project: p,
-      ));
-    }
+Map<String, List<WeeklyHybridProjectModel>> departmentProjects(
+  WeeklyHybridReportModel report,
+) {
+  final groups = <String, List<WeeklyHybridProjectModel>>{};
+  for (final p in report.projects.where(_hasContent)) {
+    final names =
+        p.sources.map((s) => s.sector.trim()).where(_filled).toSet().toList()
+          ..sort();
+    final name = report.sector.trim().isNotEmpty
+        ? report.sector.trim()
+        : names.isEmpty
+        ? '其他项目'
+        : names.join(' · ');
+    (groups[name] ??= []).add(p);
   }
-  for (final c in report.coordinations) {
-    if (!_filled(c.content) ||
-        !requests.remove((c.projectName.trim(), c.content.trim()))) {
-      continue;
-    }
-    groups[ReportArea.risks]!.add((
-      title: _filled(c.projectName) ? c.projectName : '待协调事项',
-      body: [
-        '${c.urgency == 'high' ? '紧急协调' : '待协调'}：${c.content}',
-        if (_filled(c.owner)) '责任人：${c.owner}',
-      ].join('\n'),
-      project: null,
-    ));
-  }
-  groups.removeWhere((_, items) => items.isEmpty);
   return groups;
 }
+
+List<String> reportLines(String text) => text
+    .replaceAllMapped(
+      RegExp(r'([。！？])(?=(?:本周)?(?:业务侧|科技侧|经营侧|需协调事项|业务方面|科技方面|经营方面))'),
+      (m) => '${m[1]}\n',
+    )
+    .split(RegExp(r'[\r\n]+|(?<=[；。])'))
+    .map((s) => s.trim().replaceFirst(RegExp(r'^[-•]\s*'), ''))
+    .where(_filled)
+    .toList();
 
 class WeeklyHybridSection extends StatefulWidget {
   const WeeklyHybridSection({
@@ -116,10 +78,10 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
 
   String _filter = 'all';
 
-  final _anchors = {for (final a in ReportArea.values) a: GlobalKey()};
-  final _collapsed = <ReportArea>{};
+  final _anchors = <String, GlobalKey>{};
+  final _collapsed = <String>{};
 
-  void _jump(ReportArea area) {
+  void _jump(String area) {
     setState(() => _collapsed.remove(area));
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -134,11 +96,11 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
     });
   }
 
-  Widget _areaCard(ReportArea area, List<AreaEntry> entries) {
+  Widget _departmentCard(String area, List<WeeklyHybridProjectModel> entries) {
     final closed = _collapsed.contains(area);
-    final ink = DunesColors.resolve(context, area.color);
+    final ink = DunesColors.resolve(context, _purple);
     return Card(
-      key: _anchors[area],
+      key: _anchors.putIfAbsent(area, () => GlobalKey()),
       margin: const EdgeInsets.only(top: 12),
       elevation: 0,
       color: Theme.of(context).colorScheme.surface,
@@ -164,11 +126,11 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
                 padding: const EdgeInsets.all(14),
                 child: Row(
                   children: [
-                    Icon(area.icon, color: ink, size: 21),
+                    Icon(Icons.apartment_rounded, color: ink, size: 21),
                     const SizedBox(width: 9),
                     Expanded(
                       child: Text(
-                        area.label,
+                        area,
                         style: TextStyle(
                           color: ink,
                           fontSize: 16,
@@ -191,70 +153,17 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
             ),
           ),
           if (!closed)
-            for (final (index, entry) in entries.indexed) ...[
-              if (index > 0)
-                const Divider(height: 1, indent: 16, endIndent: 16),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 15, 16, 14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      entry.title,
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    SelectableText(
-                      entry.body,
-                      style: const TextStyle(fontSize: 14, height: 1.65),
-                    ),
-                    if (entry.project case final p?)
-                      Wrap(
-                        spacing: 10,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          if (p.progressPct != null)
-                            Text(
-                              '进度 ${p.progressPct}%',
-                              style: TextStyle(color: ink, fontSize: 12),
-                            ),
-                          if (_filled(p.dueLabel))
-                            Text(
-                              p.dueLabel,
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                          if (p.sources.isNotEmpty)
-                            TextButton(
-                              onPressed: () => _showSourcesSheet(p),
-                              child: Text('查看原文 (${p.sources.length})'),
-                            ),
-                        ],
-                      ),
-                  ],
-                ),
-              ),
+            for (final (i, p) in entries.indexed) ...[
+              if (i > 0) const Divider(height: 1, indent: 16, endIndent: 16),
+              _buildProjectCard(context, p),
             ],
         ],
       ),
     );
   }
 
-  List<WeeklyHybridProjectModel> get _visibleProjects => widget.report.projects
-      .where(
-        (p) => [
-          p.marketProgress,
-          p.techProgress,
-          p.businessResult,
-          p.risks,
-          p.nextStep,
-          ...p.coordinations,
-          p.conflictNote,
-        ].any(_filled),
-      )
-      .toList(growable: false);
+  List<WeeklyHybridProjectModel> get _visibleProjects =>
+      widget.report.projects.where(_hasContent).toList();
 
   List<WeeklyHybridProjectModel> get _filteredProjects {
     return _visibleProjects
@@ -399,7 +308,7 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
     final r = widget.report;
     final ov = r.overview;
     final projects = _filteredProjects;
-    final groups = widget.readOnly ? reportAreas(r) : null;
+    final groups = widget.readOnly ? departmentProjects(r) : null;
     final periodTag = switch (r.period.periodType) {
       'month' => '本月',
       'quarter' => '本季度',
@@ -416,10 +325,7 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (_filled(ov.summaryText)) ...[
-                SelectableText(
-                  ov.summaryText.trim(),
-                  style: const TextStyle(fontSize: 15, height: 1.7),
-                ),
+                _formatted(ov.summaryText, overview: true),
                 const SizedBox(height: 14),
               ],
               if (groups != null)
@@ -430,11 +336,11 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
                     for (final area in groups.keys)
                       ActionChip(
                         avatar: Icon(
-                          area.icon,
+                          Icons.apartment_rounded,
                           size: 16,
-                          color: DunesColors.resolve(context, area.color),
+                          color: DunesColors.resolve(context, _purple),
                         ),
-                        label: Text(area.label),
+                        label: Text(area),
                         onPressed: () => _jump(area),
                       ),
                   ],
@@ -487,7 +393,8 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
           ),
         ),
         if (groups != null)
-          for (final group in groups.entries) _areaCard(group.key, group.value)
+          for (final group in groups.entries)
+            _departmentCard(group.key, group.value)
         else ...[
           const SizedBox(height: 12),
 
@@ -529,23 +436,23 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
                     ],
                   ),
           ),
-          if (r.coordinations.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            _sectionCard(
-              context,
-              title: '待协调事项 · ${r.coordinations.length}',
-              icon: Icons.handshake_outlined,
-              child: Column(
-                children: [
-                  for (final item in r.coordinations)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 6),
-                      child: _buildCoordinationTile(context, item),
-                    ),
-                ],
-              ),
+        ],
+        if (r.coordinations.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          _sectionCard(
+            context,
+            title: '待协调事项 · ${r.coordinations.length}',
+            icon: Icons.handshake_outlined,
+            child: Column(
+              children: [
+                for (final item in r.coordinations)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: _buildCoordinationTile(context, item),
+                  ),
+              ],
             ),
-          ],
+          ),
         ],
       ],
     );
@@ -560,19 +467,21 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
 
     return Container(
       padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: DunesColors.resolve(
-          context,
-          const Color(0xFFFAF9FE),
-          role: DunesColorRole.surface,
-        ),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: p.hasConflict
-              ? _rose.withValues(alpha: 0.45)
-              : const Color(0xFFE6E2F5),
-        ),
-      ),
+      decoration: widget.readOnly
+          ? null
+          : BoxDecoration(
+              color: DunesColors.resolve(
+                context,
+                const Color(0xFFFAF9FE),
+                role: DunesColorRole.surface,
+              ),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: p.hasConflict
+                    ? _rose.withValues(alpha: 0.45)
+                    : const Color(0xFFE6E2F5),
+              ),
+            ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -649,8 +558,21 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
           _fieldRow('经营成果', p.businessResult),
           _fieldRow('风险卡点', p.risks),
           _fieldRow('下一步', p.nextStep),
-          if (p.coordinations.isNotEmpty)
+          if (p.coordinations.isNotEmpty && !widget.readOnly)
             _fieldRow('待协调', p.coordinations.join('；')),
+          if (widget.readOnly)
+            _fieldRow(
+              '待协调',
+              p.coordinations
+                  .where(
+                    (v) => !widget.report.coordinations.any(
+                      (c) =>
+                          c.projectName.trim() == p.projectName.trim() &&
+                          c.content.trim() == v.trim(),
+                    ),
+                  )
+                  .join('；'),
+            ),
           if (p.sources.isNotEmpty)
             Align(
               alignment: Alignment.centerLeft,
@@ -710,6 +632,78 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
     );
   }
 
+  Widget _formatted(String text, {bool overview = false}) {
+    final lines = reportLines(text);
+    final accent = DunesColors.resolve(context, _purple);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final (i, line) in lines.indexed)
+          Padding(
+            padding: EdgeInsets.only(top: i == 0 ? 0 : 9),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (overview || lines.length > 1) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      overview ? (i + 1).toString().padLeft(2, '0') : '•',
+                      style: TextStyle(
+                        color: accent,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 9),
+                ],
+                Expanded(child: _paragraph(line, overview)),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _paragraph(String line, bool overview) {
+    final style = TextStyle(fontSize: overview ? 15 : 14, height: 1.65);
+    final lead = RegExp(
+      r'^(?:[^，。；：\n]{1,22}：|(?:本周)?(?:业务侧|科技侧|经营侧|业务方面|科技方面|经营方面)|[一二三四五六七八九十]是)',
+    ).firstMatch(line);
+    final emphasis = RegExp(
+      r'\d+(?:\.\d+)?(?:%|万元|亿元|元|万笔|笔|家|个|日|号|项|天|次)|\*\*[^*]+\*\*',
+    );
+    if (lead == null && !emphasis.hasMatch(line)) {
+      return SelectableText(line, style: style);
+    }
+    final spans = <TextSpan>[];
+    var offset = lead?.end ?? 0;
+    if (lead != null) {
+      spans.add(
+        TextSpan(
+          text: lead.group(0),
+          style: const TextStyle(fontWeight: FontWeight.w700),
+        ),
+      );
+    }
+    for (final m in emphasis.allMatches(line, offset)) {
+      spans.add(TextSpan(text: line.substring(offset, m.start)));
+      spans.add(
+        TextSpan(
+          text: m.group(0)!.replaceAll('**', ''),
+          style: TextStyle(
+            fontWeight: FontWeight.w700,
+            color: DunesColors.resolve(context, _purple),
+          ),
+        ),
+      );
+      offset = m.end;
+    }
+    spans.add(TextSpan(text: line.substring(offset)));
+    return SelectableText.rich(TextSpan(style: style, children: spans));
+  }
+
   Widget _fieldRow(String label, String value) {
     if (!_filled(value)) return const SizedBox.shrink();
     final accent = switch (label) {
@@ -748,10 +742,7 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
             ],
           ),
           const SizedBox(height: 4),
-          SelectableText(
-            value.trim(),
-            style: const TextStyle(fontSize: 14, height: 1.6),
-          ),
+          _formatted(value),
         ],
       ),
     );

@@ -5,8 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('同一项目按四个维度分别展示，协调事项不重复', () {
-    final groups = reportAreas(
+  test('联合项目只出现一次，按来源部门展示全部维度', () {
+    final groups = departmentProjects(
       WeeklyHybridReportModel.fromJson({
         'projects': [
           {
@@ -14,22 +14,25 @@ void main() {
             'marketProgress': '客户确认',
             'techProgress': '联调完成',
             'businessResult': '合同已签',
-            'risks': '验收延迟',
-            'nextStep': '协调排期',
-            'coordinations': ['确认日期'],
+            'risks': '验收延期',
+            'sources': [
+              {'sector': '研发中心'},
+              {'sector': '能源组'},
+              {'sector': '研发中心'},
+            ],
           },
-        ],
-        'coordinations': [
-          {'projectName': '能源平台', 'content': '确认日期', 'owner': '业务组'},
+          {'projectName': '待核实', 'nextStep': '核实计划'},
         ],
       }),
     );
-    expect(groups.keys, ReportArea.values);
-    expect(groups[ReportArea.market]!.single.body, '客户确认');
-    expect(groups[ReportArea.tech]!.single.body, '联调完成');
-    expect(groups[ReportArea.results]!.single.body, '合同已签');
-    expect(groups[ReportArea.risks]!.first.body, '验收延迟\n下一步：协调排期');
-    expect(groups[ReportArea.risks]!.last.body, contains('责任人：业务组'));
+    expect(groups.length, 2);
+    expect(groups['研发中心 · 能源组']!.single.businessResult, '合同已签');
+    expect(groups['其他项目']!.single.projectName, '待核实');
+    expect(reportLines('业务侧项目签约。科技侧主流程验证；系统升级至 2.0。'), [
+      '业务侧项目签约。',
+      '科技侧主流程验证；',
+      '系统升级至 2.0。',
+    ]);
   });
 
   testWidgets('周报隐藏空项目、缺失字段和无来源入口', (tester) async {
@@ -78,7 +81,14 @@ void main() {
                     },
                     'overview': {'summaryText': '交付验证已完成', 'projectCount': 1},
                     'projects': [
-                      {'projectName': '交付验证', 'techProgress': '主流程验证通过'},
+                      {
+                        'projectName': '交付验证',
+                        'techProgress': '主流程验证通过',
+                        'marketProgress': '客户验收',
+                        'sources': [
+                          {'sector': '技术中心', 'text': '测试'},
+                        ],
+                      },
                     ],
                   },
                 },
@@ -96,11 +106,14 @@ void main() {
     expect(find.text('本周概览'), findsOneWidget);
     expect(find.textContaining('待复核'), findsNothing);
     expect(find.text('AI 结构化融合'), findsNothing);
-    expect(find.text('科技进展'), findsNWidgets(2));
-    await tester.tap(find.text('科技进展').last);
+    expect(find.text('交付验证'), findsOneWidget);
+    expect(find.text('客户验收'), findsOneWidget);
+    expect(find.text('科技进展'), findsOneWidget);
+    expect(find.text('技术中心'), findsNWidgets(2));
+    await tester.tap(find.text('技术中心').last);
     await tester.pumpAndSettle();
     expect(find.text('主流程验证通过'), findsNothing);
-    await tester.tap(find.text('科技进展').first);
+    await tester.tap(find.text('技术中心').first);
     await tester.pumpAndSettle();
     expect(find.text('主流程验证通过'), findsOneWidget);
     expect(tester.takeException(), isNull);

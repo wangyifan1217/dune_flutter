@@ -1716,7 +1716,7 @@ class DualTreeWeeklyReportShareTile extends StatelessWidget {
     final period = [date, scope].where((v) => v.isNotEmpty).join(' · ');
     final summary = hybrid?.overview.summaryText.trim() ?? '';
     final preview = summary.isNotEmpty ? summary : textPreview;
-    final groups = hybrid == null ? null : reportAreas(hybrid);
+    final groups = hybrid == null ? null : departmentProjects(hybrid);
     final stats = [
       if (hybrid == null) ...[
         if (textReports.isNotEmpty) '文字周报 ${textReports.length} 份',
@@ -1928,17 +1928,17 @@ class DualTreeWeeklyReportShareTile extends StatelessWidget {
                             child: Row(
                               children: [
                                 Icon(
-                                  group.key.icon,
+                                  Icons.apartment_rounded,
                                   size: 17,
                                   color: DunesColors.resolve(
                                     context,
-                                    group.key.color,
+                                    const Color(0xFF5139B8),
                                   ),
                                 ),
                                 const SizedBox(width: 8),
                                 Expanded(
                                   child: Text(
-                                    group.key.label,
+                                    group.key,
                                     style: const TextStyle(
                                       fontSize: 13,
                                       fontWeight: FontWeight.w600,
@@ -1952,7 +1952,7 @@ class DualTreeWeeklyReportShareTile extends StatelessWidget {
                                     fontWeight: FontWeight.w700,
                                     color: DunesColors.resolve(
                                       context,
-                                      group.key.color,
+                                      const Color(0xFF5139B8),
                                     ),
                                   ),
                                 ),

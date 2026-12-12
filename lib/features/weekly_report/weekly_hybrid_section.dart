@@ -38,8 +38,17 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
   static bool _filled(String v) => v.trim().isNotEmpty && v.trim() != '本期未填报';
 
   List<WeeklyHybridProjectModel> get _visibleProjects => widget.report.projects
-      .where((p) => [p.marketProgress, p.techProgress, p.businessResult, p.risks,
-          p.nextStep, ...p.coordinations, p.conflictNote].any(_filled))
+      .where(
+        (p) => [
+          p.marketProgress,
+          p.techProgress,
+          p.businessResult,
+          p.risks,
+          p.nextStep,
+          ...p.coordinations,
+          p.conflictNote,
+        ].any(_filled),
+      )
       .toList(growable: false);
 
   List<WeeklyHybridProjectModel> get _filteredProjects {
@@ -148,11 +157,7 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
                                       _purpleSoft,
                                     ),
                                     if (s.sector.isNotEmpty)
-                                      _pill(
-                                        s.sector,
-                                        _teal,
-                                        _tealBg,
-                                      ),
+                                      _pill(s.sector, _teal, _tealBg),
                                     if (s.submittedAt.isNotEmpty)
                                       _pill(
                                         s.submittedAt,
@@ -189,96 +194,45 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
     final r = widget.report;
     final ov = r.overview;
     final projects = _filteredProjects;
-    final isMultiPeriod =
-        r.period.periodType == 'month' || r.period.periodType == 'quarter';
-    final periodTag = r.period.periodType == 'month'
-        ? '月度'
-        : (r.period.periodType == 'quarter' ? '季度' : '本周');
-    final statusBadge = switch (r.status) {
-      'CONFIRMED' => (
-        isMultiPeriod
-            ? '$periodTag自动汇总 · 复用已生效周报'
-            : '审核已通过 · 自动纳入老板汇总',
-        _teal,
-        _tealBg,
-      ),
-      'PUBLISHED' => ('已汇总发布', _purple, _purpleSoft),
-      _ => ('待复核 · 部门周报审核通过后自动生效', _amber, _amberBg),
+    final periodTag = switch (r.period.periodType) {
+      'month' => '本月',
+      'quarter' => '本季度',
+      _ => '本周',
     };
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // 顶部状态与负责人确认栏
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: DunesColors.resolve(
-              context,
-              Colors.white,
-              role: DunesColorRole.surface,
-            ),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: const Color(0xFFE4E0F3)),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  _pill(statusBadge.$1, statusBadge.$2, statusBadge.$3),
-                  _pill(
-                    r.generatedBy == 'ai' ? 'AI 结构化融合' : '规则兜底归集',
-                    _purple,
-                    _purpleSoft,
-                  ),
-                  if (r.sector.isNotEmpty)
-                    _pill('部门：${r.sector}', _teal, _tealBg),
-                ],
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-
-        // 1. 本周概览
         _sectionCard(
           context,
-          title: '一、本周概览',
-          icon: Icons.summarize_rounded,
+          title: '$periodTag概览',
+          icon: Icons.subject_rounded,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (_filled(ov.summaryText)) ...[
+                SelectableText(
+                  ov.summaryText.trim(),
+                  style: const TextStyle(fontSize: 15, height: 1.7),
+                ),
+                const SizedBox(height: 14),
+              ],
               Wrap(
-                spacing: 8,
+                spacing: 10,
                 runSpacing: 8,
                 children: [
                   _metricChip('重点项目', '${_visibleProjects.length} 个', _purple),
-                  _metricChip('系统绑定', '${ov.boundItemCount} 项', _teal),
-                  _metricChip('周报原文', '${ov.textReportCount} 份', _purple),
-                  _metricChip('待协调', '${ov.coordinationCount} 项', _amber),
+                  if (r.coordinations.isNotEmpty)
+                    _metricChip('待协调', '${r.coordinations.length} 项', _amber),
                   if (ov.receivableTotal > 0)
                     _metricChip(
                       '预计应收',
                       '¥${ov.receivableTotal.toStringAsFixed(0)}',
                       _teal,
                     ),
-                  if (ov.pendingConfirmCount > 0)
-                    _metricChip('待确认项目', '${ov.pendingConfirmCount} 个', _amber),
                   if (ov.conflictCount > 0)
                     _metricChip('口径分歧', '${ov.conflictCount} 处', _rose),
                 ],
               ),
-              if (ov.summaryText.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Text(
-                  ov.summaryText,
-                  style: const TextStyle(fontSize: 13, height: 1.5),
-                ),
-              ],
               if (ov.confirmedSectors.isNotEmpty ||
                   ov.omittedSectors.isNotEmpty) ...[
                 const SizedBox(height: 8),
@@ -309,20 +263,22 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
         // 2. 重点项目
         _sectionCard(
           context,
-          title: '二、重点项目 (${projects.length})',
+          title: '重点项目 · ${projects.length}',
           icon: Icons.folder_special_rounded,
-          trailing: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                _filterChip('all', '全部'),
-                _filterChip('bound', '系统绑定'),
-                _filterChip('matched', 'AI匹配'),
-                _filterChip('pending', '待确认'),
-                _filterChip('conflict', '有分歧'),
-              ],
-            ),
-          ),
+          trailing: widget.readOnly
+              ? null
+              : SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      _filterChip('all', '全部'),
+                      _filterChip('bound', '系统绑定'),
+                      _filterChip('matched', 'AI匹配'),
+                      _filterChip('pending', '待确认'),
+                      _filterChip('conflict', '有分歧'),
+                    ],
+                  ),
+                ),
           child: projects.isEmpty
               ? const Padding(
                   padding: EdgeInsets.symmetric(vertical: 16),
@@ -342,27 +298,23 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
                   ],
                 ),
         ),
-        const SizedBox(height: 12),
-
-        // 3. 待协调事项
-        _sectionCard(
-          context,
-          title: '三、待协调事项 (${r.coordinations.length})',
-          icon: Icons.handshake_rounded,
-          child: r.coordinations.isEmpty
-              ? const Text(
-                  '本期无待协调阻塞事项。',
-                  style: TextStyle(fontSize: 12.5, color: Colors.grey),
-                )
-              : Column(
-                  children: [
-                    for (var i = 0; i < r.coordinations.length; i++) ...[
-                      if (i > 0) const SizedBox(height: 8),
-                      _buildCoordinationTile(context, r.coordinations[i]),
-                    ],
-                  ],
-                ),
-        ),
+        if (r.coordinations.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          _sectionCard(
+            context,
+            title: '待协调事项 · ${r.coordinations.length}',
+            icon: Icons.handshake_outlined,
+            child: Column(
+              children: [
+                for (final item in r.coordinations)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: _buildCoordinationTile(context, item),
+                  ),
+              ],
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -392,22 +344,18 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Text(
-                  p.projectName,
-                  style: const TextStyle(
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              _pill(badgeText, badgeInk, badgeBg),
-            ],
+          Text(
+            p.projectName,
+            style: const TextStyle(
+              fontSize: 16,
+              height: 1.4,
+              fontWeight: FontWeight.w700,
+            ),
           ),
+          if (!widget.readOnly) ...[
+            const SizedBox(height: 6),
+            _pill(badgeText, badgeInk, badgeBg),
+          ],
           if (p.progressPct != null ||
               p.dueLabel.isNotEmpty ||
               p.receivableTotal > 0) ...[
@@ -464,9 +412,9 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
             ),
           ],
           const SizedBox(height: 10),
-          _fieldRow('市场进展', p.marketProgress),
+          _fieldRow('业务进展', p.marketProgress),
           _fieldRow('科技进展', p.techProgress),
-          _fieldRow('经营结果', p.businessResult),
+          _fieldRow('经营成果', p.businessResult),
           _fieldRow('风险卡点', p.risks),
           _fieldRow('下一步', p.nextStep),
           if (p.coordinations.isNotEmpty)
@@ -532,30 +480,45 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
 
   Widget _fieldRow(String label, String value) {
     if (!_filled(value)) return const SizedBox.shrink();
+    final accent = switch (label) {
+      '科技进展' => const Color(0xFF3475D1),
+      '经营成果' => _teal,
+      '风险卡点' => _rose,
+      '待协调' => _amber,
+      _ => _purple,
+    };
     return Padding(
-      padding: const EdgeInsets.only(bottom: 5),
-      child: Row(
+      padding: const EdgeInsets.only(top: 6, bottom: 6),
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(
-            width: 68,
-            child: Text(
-              label,
-              style: const TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: Color(0xFF6B6A86),
+          Row(
+            children: [
+              Container(
+                width: 3,
+                height: 12,
+                decoration: BoxDecoration(
+                  color: accent,
+                  borderRadius: BorderRadius.circular(2),
+                ),
               ),
-            ),
+              const SizedBox(width: 7),
+              Flexible(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: DunesColors.resolve(context, accent),
+                  ),
+                ),
+              ),
+            ],
           ),
-          Expanded(
-            child: Text(
-              value,
-              style: const TextStyle(
-                fontSize: 12.5,
-                height: 1.4,
-              ),
-            ),
+          const SizedBox(height: 4),
+          SelectableText(
+            value.trim(),
+            style: const TextStyle(fontSize: 14, height: 1.6),
           ),
         ],
       ),
@@ -587,19 +550,18 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
             children: [
               Icon(icon, size: 18, color: _purple),
               const SizedBox(width: 7),
-              Text(
-                title,
-                style: const TextStyle(
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w800,
+              Expanded(
+                child: Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
             ],
           ),
-          if (trailing != null) ...[
-            const SizedBox(height: 8),
-            trailing,
-          ],
+          if (trailing != null) ...[const SizedBox(height: 8), trailing],
           const SizedBox(height: 10),
           child,
         ],
@@ -644,8 +606,8 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
         color: color.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(10),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Text(
             '$label ',

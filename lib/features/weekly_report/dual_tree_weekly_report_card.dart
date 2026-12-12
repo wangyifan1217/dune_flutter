@@ -1683,32 +1683,51 @@ class DualTreeWeeklyReportShareTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final lines = markdown.trim().split('\n');
-    final title = lines.isNotEmpty
-        ? lines.first.replaceFirst(RegExp(r'^#\s+'), '').trim()
-        : '市场+研发双树周报';
-    final period = lines.length > 1 && !lines[1].startsWith('#')
-        ? lines[1].trim()
-        : '查看双树周报';
+    final heading = lines.first.replaceFirst(RegExp(r'^#+\s*'), '').trim();
     final hl = (payload?['highlighted'] as num?)?.toInt() ?? 0;
     final overdue = (payload?['overdueCount'] as num?)?.toInt() ?? 0;
     final textReports = parseWeeklyTextReportsFromPayload(payload);
-    final textSectors = textReports
-        .map((r) => r.sector.trim())
-        .where((s) => s.isNotEmpty)
-        .toSet()
-        .take(3)
-        .toList(growable: false);
     final textPreview = textReports
         .expand((r) => r.sections.values)
         .map((v) => v.trim().replaceAll(RegExp(r'\s+'), ' '))
         .firstWhere((v) => v.isNotEmpty, orElse: () => '');
     final rawHybrid = payload?['hybridSummary'];
     final WeeklyHybridReportModel? hybrid = rawHybrid is Map
-        ? WeeklyHybridReportModel.fromJson(
-            Map<String, dynamic>.from(rawHybrid),
-          )
+        ? WeeklyHybridReportModel.fromJson(Map<String, dynamic>.from(rawHybrid))
         : null;
 
+    final kind = switch (hybrid?.period.periodType ?? payload?['periodType']) {
+      'month' => '月报',
+      'quarter' => '季报',
+      _ => '周报',
+    };
+    final scope = (hybrid?.sector ?? payload?['sector']?.toString() ?? '')
+        .trim();
+    final title = hybrid == null && heading.isNotEmpty ? heading : '双树$kind';
+    final range = hybrid?.period;
+    final date =
+        range != null && range.startDate.isNotEmpty && range.endDate.isNotEmpty
+        ? '\${range.startDate} 至 \${range.endDate}'
+        : range != null && range.label.isNotEmpty
+        ? range.label
+        : lines.length > 1 && !lines[1].startsWith('#')
+        ? lines[1].trim()
+        : '';
+    final period = [date, scope].where((v) => v.isNotEmpty).join(' · ');
+    final summary = hybrid?.overview.summaryText.trim() ?? '';
+    final preview = summary.isNotEmpty ? summary : textPreview;
+    final stats = [
+      if (hybrid != null) ...[
+        '重点项目 \${hybrid.overview.projectCount} 个',
+        if (hybrid.overview.coordinationCount > 0)
+          '待协调 \${hybrid.overview.coordinationCount} 项',
+      ] else ...[
+        if (textReports.isNotEmpty) '文字周报 \${textReports.length} 份',
+        if (hl > 0) '重点 $hl 项',
+        if (overdue > 0) '逾期 $overdue 项',
+      ],
+    ];
+    final accent = DunesColors.resolve(context, const Color(0xFF5139B8));
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 340),
       child: Material(
@@ -1734,7 +1753,39 @@ class DualTreeWeeklyReportShareTile extends StatelessWidget {
               fullscreenDialog: true,
               builder: (context) => Scaffold(
                 appBar: AppBar(
-                  title: Text(title.isEmpty ? '市场+研发双树周报' : title),
+                  title: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      if (period.isNotEmpty)
+                        Text(
+                          period,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                    ],
+                  ),
+                  centerTitle: false,
+                  actions: [
+                    if (onForward != null)
+                      IconButton(
+                        tooltip: '转发',
+                        icon: const Icon(Icons.forward_rounded),
+                        onPressed: () {
+                          Navigator.of(context).pop();
+                          onForward?.call();
+                        },
+                      ),
+                  ],
                   leading: IconButton(
                     tooltip: '关闭周报',
                     onPressed: () => Navigator.of(context).pop(),
@@ -1768,32 +1819,6 @@ class DualTreeWeeklyReportShareTile extends StatelessWidget {
                                 payload: payload,
                                 session: session,
                               ),
-                            if (onForward != null) ...[
-                              const SizedBox(height: 12),
-                              OutlinedButton.icon(
-                                style: OutlinedButton.styleFrom(
-                                  minimumSize: const Size.fromHeight(44),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(14),
-                                  ),
-                                ),
-                                onPressed: () {
-                                  Navigator.of(context).pop();
-                                  onForward?.call();
-                                },
-                                icon: const Icon(
-                                  Icons.forward_to_inbox_rounded,
-                                  size: 18,
-                                ),
-                                label: const Text(
-                                  '转发此周报去讨论',
-                                  style: TextStyle(
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                            ],
                             if (session != null) ...[
                               const SizedBox(height: 14),
                               FilledButton.icon(
@@ -1810,7 +1835,7 @@ class DualTreeWeeklyReportShareTile extends StatelessWidget {
                                   size: 18,
                                 ),
                                 label: const Text(
-                                  '进入完整双树周报页（查看全部任务与评价）',
+                                  '查看全部任务与评价',
                                   style: TextStyle(
                                     fontSize: 13.5,
                                     fontWeight: FontWeight.w700,
@@ -1830,183 +1855,128 @@ class DualTreeWeeklyReportShareTile extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Container(
-                padding: const EdgeInsets.fromLTRB(12, 10, 12, 9),
-                decoration: const BoxDecoration(
+              Ink(
+                decoration: BoxDecoration(
                   gradient: LinearGradient(
-                    colors: [Color(0xFF1E134F), Color(0xFF4324C8)],
+                    colors: [
+                      accent.withValues(alpha: 0.11),
+                      accent.withValues(alpha: 0.025),
+                    ],
                   ),
                 ),
+                padding: const EdgeInsets.all(14),
                 child: Row(
                   children: [
-                    const Icon(
-                      Icons.account_tree_rounded,
-                      size: 17,
-                      color: Colors.white,
+                    Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF5941C5),
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                      child: const Icon(
+                        Icons.insert_chart_outlined_rounded,
+                        size: 22,
+                        color: Colors.white,
+                      ),
                     ),
-                    const SizedBox(width: 7),
+                    const SizedBox(width: 10),
                     Expanded(
-                      child: Text(
-                        title.isEmpty ? '市场+研发双树周报' : title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w800,
-                        ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              height: 1.3,
+                            ),
+                          ),
+                          if (period.isNotEmpty) ...[
+                            const SizedBox(height: 3),
+                            Text(
+                              period,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        ],
                       ),
                     ),
                   ],
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 9, 12, 10),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      period,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: DunesColors.resolve(
-                          context,
-                          const Color(0xFF8585A2),
+              if (preview.isNotEmpty || stats.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(15, 12, 15, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (preview.isNotEmpty)
+                        Text(
+                          preview,
+                          maxLines: 4,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 14, height: 1.55),
                         ),
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      children: [
-                        if (hybrid != null) ...[
-                          if (hybrid.period.periodType == 'month')
-                            _miniTag(
-                              '月度复盘',
-                              const Color(0xFF1D63D8),
-                              const Color(0xFFEBF2FF),
-                            )
-                          else if (hybrid.period.periodType == 'quarter')
-                            _miniTag(
-                              '季度复盘',
-                              const Color(0xFF1D63D8),
-                              const Color(0xFFEBF2FF),
-                            ),
-                          _miniTag(
-                            '重点项目 ${hybrid.overview.projectCount} 个',
-                            const Color(0xFF4324C8),
-                            const Color(0xFFF1EDFF),
-                          ),
-                          if (hybrid.overview.coordinationCount > 0)
-                            _miniTag(
-                              '待协调 ${hybrid.overview.coordinationCount} 项',
-                              const Color(0xFFB96B00),
-                              const Color(0xFFFDF4E3),
-                            ),
-                          for (final sec
-                              in hybrid.overview.confirmedSectors.take(3))
-                            _miniTag(
-                              sec,
-                              const Color(0xFF0B7A6E),
-                              const Color(0xFFE7F7F4),
-                            ),
-                        ] else ...[
-                          if (textReports.isNotEmpty)
-                            _miniTag(
-                              '文字周报 ${textReports.length} 份',
-                              const Color(0xFF4324C8),
-                              const Color(0xFFF1EDFF),
-                            ),
-                          for (final sec in textSectors)
-                            _miniTag(
-                              sec,
-                              const Color(0xFF2F6F8F),
-                              const Color(0xFFEAF4F9),
-                            ),
-                          if (hl > 0)
-                            _miniTag(
-                              '★ 高亮 $hl 项',
-                              const Color(0xFFB96B00),
-                              const Color(0xFFFDF4E3),
-                            ),
-                          if (overdue > 0)
-                            _miniTag(
-                              '逾期 $overdue 项',
-                              const Color(0xFFC83E4D),
-                              const Color(0xFFFDEEEF),
-                            ),
-                        ],
-                      ],
-                    ),
-                    if ((hybrid?.overview.summaryText ?? textPreview)
-                        .trim()
-                        .isNotEmpty) ...[
-                      const SizedBox(height: 7),
-                      Text(
-                        (hybrid?.overview.summaryText ?? '').trim().isNotEmpty
-                            ? hybrid!.overview.summaryText
-                            : textPreview,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          height: 1.45,
-                          color: DunesColors.resolve(
-                            context,
-                            const Color(0xFF4B4763),
-                          ),
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            hybrid != null
-                                ? '点击展开混合周报全文'
-                                : textReports.isNotEmpty
-                                ? '点击展开完整板块周报内容'
-                                : '点击查看三列双树、起止时效与任务评价',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w700,
-                              color: Color(0xFF4324C8),
-                            ),
-                          ),
-                        ),
-                        if (onForward != null)
-                          InkWell(
-                            onTap: onForward,
-                            borderRadius: BorderRadius.circular(6),
-                            child: const Padding(
-                              padding: EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 2,
-                              ),
-                              child: Text(
-                                '转发',
+                      if (stats.isNotEmpty) ...[
+                        if (preview.isNotEmpty) const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 16,
+                          runSpacing: 6,
+                          children: [
+                            for (final stat in stats)
+                              Text(
+                                stat,
                                 style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: Color(0xFF0B7A6E),
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: accent,
                                 ),
                               ),
-                            ),
-                          ),
-                        const Icon(
-                          Icons.chevron_right_rounded,
-                          size: 16,
-                          color: Color(0xFF4324C8),
+                          ],
                         ),
                       ],
-                    ),
-                  ],
+                    ],
+                  ),
+                ),
+              const Divider(height: 1, indent: 14, endIndent: 14),
+              Padding(
+                padding: const EdgeInsets.only(left: 15, right: 6),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 46),
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          '查看详情',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: accent,
+                          ),
+                        ),
+                      ),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 18,
+                        color: accent,
+                      ),
+                      const Spacer(),
+                      if (onForward != null)
+                        IconButton(
+                          tooltip: '转发',
+                          onPressed: onForward,
+                          icon: Icon(
+                            Icons.forward_rounded,
+                            size: 21,
+                            color: accent,
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ],
@@ -2015,18 +1985,6 @@ class DualTreeWeeklyReportShareTile extends StatelessWidget {
       ),
     );
   }
-
-  Widget _miniTag(String text, Color ink, Color bg) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-    decoration: BoxDecoration(
-      color: bg,
-      borderRadius: BorderRadius.circular(5),
-    ),
-    child: Text(
-      text,
-      style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: ink),
-    ),
-  );
 }
 
 /// 默认折叠的原始文字周报收纳区：IM 汇报详情优先呈现 AI 汇总，按需一键展开核对全文。

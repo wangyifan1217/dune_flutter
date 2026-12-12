@@ -1,3 +1,4 @@
+import 'package:dunes_app/features/weekly_report/dual_tree_weekly_report_card.dart';
 import 'package:dunes_app/features/weekly_report/weekly_hybrid_section.dart';
 import 'package:dunes_app/features/weekly_report/weekly_report_models.dart';
 import 'package:flutter/material.dart';
@@ -22,8 +23,56 @@ void main() {
     );
     expect(find.text('未归类标签一'), findsNothing);
     expect(find.text('回归验证完成'), findsOneWidget);
-    expect(find.text('市场进展'), findsNothing);
+    expect(find.text('业务进展'), findsNothing);
     expect(find.text('本期未填报'), findsNothing);
     expect(find.text('查看原文 (0)'), findsNothing);
+  });
+
+  testWidgets('窄屏 IM 卡片可展开和转发，详情直接显示概览', (tester) async {
+    var forwards = 0;
+    tester.view.physicalSize = const Size(320, 740);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: SizedBox(
+              width: 245,
+              child: DualTreeWeeklyReportShareTile(
+                markdown: '### 12/06 至 12/12 · 公司级汇总',
+                onForward: () => forwards++,
+                payload: const {
+                  'hybridSummary': {
+                    'period': {
+                      'startDate': '2026-12-06',
+                      'endDate': '2026-12-12',
+                    },
+                    'overview': {'summaryText': '交付验证已完成', 'projectCount': 1},
+                    'projects': [
+                      {'projectName': '交付验证', 'techProgress': '主流程验证通过'},
+                    ],
+                  },
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('交付验证已完成'), findsOneWidget);
+    await tester.tap(find.byTooltip('转发'));
+    expect(forwards, 1);
+    await tester.tap(find.text('查看详情'));
+    await tester.pumpAndSettle();
+    expect(find.text('本周概览'), findsOneWidget);
+    expect(find.textContaining('待复核'), findsNothing);
+    expect(find.text('AI 结构化融合'), findsNothing);
+    expect(find.text('科技进展'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byTooltip('关闭周报'));
+    await tester.pumpAndSettle();
+    expect(find.text('查看详情'), findsOneWidget);
   });
 }

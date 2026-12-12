@@ -35,8 +35,15 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
 
   String _filter = 'all';
 
+  static bool _filled(String v) => v.trim().isNotEmpty && v.trim() != '本期未填报';
+
+  List<WeeklyHybridProjectModel> get _visibleProjects => widget.report.projects
+      .where((p) => [p.marketProgress, p.techProgress, p.businessResult, p.risks,
+          p.nextStep, ...p.coordinations, p.conflictNote].any(_filled))
+      .toList(growable: false);
+
   List<WeeklyHybridProjectModel> get _filteredProjects {
-    return widget.report.projects
+    return _visibleProjects
         .where((p) {
           return switch (_filter) {
             'bound' => p.sourceType == 'proposal_bound',
@@ -249,7 +256,7 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  _metricChip('重点项目', '${ov.projectCount} 个', _purple),
+                  _metricChip('重点项目', '${_visibleProjects.length} 个', _purple),
                   _metricChip('系统绑定', '${ov.boundItemCount} 项', _teal),
                   _metricChip('周报原文', '${ov.textReportCount} 份', _purple),
                   _metricChip('待协调', '${ov.coordinationCount} 项', _amber),
@@ -464,16 +471,15 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
           _fieldRow('下一步', p.nextStep),
           if (p.coordinations.isNotEmpty)
             _fieldRow('待协调', p.coordinations.join('；')),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              TextButton.icon(
+          if (p.sources.isNotEmpty)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
                 onPressed: () => _showSourcesSheet(p),
                 icon: const Icon(Icons.article_outlined, size: 15),
                 label: Text('查看原文 (${p.sources.length})'),
               ),
-            ],
-          ),
+            ),
         ],
       ),
     );
@@ -525,7 +531,7 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
   }
 
   Widget _fieldRow(String label, String value) {
-    final isMissing = value.trim().isEmpty || value.trim() == '本期未填报';
+    if (!_filled(value)) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(bottom: 5),
       child: Row(
@@ -544,11 +550,10 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
           ),
           Expanded(
             child: Text(
-              isMissing ? '本期未填报' : value,
-              style: TextStyle(
+              value,
+              style: const TextStyle(
                 fontSize: 12.5,
                 height: 1.4,
-                color: isMissing ? Colors.grey : null,
               ),
             ),
           ),

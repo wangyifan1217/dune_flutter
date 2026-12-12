@@ -138,6 +138,13 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
 
   Future<void> _forwardDualTreeToIm() async {
     if (_forwardingToIm) return;
+    if (_periodType == 'week' && _hybridMode &&
+        (_hybridReport?.generatedBy != 'ai' ||
+            _hybridReport!.projects.isEmpty ||
+            _hybridReport!.markdown.trim().isEmpty)) {
+      showDunesToast(context, '请先生成有效的 AI 周报再转发');
+      return;
+    }
     setState(() => _forwardingToIm = true);
     try {
       final res = await _api.fetchDualTreeMarkdown(

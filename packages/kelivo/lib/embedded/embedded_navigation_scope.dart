@@ -25,6 +25,7 @@ class EmbeddedNavigationScope extends InheritedWidget {
     this.avatarBuilder,
     this.onHostUriTap,
     this.promptRequest,
+    this.onPromptConsumed,
     this.assistantFooterActionsBuilder,
     required super.child,
   });
@@ -34,6 +35,7 @@ class EmbeddedNavigationScope extends InheritedWidget {
   final Widget Function(BuildContext context, double size)? avatarBuilder;
   final bool Function(Uri uri)? onHostUriTap;
   final ValueListenable<EmbeddedPromptPayload?>? promptRequest;
+  final ValueChanged<String>? onPromptConsumed;
   final List<Widget> Function(BuildContext context, String messageText)?
   assistantFooterActionsBuilder;
 
@@ -47,5 +49,6 @@ class EmbeddedNavigationScope extends InheritedWidget {
       oldWidget.avatarBuilder != avatarBuilder ||
       oldWidget.onHostUriTap != onHostUriTap ||
       oldWidget.promptRequest != promptRequest ||
+      oldWidget.onPromptConsumed != onPromptConsumed ||
       oldWidget.assistantFooterActionsBuilder != assistantFooterActionsBuilder;
 }

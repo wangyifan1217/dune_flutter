@@ -37,6 +37,7 @@ class KelivoEmbeddedView extends StatefulWidget {
     this.focusConversationRequest,
     this.onHostUriTap,
     this.promptRequest,
+    this.onPromptConsumed,
     this.syncedSessions,
     this.onAssistantsChanged,
     this.assistantFooterActionsBuilder,
@@ -67,6 +68,9 @@ class KelivoEmbeddedView extends StatefulWidget {
   /// 宿主发来的上下文提问请求（自动新建会话并发送或预填）。
   final ValueListenable<EmbeddedPromptPayload?>? promptRequest;
 
+  /// 当嵌入聊天控制器已接手处理某条宿主提问请求后触发，用于宿主清空待消费请求避免重复触发。
+  final ValueChanged<String>? onPromptConsumed;
+
   /// 宿主轻副驾驶自动同步进工作台「话题」明细的会话列表。
   final ValueListenable<List<HostSyncedSession>>? syncedSessions;
 
@@ -96,7 +100,10 @@ class _KelivoEmbeddedViewState extends State<KelivoEmbeddedView> {
   bool _lastWorking = false;
   String? _lastWorkingTitle;
   Timer? _chatScanTimer;
+  Timer? _workingWatchdogTimer;
+  static const String _kSyncedInlineConvMapKey = 'host_synced_inline_conv_map_v1';
   final Map<String, String> _syncedConversationIds = <String, String>{};
+  bool _syncedMapLoaded = false;
   bool _syncInFlight = false;
   bool _syncQueued = false;
 
@@ -163,32 +170,77 @@ class _KelivoEmbeddedViewState extends State<KelivoEmbeddedView> {
     unawaited(_syncSessionsToWorkspace());
   }
 
+  void _loadSyncedConversationMap(KelivoEmbeddedRuntime runtime) {
+    if (_syncedMapLoaded) return;
+    _syncedMapLoaded = true;
+    try {
+      final raw = runtime.preferences.getString(_kSyncedInlineConvMapKey);
+      if (raw == null || raw.trim().isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return;
+      for (final entry in decoded.entries) {
+        final k = '${entry.key}'.trim();
+        final v = '${entry.value}'.trim();
+        if (k.isNotEmpty && v.isNotEmpty) {
+          _syncedConversationIds[k] = v;
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _persistSyncedConversationMap(
+    KelivoEmbeddedRuntime runtime,
+  ) async {
+    try {
+      await runtime.preferences.setString(
+        _kSyncedInlineConvMapKey,
+        jsonEncode(_syncedConversationIds),
+      );
+    } catch (_) {}
+  }
+
   Future<void> _syncSessionsToWorkspace() async {
     final runtime = _runtime;
     final sessions = widget.syncedSessions?.value;
     if (runtime == null || sessions == null || sessions.isEmpty) return;
     _syncInFlight = true;
     try {
-      // 预建 inline:{sessionId}: -> convId 索引，避免多会话同步时重复全量扫描消息。
-      final inlineConvIndex = <String, String>{};
-      for (final c in runtime.chat.getAllConversations()) {
-        for (final m in runtime.chat.getMessages(c.id)) {
-          if (m.id.startsWith('inline:')) {
-            final sep = m.id.indexOf(':', 7);
-            if (sep > 7) {
-              inlineConvIndex.putIfAbsent(m.id.substring(0, sep + 1), () => c.id);
+      _loadSyncedConversationMap(runtime);
+      var mapDirty = false;
+      Map<String, String>? inlineConvIndex;
+
+      Future<Map<String, String>> ensureInlineConvIndex() async {
+        if (inlineConvIndex != null) return inlineConvIndex!;
+        final index = <String, String>{};
+        // 必须从持久化层 loadMessages 恢复，不能仅读内存缓存 getMessages（冷启动/重载时为空会导致每次重复建新会话）。
+        for (final c in runtime.chat.getAllConversations()) {
+          final cached = runtime.chat.getMessages(c.id);
+          final msgs = cached.isNotEmpty
+              ? cached
+              : await runtime.chat.loadMessages(c.id);
+          for (final m in msgs) {
+            if (m.id.startsWith('inline:')) {
+              final sep = m.id.indexOf(':', 7);
+              if (sep > 7) {
+                index.putIfAbsent(m.id.substring(0, sep + 1), () => c.id);
+              }
+              break;
             }
-            break;
           }
         }
+        inlineConvIndex = index;
+        return index;
       }
+
       for (final s in sessions) {
         if (s.messages.isEmpty) continue;
         var convId = _syncedConversationIds[s.sessionId];
         if (convId == null || runtime.chat.getConversation(convId) == null) {
           final prefix = 'inline:${s.sessionId}:';
-          final matchedConvId = inlineConvIndex[prefix];
-          if (matchedConvId != null) {
+          final index = await ensureInlineConvIndex();
+          final matchedConvId = index[prefix];
+          if (matchedConvId != null &&
+              runtime.chat.getConversation(matchedConvId) != null) {
             convId = matchedConvId;
           } else {
             final created = await runtime.chat.createConversation(
@@ -199,12 +251,14 @@ class _KelivoEmbeddedViewState extends State<KelivoEmbeddedView> {
             convId = created.id;
           }
           _syncedConversationIds[s.sessionId] = convId;
-          inlineConvIndex[prefix] = convId;
+          index[prefix] = convId;
+          mapDirty = true;
         }
-        final existingMsgIds = runtime.chat
-            .getMessages(convId)
-            .map((m) => m.id)
-            .toSet();
+        final cachedMsgs = runtime.chat.getMessages(convId);
+        final existingMsgs = cachedMsgs.isNotEmpty
+            ? cachedMsgs
+            : await runtime.chat.loadMessages(convId);
+        final existingMsgIds = existingMsgs.map((m) => m.id).toSet();
         for (final m in s.messages) {
           final targetId = 'inline:${s.sessionId}:${m.id}';
           if (existingMsgIds.contains(targetId)) continue;
@@ -218,7 +272,11 @@ class _KelivoEmbeddedViewState extends State<KelivoEmbeddedView> {
               timestamp: DateTime.fromMillisecondsSinceEpoch(m.createdAtMs),
             ),
           );
+          existingMsgIds.add(targetId);
         }
+      }
+      if (mapDirty) {
+        await _persistSyncedConversationMap(runtime);
       }
     } catch (_) {
     } finally {
@@ -312,6 +370,15 @@ class _KelivoEmbeddedViewState extends State<KelivoEmbeddedView> {
 
     final working = _streamingConversations.isNotEmpty;
     final activeTitle = working ? _streamingConversations.values.first : null;
+    if (working) {
+      _workingWatchdogTimer ??= Timer.periodic(
+        const Duration(seconds: 2),
+        (_) => _scanStreamingConversations(),
+      );
+    } else {
+      _workingWatchdogTimer?.cancel();
+      _workingWatchdogTimer = null;
+    }
     if (working != _lastWorking || activeTitle != _lastWorkingTitle) {
       _lastWorking = working;
       _lastWorkingTitle = activeTitle;
@@ -357,6 +424,13 @@ class _KelivoEmbeddedViewState extends State<KelivoEmbeddedView> {
   @override
   void dispose() {
     _chatScanTimer?.cancel();
+    _workingWatchdogTimer?.cancel();
+    _workingWatchdogTimer = null;
+    if (_lastWorking) {
+      _lastWorking = false;
+      _lastWorkingTitle = null;
+      widget.onWorkingStateChanged?.call(false, null);
+    }
     widget.focusConversationRequest?.removeListener(_handleFocusConversation);
     widget.syncedSessions?.removeListener(_scheduleSyncSessions);
     final runtime = _runtime;
@@ -436,6 +510,7 @@ class _KelivoEmbeddedViewState extends State<KelivoEmbeddedView> {
           hostMcpServers: widget.hostMcpServers,
           onHostUriTap: widget.onHostUriTap,
           hostPromptRequest: widget.promptRequest,
+          onHostPromptConsumed: widget.onPromptConsumed,
           assistantFooterActionsBuilder: widget.assistantFooterActionsBuilder,
         ),
       );

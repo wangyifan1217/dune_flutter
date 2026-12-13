@@ -244,6 +244,13 @@ class _KelivoHostPageState extends State<KelivoHostPage>
     );
   }
 
+  void _handlePromptConsumed(String id) {
+    if (_embeddedPromptNotifier.value?.id == id) {
+      _embeddedPromptNotifier.value = null;
+    }
+    TurtleBridge.instance.consumePromptRequest(id);
+  }
+
   @override
   void dispose() {
     TurtleBridge.instance.promptRequest.removeListener(_syncBridgePrompt);
@@ -342,6 +349,7 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                   focusConversationRequest: widget.focusConversationRequest,
                   onHostUriTap: TurtleBridge.instance.openDunesUri,
                   promptRequest: _embeddedPromptNotifier,
+                  onPromptConsumed: _handlePromptConsumed,
                   syncedSessions: TurtleBridge.instance.syncedInlineSessions,
                   onAssistantsChanged: (assistants) {
                     TurtleBridge.instance.workspaceAssistants.value = assistants;
@@ -550,6 +558,7 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                           TurtleBridge.instance.triggerManagementRadar(
                             context,
                             forceFullWorkspace: true,
+                            preferDrawerOnDesktop: widget.isDrawer,
                           ),
                     ),
                     const _TurtleContextChipsBar(),

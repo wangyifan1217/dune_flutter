@@ -65,7 +65,10 @@ class DunesKbMcpEngine implements InMemoryMcpEngine {
           final args = params['arguments'] is Map
               ? (params['arguments'] as Map).cast<String, dynamic>()
               : const <String, dynamic>{};
-          final result = await _callTool(name, args);
+          final result = await _callTool(name, args).timeout(
+            const Duration(seconds: 25),
+            onTimeout: () => _toolError('请求沙丘知识库服务超时，请稍后重试。'),
+          );
           return _jsonRpcOk(id, result);
         default:
           if (id == null) return null;

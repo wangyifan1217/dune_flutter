@@ -421,10 +421,18 @@ class TurtleBridge extends ChangeNotifier {
     );
   }
 
+  /// 消费已送达 Turtle 工作区的提问请求，防止后续返回沙丘或重建页面时重复自动建新会话。
+  void consumePromptRequest(String id) {
+    if (promptRequest.value?.id == id) {
+      promptRequest.value = null;
+    }
+  }
+
   /// 一键触发「今日管理雷达」：汇总待办审批 + 超时提案 + 逾期千机任务 + 近期会议未落地事项。
   void triggerManagementRadar(
     BuildContext context, {
     bool forceFullWorkspace = false,
+    bool preferDrawerOnDesktop = true,
   }) {
     ask(
       context,
@@ -432,6 +440,7 @@ class TurtleBridge extends ChangeNotifier {
         source: 'radar',
         title: '今日管理雷达',
         autoSend: true,
+        preferDrawerOnDesktop: preferDrawerOnDesktop,
         prompt:
             '请帮我生成今天的【沙丘管理雷达简报】（默认仅聚焦我本人的事项，不要主动汇总他人/团队数据，除非我后续要求扩大范围）：\n'
             '1. 调用 dunes_todos_list 列出我当前最紧急的待办审批；\n'

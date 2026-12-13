@@ -972,6 +972,7 @@ class MyApp extends StatelessWidget {
     this.hostMcpServers = const [],
     this.onHostUriTap,
     this.hostPromptRequest,
+    this.onHostPromptConsumed,
     this.assistantFooterActionsBuilder,
   });
 
@@ -984,6 +985,7 @@ class MyApp extends StatelessWidget {
   final List<HostInMemoryMcpServer> hostMcpServers;
   final bool Function(Uri uri)? onHostUriTap;
   final ValueListenable<EmbeddedPromptPayload?>? hostPromptRequest;
+  final ValueChanged<String>? onHostPromptConsumed;
   final List<Widget> Function(BuildContext context, String messageText)?
   assistantFooterActionsBuilder;
   bool get embedded => onReturnToHost != null;
@@ -1594,6 +1596,7 @@ class MyApp extends StatelessWidget {
                                     avatarBuilder: hostAvatarBuilder,
                                     onHostUriTap: onHostUriTap,
                                     promptRequest: hostPromptRequest,
+                                    onPromptConsumed: onHostPromptConsumed,
                                     assistantFooterActionsBuilder:
                                         assistantFooterActionsBuilder,
                                     child: PlatformUtils.isMobile

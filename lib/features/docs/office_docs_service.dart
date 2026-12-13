@@ -302,10 +302,8 @@ class OfficeDocsService {
     if (uri == null ||
         uri.host.isEmpty ||
         uri.userInfo.isNotEmpty ||
-        !(uri.scheme == 'https' ||
-            uri.scheme == 'http' &&
-                const {'localhost', '127.0.0.1', '::1'}.contains(uri.host))) {
-      throw Exception('在线编辑器需要安全的 HTTPS 地址，请联系管理员');
+        !(uri.scheme == 'https' || uri.scheme == 'http')) {
+      throw Exception('在线编辑器地址格式不正确，请联系管理员');
     }
     return editor;
   }

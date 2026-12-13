@@ -2278,6 +2278,9 @@ class _NativeScreenHostState extends State<NativeScreenHost>
     FocusManager.instance.primaryFocus?.unfocus();
     final canUseDrawer =
         preferDrawer && MediaQuery.sizeOf(context).width >= 1024;
+    if (_turtleMounted && _turtleVisible && _turtleDrawerMode == canUseDrawer) {
+      return;
+    }
     setState(() {
       _turtleMounted = true;
       _turtleVisible = true;

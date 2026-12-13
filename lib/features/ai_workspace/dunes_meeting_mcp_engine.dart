@@ -66,7 +66,13 @@ class DunesMeetingMcpEngine implements InMemoryMcpEngine {
           final args = params['arguments'] is Map
               ? Map<String, dynamic>.from(params['arguments'] as Map)
               : <String, dynamic>{};
-          return _rpc(id, await _call('${params['name'] ?? ''}', args));
+          return _rpc(
+            id,
+            await _call('${params['name'] ?? ''}', args).timeout(
+              const Duration(seconds: 25),
+              onTimeout: () => _error('请求沙丘会议服务超时，请稍后重试。'),
+            ),
+          );
         default:
           return id == null ? null : _rpcError(id, -32601, 'Method not found');
       }

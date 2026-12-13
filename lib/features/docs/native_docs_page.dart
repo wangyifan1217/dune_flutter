@@ -298,6 +298,21 @@ class _NativeDocsPageState extends State<NativeDocsPage> {
   @override
   Widget build(BuildContext context) {
     final topInset = MediaQuery.paddingOf(context).top;
+    final filteredItems = _view.apply(_items, widget.session.userId);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final accent = DunesColors.resolve(context, DunesColors.accentDeep);
+    final chipBg = DunesColors.resolve(
+      context,
+      Colors.white,
+      role: DunesColorRole.surface,
+    );
+    final chipBorder = DunesColors.resolve(
+      context,
+      DunesColors.borderSoft,
+      role: DunesColorRole.border,
+    );
+    final text2 = DunesColors.resolve(context, DunesColors.text2);
+
     return Scaffold(
       backgroundColor: DunesColors.resolve(
         context,
@@ -316,25 +331,77 @@ class _NativeDocsPageState extends State<NativeDocsPage> {
               _buildCreateStrip(),
               _buildSearchBar(),
               SizedBox(
-                height: 46,
-                child: ListView(
+                height: 44,
+                child: ListView.separated(
                   scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  children: [
-                    for (final tab in OfficeView.values)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: ChoiceChip(
-                          label: Text(tab.title),
-                          showCheckmark: false,
-                          selected: tab == _view,
-                          onSelected: (_) => setState(() => _view = tab),
+                  padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+                  itemCount: OfficeView.values.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 8),
+                  itemBuilder: (context, index) {
+                    final tab = OfficeView.values[index];
+                    final selected = tab == _view;
+                    final count = _loading
+                        ? null
+                        : tab.apply(_items, widget.session.userId).length;
+                    return Material(
+                      color: selected
+                          ? accent.withValues(alpha: isDark ? 0.24 : 0.11)
+                          : chipBg,
+                      borderRadius: BorderRadius.circular(999),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(999),
+                        onTap: () => setState(() => _view = tab),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 13),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: selected
+                                  ? accent.withValues(alpha: 0.42)
+                                  : chipBorder,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                tab.title,
+                                style: DunesTypography.sans(
+                                  fontSize: 12.5,
+                                  fontWeight: selected
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                  color: selected ? accent : text2,
+                                  context: context,
+                                ),
+                              ),
+                              if (count != null && count > 0) ...[
+                                const SizedBox(width: 5),
+                                Text(
+                                  '$count',
+                                  style: DunesTypography.sans(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: selected
+                                        ? accent.withValues(alpha: 0.85)
+                                        : DunesColors.resolve(
+                                            context,
+                                            DunesColors.text3,
+                                          ),
+                                    context: context,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
                         ),
                       ),
-                  ],
+                    );
+                  },
                 ),
               ),
-              Expanded(child: _buildListBody()),
+              Expanded(child: _buildListBody(filteredItems)),
             ],
           ),
         ),
@@ -453,6 +520,12 @@ class _NativeDocsPageState extends State<NativeDocsPage> {
   }
 
   Widget _buildSearchBar() {
+    final accent = DunesColors.resolve(context, DunesColors.accentDeep);
+    final border = DunesColors.resolve(
+      context,
+      DunesColors.borderSoft,
+      role: DunesColorRole.border,
+    );
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
       child: TextField(
@@ -466,12 +539,30 @@ class _NativeDocsPageState extends State<NativeDocsPage> {
           _debounce?.cancel();
           unawaited(_load());
         },
+        style: DunesTypography.sans(
+          fontSize: 13.5,
+          color: DunesColors.resolve(context, DunesColors.text),
+          context: context,
+        ),
         decoration: InputDecoration(
           hintText: '搜索表格、文档、演示名称...',
-          prefixIcon: const Icon(Icons.search_rounded, size: 20),
+          hintStyle: DunesTypography.sans(
+            fontSize: 13.5,
+            color: DunesColors.resolve(context, DunesColors.text3),
+            context: context,
+          ),
+          prefixIcon: Icon(
+            Icons.search_rounded,
+            size: 19,
+            color: DunesColors.resolve(context, DunesColors.text3),
+          ),
           suffixIcon: _searchController.text.isNotEmpty
               ? IconButton(
-                  icon: const Icon(Icons.clear_rounded, size: 18),
+                  icon: Icon(
+                    Icons.clear_rounded,
+                    size: 18,
+                    color: DunesColors.resolve(context, DunesColors.text3),
+                  ),
                   onPressed: () {
                     _debounce?.cancel();
                     _searchController.clear();
@@ -485,29 +576,22 @@ class _NativeDocsPageState extends State<NativeDocsPage> {
             Colors.white,
             role: DunesColorRole.surface,
           ),
+          isDense: true,
           contentPadding: const EdgeInsets.symmetric(
-            horizontal: 12,
-            vertical: 10,
+            horizontal: 14,
+            vertical: 11,
           ),
           border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
-            borderSide: BorderSide(
-              color: DunesColors.resolve(
-                context,
-                DunesColors.borderSoft,
-                role: DunesColorRole.border,
-              ),
-            ),
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: border),
           ),
           enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
-            borderSide: BorderSide(
-              color: DunesColors.resolve(
-                context,
-                DunesColors.borderSoft,
-                role: DunesColorRole.border,
-              ),
-            ),
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: border),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: accent.withValues(alpha: 0.55)),
           ),
         ),
       ),
@@ -541,8 +625,8 @@ class _NativeDocsPageState extends State<NativeDocsPage> {
     }
   }
 
-  Widget _buildListBody() {
-    final items = _view.apply(_items, widget.session.userId);
+  Widget _buildListBody(List<OfficeDocItem> items) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     if (_loading) {
       return const Center(child: CircularProgressIndicator(strokeWidth: 2.4));
     }
@@ -553,11 +637,25 @@ class _NativeDocsPageState extends State<NativeDocsPage> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              Container(
+                width: 56,
+                height: 56,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFD14343).withValues(alpha: 0.1),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.cloud_off_rounded,
+                  size: 26,
+                  color: Color(0xFFD14343),
+                ),
+              ),
+              const SizedBox(height: 12),
               Text(
                 _error!,
                 textAlign: TextAlign.center,
                 style: DunesTypography.sans(
-                  fontSize: 14,
+                  fontSize: 13.5,
                   color: DunesColors.resolve(context, DunesColors.text2),
                   context: context,
                 ),
@@ -574,27 +672,38 @@ class _NativeDocsPageState extends State<NativeDocsPage> {
       );
     }
     if (items.isEmpty) {
+      final accent = DunesColors.resolve(context, DunesColors.accentDeep);
       return Center(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 32),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Icons.table_chart_outlined,
-                size: 42,
-                color: DunesColors.resolve(context, DunesColors.text3),
+              Container(
+                width: 60,
+                height: 60,
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: isDark ? 0.18 : 0.08),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  _searchController.text.trim().isNotEmpty
+                      ? Icons.search_off_rounded
+                      : Icons.description_outlined,
+                  size: 28,
+                  color: accent.withValues(alpha: 0.78),
+                ),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 12),
               Text(
                 _searchController.text.trim().isNotEmpty
                     ? '未找到匹配的文档'
                     : _view == OfficeView.all
                     ? '暂无在线文档，点击上方按钮即可新建'
-                    : '这里还没有文档',
+                    : '「${_view.title}」下还没有文档',
                 textAlign: TextAlign.center,
                 style: DunesTypography.sans(
-                  fontSize: 14,
+                  fontSize: 13.5,
                   color: DunesColors.resolve(context, DunesColors.text2),
                   context: context,
                 ),
@@ -615,142 +724,285 @@ class _NativeDocsPageState extends State<NativeDocsPage> {
       DunesColors.borderSoft,
       role: DunesColorRole.border,
     );
+    final textPrimary = DunesColors.resolve(context, DunesColors.text);
+    final textSecondary = DunesColors.resolve(context, DunesColors.text2);
+    final textMuted = DunesColors.resolve(context, DunesColors.text3);
 
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView.separated(
-        padding: const EdgeInsets.fromLTRB(16, 2, 16, 24),
-        itemCount: items.length,
-        separatorBuilder: (_, _) => const SizedBox(height: 8),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+        itemCount: items.length + 1,
+        separatorBuilder: (_, idx) => SizedBox(height: idx == 0 ? 8 : 9),
         itemBuilder: (context, index) {
-          final item = items[index];
+          if (index == 0) {
+            return Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+              child: Row(
+                children: [
+                  Text(
+                    _view == OfficeView.all ? '全部文档' : _view.title,
+                    style: DunesTypography.sans(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: textSecondary,
+                      context: context,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    '${items.length} 份',
+                    style: DunesTypography.sans(
+                      fontSize: 12,
+                      color: textMuted,
+                      context: context,
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }
+
+          final item = items[index - 1];
           final accent = officeAccentColor(item.name);
+          final ext = item.ext.toUpperCase();
           final updated = _formatUpdatedAt(item.updatedAt);
-          final meta = [
-            if (item.favorite) '★',
-            item.canEdit ? '可编辑' : '仅查看',
+          final secondaryMeta = [
             'V${item.version}',
             if (item.sizeLabel.isNotEmpty) item.sizeLabel,
-            if (updated.isNotEmpty) '更新于 $updated',
+            if (updated.isNotEmpty) updated,
           ].join(' · ');
 
-          return Material(
-            color: surface,
-            borderRadius: BorderRadius.circular(12),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(12),
-              onTap: () => unawaited(_openEditor(item)),
-              child: Container(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: border),
+          return DecoratedBox(
+            decoration: BoxDecoration(
+              color: surface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: border.withValues(alpha: isDark ? 0.9 : 0.75),
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDark ? 0.16 : 0.03),
+                  blurRadius: 10,
+                  offset: const Offset(0, 3),
                 ),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 11,
-                ),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: accent.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Icon(
-                        officeCategoryIcon(item.name),
-                        color: accent,
-                        size: 22,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            item.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: DunesTypography.sans(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                              color: DunesColors.resolve(
-                                context,
-                                DunesColors.text,
+              ],
+            ),
+            child: Material(
+              color: Colors.transparent,
+              borderRadius: BorderRadius.circular(14),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: () => unawaited(_openEditor(item)),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 12, 6, 12),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: accent.withValues(alpha: isDark ? 0.2 : 0.1),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: accent.withValues(alpha: isDark ? 0.3 : 0.14),
+                          ),
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              officeCategoryIcon(item.name),
+                              color: accent,
+                              size: 20,
+                            ),
+                            if (ext.isNotEmpty)
+                              Text(
+                                ext.length > 4 ? ext.substring(0, 4) : ext,
+                                style: TextStyle(
+                                  fontSize: 8.5,
+                                  fontWeight: FontWeight.w800,
+                                  height: 1.05,
+                                  color: accent.withValues(alpha: 0.9),
+                                  letterSpacing: 0.2,
+                                ),
                               ),
-                              context: context,
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    item.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: DunesTypography.sans(
+                                      fontSize: 14.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: textPrimary,
+                                      context: context,
+                                    ),
+                                  ),
+                                ),
+                                if (item.favorite) ...[
+                                  const SizedBox(width: 5),
+                                  const Icon(
+                                    Icons.star_rounded,
+                                    size: 15,
+                                    color: Color(0xFFF59E0B),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            const SizedBox(height: 5),
+                            Row(
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 1.5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: item.canEdit
+                                        ? const Color(0xFF16A34A)
+                                              .withValues(alpha: 0.1)
+                                        : textMuted.withValues(alpha: 0.12),
+                                    borderRadius: BorderRadius.circular(5),
+                                  ),
+                                  child: Text(
+                                    item.canEdit ? '可编辑' : '仅查看',
+                                    style: DunesTypography.sans(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: item.canEdit
+                                          ? const Color(0xFF15803D)
+                                          : textSecondary,
+                                      context: context,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 7),
+                                Expanded(
+                                  child: Text(
+                                    secondaryMeta,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: DunesTypography.sans(
+                                      fontSize: 11.5,
+                                      color: textMuted,
+                                      context: context,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      if (widget.onSendToChat != null)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 2),
+                          child: TextButton(
+                            onPressed: () => unawaited(_shareItem(item)),
+                            style: TextButton.styleFrom(
+                              backgroundColor: accent.withValues(alpha: 0.10),
+                              foregroundColor: accent,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 11,
+                                vertical: 6,
+                              ),
+                              minimumSize: const Size(0, 32),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                            ),
+                            child: Text(
+                              '发送',
+                              style: DunesTypography.sans(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: accent,
+                                context: context,
+                              ),
                             ),
                           ),
-                          const SizedBox(height: 3),
-                          Text(
-                            meta,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: DunesTypography.sans(
-                              fontSize: 12,
-                              color: DunesColors.resolve(
-                                context,
-                                DunesColors.text2,
-                              ),
-                              context: context,
+                        )
+                      else
+                        IconButton(
+                          tooltip: '转发到会话',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => unawaited(_shareItem(item)),
+                          icon: const Icon(Icons.share_outlined, size: 18),
+                          color: textSecondary,
+                        ),
+                      PopupMenuButton<String>(
+                        tooltip: '文档管理',
+                        icon: Icon(
+                          Icons.more_horiz_rounded,
+                          size: 20,
+                          color: textMuted,
+                        ),
+                        onSelected: (value) => _manage(item, value),
+                        itemBuilder: (_) => [
+                          PopupMenuItem(
+                            value: 'favorite',
+                            child: Row(
+                              children: [
+                                Icon(
+                                  item.favorite
+                                      ? Icons.star_border_rounded
+                                      : Icons.star_rounded,
+                                  size: 18,
+                                  color: item.favorite
+                                      ? textSecondary
+                                      : const Color(0xFFF59E0B),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(item.favorite ? '取消收藏' : '收藏'),
+                              ],
                             ),
                           ),
+                          if (item.canManage) ...[
+                            PopupMenuItem(
+                              value: 'people',
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.group_outlined,
+                                    size: 18,
+                                    color: textSecondary,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  const Text('管理协作者'),
+                                ],
+                              ),
+                            ),
+                            PopupMenuItem(
+                              value: 'versions',
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.history_rounded,
+                                    size: 18,
+                                    color: textSecondary,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  const Text('历史版本'),
+                                ],
+                              ),
+                            ),
+                          ],
                         ],
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    PopupMenuButton<String>(
-                      tooltip: '文档管理',
-                      onSelected: (value) => _manage(item, value),
-                      itemBuilder: (_) => [
-                        PopupMenuItem(
-                          value: 'favorite',
-                          child: Text(item.favorite ? '取消收藏' : '收藏'),
-                        ),
-                        if (item.canManage) ...[
-                          const PopupMenuItem(
-                            value: 'people',
-                            child: Text('管理协作者'),
-                          ),
-                          const PopupMenuItem(
-                            value: 'versions',
-                            child: Text('历史版本'),
-                          ),
-                        ],
-                      ],
-                    ),
-                    if (widget.onSendToChat != null)
-                      TextButton(
-                        onPressed: () => unawaited(_shareItem(item)),
-                        style: TextButton.styleFrom(
-                          backgroundColor: accent.withValues(alpha: 0.10),
-                          foregroundColor: accent,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 6,
-                          ),
-                          minimumSize: const Size(0, 32),
-                        ),
-                        child: Text(
-                          '发送',
-                          style: DunesTypography.sans(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: accent,
-                            context: context,
-                          ),
-                        ),
-                      )
-                    else
-                      IconButton(
-                        tooltip: '转发到会话',
-                        onPressed: () => unawaited(_shareItem(item)),
-                        icon: const Icon(Icons.share_outlined, size: 19),
-                        color: DunesColors.resolve(context, DunesColors.text2),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -780,6 +1032,7 @@ class _CreateOfficeButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final surface = DunesColors.resolve(
       context,
       Colors.white,
@@ -790,50 +1043,62 @@ class _CreateOfficeButton extends StatelessWidget {
       DunesColors.borderSoft,
       role: DunesColorRole.border,
     );
-    return Material(
-      color: surface,
-      borderRadius: BorderRadius.circular(12),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: busy ? null : onTap,
-        child: Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: border),
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: border.withValues(alpha: isDark ? 0.9 : 0.75),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.16 : 0.03),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
           ),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(9),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: busy ? null : onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: isDark ? 0.2 : 0.1),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: Icon(icon, color: color, size: 20),
                 ),
-                child: Icon(icon, color: color, size: 20),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                label,
-                style: DunesTypography.sans(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w600,
-                  color: DunesColors.resolve(context, DunesColors.text),
-                  context: context,
+                const SizedBox(height: 8),
+                Text(
+                  label,
+                  style: DunesTypography.sans(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: DunesColors.resolve(context, DunesColors.text),
+                    context: context,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                subtitle,
-                style: DunesTypography.sans(
-                  fontSize: 11,
-                  color: DunesColors.resolve(context, DunesColors.text2),
-                  context: context,
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: DunesTypography.sans(
+                    fontSize: 11,
+                    color: DunesColors.resolve(context, DunesColors.text3),
+                    context: context,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

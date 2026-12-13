@@ -1670,6 +1670,7 @@ class HomePageController extends ChangeNotifier {
     }
   }
 
+  static final Set<String> _handledHostPromptIds = <String>{};
   ValueListenable<EmbeddedPromptPayload?>? _hostPromptListenable;
   String? _lastHandledHostPromptId;
 
@@ -1687,10 +1688,21 @@ class HomePageController extends ChangeNotifier {
 
   void _handleHostPromptRequest() {
     final payload = _hostPromptListenable?.value;
-    if (payload == null || payload.id == _lastHandledHostPromptId) return;
+    if (payload == null ||
+        payload.id == _lastHandledHostPromptId ||
+        _handledHostPromptIds.contains(payload.id)) {
+      return;
+    }
     final text = payload.prompt.trim();
     if (text.isEmpty) return;
     _lastHandledHostPromptId = payload.id;
+    if (_handledHostPromptIds.length > 200) {
+      _handledHostPromptIds.clear();
+    }
+    _handledHostPromptIds.add(payload.id);
+    EmbeddedNavigationScope.maybeOf(_context)?.onPromptConsumed?.call(
+      payload.id,
+    );
     unawaited(_dispatchHostPrompt(payload, text));
   }
 

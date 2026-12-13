@@ -141,7 +141,7 @@ class DunesWeeklyReportCard extends StatelessWidget {
           Center(
             child: Tooltip(
               message: scheduledDelivery
-                  ? '北京时间${RobotCatalog.weeklyReport.desc} · 实际收到 $time'
+                  ? '北京时间每${RobotCatalog.weeklyReportSchedule} 自动投递 · 实际收到 $time'
                   : '实际收到 $time',
               child: Container(
                 margin: const EdgeInsets.only(bottom: 6),

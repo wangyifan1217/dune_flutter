@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/dunes_theme.dart';
+import 'weekly_overview.dart';
 import 'weekly_report_models.dart';
 
 bool _filled(String v) => v.trim().isNotEmpty && v.trim() != '本期未填报';
@@ -325,7 +326,10 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (_filled(ov.summaryText)) ...[
-                _formatted(ov.summaryText, overview: true),
+                WeeklyOverview(
+                  text: ov.summaryText,
+                  legacy: (_) => _formatted(ov.summaryText, overview: true),
+                ),
                 const SizedBox(height: 14),
               ],
               if (groups != null)

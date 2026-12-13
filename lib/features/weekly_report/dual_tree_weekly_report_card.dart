@@ -12,6 +12,7 @@ import '../robots/robot_markdown.dart';
 import '../tasks/native_task_detail_page.dart';
 import 'native_weekly_report_page.dart';
 import 'weekly_hybrid_section.dart';
+import 'weekly_overview.dart';
 import 'weekly_report_models.dart';
 import 'weekly_text_report_section.dart';
 
@@ -1715,7 +1716,9 @@ class DualTreeWeeklyReportShareTile extends StatelessWidget {
         : '';
     final period = [date, scope].where((v) => v.isNotEmpty).join(' · ');
     final summary = hybrid?.overview.summaryText.trim() ?? '';
-    final preview = summary.isNotEmpty ? summary : textPreview;
+    final preview = summary.isNotEmpty
+        ? weeklyOverviewPreview(summary)
+        : textPreview;
     final groups = hybrid == null ? null : departmentProjects(hybrid);
     final stats = [
       if (hybrid == null) ...[

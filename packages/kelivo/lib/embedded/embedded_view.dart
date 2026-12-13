@@ -1,17 +1,21 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../core/models/chat_message.dart';
 import '../main.dart' show MyApp, resetEmbeddedStartupFlags;
 import '../core/providers/settings_provider.dart' show ProviderConfig;
 import 'embedded_navigation_scope.dart' show EmbeddedPromptPayload;
 import 'embedded_runtime.dart';
 import 'embedded_asset_bundle.dart';
+import 'host_bridge.dart' show HostSyncedSession, HostWorkspaceAssistant;
 import 'host_inmemory_mcp.dart';
 
 export 'embedded_navigation_scope.dart' show EmbeddedPromptPayload;
+export 'host_bridge.dart' show HostSyncedSession, HostWorkspaceAssistant;
 export 'host_inmemory_mcp.dart' show HostInMemoryMcpServer, InMemoryMcpEngine;
 
 /// Displays Kelivo's original app inside a host route with isolated storage.
@@ -33,6 +37,8 @@ class KelivoEmbeddedView extends StatefulWidget {
     this.focusConversationRequest,
     this.onHostUriTap,
     this.promptRequest,
+    this.syncedSessions,
+    this.onAssistantsChanged,
     this.assistantFooterActionsBuilder,
   });
 
@@ -61,6 +67,13 @@ class KelivoEmbeddedView extends StatefulWidget {
   /// 宿主发来的上下文提问请求（自动新建会话并发送或预填）。
   final ValueListenable<EmbeddedPromptPayload?>? promptRequest;
 
+  /// 宿主轻副驾驶自动同步进工作台「话题」明细的会话列表。
+  final ValueListenable<List<HostSyncedSession>>? syncedSessions;
+
+  /// 向宿主推送当前工作台配置的助手列表，供轻副驾驶选择复用。
+  final void Function(List<HostWorkspaceAssistant> assistants)?
+  onAssistantsChanged;
+
   /// 宿主注入到每条 AI 回答底部的快捷微按钮（如回填沙丘、存知识库、存微盘）。
   final List<Widget> Function(BuildContext context, String messageText)?
   assistantFooterActionsBuilder;
@@ -73,18 +86,25 @@ class KelivoEmbeddedView extends StatefulWidget {
 }
 
 class _KelivoEmbeddedViewState extends State<KelivoEmbeddedView> {
-  late final Future<KelivoEmbeddedRuntime> _opening;
+  /// 串行化上一次 runtime.close()，防止销毁后迅速重进时抢占 SQLite 租约导致永久白屏。
+  static Future<void> _pendingClose = Future<void>.value();
+
+  late Future<KelivoEmbeddedRuntime> _opening;
   KelivoEmbeddedRuntime? _runtime;
   bool _notifiedReady = false;
   final Map<String, String> _streamingConversations = <String, String>{};
   bool _lastWorking = false;
   String? _lastWorkingTitle;
   Timer? _chatScanTimer;
+  final Map<String, String> _syncedConversationIds = <String, String>{};
+  bool _syncInFlight = false;
+  bool _syncQueued = false;
 
   @override
   void initState() {
     super.initState();
     widget.focusConversationRequest?.addListener(_handleFocusConversation);
+    widget.syncedSessions?.addListener(_scheduleSyncSessions);
     _opening = _open();
   }
 
@@ -96,6 +116,117 @@ class _KelivoEmbeddedViewState extends State<KelivoEmbeddedView> {
         _handleFocusConversation,
       );
       widget.focusConversationRequest?.addListener(_handleFocusConversation);
+    }
+    if (oldWidget.syncedSessions != widget.syncedSessions) {
+      oldWidget.syncedSessions?.removeListener(_scheduleSyncSessions);
+      widget.syncedSessions?.addListener(_scheduleSyncSessions);
+      _scheduleSyncSessions();
+    }
+  }
+
+  void _emitWorkspaceAssistants(KelivoEmbeddedRuntime runtime) {
+    final cb = widget.onAssistantsChanged;
+    if (cb == null) return;
+    try {
+      final raw = runtime.preferences.getString('assistants_v1');
+      if (raw == null || raw.trim().isEmpty) {
+        cb(const <HostWorkspaceAssistant>[]);
+        return;
+      }
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return;
+      final out = <HostWorkspaceAssistant>[];
+      for (final item in decoded) {
+        if (item is! Map) continue;
+        final id = '${item['id'] ?? ''}'.trim();
+        final name = '${item['name'] ?? ''}'.trim();
+        if (id.isEmpty || name.isEmpty) continue;
+        final prompt = '${item['systemPrompt'] ?? ''}'.trim();
+        out.add(
+          HostWorkspaceAssistant(
+            id: id,
+            name: name,
+            systemPrompt: prompt,
+          ),
+        );
+      }
+      cb(out);
+    } catch (_) {}
+  }
+
+  void _scheduleSyncSessions() {
+    if (_runtime == null || !mounted) return;
+    if (_syncInFlight) {
+      _syncQueued = true;
+      return;
+    }
+    unawaited(_syncSessionsToWorkspace());
+  }
+
+  Future<void> _syncSessionsToWorkspace() async {
+    final runtime = _runtime;
+    final sessions = widget.syncedSessions?.value;
+    if (runtime == null || sessions == null || sessions.isEmpty) return;
+    _syncInFlight = true;
+    try {
+      // 预建 inline:{sessionId}: -> convId 索引，避免多会话同步时重复全量扫描消息。
+      final inlineConvIndex = <String, String>{};
+      for (final c in runtime.chat.getAllConversations()) {
+        for (final m in runtime.chat.getMessages(c.id)) {
+          if (m.id.startsWith('inline:')) {
+            final sep = m.id.indexOf(':', 7);
+            if (sep > 7) {
+              inlineConvIndex.putIfAbsent(m.id.substring(0, sep + 1), () => c.id);
+            }
+            break;
+          }
+        }
+      }
+      for (final s in sessions) {
+        if (s.messages.isEmpty) continue;
+        var convId = _syncedConversationIds[s.sessionId];
+        if (convId == null || runtime.chat.getConversation(convId) == null) {
+          final prefix = 'inline:${s.sessionId}:';
+          final matchedConvId = inlineConvIndex[prefix];
+          if (matchedConvId != null) {
+            convId = matchedConvId;
+          } else {
+            final created = await runtime.chat.createConversation(
+              title: s.title,
+              assistantId: s.assistantId,
+              activate: false,
+            );
+            convId = created.id;
+          }
+          _syncedConversationIds[s.sessionId] = convId;
+          inlineConvIndex[prefix] = convId;
+        }
+        final existingMsgIds = runtime.chat
+            .getMessages(convId)
+            .map((m) => m.id)
+            .toSet();
+        for (final m in s.messages) {
+          final targetId = 'inline:${s.sessionId}:${m.id}';
+          if (existingMsgIds.contains(targetId)) continue;
+          await runtime.chat.addMessageDirectly(
+            convId,
+            ChatMessage(
+              id: targetId,
+              role: m.role == 'user' ? 'user' : 'assistant',
+              content: m.content,
+              conversationId: convId,
+              timestamp: DateTime.fromMillisecondsSinceEpoch(m.createdAtMs),
+            ),
+          );
+        }
+      }
+    } catch (_) {
+    } finally {
+      _syncInFlight = false;
+      if (_syncQueued && mounted) {
+        _syncQueued = false;
+        _scheduleSyncSessions();
+      }
     }
   }
 
@@ -189,17 +320,23 @@ class _KelivoEmbeddedViewState extends State<KelivoEmbeddedView> {
   }
 
   Future<KelivoEmbeddedRuntime> _open() async {
+    // 等待前一个实例完成关闭释放锁，避免重新打开时报错卡在空白页。
+    await _pendingClose.catchError((_) {});
     final runtime = await (widget.openRuntime ?? KelivoEmbeddedRuntime.open)(
       widget.dataDirectory,
     );
     if (!mounted) {
-      await runtime.close();
+      _pendingClose = _pendingClose
+          .catchError((_) {})
+          .then((_) => runtime.close());
       return runtime;
     }
     resetEmbeddedStartupFlags();
     _runtime = runtime;
     runtime.chat.addListener(_onChatChanged);
     _handleFocusConversation();
+    _emitWorkspaceAssistants(runtime);
+    _scheduleSyncSessions();
     if (!_notifiedReady) {
       _notifiedReady = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -209,14 +346,26 @@ class _KelivoEmbeddedViewState extends State<KelivoEmbeddedView> {
     return runtime;
   }
 
+  void _retryOpen() {
+    if (!mounted) return;
+    setState(() {
+      _notifiedReady = false;
+      _opening = _open();
+    });
+  }
+
   @override
   void dispose() {
     _chatScanTimer?.cancel();
     widget.focusConversationRequest?.removeListener(_handleFocusConversation);
+    widget.syncedSessions?.removeListener(_scheduleSyncSessions);
     final runtime = _runtime;
+    _runtime = null;
     if (runtime != null) {
       runtime.chat.removeListener(_onChatChanged);
-      unawaited(runtime.close());
+      _pendingClose = _pendingClose
+          .catchError((_) {})
+          .then((_) => runtime.close());
     }
     super.dispose();
   }
@@ -234,9 +383,32 @@ class _KelivoEmbeddedViewState extends State<KelivoEmbeddedView> {
         }
         return Scaffold(
           body: Center(
-            child: TextButton(
-              onPressed: widget.onReturn,
-              child: Text(widget.returnLabel),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Turtle 工作区加载遇到异常，请重试',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    FilledButton.tonal(
+                      onPressed: _retryOpen,
+                      child: const Text('重新加载'),
+                    ),
+                    const SizedBox(width: 10),
+                    TextButton(
+                      onPressed: widget.onReturn,
+                      child: Text(widget.returnLabel),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
         );

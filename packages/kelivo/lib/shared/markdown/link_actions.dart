@@ -6,6 +6,7 @@ import 'package:markstream/markstream.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../desktop/desktop_context_menu.dart';
+import '../../embedded/embedded_navigation_scope.dart';
 import '../../icons/lucide_adapter.dart';
 import '../../l10n/app_localizations.dart';
 import '../widgets/snackbar.dart';
@@ -37,6 +38,20 @@ MarkstreamLinkTarget? externalLinkTarget(String destination) {
   if (uri == null) return null;
   return MarkstreamLinkTarget(uri.toString(), (context) async {
     final l10n = AppLocalizations.of(context)!;
+    if (uri.scheme.toLowerCase() == 'dunes') {
+      final handled =
+          EmbeddedNavigationScope.maybeOf(context)?.onHostUriTap?.call(uri) ??
+          false;
+      if (handled) return;
+      if (context.mounted) {
+        showAppSnackBar(
+          context,
+          message: l10n.chatMessageWidgetCannotOpenUrl(uri.toString()),
+          type: NotificationType.error,
+        );
+      }
+      return;
+    }
     try {
       if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
       if (context.mounted) {

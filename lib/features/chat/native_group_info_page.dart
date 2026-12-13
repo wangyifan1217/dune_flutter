@@ -33,6 +33,7 @@ class NativeGroupInfoPage extends StatefulWidget {
     required this.conversationHint,
     required this.onBack,
     this.onOpenSearch,
+    this.onOpenAiSummary,
     this.onOpenMedia,
     this.onOpenMember,
     this.onOpenApproval,
@@ -45,6 +46,7 @@ class NativeGroupInfoPage extends StatefulWidget {
   final NativeConversation conversationHint;
   final VoidCallback onBack;
   final ValueChanged<int>? onOpenSearch;
+  final ValueChanged<int>? onOpenAiSummary;
   final ValueChanged<int>? onOpenMedia;
   final void Function(int userId, String displayName)? onOpenMember;
   final VoidCallback? onOpenApproval;
@@ -711,6 +713,13 @@ class _NativeGroupInfoPageState extends State<NativeGroupInfoPage> {
                   ? null
                   : () => widget.onOpenSearch!(info.id),
             ),
+            if (widget.onOpenAiSummary != null)
+              GroupInfoRow(
+                icon: Icons.auto_awesome_rounded,
+                title: '智能总结',
+                trailing: const GroupInfoChevron(),
+                onTap: () => widget.onOpenAiSummary!(info.id),
+              ),
           ],
         ),
         if (showOwnerActions)

@@ -30,3 +30,32 @@ final class HostAskRequest {
     return '$ctx\n\n$p';
   }
 }
+
+/// 工作台助手的轻量只读摘要，供宿主轻副驾驶切换并复用其人设 Prompt。
+final class HostWorkspaceAssistant {
+  const HostWorkspaceAssistant({
+    required this.id,
+    required this.name,
+    required this.systemPrompt,
+  });
+
+  final String id;
+  final String name;
+  final String systemPrompt;
+}
+
+/// 从宿主轻副驾驶自动同步到工作台左侧「话题」明细的会话数据。
+final class HostSyncedSession {
+  const HostSyncedSession({
+    required this.sessionId,
+    required this.title,
+    required this.messages,
+    this.assistantId,
+  });
+
+  final String sessionId;
+  final String title;
+  final String? assistantId;
+  final List<({String id, String role, String content, int createdAtMs})>
+  messages;
+}

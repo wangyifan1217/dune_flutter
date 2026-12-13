@@ -1461,7 +1461,7 @@ class _NativeMeetingDetailPageState extends State<NativeMeetingDetailPage> {
                   compact: true,
                   tooltip: '把本场会议纪要交给 Turtle 提炼待办并生成千机任务',
                   onTap: () {
-                    final summaryText = d.summary.trim();
+                    final summaryText = _summaryDisplayMarkdown(d, includeMeta: true);
                     final prompt = StringBuffer()
                       ..writeln('【沙丘会议纪要上下文】')
                       ..writeln('会议标题：${d.title}')
@@ -1470,18 +1470,16 @@ class _NativeMeetingDetailPageState extends State<NativeMeetingDetailPage> {
                       prompt
                         ..writeln('会议摘要：')
                         ..writeln(
-                          summaryText.length > 1800
-                              ? '${summaryText.substring(0, 1800)}…'
-                              : summaryText,
+                          summaryText,
                         );
                     }
                     prompt.writeln(
-                      '\n请帮我提炼本场会议的核心结论与全部行动项，并优先调用 dunes_task_batch_create_draft（自动填好负责人姓名、截止日与优先级）一次性生成可勾选的「批量创建千机任务」待确认清单。',
+                      '\n请帮我提炼本场会议的核心结论与全部行动项，并优先调用 dunes_task_batch_create_draft（仅使用原文明确的负责人、截止日与优先级，缺失项留空待确认，无行动项时不调用工具）一次性生成可勾选的「批量创建千机任务」待确认清单。',
                     );
                     TurtleBridge.instance.ask(
                       context,
                       TurtleContextRequest(
-                        source: 'meeting',
+                        source: 'meeting', objectKey:'${widget.meetingId}', autoSend:true,batchTasks:true,
                         title: '会议拆任务 · ${d.title}',
                         prompt: prompt.toString(),
                       ),
@@ -1630,24 +1628,22 @@ class _NativeMeetingDetailPageState extends State<NativeMeetingDetailPage> {
                   message: '会议行动项太多？一键批量拆成千机任务',
                   actionLabel: '批量拆任务',
                   onAction: () {
-                    final summaryText = d.summary.trim();
+                    final summaryText = _summaryDisplayMarkdown(d, includeMeta: true);
                     final prompt = StringBuffer()
                       ..writeln('【沙丘会议纪要上下文】')
                       ..writeln('会议标题：${d.title}')
                       ..writeln('会议 ID：${widget.meetingId}')
                       ..writeln('会议摘要：')
                       ..writeln(
-                        summaryText.length > 1800
-                            ? '${summaryText.substring(0, 1800)}…'
-                            : summaryText,
+                        summaryText,
                       )
                       ..writeln(
-                        '\n请帮我提炼本场会议的核心结论与全部行动项，并优先调用 dunes_task_batch_create_draft（自动填好负责人姓名、截止日与优先级）一次性生成可勾选的「批量创建千机任务」待确认清单。',
+                        '\n请帮我提炼本场会议的核心结论与全部行动项，并优先调用 dunes_task_batch_create_draft（仅使用原文明确的负责人、截止日与优先级，缺失项留空待确认，无行动项时不调用工具）一次性生成可勾选的「批量创建千机任务」待确认清单。',
                       );
                     TurtleBridge.instance.ask(
                       context,
                       TurtleContextRequest(
-                        source: 'meeting',
+                        source: 'meeting', objectKey:'${widget.meetingId}', autoSend:true,batchTasks:true,
                         title: '会议拆任务 · ${d.title}',
                         prompt: prompt.toString(),
                       ),

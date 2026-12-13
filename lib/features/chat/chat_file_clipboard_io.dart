@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -48,17 +49,23 @@ Future<void> writeLocalPathToClipboard(String filePath) async {
 
   if (!Platform.isWindows) return;
   final escaped = path.replaceAll("'", "''");
-  final result = await Process.run('powershell', <String>[
-    '-NoProfile',
-    '-NoLogo',
-    '-NonInteractive',
-    '-Command',
-    "Set-Clipboard -Path '$escaped'",
-  ]);
-  if (result.exitCode != 0) {
-    debugPrint(
-      '[ChatFileClipboard] Set-Clipboard failed: ${result.stderr}',
-    );
+  try {
+    final result = await Process.run('powershell', <String>[
+      '-NoProfile',
+      '-NoLogo',
+      '-NonInteractive',
+      '-Command',
+      "Set-Clipboard -Path '$escaped'",
+    ]).timeout(const Duration(seconds: 6));
+    if (result.exitCode != 0) {
+      debugPrint(
+        '[ChatFileClipboard] Set-Clipboard failed: ${result.stderr}',
+      );
+    }
+  } on TimeoutException {
+    debugPrint('[ChatFileClipboard] Set-Clipboard timed out');
+  } catch (e) {
+    debugPrint('[ChatFileClipboard] Set-Clipboard error: $e');
   }
 }
 

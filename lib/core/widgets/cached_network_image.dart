@@ -25,14 +25,15 @@ class CachedDunesNetworkImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 仅头像类小图（cover + ≤128）做内存缩略解码；聊天 contain 大图保持原样。
+    // 头像小图按精确尺寸缩略解码；非头像大图仅限制宽度上限（保持比例）避免 4K 原图爆内存。
     final useAvatarMemCache =
         fit == BoxFit.cover &&
         width > 0 &&
         height > 0 &&
         width <= 128 &&
         height <= 128;
-    final dpr = useAvatarMemCache
+    final canCapWidth = !useAvatarMemCache && width.isFinite && width > 0;
+    final dpr = (useAvatarMemCache || canCapWidth)
         ? MediaQuery.devicePixelRatioOf(context)
         : null;
     final image = Image(
@@ -80,11 +81,21 @@ ImageProvider<Object> dunesNetworkImageProvider({
   bool resizeForAvatar = true,
 }) {
   final provider = NetworkImage(url);
-  if (!resizeForAvatar || devicePixelRatio == null) return provider;
-  final cacheWidth = (width * devicePixelRatio).round();
-  final cacheHeight = (height * devicePixelRatio).round();
-  return ResizeImage.resizeIfNeeded(cacheWidth, cacheHeight, provider);
+  if (devicePixelRatio == null) return provider;
+  if (resizeForAvatar) {
+    final cacheWidth = (width * devicePixelRatio).round();
+    final cacheHeight = (height * devicePixelRatio).round();
+    return ResizeImage.resizeIfNeeded(cacheWidth, cacheHeight, provider);
+  }
+  if (width.isFinite && width > 0) {
+    // 仅限宽解码以保持原始宽高比，封顶 1280px 防止大图占用过多内存。
+    final cappedWidth = (width * devicePixelRatio).round().clamp(1, 1280);
+    return ResizeImage.resizeIfNeeded(cappedWidth, null, provider);
+  }
+  return provider;
 }
+
+const int _kMaxAvatarResolvedUrlCacheSize = 800;
 
 /// objectKey → 解析后的头像 URL 内存缓存。
 final Map<String, String> dunesAvatarResolvedUrlCache = <String, String>{};
@@ -100,6 +111,12 @@ Future<String> resolveCachedAvatarUrl(
   return resolver().then((url) {
     if (url.isNotEmpty) {
       dunesAvatarResolvedUrlCache[cacheKey] = url;
+      while (dunesAvatarResolvedUrlCache.length >
+          _kMaxAvatarResolvedUrlCacheSize) {
+        dunesAvatarResolvedUrlCache.remove(
+          dunesAvatarResolvedUrlCache.keys.first,
+        );
+      }
     }
     return url;
   });

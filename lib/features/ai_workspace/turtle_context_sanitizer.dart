@@ -1,0 +1,126 @@
+/// 发送前脱敏与上下文预算截断结果。
+class TurtleSanitizedContext {
+  const TurtleSanitizedContext({
+    required this.text,
+    required this.redactedCount,
+    required this.truncated,
+    required this.warnings,
+  });
+
+  final String text;
+  final int redactedCount;
+  final bool truncated;
+  final List<String> warnings;
+
+  bool get hasNotice => redactedCount > 0 || truncated || warnings.isNotEmpty;
+}
+
+/// 统一的发送前安全脱敏与 Token 预算截断器（纯 Dart，无 UI 依赖）。
+class TurtleContextSanitizer {
+  const TurtleContextSanitizer._();
+
+  static final RegExp _bearerRe = RegExp(
+    r'\b(Bearer\s+)[A-Za-z0-9._\-]{16,}',
+    caseSensitive: false,
+  );
+  static final RegExp _apiKeyRe = RegExp(
+    r'\b(sk-[A-Za-z0-9_\-]{16,}|AIza[0-9A-Za-z_\-]{20,})\b',
+  );
+  static final RegExp _credentialPairRe = RegExp(
+    r'(密码|口令|passwd|password|pwd|secret|token|access[_\s-]?key)'
+    r'(\s*[:=：]\s*)([^\s,;，；\n]{4,})',
+    caseSensitive: false,
+  );
+  static final RegExp _privateIpRe = RegExp(
+    r'\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(?::\d+)?\b',
+  );
+
+  static List<Map<String, dynamic>> history(List<Map<String, dynamic>> input) {
+    final result = <Map<String, dynamic>>[];
+    var remaining = 14000;
+    for (final msg in input.reversed) {
+      if (result.length >= 10 || remaining < 120) break;
+      if (!const ['user', 'assistant'].contains(msg['role']) ||
+          msg.containsKey('tool_calls'))
+        continue;
+      final text = sanitize(
+        '${msg['content'] ?? ''}',
+        maxChars: remaining > 4000 ? 4000 : remaining,
+      ).text;
+      if (text.trim().isEmpty) continue;
+      result.add({'role': msg['role'], 'content': text});
+      remaining -= text.length;
+    }
+    if (result.isNotEmpty && result.last['role'] == 'assistant')
+      result.removeLast();
+    return result.reversed.toList();
+  }
+
+  static String replyOnly(String answer) {
+    final match = RegExp(
+      r'^#{1,4}\s*建议回复\s*[:：]?\s*$',
+      multiLine: true,
+    ).firstMatch(answer);
+    if (match == null) return '';
+    return answer
+        .substring(match.end)
+        .split(RegExp(r'^#{1,4}\s', multiLine: true))
+        .first
+        .trim();
+  }
+
+  /// 对即将发往大模型的业务上下文做轻量敏感凭据掩码与长度截断。
+  /// [preferTail] 为 true 时（如群聊记录）优先保留末尾最新内容；否则保留头部核心内容。
+  static TurtleSanitizedContext sanitize(
+    String raw, {
+    int maxChars = 12000,
+    bool preferTail = true,
+  }) {
+    var text = raw;
+    var redacted = 0;
+    final warnings = <String>[];
+
+    text = text.replaceAllMapped(_bearerRe, (m) {
+      redacted++;
+      return '${m.group(1)}***已脱敏***';
+    });
+
+    text = text.replaceAllMapped(_apiKeyRe, (_) {
+      redacted++;
+      return '***API_KEY已脱敏***';
+    });
+
+    text = text.replaceAllMapped(_credentialPairRe, (m) {
+      redacted++;
+      return '${m.group(1)}${m.group(2)}***已脱敏***';
+    });
+
+    if (redacted > 0) {
+      warnings.add('已自动隐藏 $redacted 处疑似密码/密钥信息');
+    }
+
+    if (_privateIpRe.hasMatch(text)) {
+      warnings.add('内容包含内网地址，请注意分享范围');
+    }
+
+    var truncated = false;
+    if (maxChars > 0 && text.length > maxChars) {
+      truncated = true;
+      if (preferTail) {
+        final keep = text.substring(text.length - maxChars);
+        text = '…（较早内容已自动截断以提升分析速度）…\n$keep';
+      } else {
+        final keep = text.substring(0, maxChars);
+        text = '$keep\n…（后续超长内容已自动截断以提升分析速度）…';
+      }
+      warnings.add('上下文较长，已自动截取核心片段以加快响应');
+    }
+
+    return TurtleSanitizedContext(
+      text: text,
+      redactedCount: redacted,
+      truncated: truncated,
+      warnings: warnings,
+    );
+  }
+}

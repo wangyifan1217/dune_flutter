@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import '../../core/navigation/navigation_controller.dart';
 import '../../core/theme/dunes_page_transition.dart';
 import '../../core/theme/dunes_theme.dart';
+import '../ai_workspace/turtle_bridge.dart';
 import '../ai_workspace/turtle_nudge_strip.dart';
 import '../auth/auth_session.dart';
 import '../auth/auth_session_coordinator.dart';
@@ -1395,7 +1396,8 @@ class _NativeQianjiAdminShellState extends State<NativeQianjiAdminShell> {
                       toolCount: toolTiles.length,
                       adminCount: businessTiles.length + peopleTiles.length,
                     ),
-                    if (_session.effectiveTurtleAccess &&
+                    if (kEnableTurtlePromptStrip &&
+                        _session.effectiveTurtleAccess &&
                         !_session.isExternalUser &&
                         q.isEmpty) ...[
                       const SizedBox(height: 12),

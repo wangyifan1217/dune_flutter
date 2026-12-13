@@ -13,6 +13,7 @@ import '../tasks/native_task_home_pane.dart';
 import 'native_office_editor_page.dart';
 import 'office_doc_chat_share.dart';
 import 'office_docs_service.dart';
+import 'office_collaboration.dart';
 
 /// 沙丘云文档中心（在线表格 Excel / 在线文档 Word / 在线演示 PPT）。
 ///
@@ -28,6 +29,7 @@ class NativeDocsPage extends StatefulWidget {
     this.onBack,
     this.onChromeChanged,
     this.onSendToChat,
+    this.targetConversationId,
     this.sendToChatLabel = '发到当前会话',
   });
 
@@ -37,6 +39,7 @@ class NativeDocsPage extends StatefulWidget {
   final ValueChanged<TaskShellChrome>? onChromeChanged;
   final Future<void> Function(OfficeDocChatShare share)? onSendToChat;
   final String sendToChatLabel;
+  final int? targetConversationId;
 
   @override
   State<NativeDocsPage> createState() => _NativeDocsPageState();
@@ -53,6 +56,10 @@ class _NativeDocsPageState extends State<NativeDocsPage> {
   String? _error;
   bool _loading = true;
   bool _creating = false;
+  OfficeView _view = OfficeView.all;
+  bool _sharing = false;
+  int _loadId = 0;
+  Timer? _debounce;
 
   @override
   void initState() {
@@ -69,6 +76,7 @@ class _NativeDocsPageState extends State<NativeDocsPage> {
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _searchController.dispose();
     if (widget.navigation?.backInterceptor == _exitToApp) {
       widget.navigation
@@ -76,6 +84,7 @@ class _NativeDocsPageState extends State<NativeDocsPage> {
         ..canBackInterceptor = null;
     }
     widget.onChromeChanged?.call(const TaskShellChrome());
+    _service.close();
     super.dispose();
   }
 
@@ -104,6 +113,7 @@ class _NativeDocsPageState extends State<NativeDocsPage> {
   }
 
   Future<void> _load() async {
+    final loadId = ++_loadId;
     if (mounted) {
       setState(() {
         _loading = true;
@@ -114,19 +124,19 @@ class _NativeDocsPageState extends State<NativeDocsPage> {
       final list = await _service.listOfficeItems(
         query: _searchController.text.trim(),
       );
-      if (!mounted) return;
+      if (!mounted || loadId != _loadId) return;
       setState(() {
         _items = list;
         _loading = false;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || loadId != _loadId) return;
       setState(() {
         _loading = false;
         _error = friendlyErrorText(error, fallback: '无法加载在线文档列表');
       });
     } finally {
-      _publishChrome();
+      if (mounted) _publishChrome();
     }
   }
 
@@ -194,6 +204,7 @@ class _NativeDocsPageState extends State<NativeDocsPage> {
           sizeBytes: item.sizeBytes,
           onBack: () => Navigator.of(routeCtx).pop(),
           onSendToChat: widget.onSendToChat,
+          targetConversationId: widget.targetConversationId,
           sendToChatLabel: widget.sendToChatLabel,
         ),
       ),
@@ -204,11 +215,30 @@ class _NativeDocsPageState extends State<NativeDocsPage> {
   }
 
   Future<void> _shareItem(OfficeDocItem item) async {
+    if (_sharing) return;
+    _sharing = true;
+    try {
+      await _sendItem(item);
+    } finally {
+      _sharing = false;
+    }
+  }
+
+  Future<void> _sendItem(OfficeDocItem item) async {
     final share = OfficeDocChatShare.fromItem(item);
     final sendToChat = widget.onSendToChat;
     if (sendToChat != null) {
       try {
-        await sendToChat(share);
+        final target = widget.targetConversationId;
+        if (target == null ||
+            !await sendOfficeCard(
+              context,
+              _service,
+              share.itemId,
+              target,
+              () => sendToChat(share),
+            ))
+          return;
         if (!mounted) return;
         _exitToApp();
       } catch (error) {
@@ -229,11 +259,20 @@ class _NativeDocsPageState extends State<NativeDocsPage> {
         title: '转发在线文档至',
       );
       if (conversationId == null || conversationId <= 0 || !mounted) return;
-      await _chatService.sendText(
+      if (!await sendOfficeCard(
+        context,
+        _service,
+        share.itemId,
         conversationId,
-        share.bodyText,
-        payload: share.toMessagePayload(),
-      );
+        () async {
+          await _chatService.sendText(
+            conversationId,
+            share.bodyText,
+            payload: share.toMessagePayload(),
+          );
+        },
+      ))
+        return;
       if (!mounted) return;
       showDunesToast(context, '已转发到会话');
     } catch (error) {
@@ -276,6 +315,25 @@ class _NativeDocsPageState extends State<NativeDocsPage> {
             children: [
               _buildCreateStrip(),
               _buildSearchBar(),
+              SizedBox(
+                height: 46,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  children: [
+                    for (final tab in OfficeView.values)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: Text(tab.title),
+                          showCheckmark: false,
+                          selected: tab == _view,
+                          onSelected: (_) => setState(() => _view = tab),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
               Expanded(child: _buildListBody()),
             ],
           ),
@@ -399,7 +457,15 @@ class _NativeDocsPageState extends State<NativeDocsPage> {
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
       child: TextField(
         controller: _searchController,
-        onSubmitted: (_) => unawaited(_load()),
+        onChanged: (_) {
+          _debounce?.cancel();
+          setState(() {});
+          _debounce = Timer(const Duration(milliseconds: 300), _load);
+        },
+        onSubmitted: (_) {
+          _debounce?.cancel();
+          unawaited(_load());
+        },
         decoration: InputDecoration(
           hintText: '搜索表格、文档、演示名称...',
           prefixIcon: const Icon(Icons.search_rounded, size: 20),
@@ -407,6 +473,7 @@ class _NativeDocsPageState extends State<NativeDocsPage> {
               ? IconButton(
                   icon: const Icon(Icons.clear_rounded, size: 18),
                   onPressed: () {
+                    _debounce?.cancel();
                     _searchController.clear();
                     unawaited(_load());
                   },
@@ -447,7 +514,35 @@ class _NativeDocsPageState extends State<NativeDocsPage> {
     );
   }
 
+  Future<void> _manage(OfficeDocItem item, String action) async {
+    try {
+      switch (action) {
+        case 'favorite':
+          await _service.manage(item.id, 'favorite', {
+            'favorite': !item.favorite,
+          });
+        case 'people':
+          await Navigator.of(context).push<void>(
+            MaterialPageRoute(
+              builder: (_) => OfficePeople(service: _service, id: item.id),
+            ),
+          );
+        case 'versions':
+          await showOfficeVersions(context, _service, item);
+      }
+      if (mounted) await _load();
+    } catch (e) {
+      if (mounted)
+        showDunesToast(
+          context,
+          e.toString().replaceFirst('Exception: ', ''),
+          kind: DunesToastKind.error,
+        );
+    }
+  }
+
   Widget _buildListBody() {
+    final items = _view.apply(_items, widget.session.userId);
     if (_loading) {
       return const Center(child: CircularProgressIndicator(strokeWidth: 2.4));
     }
@@ -478,7 +573,7 @@ class _NativeDocsPageState extends State<NativeDocsPage> {
         ),
       );
     }
-    if (_items.isEmpty) {
+    if (items.isEmpty) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 32),
@@ -492,7 +587,11 @@ class _NativeDocsPageState extends State<NativeDocsPage> {
               ),
               const SizedBox(height: 10),
               Text(
-                '暂无在线表格或文档，点击上方按钮即可新建',
+                _searchController.text.trim().isNotEmpty
+                    ? '未找到匹配的文档'
+                    : _view == OfficeView.all
+                    ? '暂无在线文档，点击上方按钮即可新建'
+                    : '这里还没有文档',
                 textAlign: TextAlign.center,
                 style: DunesTypography.sans(
                   fontSize: 14,
@@ -521,14 +620,16 @@ class _NativeDocsPageState extends State<NativeDocsPage> {
       onRefresh: _load,
       child: ListView.separated(
         padding: const EdgeInsets.fromLTRB(16, 2, 16, 24),
-        itemCount: _items.length,
+        itemCount: items.length,
         separatorBuilder: (_, _) => const SizedBox(height: 8),
         itemBuilder: (context, index) {
-          final item = _items[index];
+          final item = items[index];
           final accent = officeAccentColor(item.name);
           final updated = _formatUpdatedAt(item.updatedAt);
           final meta = [
-            item.kindLabel,
+            if (item.favorite) '★',
+            item.canEdit ? '可编辑' : '仅查看',
+            'V${item.version}',
             if (item.sizeLabel.isNotEmpty) item.sizeLabel,
             if (updated.isNotEmpty) '更新于 $updated',
           ].join(' · ');
@@ -600,6 +701,26 @@ class _NativeDocsPageState extends State<NativeDocsPage> {
                       ),
                     ),
                     const SizedBox(width: 8),
+                    PopupMenuButton<String>(
+                      tooltip: '文档管理',
+                      onSelected: (value) => _manage(item, value),
+                      itemBuilder: (_) => [
+                        PopupMenuItem(
+                          value: 'favorite',
+                          child: Text(item.favorite ? '取消收藏' : '收藏'),
+                        ),
+                        if (item.canManage) ...[
+                          const PopupMenuItem(
+                            value: 'people',
+                            child: Text('管理协作者'),
+                          ),
+                          const PopupMenuItem(
+                            value: 'versions',
+                            child: Text('历史版本'),
+                          ),
+                        ],
+                      ],
+                    ),
                     if (widget.onSendToChat != null)
                       TextButton(
                         onPressed: () => unawaited(_shareItem(item)),

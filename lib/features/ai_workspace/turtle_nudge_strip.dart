@@ -33,7 +33,7 @@ class _TurtleNudgeStripState extends State<TurtleNudgeStrip> {
 
   @override
   Widget build(BuildContext context) {
-    if (_dismissed) return const SizedBox.shrink();
+    if (!kEnableTurtleQuickAsk || _dismissed) return const SizedBox.shrink();
     final session = AuthSessionCoordinator.instance.session;
     if (session == null ||
         session.isExternalUser ||
@@ -146,6 +146,7 @@ class TurtleQuickPromptStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!kEnableTurtlePromptStrip) return const SizedBox.shrink();
     final session = AuthSessionCoordinator.instance.session;
     if (session == null ||
         session.isExternalUser ||

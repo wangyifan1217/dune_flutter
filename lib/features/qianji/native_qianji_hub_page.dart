@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/theme/dunes_theme.dart';
 import '../../core/widgets/dunes_choice_panel.dart';
+import '../ai_workspace/turtle_bridge.dart';
 import '../ai_workspace/turtle_quick_hub_panel.dart';
 import '../auth/auth_session.dart';
 import '../chat/im_ui_kit.dart';
@@ -385,11 +386,14 @@ class _NativeQianjiHubPageState extends State<NativeQianjiHubPage>
                         offstage: !_newLayout,
                         child: TickerMode(
                           enabled: _newLayout,
-                          child: (widget.session != null &&
+                          // 「饕」板块暂时保持原样使用 QianjiChatPanel（按决策暂不切回 TurtleQuickHubPanel）
+                          child: (kEnableTurtleInQianjiHub &&
+                                  widget.session != null &&
                                   widget.session!.effectiveTurtleAccess &&
                                   !widget.session!.isExternalUser)
                               ? TurtleQuickHubPanel(
                                   session: widget.session!,
+                                  scopeGroups: _chatScopeGroups(),
                                   onSwitchLegacy: () => _switchLayout(false),
                                 )
                               : QianjiChatPanel(

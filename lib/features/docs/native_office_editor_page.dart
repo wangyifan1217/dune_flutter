@@ -15,6 +15,7 @@ import '../drive/native_drive_service.dart';
 import '../shell/dunes_toast.dart';
 import 'office_doc_chat_share.dart';
 import 'office_docs_service.dart';
+import 'office_collaboration.dart';
 
 /// 应用内在线协同编辑器（Collabora Online / WOPI）。
 ///
@@ -31,6 +32,7 @@ class NativeOfficeEditorPage extends StatefulWidget {
     this.sizeBytes = 0,
     this.onBack,
     this.onSendToChat,
+    this.targetConversationId,
     this.sendToChatLabel = '发到当前会话',
   });
 
@@ -42,12 +44,14 @@ class NativeOfficeEditorPage extends StatefulWidget {
   final VoidCallback? onBack;
   final Future<void> Function(OfficeDocChatShare share)? onSendToChat;
   final String sendToChatLabel;
+  final int? targetConversationId;
 
   @override
   State<NativeOfficeEditorPage> createState() => _NativeOfficeEditorPageState();
 }
 
-class _NativeOfficeEditorPageState extends State<NativeOfficeEditorPage> {
+class _NativeOfficeEditorPageState extends State<NativeOfficeEditorPage>
+    with WidgetsBindingObserver {
   late final OfficeDocsService _officeService = OfficeDocsService(
     widget.session,
   );
@@ -76,6 +80,7 @@ class _NativeOfficeEditorPageState extends State<NativeOfficeEditorPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       unawaited(_loadSession());
@@ -84,11 +89,159 @@ class _NativeOfficeEditorPageState extends State<NativeOfficeEditorPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _autoSave?.cancel();
+    _readyTimer?.cancel();
+    _finishSave(false);
     _driveService.close();
+    _officeService.close();
     super.dispose();
   }
 
-  void _exit() {
+  Timer? _autoSave, _readyTimer;
+  Completer<bool>? _saving;
+  bool _ready = false, _leaving = false, _dirty = false, _failed = false;
+  String _saveLabel = '正在打开';
+  int _generation = 0;
+  int _edits = 0, _submittedEdits = 0;
+  void _finishSave(bool value) {
+    final pending = _saving;
+    _saving = null;
+    if (pending != null && !pending.isCompleted) pending.complete(value);
+  }
+
+  void _status(String event) {
+    if (!mounted) return;
+    if (event == 'ready') {
+      if (_ready) return;
+      _readyTimer?.cancel();
+      setState(() {
+        _ready = true;
+        _failed = false;
+        _saveLabel = '自动保存已开启';
+      });
+      _autoSave?.cancel();
+      if (_editor?.canEdit == true)
+        _autoSave = Timer.periodic(const Duration(seconds: 30), (_) {
+          if (!_failed &&
+              !_leaving &&
+              WidgetsBinding.instance.lifecycleState ==
+                  AppLifecycleState.resumed)
+            unawaited(_save(quiet: true));
+        });
+    } else if (event == 'dirty') {
+      setState(() {
+        _dirty = true;
+        _edits++;
+        if (!_failed) _saveLabel = '有更改待保存';
+      });
+    } else if (event == 'saved' || event == 'failed') {
+      final ok = event == 'saved';
+      setState(() {
+        _failed = !ok;
+        if (ok && _edits == _submittedEdits) _dirty = false;
+        _saveLabel = !ok
+            ? '保存未确认，点击重试'
+            : _dirty
+            ? '有新更改待保存'
+            : '已保存';
+      });
+      _finishSave(ok && !_dirty);
+    } else if (event == 'loadFailed') {
+      _readyTimer?.cancel();
+      _autoSave?.cancel();
+      if (_ready) {
+        _status('failed');
+        return;
+      }
+      setState(() {
+        _error = '未能打开文档，请检查网络和文档权限后重试';
+      });
+    }
+  }
+
+  Future<bool> _save({bool quiet = false}) async {
+    if (_editor?.canEdit != true) return true;
+    if (_error != null) return !_ready;
+    if (!_ready || _controller == null) return false;
+    final prior = _saving;
+    if (prior != null) {
+      if (quiet) return prior.future;
+      if (!await prior.future || !mounted) return false;
+      return _save();
+    }
+    _submittedEdits = _edits;
+    final pending = _saving = Completer<bool>();
+    if (!quiet || _dirty) setState(() => _saveLabel = '正在保存…');
+    try {
+      final sent = await _controller!
+          .evaluateJavascript(
+            source: 'window.officeSave && window.officeSave($quiet)',
+          )
+          .timeout(const Duration(seconds: 4));
+      if (sent == false) throw StateError('save unavailable');
+      return await pending.future.timeout(const Duration(seconds: 12));
+    } catch (_) {
+      if (identical(pending, _saving)) _status('failed');
+      return false;
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive && _ready && !_leaving)
+      unawaited(_save(quiet: true));
+  }
+
+  Future<bool> _confirmLeave() async {
+    if (await _save()) return true;
+    if (!mounted) return false;
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('还没有收到保存确认'),
+        content: const Text('离开可能丢失最后的修改。建议保留页面，网络恢复后重试。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'stay'),
+            child: const Text('留在文档'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'leave'),
+            child: const Text('仍然离开'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, 'retry'),
+            child: const Text('重试保存'),
+          ),
+        ],
+      ),
+    );
+    if (action == 'retry' && mounted) return _save();
+    return action == 'leave';
+  }
+
+  Future<void> _refresh() async {
+    if (_leaving) return;
+    _leaving = true;
+    try {
+      if (await _confirmLeave() && mounted) await _loadSession();
+    } finally {
+      _leaving = false;
+    }
+  }
+
+  Future<void> _exit() async {
+    if (_leaving) return;
+    _leaving = true;
+    try {
+      if (await _confirmLeave() && mounted) _closePage();
+    } finally {
+      _leaving = false;
+    }
+  }
+
+  void _closePage() {
     if (widget.onBack != null) {
       widget.onBack!();
       return;
@@ -97,6 +250,14 @@ class _NativeOfficeEditorPageState extends State<NativeOfficeEditorPage> {
   }
 
   Future<void> _loadSession() async {
+    _generation++;
+    _readyTimer?.cancel();
+    _autoSave?.cancel();
+    _ready = _dirty = _failed = false;
+    _edits = _submittedEdits = 0;
+    _saveLabel = '正在打开';
+    _controller = null;
+    _editor = null;
     if (mounted) {
       setState(() {
         _loading = true;
@@ -111,13 +272,13 @@ class _NativeOfficeEditorPageState extends State<NativeOfficeEditorPage> {
         _editor = editor;
         _loading = false;
       });
-      final controller = _controller;
-      if (controller != null) {
-        final origin = editor.editorOrigin.isNotEmpty
-            ? WebUri(editor.editorOrigin)
-            : null;
-        await controller.loadData(data: editor.launchHtml, baseUrl: origin);
-      }
+      _readyTimer = Timer(const Duration(seconds: 30), () {
+        if (mounted && !_ready)
+          setState(() {
+            _failed = true;
+            _saveLabel = '连接未确认，请刷新';
+          });
+      });
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -128,7 +289,8 @@ class _NativeOfficeEditorPageState extends State<NativeOfficeEditorPage> {
   }
 
   Future<void> _downloadLatest() async {
-    if (_downloading) return;
+    if (_downloading || _editor == null) return;
+    if (!await _save() || !mounted || _downloading) return;
     setState(() => _downloading = true);
     final client = http.Client();
     try {
@@ -169,7 +331,8 @@ class _NativeOfficeEditorPageState extends State<NativeOfficeEditorPage> {
   }
 
   Future<void> _shareToIm() async {
-    if (_sharing) return;
+    if (_sharing || _editor == null) return;
+    if (!await _save() || !mounted || _sharing) return;
     setState(() => _sharing = true);
     try {
       final share = OfficeDocChatShare(
@@ -180,9 +343,18 @@ class _NativeOfficeEditorPageState extends State<NativeOfficeEditorPage> {
       );
       final sendToChat = widget.onSendToChat;
       if (sendToChat != null) {
-        await sendToChat(share);
+        final target = widget.targetConversationId;
+        if (target == null ||
+            !await sendOfficeCard(
+              context,
+              _officeService,
+              share.itemId,
+              target,
+              () => sendToChat(share),
+            ))
+          return;
         if (!mounted) return;
-        _exit();
+        _closePage();
         return;
       }
       final conversationId = await showConversationPickerSheet(
@@ -191,11 +363,20 @@ class _NativeOfficeEditorPageState extends State<NativeOfficeEditorPage> {
         title: '转发在线文档至',
       );
       if (conversationId == null || conversationId <= 0 || !mounted) return;
-      await _chatService.sendText(
+      if (!await sendOfficeCard(
+        context,
+        _officeService,
+        share.itemId,
         conversationId,
-        share.bodyText,
-        payload: share.toMessagePayload(),
-      );
+        () async {
+          await _chatService.sendText(
+            conversationId,
+            share.bodyText,
+            payload: share.toMessagePayload(),
+          );
+        },
+      ))
+        return;
       if (!mounted) return;
       showDunesToast(context, '已转发到会话');
     } catch (error) {
@@ -218,17 +399,75 @@ class _NativeOfficeEditorPageState extends State<NativeOfficeEditorPage> {
   @override
   Widget build(BuildContext context) {
     final topInset = MediaQuery.paddingOf(context).top;
-    return Scaffold(
-      backgroundColor: DunesColors.resolve(
-        context,
-        Colors.white,
-        role: DunesColorRole.surface,
+    return PopScope<void>(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_exit());
+      },
+      child: Scaffold(
+        backgroundColor: DunesColors.resolve(
+          context,
+          Colors.white,
+          role: DunesColorRole.surface,
+        ),
+        appBar: PreferredSize(
+          preferredSize: Size.fromHeight(52 + topInset),
+          child: _buildTopBar(),
+        ),
+        body: Column(
+          children: [
+            if (_editor != null &&
+                _error == null &&
+                (_editor!.canEdit || _failed))
+              Material(
+                color: _failed
+                    ? Theme.of(context).colorScheme.errorContainer
+                    : Theme.of(context).colorScheme.surface,
+                child: InkWell(
+                  onTap: _ready
+                      ? () => unawaited(_save())
+                      : _failed
+                      ? _refresh
+                      : null,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          _failed
+                              ? Icons.cloud_off_outlined
+                              : _dirty
+                              ? Icons.cloud_upload_outlined
+                              : Icons.cloud_done_outlined,
+                          size: 16,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            _saveLabel,
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                        if (_ready)
+                          Text(
+                            _failed ? '重试保存' : '立即保存',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            Expanded(child: _buildBody()),
+          ],
+        ),
       ),
-      appBar: PreferredSize(
-        preferredSize: Size.fromHeight(52 + topInset),
-        child: _buildTopBar(),
-      ),
-      body: _buildBody(),
     );
   }
 
@@ -379,7 +618,7 @@ class _NativeOfficeEditorPageState extends State<NativeOfficeEditorPage> {
               ),
               IconButton(
                 tooltip: '刷新',
-                onPressed: _loading ? null : () => unawaited(_loadSession()),
+                onPressed: _loading ? null : _refresh,
                 icon: const Icon(Icons.refresh_rounded, size: 21),
                 color: textSecondary,
               ),
@@ -452,6 +691,7 @@ class _NativeOfficeEditorPageState extends State<NativeOfficeEditorPage> {
     return Stack(
       children: [
         InAppWebView(
+          key: ValueKey(_generation),
           initialData: InAppWebViewInitialData(
             data: editor.launchHtml,
             baseUrl: baseUri,
@@ -468,13 +708,31 @@ class _NativeOfficeEditorPageState extends State<NativeOfficeEditorPage> {
           ),
           onWebViewCreated: (controller) {
             _controller = controller;
+            controller.addJavaScriptHandler(
+              handlerName: 'officeStatus',
+              callback: (args) {
+                if (mounted &&
+                    identical(controller, _controller) &&
+                    args.isNotEmpty)
+                  _status(args.first.toString());
+                return null;
+              },
+            );
           },
           onProgressChanged: (controller, progress) {
+            if (!identical(controller, _controller)) return;
             if (!mounted) return;
             setState(() => _progress = progress);
           },
           onReceivedError: (controller, request, error) {
-            if (!mounted || request.isForMainFrame != true) return;
+            if (!mounted ||
+                !identical(controller, _controller) ||
+                request.isForMainFrame != true)
+              return;
+            if (_ready) {
+              _status('failed');
+              return;
+            }
             setState(() {
               _error = '在线编辑器加载失败：${error.description}';
             });

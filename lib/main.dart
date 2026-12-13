@@ -165,6 +165,12 @@ Future<void> main(List<String> args) async {
     // 收敛桌面端全局图片内存缓存上限，避免高分屏聊天原图长期堆积导致内存暴涨。
     PaintingBinding.instance.imageCache.maximumSize = 180;
     PaintingBinding.instance.imageCache.maximumSizeBytes = 48 << 20; // 48MB
+  } else if (!kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS)) {
+    // 移动端收敛图片缓存上限（默认 1000 张 / 100MB），降低内存压力并减少后台被系统回收概率。
+    PaintingBinding.instance.imageCache.maximumSize = 150;
+    PaintingBinding.instance.imageCache.maximumSizeBytes = 40 << 20; // 40MB
   }
   await initializeDesktopNetworking();
   enableAndroidPhotoPicker();

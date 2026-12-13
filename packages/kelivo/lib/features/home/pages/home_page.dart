@@ -177,6 +177,337 @@ class _TemporaryConversationEmptyState extends StatelessWidget {
   }
 }
 
+class _TurtleWorkspaceEmptyState extends StatelessWidget {
+  const _TurtleWorkspaceEmptyState({
+    required this.topContentPadding,
+    required this.bottomContentPadding,
+    required this.onSelectPrompt,
+  });
+
+  final double topContentPadding;
+  final double bottomContentPadding;
+  final ValueChanged<String> onSelectPrompt;
+
+  static String _greeting() {
+    final h = DateTime.now().hour;
+    if (h < 12) return '早上好，今天想先推进什么？';
+    if (h < 18) return '下午好，需要我帮你梳理什么？';
+    return '晚上好，一起收尾今天的工作吧';
+  }
+
+  static const _starters = <({
+    IconData icon,
+    Color tint,
+    String title,
+    String subtitle,
+    String prompt,
+  })>[
+    (
+      icon: Icons.radar_rounded,
+      tint: Color(0xFF7B5CD8),
+      title: '今日管理雷达',
+      subtitle: '聚焦我的待办审批、超时提案与逾期任务',
+      prompt:
+          '请帮我生成今天的【沙丘管理雷达简报】（默认仅聚焦我本人的事项，除非我要求扩大范围）：\n'
+          '1. 调用 dunes_todos_list 列出我当前最紧急的待办审批；\n'
+          '2. 调用 dunes_proposals_list 排查与我相关、可能超时的提案；\n'
+          '3. 调用 dunes_tasks_list(scope="mine") 排查我本人的逾期或高优先级未完成任务；\n'
+          '4. 调用 dunes_meetings_list 查看我参与的最近 2 场会议未落地行动项。\n'
+          '最后给出「今天最值得我先处理的 3 件事」，附可点击的 dunes:// 链接。',
+    ),
+    (
+      icon: Icons.bolt_rounded,
+      tint: Color(0xFF2F8F7E),
+      title: '过一遍待办审批',
+      subtitle: '按紧急程度排序并标出重点事项',
+      prompt:
+          '请调用 dunes_todos_list 帮我梳理当前所有待办审批，按紧急程度排序并标出需要重点关注的金额或事项，附带 [打开待办审批](dunes://screen/B1) 跳转链接。',
+    ),
+    (
+      icon: Icons.article_outlined,
+      tint: Color(0xFF3B6E96),
+      title: '拟本周周报草稿',
+      subtitle: '按业务、技术、成果与风险结构输出',
+      prompt:
+          '请结合我本周的工作进展与任务记录，按「业务推进 / 技术研发 / 关键成果 / 风险与待协调」四部分帮我起草一份简洁专业的周报草稿。',
+    ),
+    (
+      icon: Icons.forum_outlined,
+      tint: Color(0xFFB07A2B),
+      title: '帮我把方案聊透',
+      subtitle: '逐条追问风险与边界，输出落地清单',
+      prompt:
+          '我有一个工作方案想和你梳理一下。请先问我 3 个最关键的背景问题，再帮我逐条排查风险、依赖与边界条件，最后输出一份可执行的落地清单。',
+    ),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 520;
+        return SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(
+            compact ? 16 : 32,
+            topContentPadding + (compact ? 24 : 52),
+            compact ? 16 : 32,
+            bottomContentPadding + 24,
+          ),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 680),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 56,
+                    height: 56,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: isDark
+                            ? const <Color>[
+                                Color(0xFF3D2C7A),
+                                Color(0xFF241B46),
+                              ]
+                            : const <Color>[
+                                Color(0xFFEDE7FE),
+                                Color(0xFFF6F3FF),
+                              ],
+                      ),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
+                        color: cs.primary.withValues(alpha: isDark ? 0.35 : 0.22),
+                        width: 1,
+                      ),
+                      boxShadow: <BoxShadow>[
+                        BoxShadow(
+                          color: cs.primary.withValues(
+                            alpha: isDark ? 0.24 : 0.14,
+                          ),
+                          blurRadius: 24,
+                          offset: const Offset(0, 8),
+                        ),
+                      ],
+                    ),
+                    alignment: Alignment.center,
+                    child: Icon(
+                      Icons.auto_awesome_rounded,
+                      size: 26,
+                      color: cs.primary,
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  Text(
+                    _greeting(),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: compact ? 19 : 23,
+                      fontWeight: AppFontWeights.semibold,
+                      letterSpacing: -0.35,
+                      color: cs.onSurface,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    '默认仅聚焦你本人的沙丘数据与待办 · 需要查看团队或他人时可直接说明',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      height: 1.45,
+                      color: cs.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                  if (compact)
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (var i = 0; i < _starters.length; i++) ...[
+                          if (i > 0) const SizedBox(height: 10),
+                          _TurtleStarterCard(
+                            icon: _starters[i].icon,
+                            tint: _starters[i].tint,
+                            title: _starters[i].title,
+                            subtitle: _starters[i].subtitle,
+                            compact: constraints.maxWidth < 280,
+                            onTap: () => onSelectPrompt(_starters[i].prompt),
+                          ),
+                        ],
+                      ],
+                    )
+                  else
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (var i = 0; i < _starters.length; i += 2) ...[
+                          if (i > 0) const SizedBox(height: 12),
+                          IntrinsicHeight(
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Expanded(
+                                  child: _TurtleStarterCard(
+                                    icon: _starters[i].icon,
+                                    tint: _starters[i].tint,
+                                    title: _starters[i].title,
+                                    subtitle: _starters[i].subtitle,
+                                    onTap: () =>
+                                        onSelectPrompt(_starters[i].prompt),
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: i + 1 < _starters.length
+                                      ? _TurtleStarterCard(
+                                          icon: _starters[i + 1].icon,
+                                          tint: _starters[i + 1].tint,
+                                          title: _starters[i + 1].title,
+                                          subtitle: _starters[i + 1].subtitle,
+                                          onTap: () => onSelectPrompt(
+                                            _starters[i + 1].prompt,
+                                          ),
+                                        )
+                                      : const SizedBox.shrink(),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _TurtleStarterCard extends StatefulWidget {
+  const _TurtleStarterCard({
+    required this.icon,
+    required this.tint,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+    this.compact = false,
+  });
+
+  final IconData icon;
+  final Color tint;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+  final bool compact;
+
+  @override
+  State<_TurtleStarterCard> createState() => _TurtleStarterCardState();
+}
+
+class _TurtleStarterCardState extends State<_TurtleStarterCard> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          transform: _hovered
+              ? (Matrix4.identity()..setTranslationRaw(0.0, -2.0, 0.0))
+              : Matrix4.identity(),
+          decoration: BoxDecoration(
+            color: isDark
+                ? (_hovered
+                      ? const Color(0xFF211C33)
+                      : const Color(0xFF1A1727))
+                : Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: _hovered
+                  ? cs.primary.withValues(alpha: isDark ? 0.52 : 0.34)
+                  : (isDark
+                        ? cs.primary.withValues(alpha: 0.16)
+                        : const Color(0xFFE8E2F6)),
+              width: 0.9,
+            ),
+            boxShadow: <BoxShadow>[
+              BoxShadow(
+                color: _hovered
+                    ? cs.primary.withValues(alpha: isDark ? 0.22 : 0.12)
+                    : cs.shadow.withValues(alpha: isDark ? 0.18 : 0.04),
+                blurRadius: _hovered ? 20 : 14,
+                offset: Offset(0, _hovered ? 7 : 3),
+              ),
+            ],
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: widget.tint.withValues(alpha: isDark ? 0.22 : 0.11),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                alignment: Alignment.center,
+                child: Icon(widget.icon, size: 18, color: widget.tint),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      widget.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: AppFontWeights.semibold,
+                        color: cs.onSurface,
+                      ),
+                    ),
+                    if (!widget.compact) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        widget.subtitle,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          height: 1.32,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _HomePageState extends State<HomePage>
     with TickerProviderStateMixin, RouteAware, WidgetsBindingObserver {
   // ============================================================================
@@ -1719,6 +2050,22 @@ class _HomePageState extends State<HomePage>
         topContentPadding: topContentPadding,
         bottomContentPadding: bottomContentPadding,
         footer: footer,
+      );
+    }
+    if (!_controller.isTemporaryConversation &&
+        _controller.chatController.collapsedMessages.isEmpty &&
+        compression == null &&
+        contextOperations.isEmpty) {
+      return _TurtleWorkspaceEmptyState(
+        topContentPadding: topContentPadding,
+        bottomContentPadding: bottomContentPadding,
+        onSelectPrompt: (prompt) {
+          _inputController.value = TextEditingValue(
+            text: prompt,
+            selection: TextSelection.collapsed(offset: prompt.length),
+          );
+          _inputFocus.requestFocus();
+        },
       );
     }
 

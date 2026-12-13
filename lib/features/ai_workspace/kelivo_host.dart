@@ -20,11 +20,14 @@ import '../shell/dunes_toast.dart';
 import 'dunes_kb_mcp_engine.dart';
 import 'dunes_meeting_mcp_engine.dart';
 import 'dunes_lighthouse_mcp_engine.dart';
+import 'dunes_qianji_mcp_engine.dart';
 import 'dunes_workbench_mcp_engine.dart';
 import 'turtle_action_dock.dart';
 import 'turtle_bridge.dart';
+import 'turtle_session_store.dart';
 import 'turtle_entry_card.dart';
 import 'turtle_guide_sheet.dart';
+import 'turtle_im_share_card.dart';
 import 'turtle_nudge_strip.dart';
 
 bool turtleSessionMatches(AuthSession original, AuthSession? current) {
@@ -253,8 +256,18 @@ class _KelivoHostPageState extends State<KelivoHostPage>
   void _handleRuntimeReady() {
     if (_runtimeReady) return;
     _runtimeReady = true;
+    unawaited(_backfillPersistedInlineSessions());
     final reduceMotion = mounted && MediaQuery.disableAnimationsOf(context);
     _tryStartReveal(instant: reduceMotion);
+  }
+
+  /// 工作台就绪后，将本地持久化的轻副驾驶历史会话一次性批量补同步进话题列表。
+  Future<void> _backfillPersistedInlineSessions() async {
+    final uid = TurtleSessionStore.accountKey(widget.session.apiBase,widget.session.userId);
+    await TurtleSessionStore.instance.ensureLoaded(uid);
+    TurtleBridge.instance.publishSyncedInlineSessionsBatch(
+      TurtleSessionStore.instance.list(),
+    );
   }
 
   void _tryStartReveal({bool instant = false}) {
@@ -329,6 +342,10 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                   focusConversationRequest: widget.focusConversationRequest,
                   onHostUriTap: TurtleBridge.instance.openDunesUri,
                   promptRequest: _embeddedPromptNotifier,
+                  syncedSessions: TurtleBridge.instance.syncedInlineSessions,
+                  onAssistantsChanged: (assistants) {
+                    TurtleBridge.instance.workspaceAssistants.value = assistants;
+                  },
                   assistantFooterActionsBuilder: (ctx, messageText) => [
                     if (TurtleBridge.instance.canFillBack)
                       _TurtleReplyActionPill(
@@ -343,6 +360,18 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                           }
                         },
                       ),
+                    _TurtleReplyActionPill(
+                      icon: Icons.forward_to_inbox_rounded,
+                      label: '转发 IM',
+                      onTap: () => unawaited(
+                        forwardTurtleReplyToIm(
+                          ctx,
+                          session: session,
+                          content: messageText,
+                          assistantName: 'Turtle 工作台',
+                        ),
+                      ),
+                    ),
                     _TurtleReplyActionPill(
                       icon: Icons.menu_book_outlined,
                       label: '存知识库',
@@ -414,6 +443,13 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                       id: DunesWorkbenchMcpEngine.serverId,
                       name: DunesWorkbenchMcpEngine.serverName,
                       engineFactory: () => DunesWorkbenchMcpEngine(
+                        originalSession: widget.session,
+                      ),
+                    ),
+                    HostInMemoryMcpServer(
+                      id: DunesQianjiMcpEngine.serverId,
+                      name: DunesQianjiMcpEngine.serverName,
+                      engineFactory: () => DunesQianjiMcpEngine(
                         originalSession: widget.session,
                       ),
                     ),
@@ -517,7 +553,9 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                           ),
                     ),
                     const _TurtleContextChipsBar(),
-                    if (session.effectiveTurtleAccess && !session.isExternalUser)
+                    if (kEnableTurtlePromptStrip &&
+                        session.effectiveTurtleAccess &&
+                        !session.isExternalUser)
                       Container(
                         padding: const EdgeInsets.symmetric(vertical: 5),
                         decoration: BoxDecoration(
@@ -616,22 +654,23 @@ class _TurtleWorkspaceTopBarState extends State<_TurtleWorkspaceTopBar> {
   bool _hovered = false;
   bool _muteHovered = false;
   bool _guideHovered = false;
+  bool _expandHovered = false;
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bgColor = isDark ? const Color(0xFF14131E) : Colors.white;
+    final bgColor = isDark ? const Color(0xFF14131E) : const Color(0xFFFDFCFF);
     final borderColor = isDark
         ? Colors.white.withValues(alpha: 0.08)
-        : const Color(0xFFECE9F5);
-    final titleColor = isDark ? Colors.white : const Color(0xFF1D1D1F);
+        : const Color(0xFFEAE6F4);
+    final titleColor = isDark ? Colors.white : const Color(0xFF1A1726);
     final btnBg = _hovered
         ? (isDark
               ? DunesColors.brandPurple.withValues(alpha: 0.34)
-              : const Color(0xFFEAE1FA))
+              : const Color(0xFFE9E0FB))
         : (isDark
-              ? DunesColors.brandPurple.withValues(alpha: 0.22)
-              : DunesColors.brandPurpleSoft);
+              ? DunesColors.brandPurple.withValues(alpha: 0.20)
+              : const Color(0xFFF3EEFC));
     final btnFg = isDark ? const Color(0xFFD6C8FF) : DunesColors.brandPurple;
 
     return Material(
@@ -643,7 +682,7 @@ class _TurtleWorkspaceTopBarState extends State<_TurtleWorkspaceTopBar> {
         child: SafeArea(
           bottom: false,
           child: SizedBox(
-            height: 50,
+            height: 52,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Row(
@@ -653,13 +692,24 @@ class _TurtleWorkspaceTopBarState extends State<_TurtleWorkspaceTopBar> {
                     height: 34,
                     decoration: BoxDecoration(
                       color: isDark ? const Color(0xFF211C38) : Colors.white,
-                      borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.circular(11),
                       border: Border.all(
                         color: DunesColors.brandPurple.withValues(
-                          alpha: isDark ? 0.28 : 0.14,
+                          alpha: isDark ? 0.30 : 0.16,
                         ),
                         width: 0.8,
                       ),
+                      boxShadow: isDark
+                          ? null
+                          : <BoxShadow>[
+                              BoxShadow(
+                                color: DunesColors.brandPurple.withValues(
+                                  alpha: 0.08,
+                                ),
+                                blurRadius: 8,
+                                offset: const Offset(0, 2),
+                              ),
+                            ],
                     ),
                     clipBehavior: Clip.antiAlias,
                     alignment: Alignment.center,
@@ -677,7 +727,7 @@ class _TurtleWorkspaceTopBarState extends State<_TurtleWorkspaceTopBar> {
                     style: TextStyle(
                       fontSize: 14.5,
                       fontWeight: FontWeight.w600,
-                      letterSpacing: -0.1,
+                      letterSpacing: -0.2,
                       color: titleColor,
                     ),
                   ),
@@ -686,16 +736,23 @@ class _TurtleWorkspaceTopBarState extends State<_TurtleWorkspaceTopBar> {
                     Tooltip(
                       message: '今日管理雷达（待办审批 · 超时提案 · 逾期任务 · 会议跟进）',
                       child: InkWell(
-                        borderRadius: BorderRadius.circular(9),
+                        borderRadius: BorderRadius.circular(10),
                         onTap: widget.onTriggerRadar,
-                        child: Container(
-                          height: 28,
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
+                          height: 30,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
                           decoration: BoxDecoration(
                             color: DunesColors.brandPurple.withValues(
-                              alpha: isDark ? 0.22 : 0.10,
+                              alpha: isDark ? 0.22 : 0.09,
                             ),
-                            borderRadius: BorderRadius.circular(9),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: DunesColors.brandPurple.withValues(
+                                alpha: isDark ? 0.34 : 0.18,
+                              ),
+                              width: 0.8,
+                            ),
                           ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
@@ -709,7 +766,7 @@ class _TurtleWorkspaceTopBarState extends State<_TurtleWorkspaceTopBar> {
                               Text(
                                 '雷达',
                                 style: TextStyle(
-                                  fontSize: 11.5,
+                                  fontSize: 12,
                                   fontWeight: FontWeight.w600,
                                   color: DunesColors.brandPurple,
                                 ),
@@ -725,23 +782,39 @@ class _TurtleWorkspaceTopBarState extends State<_TurtleWorkspaceTopBar> {
                       MediaQuery.sizeOf(context).width >= 1024) ...[
                     Tooltip(
                       message: widget.isDrawer ? '展开全屏' : '切换为右侧伴随抽屉',
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(9),
-                        onTap: widget.onToggleExpandDrawer,
-                        child: SizedBox(
-                          width: 30,
-                          height: 30,
-                          child: Icon(
-                            widget.isDrawer
-                                ? Icons.open_in_full_rounded
-                                : Icons.view_sidebar_outlined,
-                            size: 16,
-                            color: titleColor.withValues(alpha: 0.72),
+                      child: MouseRegion(
+                        cursor: SystemMouseCursors.click,
+                        onEnter: (_) => setState(() => _expandHovered = true),
+                        onExit: (_) => setState(() => _expandHovered = false),
+                        child: GestureDetector(
+                          onTap: widget.onToggleExpandDrawer,
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 150),
+                            width: 30,
+                            height: 30,
+                            decoration: BoxDecoration(
+                              color: _expandHovered
+                                  ? (isDark
+                                        ? Colors.white.withValues(alpha: 0.08)
+                                        : const Color(0xFFF3F1FA))
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(9),
+                            ),
+                            alignment: Alignment.center,
+                            child: Icon(
+                              widget.isDrawer
+                                  ? Icons.open_in_full_rounded
+                                  : Icons.view_sidebar_outlined,
+                              size: 16,
+                              color: isDark
+                                  ? Colors.white.withValues(alpha: 0.72)
+                                  : const Color(0xFF6B6680),
+                            ),
                           ),
                         ),
                       ),
                     ),
-                    const SizedBox(width: 6),
+                    const SizedBox(width: 4),
                   ],
                   if (widget.onOpenGuide != null) ...[
                     Tooltip(
@@ -832,7 +905,7 @@ class _TurtleWorkspaceTopBarState extends State<_TurtleWorkspaceTopBar> {
                     child: GestureDetector(
                       onTap: widget.onReturn,
                       child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 150),
+                        duration: const Duration(milliseconds: 180),
                         height: 30,
                         padding: EdgeInsets.fromLTRB(
                           12,
@@ -842,7 +915,15 @@ class _TurtleWorkspaceTopBarState extends State<_TurtleWorkspaceTopBar> {
                         ),
                         decoration: BoxDecoration(
                           color: btnBg,
-                          borderRadius: BorderRadius.circular(9),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: DunesColors.brandPurple.withValues(
+                              alpha: _hovered
+                                  ? (isDark ? 0.45 : 0.28)
+                                  : (isDark ? 0.24 : 0.14),
+                            ),
+                            width: 0.8,
+                          ),
                         ),
                         alignment: Alignment.center,
                         child: Row(

@@ -52,6 +52,7 @@ class WeeklyHybridSection extends StatefulWidget {
     super.key,
     required this.report,
     this.readOnly = false,
+    this.initiallyCollapseDepartments = false,
     this.busy = false,
     this.onRegenerate,
     this.onConfirm,
@@ -59,15 +60,16 @@ class WeeklyHybridSection extends StatefulWidget {
 
   final WeeklyHybridReportModel report;
   final bool readOnly;
+  final bool initiallyCollapseDepartments;
   final bool busy;
   final VoidCallback? onRegenerate;
   final ValueChanged<List<String>>? onConfirm;
 
   @override
-  State<WeeklyHybridSection> createState() => _WeeklyHybridSectionState();
+  State<WeeklyHybridSection> createState() => WeeklyHybridSectionState();
 }
 
-class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
+class WeeklyHybridSectionState extends State<WeeklyHybridSection> {
   static const _purple = Color(0xFF4324C8);
   static const _purpleSoft = Color(0xFFF2EFFD);
   static const _teal = Color(0xFF0B7A6E);
@@ -82,6 +84,17 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
   final _anchors = <String, GlobalKey>{};
   final _collapsed = <String>{};
 
+  @override
+  void initState() {
+    super.initState();
+    if (widget.readOnly && widget.initiallyCollapseDepartments) {
+      _collapsed.addAll(departmentProjects(widget.report).keys);
+    }
+  }
+
+  /// 供外层详情页的吸顶导航条调用：自动展开目标部门并平滑滚动至视野内。
+  void jumpToDepartment(String area) => _jump(area);
+
   void _jump(String area) {
     setState(() => _collapsed.remove(area));
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -90,6 +103,7 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
       if (target != null) {
         Scrollable.ensureVisible(
           target,
+          alignment: 0.04,
           duration: const Duration(milliseconds: 280),
           curve: Curves.easeOut,
         );
@@ -99,22 +113,33 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
 
   Widget _departmentCard(String area, List<WeeklyHybridProjectModel> entries) {
     final closed = _collapsed.contains(area);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final ink = DunesColors.resolve(context, _purple);
+    final border = isDark
+        ? Colors.white.withValues(alpha: 0.10)
+        : const Color(0xFFE3DDF2);
+    final headerBg = isDark
+        ? ink.withValues(alpha: 0.14)
+        : const Color(0xFFF5F2FC);
     return Card(
       key: _anchors.putIfAbsent(area, () => GlobalKey()),
-      margin: const EdgeInsets.only(top: 12),
+      margin: const EdgeInsets.only(top: 14),
       elevation: 0,
-      color: Theme.of(context).colorScheme.surface,
+      color: DunesColors.resolve(
+        context,
+        Colors.white,
+        role: DunesColorRole.surface,
+      ),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: ink.withValues(alpha: 0.17)),
+        side: BorderSide(color: border, width: 0.9),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Ink(
-            color: ink.withValues(alpha: 0.07),
+            color: headerBg,
             child: InkWell(
               onTap: () => setState(() {
                 if (closed) {
@@ -124,40 +149,96 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
                 }
               }),
               child: Padding(
-                padding: const EdgeInsets.all(14),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
+                ),
                 child: Row(
                   children: [
-                    Icon(Icons.apartment_rounded, color: ink, size: 21),
-                    const SizedBox(width: 9),
+                    Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        color: ink.withValues(alpha: isDark ? 0.28 : 0.12),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      alignment: Alignment.center,
+                      child: Icon(
+                        Icons.apartment_rounded,
+                        color: ink,
+                        size: 16,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
                     Expanded(
                       child: Text(
                         area,
                         style: TextStyle(
-                          color: ink,
-                          fontSize: 16,
+                          color: isDark
+                              ? Colors.white
+                              : const Color(0xFF231D38),
+                          fontSize: 15,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
                     ),
-                    Text(
-                      '${entries.length} 项',
-                      style: TextStyle(color: ink, fontSize: 13),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: ink.withValues(alpha: isDark ? 0.24 : 0.10),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '${entries.length} 项',
+                        style: TextStyle(
+                          color: ink,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
                     ),
                     const SizedBox(width: 6),
-                    Icon(
-                      closed ? Icons.expand_more : Icons.expand_less,
-                      color: ink,
+                    AnimatedRotation(
+                      turns: closed ? 0.5 : 0.0,
+                      duration: const Duration(milliseconds: 200),
+                      curve: Curves.easeOut,
+                      child: Icon(
+                        Icons.keyboard_arrow_up_rounded,
+                        color: ink,
+                        size: 21,
+                      ),
                     ),
                   ],
                 ),
               ),
             ),
           ),
-          if (!closed)
-            for (final (i, p) in entries.indexed) ...[
-              if (i > 0) const Divider(height: 1, indent: 16, endIndent: 16),
-              _buildProjectCard(context, p),
-            ],
+          AnimatedSize(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: closed
+                ? const SizedBox.shrink()
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Divider(height: 1, color: border),
+                      for (final (i, p) in entries.indexed) ...[
+                        if (i > 0)
+                          Divider(
+                            height: 1,
+                            indent: 14,
+                            endIndent: 14,
+                            color: border,
+                          ),
+                        _buildProjectCard(context, p),
+                      ],
+                    ],
+                  ),
+          ),
         ],
       ),
     );
@@ -315,6 +396,12 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
       'quarter' => '本季度',
       _ => '本周',
     };
+    final allCollapsed =
+        groups != null &&
+        groups.isNotEmpty &&
+        groups.keys.every(_collapsed.contains);
+    final accent = DunesColors.resolve(context, _purple);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -322,6 +409,39 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
           context,
           title: '$periodTag概览',
           icon: Icons.subject_rounded,
+          headerAction: groups != null && groups.isNotEmpty
+              ? TextButton.icon(
+                  style: TextButton.styleFrom(
+                    foregroundColor: accent,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: () => setState(() {
+                    if (allCollapsed) {
+                      _collapsed.clear();
+                    } else {
+                      _collapsed.addAll(groups.keys);
+                    }
+                  }),
+                  icon: Icon(
+                    allCollapsed
+                        ? Icons.unfold_more_rounded
+                        : Icons.unfold_less_rounded,
+                    size: 16,
+                  ),
+                  label: Text(
+                    allCollapsed ? '全部展开' : '全部收起',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                )
+              : null,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -332,20 +452,78 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
                 ),
                 const SizedBox(height: 14),
               ],
-              if (groups != null)
+              if (groups != null && groups.isNotEmpty)
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    for (final area in groups.keys)
-                      ActionChip(
-                        avatar: Icon(
-                          Icons.apartment_rounded,
-                          size: 16,
-                          color: DunesColors.resolve(context, _purple),
+                    for (final entry in groups.entries)
+                      Material(
+                        color: isDark
+                            ? accent.withValues(alpha: 0.14)
+                            : const Color(0xFFF6F3FC),
+                        borderRadius: BorderRadius.circular(999),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(999),
+                          onTap: () => _jump(entry.key),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: accent.withValues(
+                                  alpha: isDark ? 0.30 : 0.16,
+                                ),
+                                width: 0.8,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.apartment_rounded,
+                                  size: 14,
+                                  color: accent,
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  entry.key,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: isDark
+                                        ? Colors.white.withValues(alpha: 0.90)
+                                        : const Color(0xFF2B2540),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 1,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: accent.withValues(
+                                      alpha: isDark ? 0.28 : 0.12,
+                                    ),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    '${entry.value.length}',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: accent,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
-                        label: Text(area),
-                        onPressed: () => _jump(area),
                       ),
                   ],
                 )
@@ -470,7 +648,9 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
     };
 
     return Container(
-      padding: const EdgeInsets.all(12),
+      padding: widget.readOnly
+          ? const EdgeInsets.fromLTRB(16, 14, 16, 14)
+          : const EdgeInsets.all(12),
       decoration: widget.readOnly
           ? null
           : BoxDecoration(
@@ -625,7 +805,12 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
               ),
               Text(
                 '责任人：${c.owner}',
-                style: const TextStyle(fontSize: 11.5, color: Colors.black54),
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: Theme.of(context).brightness == Brightness.dark
+                      ? Colors.white70
+                      : const Color(0xFF5A5570),
+                ),
               ),
             ],
           ),
@@ -638,33 +823,63 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
 
   Widget _formatted(String text, {bool overview = false}) {
     final lines = reportLines(text);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final accent = DunesColors.resolve(context, _purple);
+    final amber = DunesColors.resolve(context, _amber);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         for (final (i, line) in lines.indexed)
-          Padding(
-            padding: EdgeInsets.only(top: i == 0 ? 0 : 9),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (overview || lines.length > 1) ...[
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Text(
-                      overview ? (i + 1).toString().padLeft(2, '0') : '•',
-                      style: TextStyle(
-                        color: accent,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
+          Builder(
+            builder: (_) {
+              final isCoord =
+                  overview &&
+                  (line.contains('需协调') || line.contains('待协调'));
+              final badgeColor = isCoord ? amber : accent;
+              return Padding(
+                padding: EdgeInsets.only(top: i == 0 ? 0 : 10),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (overview || lines.length > 1) ...[
+                      Padding(
+                        padding: EdgeInsets.only(top: overview ? 2 : 5),
+                        child: overview
+                            ? Container(
+                                width: 22,
+                                height: 20,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: badgeColor.withValues(
+                                    alpha: isDark ? 0.24 : 0.10,
+                                  ),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  (i + 1).toString().padLeft(2, '0'),
+                                  style: TextStyle(
+                                    color: badgeColor,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              )
+                            : Container(
+                                width: 5,
+                                height: 5,
+                                decoration: BoxDecoration(
+                                  color: accent.withValues(alpha: 0.7),
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
                       ),
-                    ),
-                  ),
-                  const SizedBox(width: 9),
-                ],
-                Expanded(child: _paragraph(line, overview)),
-              ],
-            ),
+                      const SizedBox(width: 9),
+                    ],
+                    Expanded(child: _paragraph(line, overview)),
+                  ],
+                ),
+              );
+            },
           ),
       ],
     );
@@ -756,11 +971,17 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
     BuildContext context, {
     required String title,
     required IconData icon,
+    Widget? headerAction,
     Widget? trailing,
     required Widget child,
   }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final accent = DunesColors.resolve(context, _purple);
+    final border = isDark
+        ? Colors.white.withValues(alpha: 0.10)
+        : const Color(0xFFE3DDF2);
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: DunesColors.resolve(
           context,
@@ -768,28 +989,38 @@ class _WeeklyHybridSectionState extends State<WeeklyHybridSection> {
           role: DunesColorRole.surface,
         ),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE4E0F3)),
+        border: Border.all(color: border, width: 0.9),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(icon, size: 18, color: _purple),
-              const SizedBox(width: 7),
+              Container(
+                width: 26,
+                height: 26,
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: isDark ? 0.24 : 0.10),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                alignment: Alignment.center,
+                child: Icon(icon, size: 15, color: accent),
+              ),
+              const SizedBox(width: 9),
               Expanded(
                 child: Text(
                   title,
                   style: const TextStyle(
-                    fontSize: 16,
+                    fontSize: 15.5,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
               ),
+              ?headerAction,
             ],
           ),
-          if (trailing != null) ...[const SizedBox(height: 8), trailing],
-          const SizedBox(height: 10),
+          if (trailing != null) ...[const SizedBox(height: 10), trailing],
+          const SizedBox(height: 12),
           child,
         ],
       ),

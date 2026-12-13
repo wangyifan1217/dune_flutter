@@ -1728,127 +1728,48 @@ class DualTreeWeeklyReportShareTile extends StatelessWidget {
       ],
     ];
     final accent = DunesColors.resolve(context, const Color(0xFF5139B8));
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final totalProjects = groups == null
+        ? 0
+        : groups.values.fold<int>(0, (sum, list) => sum + list.length);
+    final cardSurface = DunesColors.resolve(
+      context,
+      Colors.white,
+      role: DunesColorRole.surface,
+    );
+    final cardBorder = isDark
+        ? Colors.white.withValues(alpha: 0.10)
+        : const Color(0xFFE3DDF2);
+    final softTint = isDark
+        ? const Color(0xFF5941C5).withValues(alpha: 0.16)
+        : const Color(0xFFF6F3FC);
+    final subtleInk = isDark
+        ? Colors.white.withValues(alpha: 0.65)
+        : const Color(0xFF6B6580);
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 340),
+      constraints: const BoxConstraints(maxWidth: 348),
       child: Material(
-        color: DunesColors.resolve(
-          context,
-          Colors.white,
-          role: DunesColorRole.surface,
-        ),
+        color: cardSurface,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: BorderSide(
-            color: DunesColors.resolve(
-              context,
-              const Color(0xFFDFDAF2),
-              role: DunesColorRole.border,
-            ),
-          ),
+          borderRadius: BorderRadius.circular(18),
+          side: BorderSide(color: cardBorder, width: 0.9),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: () => Navigator.of(context, rootNavigator: true).push(
             MaterialPageRoute<void>(
               fullscreenDialog: true,
-              builder: (context) => Scaffold(
-                appBar: AppBar(
-                  title: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      if (period.isNotEmpty)
-                        Text(
-                          period,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                    ],
-                  ),
-                  centerTitle: false,
-                  actions: [
-                    if (onForward != null)
-                      IconButton(
-                        tooltip: '转发',
-                        icon: const Icon(Icons.forward_rounded),
-                        onPressed: () {
-                          Navigator.of(context).pop();
-                          onForward?.call();
-                        },
-                      ),
-                  ],
-                  leading: IconButton(
-                    tooltip: '关闭周报',
-                    onPressed: () => Navigator.of(context).pop(),
-                    icon: const Icon(Icons.close),
-                  ),
-                ),
-                body: SafeArea(
-                  top: false,
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
-                    child: Center(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 760),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if (hybrid != null) ...[
-                              WeeklyHybridSection(
-                                report: hybrid,
-                                readOnly: true,
-                              ),
-                              if (textReports.isNotEmpty) ...[
-                                const SizedBox(height: 12),
-                                _CollapsibleRawTextReports(
-                                  reports: textReports,
-                                ),
-                              ],
-                            ] else
-                              DualTreeWeeklyReportCard._reading(
-                                markdown: markdown,
-                                payload: payload,
-                                session: session,
-                              ),
-                            if (session != null) ...[
-                              const SizedBox(height: 14),
-                              FilledButton.icon(
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: const Color(0xFF341D96),
-                                  minimumSize: const Size.fromHeight(46),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(14),
-                                  ),
-                                ),
-                                onPressed: () => _openDrilldown(context),
-                                icon: const Icon(
-                                  Icons.analytics_outlined,
-                                  size: 18,
-                                ),
-                                label: const Text(
-                                  '查看全部任务与评价',
-                                  style: TextStyle(
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
+              builder: (_) => _DualTreeWeeklyReportDetailPage(
+                title: title,
+                period: period,
+                markdown: markdown,
+                payload: payload,
+                hybrid: hybrid,
+                groups: groups,
+                textReports: textReports,
+                session: session,
+                onForward: onForward,
+                onOpenDrilldown: _openDrilldown,
               ),
             ),
           ),
@@ -1858,48 +1779,106 @@ class DualTreeWeeklyReportShareTile extends StatelessWidget {
               Ink(
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
-                    colors: [
-                      accent.withValues(alpha: 0.11),
-                      accent.withValues(alpha: 0.025),
-                    ],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: isDark
+                        ? [
+                            const Color(0xFF5941C5).withValues(alpha: 0.28),
+                            const Color(0xFF5941C5).withValues(alpha: 0.08),
+                          ]
+                        : [
+                            const Color(0xFFEDE8FC),
+                            const Color(0xFFF7F4FE),
+                          ],
                   ),
                 ),
-                padding: const EdgeInsets.all(14),
+                padding: const EdgeInsets.fromLTRB(14, 13, 14, 12),
                 child: Row(
                   children: [
                     Container(
                       width: 38,
                       height: 38,
                       decoration: BoxDecoration(
-                        color: const Color(0xFF5941C5),
+                        gradient: const LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [Color(0xFF6B50E0), Color(0xFF4B32B8)],
+                        ),
                         borderRadius: BorderRadius.circular(11),
+                        boxShadow: [
+                          BoxShadow(
+                            color: const Color(0xFF5941C5)
+                                .withValues(alpha: isDark ? 0.35 : 0.24),
+                            blurRadius: 8,
+                            offset: const Offset(0, 3),
+                          ),
+                        ],
                       ),
                       child: const Icon(
                         Icons.insert_chart_outlined_rounded,
-                        size: 22,
+                        size: 21,
                         color: Colors.white,
                       ),
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 11),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            title,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                              height: 1.3,
-                            ),
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 15.5,
+                                    fontWeight: FontWeight.w700,
+                                    height: 1.25,
+                                  ),
+                                ),
+                              ),
+                              if (totalProjects > 0) ...[
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: cardSurface.withValues(
+                                      alpha: isDark ? 0.22 : 0.85,
+                                    ),
+                                    borderRadius: BorderRadius.circular(999),
+                                    border: Border.all(
+                                      color: accent.withValues(alpha: 0.18),
+                                      width: 0.7,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    '$totalProjects 项',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: accent,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
                           ),
                           if (period.isNotEmpty) ...[
                             const SizedBox(height: 3),
                             Text(
                               period,
-                              style: Theme.of(context).textTheme.bodySmall,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: subtleInk,
+                                fontWeight: FontWeight.w500,
+                              ),
                             ),
                           ],
                         ],
@@ -1912,70 +1891,127 @@ class DualTreeWeeklyReportShareTile extends StatelessWidget {
                   stats.isNotEmpty ||
                   groups?.isNotEmpty == true)
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(15, 12, 15, 12),
+                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       if (preview.isNotEmpty)
-                        Text(
-                          preview,
-                          maxLines: 4,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 14, height: 1.55),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                          decoration: BoxDecoration(
+                            color: softTint,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border(
+                              left: BorderSide(
+                                color: accent.withValues(alpha: 0.55),
+                                width: 2.5,
+                              ),
+                            ),
+                          ),
+                          child: Text(
+                            preview,
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13,
+                              height: 1.5,
+                              color: isDark
+                                  ? Colors.white.withValues(alpha: 0.88)
+                                  : const Color(0xFF2D293E),
+                            ),
+                          ),
                         ),
                       if (groups != null && groups.isNotEmpty) ...[
                         if (preview.isNotEmpty) const SizedBox(height: 10),
-                        for (final group in groups.entries)
+                        for (final (idx, group) in groups.entries.indexed)
                           Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 4),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  Icons.apartment_rounded,
-                                  size: 17,
-                                  color: DunesColors.resolve(
-                                    context,
-                                    const Color(0xFF5139B8),
-                                  ),
+                            padding: EdgeInsets.only(top: idx == 0 ? 0 : 6),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 7,
+                              ),
+                              decoration: BoxDecoration(
+                                color: isDark
+                                    ? Colors.white.withValues(alpha: 0.04)
+                                    : const Color(0xFFFAF9FD),
+                                borderRadius: BorderRadius.circular(9),
+                                border: Border.all(
+                                  color: cardBorder.withValues(alpha: 0.7),
+                                  width: 0.7,
                                 ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    group.key,
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.apartment_rounded,
+                                    size: 15,
+                                    color: accent,
+                                  ),
+                                  const SizedBox(width: 7),
+                                  Expanded(
+                                    child: Text(
+                                      group.key,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 12.8,
+                                        fontWeight: FontWeight.w600,
+                                      ),
                                     ),
                                   ),
-                                ),
-                                Text(
-                                  '${group.value.length} 项',
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                    color: DunesColors.resolve(
-                                      context,
-                                      const Color(0xFF5139B8),
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 1.5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: accent.withValues(
+                                        alpha: isDark ? 0.22 : 0.10,
+                                      ),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      '${group.value.length} 项',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: accent,
+                                      ),
                                     ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                       ],
                       if (stats.isNotEmpty) ...[
                         if (preview.isNotEmpty) const SizedBox(height: 10),
                         Wrap(
-                          spacing: 16,
+                          spacing: 8,
                           runSpacing: 6,
                           children: [
                             for (final stat in stats)
-                              Text(
-                                stat,
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: accent,
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: accent.withValues(
+                                    alpha: isDark ? 0.20 : 0.08,
+                                  ),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  stat,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: accent,
+                                  ),
                                 ),
                               ),
                           ],
@@ -1984,43 +2020,513 @@ class DualTreeWeeklyReportShareTile extends StatelessWidget {
                     ],
                   ),
                 ),
-              const Divider(height: 1, indent: 14, endIndent: 14),
+              Divider(height: 1, color: cardBorder),
               Padding(
-                padding: const EdgeInsets.only(left: 15, right: 6),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 46),
-                  child: Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          '查看详情',
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: accent,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 8,
+                ),
+                child: Row(
+                  children: [
+                    Text(
+                      '查看详情',
+                      style: TextStyle(
+                        fontSize: 12.8,
+                        fontWeight: FontWeight.w700,
+                        color: accent,
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      size: 18,
+                      color: accent,
+                    ),
+                    const Spacer(),
+                    if (onForward != null)
+                      Tooltip(
+                        message: '转发',
+                        child: Material(
+                          color: softTint,
+                          borderRadius: BorderRadius.circular(999),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(999),
+                            onTap: onForward,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 5,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.shortcut_rounded,
+                                    size: 14,
+                                    color: accent,
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    '转发',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: accent,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ),
                         ),
                       ),
-                      Icon(
-                        Icons.chevron_right_rounded,
-                        size: 18,
-                        color: accent,
-                      ),
-                      const Spacer(),
-                      if (onForward != null)
-                        IconButton(
-                          tooltip: '转发',
-                          onPressed: onForward,
-                          icon: Icon(
-                            Icons.forward_rounded,
-                            size: 21,
-                            color: accent,
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 双树周报详情页：
+/// - 顶部吸顶部门导航条（App 端可横向滚动，点哪个自动展开并跳到哪个）；
+/// - 所有部门默认收起，缩短首屏高度、快速定位目标板块；
+/// - 底部固定轻操作栏（含 SafeArea 适配），随时一键跳转任务与评价。
+class _DualTreeWeeklyReportDetailPage extends StatefulWidget {
+  const _DualTreeWeeklyReportDetailPage({
+    required this.title,
+    required this.period,
+    required this.markdown,
+    required this.payload,
+    required this.hybrid,
+    required this.groups,
+    required this.textReports,
+    required this.session,
+    required this.onForward,
+    required this.onOpenDrilldown,
+  });
+
+  final String title;
+  final String period;
+  final String markdown;
+  final Map<String, dynamic>? payload;
+  final WeeklyHybridReportModel? hybrid;
+  final Map<String, List<WeeklyHybridProjectModel>>? groups;
+  final List<WeeklyTextReportModel> textReports;
+  final AuthSession? session;
+  final VoidCallback? onForward;
+  final void Function(BuildContext context) onOpenDrilldown;
+
+  @override
+  State<_DualTreeWeeklyReportDetailPage> createState() =>
+      _DualTreeWeeklyReportDetailPageState();
+}
+
+class _DualTreeWeeklyReportDetailPageState
+    extends State<_DualTreeWeeklyReportDetailPage> {
+  final ScrollController _scrollCtrl = ScrollController();
+  final GlobalKey<WeeklyHybridSectionState> _hybridKey =
+      GlobalKey<WeeklyHybridSectionState>();
+  final GlobalKey _rawReportsKey = GlobalKey();
+  String _activeNav = 'overview';
+
+  @override
+  void dispose() {
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  void _scrollToTop() {
+    setState(() => _activeNav = 'overview');
+    if (!_scrollCtrl.hasClients) return;
+    _scrollCtrl.animateTo(
+      0,
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOut,
+    );
+  }
+
+  void _jumpToDepartment(String area) {
+    setState(() => _activeNav = area);
+    _hybridKey.currentState?.jumpToDepartment(area);
+  }
+
+  void _jumpToRawReports() {
+    setState(() => _activeNav = 'raw');
+    final target = _rawReportsKey.currentContext;
+    if (target != null) {
+      Scrollable.ensureVisible(
+        target,
+        alignment: 0.04,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOut,
+      );
+    }
+  }
+
+  String _shortDeptLabel(String full) {
+    final parts = full.split(RegExp(r'\s*[·・/]\s*'));
+    if (parts.length >= 2 && parts.last.trim().isNotEmpty) {
+      return parts.last.trim();
+    }
+    return full.trim();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final accent = DunesColors.resolve(context, const Color(0xFF5139B8));
+    final detailBg = isDark ? const Color(0xFF12101A) : const Color(0xFFF5F3FA);
+    final cardSurface = DunesColors.resolve(
+      context,
+      Colors.white,
+      role: DunesColorRole.surface,
+    );
+    final cardBorder = isDark
+        ? Colors.white.withValues(alpha: 0.10)
+        : const Color(0xFFE3DDF2);
+    final softTint = isDark
+        ? const Color(0xFF5941C5).withValues(alpha: 0.16)
+        : const Color(0xFFF6F3FC);
+    final subtleInk = isDark
+        ? Colors.white.withValues(alpha: 0.65)
+        : const Color(0xFF6B6580);
+
+    final groups = widget.groups;
+    final hasDeptNav =
+        widget.hybrid != null && groups != null && groups.isNotEmpty;
+    final totalProjects = groups == null
+        ? 0
+        : groups.values.fold<int>(0, (sum, list) => sum + list.length);
+    final isWide = MediaQuery.sizeOf(context).width >= 600;
+
+    return Scaffold(
+      backgroundColor: detailBg,
+      appBar: AppBar(
+        backgroundColor: cardSurface,
+        surfaceTintColor: Colors.transparent,
+        scrolledUnderElevation: 0,
+        elevation: 0,
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(1),
+          child: Divider(height: 1, color: cardBorder),
+        ),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              widget.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 16.5,
+                fontWeight: FontWeight.w700,
+                height: 1.25,
+              ),
+            ),
+            if (widget.period.isNotEmpty) ...[
+              const SizedBox(height: 2),
+              Text(
+                widget.period,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: subtleInk,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
+          ],
+        ),
+        centerTitle: false,
+        actions: [
+          if (widget.onForward != null)
+            Padding(
+              padding: const EdgeInsets.only(right: 10),
+              child: TextButton.icon(
+                onPressed: () {
+                  Navigator.of(context).pop();
+                  widget.onForward?.call();
+                },
+                style: TextButton.styleFrom(
+                  foregroundColor: accent,
+                  backgroundColor: softTint,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+                icon: const Icon(Icons.shortcut_rounded, size: 17),
+                label: const Text(
+                  '转发',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+        ],
+        leading: IconButton(
+          tooltip: '关闭周报',
+          onPressed: () => Navigator.of(context).pop(),
+          icon: const Icon(Icons.close_rounded, size: 22),
+        ),
+      ),
+      body: Column(
+        children: [
+          if (hasDeptNav)
+            Container(
+              width: double.infinity,
+              decoration: BoxDecoration(
+                color: cardSurface,
+                border: Border(
+                  bottom: BorderSide(color: cardBorder, width: 0.8),
+                ),
+              ),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 780),
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: isWide ? 16 : 12,
+                      vertical: 8,
+                    ),
+                    child: Row(
+                      children: [
+                        _DetailNavChip(
+                          label: '概览',
+                          selected: _activeNav == 'overview',
+                          accent: accent,
+                          isDark: isDark,
+                          onTap: _scrollToTop,
+                        ),
+                        for (final entry in groups.entries) ...[
+                          const SizedBox(width: 8),
+                          _DetailNavChip(
+                            label: _shortDeptLabel(entry.key),
+                            count: entry.value.length,
+                            selected: _activeNav == entry.key,
+                            accent: accent,
+                            isDark: isDark,
+                            onTap: () => _jumpToDepartment(entry.key),
                           ),
+                        ],
+                        if (widget.textReports.isNotEmpty) ...[
+                          const SizedBox(width: 8),
+                          _DetailNavChip(
+                            label: '原始周报',
+                            count: widget.textReports.length,
+                            selected: _activeNav == 'raw',
+                            accent: accent,
+                            isDark: isDark,
+                            onTap: _jumpToRawReports,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          Expanded(
+            child: SingleChildScrollView(
+              controller: _scrollCtrl,
+              padding: EdgeInsets.fromLTRB(
+                isWide ? 16 : 12,
+                12,
+                isWide ? 16 : 12,
+                widget.session != null ? 20 : 28,
+              ),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 780),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (widget.hybrid != null) ...[
+                        WeeklyHybridSection(
+                          key: _hybridKey,
+                          report: widget.hybrid!,
+                          readOnly: true,
+                          initiallyCollapseDepartments: true,
+                        ),
+                        if (widget.textReports.isNotEmpty) ...[
+                          const SizedBox(height: 14),
+                          KeyedSubtree(
+                            key: _rawReportsKey,
+                            child: _CollapsibleRawTextReports(
+                              reports: widget.textReports,
+                            ),
+                          ),
+                        ],
+                      ] else
+                        DualTreeWeeklyReportCard._reading(
+                          markdown: widget.markdown,
+                          payload: widget.payload,
+                          session: widget.session,
                         ),
                     ],
                   ),
                 ),
               ),
+            ),
+          ),
+        ],
+      ),
+      bottomNavigationBar: widget.session == null
+          ? null
+          : Container(
+              decoration: BoxDecoration(
+                color: cardSurface,
+                border: Border(
+                  top: BorderSide(color: cardBorder, width: 0.8),
+                ),
+              ),
+              child: SafeArea(
+                top: false,
+                child: Center(
+                  heightFactor: 1,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 780),
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        isWide ? 16 : 12,
+                        10,
+                        isWide ? 16 : 12,
+                        10,
+                      ),
+                      child: Row(
+                        children: [
+                          if (hasDeptNav) ...[
+                            Expanded(
+                              child: Text(
+                                '${groups.length} 个部门 · $totalProjects 项',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: subtleInk,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                          ] else
+                            const Spacer(),
+                          FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF472EB3),
+                              foregroundColor: Colors.white,
+                              minimumSize: Size(isWide ? 180 : 148, 42),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            onPressed: () => widget.onOpenDrilldown(context),
+                            icon: const Icon(
+                              Icons.analytics_outlined,
+                              size: 17,
+                            ),
+                            label: Text(
+                              isWide ? '查看全部任务与评价' : '任务与评价',
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+    );
+  }
+}
+
+class _DetailNavChip extends StatelessWidget {
+  const _DetailNavChip({
+    required this.label,
+    required this.selected,
+    required this.accent,
+    required this.isDark,
+    required this.onTap,
+    this.count,
+  });
+
+  final String label;
+  final int? count;
+  final bool selected;
+  final Color accent;
+  final bool isDark;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = selected
+        ? accent
+        : (isDark
+              ? Colors.white.withValues(alpha: 0.06)
+              : const Color(0xFFF5F2FC));
+    final fg = selected
+        ? Colors.white
+        : (isDark ? Colors.white.withValues(alpha: 0.85) : const Color(0xFF332C4D));
+    return Material(
+      color: bg,
+      borderRadius: BorderRadius.circular(999),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                  color: fg,
+                ),
+              ),
+              if (count != null) ...[
+                const SizedBox(width: 5),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 5.5,
+                    vertical: 1,
+                  ),
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? Colors.white.withValues(alpha: 0.24)
+                        : accent.withValues(alpha: isDark ? 0.24 : 0.11),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '$count',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: selected ? Colors.white : accent,
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),

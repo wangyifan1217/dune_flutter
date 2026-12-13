@@ -319,12 +319,30 @@ class _DesktopHomePageState extends State<DesktopHomePage> {
                           // Keep the same subtree across resizing and tab changes.
                           child: ClipRect(
                             key: const ValueKey('desktopWorkspaceFrame'),
-                            child: IndexedStack(
-                              index: _activeTab.index,
-                              children: [
-                                for (final tab in DesktopTab.values)
-                                  _buildTab(tab),
-                              ],
+                            child: TweenAnimationBuilder<double>(
+                              key: ValueKey<DesktopTab>(_activeTab),
+                              tween: Tween<double>(
+                                begin: MediaQuery.disableAnimationsOf(context)
+                                    ? 1.0
+                                    : 0.0,
+                                end: 1.0,
+                              ),
+                              duration: const Duration(milliseconds: 220),
+                              curve: Curves.easeOutCubic,
+                              builder: (context, t, child) => Opacity(
+                                opacity: 0.35 + (0.65 * t),
+                                child: Transform.translate(
+                                  offset: Offset(0, (1.0 - t) * 8.0),
+                                  child: child,
+                                ),
+                              ),
+                              child: IndexedStack(
+                                index: _activeTab.index,
+                                children: [
+                                  for (final tab in DesktopTab.values)
+                                    _buildTab(tab),
+                                ],
+                              ),
                             ),
                           ),
                         ),

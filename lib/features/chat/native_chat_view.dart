@@ -59,6 +59,7 @@ import '../profile/work_profile_chat_share.dart';
 import '../kpi/kpi_score_summary_card.dart';
 import '../hr_performance/hr_performance_chat_card.dart';
 import '../kpi/kpi_summary_person_sheet.dart';
+import '../ai_workspace/turtle_im_share_card.dart';
 import '../robots/dunes_weekly_report_card.dart';
 import '../weekly_report/dual_tree_weekly_report_card.dart';
 import '../robots/robot_markdown.dart';
@@ -783,6 +784,7 @@ class _NativeChatViewState extends State<NativeChatView>
   final ConversationRealtimeDedup _realtimeDedup = ConversationRealtimeDedup();
   final ImagePicker _imagePicker = ImagePicker();
   final TextEditingController _inputController = TextEditingController();
+  int? _turtleEntryNewest;
   late int _turtleEntryUnreadCount = widget.conversationHint?.unreadCount ?? 0;
   final FocusNode _inputFocusNode = FocusNode();
   final ScrollController _scrollController = ScrollController();
@@ -1344,6 +1346,7 @@ class _NativeChatViewState extends State<NativeChatView>
         _lastMarkedReadNewestId = 0;
         // 进会话立刻用列表未读数种子，避免后续 silent/缓存加载漏捕获。
         _sessionUnreadCount = hintUnread;
+        _turtleEntryUnreadCount=hintUnread; _turtleEntryNewest=null;
         _firstUnreadMessageId = 0;
         _unreadJumpDismissed = false;
         _unreadMessageVisible = false;
@@ -3739,6 +3742,10 @@ class _NativeChatViewState extends State<NativeChatView>
         ? (widget.conversationHint?.unreadCount ?? 0)
         : 0;
     final unread = math.max(conv.unreadCount, hintUnread);
+    if(unread>0&&messages.isNotEmpty&&_turtleEntryNewest==null){
+      _turtleEntryUnreadCount=unread;
+      _turtleEntryNewest=messages.map((m)=>m.id).reduce((a,b)=>a>b?a:b);
+    }
     if (unread <= 0 || messages.isEmpty) {
       // 勿把已展示的会话内未读角标清掉（进会话后服务端/列表可能已把 unreadCount 置 0）。
       if (_sessionUnreadCount > 0 && _firstUnreadMessageId > 0) return;
@@ -6266,7 +6273,7 @@ class _NativeChatViewState extends State<NativeChatView>
           label: '引用',
           icon: Icons.format_quote_outlined,
         ),
-        if (widget.session.effectiveTurtleAccess)
+        if (kEnableTurtleQuickAsk && widget.session.effectiveTurtleAccess)
           const _MessageQuickAction(
             id: 'ask_turtle',
             label: '问 Turtle',
@@ -6378,7 +6385,7 @@ class _NativeChatViewState extends State<NativeChatView>
           context,
           TurtleContextRequest(
             source: 'im',
-            title: '消息助手 · ${m.senderName}',
+            objectKey:'${conv?.id}:${m.id}',title: '消息助手 · ${m.senderName}',
             prompt:
                 '【沙丘 IM 单条消息上下文】\n会话：$convTitle${conv != null ? ' (#${conv.id})' : ''}\n发送人：${m.senderName}\n消息内容：\n$msgText\n\n请帮我：1）快速提炼这条消息的核心诉求；2）如涉及具体待办，调用 dunes_task_create_draft 生成千机任务确认卡片；3）给出一版简明得体的回复（我可以直接点击「回填沙丘」填入当前聊天框）。',
             onFillBack: (reply) {
@@ -6719,6 +6726,7 @@ class _NativeChatViewState extends State<NativeChatView>
         _replySlaTicker = null;
         return;
       }
+      if (windowsTrayIsWindowObscured()) return;
       final nextTarget = _replySlaJumpTargetId;
       final targetChanged = nextTarget != _replySlaTrackedJumpTarget;
       setState(() {
@@ -9019,6 +9027,7 @@ class _NativeChatViewState extends State<NativeChatView>
         builder: (routeCtx) => NativeDocsPage(
           session: widget.session,
           onBack: () => Navigator.of(routeCtx).pop(),
+          targetConversationId: conv.id,
           sendToChatLabel: '发到当前会话',
           onSendToChat: (share) async {
             await _service.sendText(
@@ -10465,6 +10474,16 @@ class _NativeChatViewState extends State<NativeChatView>
     }
     if(isHrPerformancePayload(m.payload)){
       return Align(alignment:mine?Alignment.centerRight:Alignment.centerLeft,child:HrPerformanceChatCard(payload:m.payload!,session:widget.session));
+    }
+    if (isTurtleImCardPayload(m.payload)) {
+      return Align(
+        alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+        child: TurtleImShareCard(
+          markdown: m.bodyText,
+          payload: m.payload,
+          mine: mine,
+        ),
+      );
     }
     if (isDualTreeWeeklyReportPayload(m.payload)) {
       return Align(
@@ -11980,21 +11999,6 @@ class _NativeChatViewState extends State<NativeChatView>
                                     )
                                   : null,
                               actions: [
-                                // 智能总结：私聊 / 群聊头部均保留
-                                if (widget.onOpenAiSummary != null)
-                                  IconButton(
-                                    tooltip: '智能分析',
-                                    onPressed: () =>
-                                        widget.onOpenAiSummary!(conv.id),
-                                    icon: Icon(
-                                      Icons.auto_awesome_rounded,
-                                      size: 20,
-                                      color: DunesColors.resolveNullable(
-                                        context,
-                                        Color(0xFF7B5CD8),
-                                      ),
-                                    ),
-                                  ),
                                 Padding(
                                   padding: const EdgeInsets.only(right: 4),
                                   child: TurtleAskButton(
@@ -12038,7 +12042,7 @@ class _NativeChatViewState extends State<NativeChatView>
                                         context,
                                         TurtleContextRequest(
                                           source: 'im',
-                                          title: 'IM 助手 · $title',
+                                          objectKey:'chat:${conv.id}',title: 'IM 助手 · $title',
                                           prompt: buf.toString(),
                                           onFillBack: (reply) {
                                             if (!mounted) return;
@@ -12083,35 +12087,18 @@ class _NativeChatViewState extends State<NativeChatView>
                               !widget.session.isExternalUser)
                             TurtleNudgeStrip(
                               message:
-                                  '本群有 ${_turtleEntryUnreadCount >= conv.unreadCount ? _turtleEntryUnreadCount : conv.unreadCount} 条未读，10 秒帮你划重点？',
-                              actionLabel: '10秒总结',
+                                  '本群有 ${_turtleEntryUnreadCount >= conv.unreadCount ? _turtleEntryUnreadCount : conv.unreadCount} 条未读，帮你划重点？',
+                              actionLabel: '总结未读',
                               onAction: () {
-                                final recent = _messages
-                                    .where((m) => m.bodyText.trim().isNotEmpty)
-                                    .toList();
-                                final tail = recent.length > 25
-                                    ? recent.sublist(recent.length - 25)
-                                    : recent;
-                                final buf = StringBuffer()
-                                  ..writeln('【沙丘 IM 群聊未读速览】')
-                                  ..writeln('群名：$title (#${conv.id})')
-                                  ..writeln('未读数：${conv.unreadCount} 条');
-                                if (tail.isNotEmpty) {
-                                  buf.writeln('近期消息：');
-                                  for (final m in tail) {
-                                    final t = m.bodyText.replaceAll('\n', ' ').trim();
-                                    buf.writeln('- ${m.senderName}: ${t.length > 120 ? '${t.substring(0, 120)}…' : t}');
-                                  }
-                                }
-                                buf.writeln(
-                                  '\n请用 3–5 条精简要点帮我总结本群讨论的核心结论、与我相关的事项和待办；如有明确待办可调用 dunes_task_batch_create_draft。',
-                                );
+                                final unread=math.max(_turtleEntryUnreadCount,conv.unreadCount);
                                 TurtleBridge.instance.ask(
                                   context,
                                   TurtleContextRequest(
                                     source: 'im',
                                     title: '群聊总结 · $title',
-                                    prompt: buf.toString(),
+                                    objectKey:'unread:${conv.id}',autoSend:true,
+                                    unreadContext: (conversationId: conv.id, unread: unread, until: _turtleEntryNewest),
+                                    prompt: '总结当前群聊的未读消息',
                                     onFillBack: (reply) {
                                       if (!mounted) return;
                                       _inputController.value = TextEditingValue(

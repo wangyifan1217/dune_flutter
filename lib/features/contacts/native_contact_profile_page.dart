@@ -28,6 +28,7 @@ class NativeContactProfilePage extends StatefulWidget {
     required this.onOpenPrivateChat,
     this.conversationId,
     this.onOpenSearch,
+    this.onOpenAiSummary,
     this.onOpenContactSearch,
     this.onChatSettingsChanged,
     this.onCreateGroupWithContact,
@@ -41,6 +42,7 @@ class NativeContactProfilePage extends StatefulWidget {
   /// 已知私聊编号，用于免打扰、置顶及兼容已有搜索回调。
   final int? conversationId;
   final ValueChanged<int>? onOpenSearch;
+  final ValueChanged<int>? onOpenAiSummary;
 
   /// Resolve an existing private conversation when opened without chat context.
   final Future<void> Function(NativeContact contact)? onOpenContactSearch;
@@ -430,6 +432,15 @@ class _NativeContactProfilePageState extends State<NativeContactProfilePage> {
               : const GroupInfoChevron(),
           onTap: _openingSearch ? null : _openSearch,
         ),
+        if (widget.onOpenAiSummary != null &&
+            widget.conversationId != null &&
+            widget.conversationId! > 0)
+          GroupInfoRow(
+            icon: Icons.auto_awesome_rounded,
+            title: '智能总结',
+            trailing: const GroupInfoChevron(),
+            onTap: () => widget.onOpenAiSummary!(widget.conversationId!),
+          ),
       ],
       if (!isSelf)
         _ProfileMessageAction(onTap: () => widget.onOpenPrivateChat(c.userId)),

@@ -699,10 +699,10 @@ class _NativeXflowSubmissionPageState extends State<NativeXflowSubmissionPage> {
                           buf.writeln('表单字段：');
                           var count = 0;
                           for (final e in detail.formData.entries) {
-                            if (count >= 18) break;
+                            if (count >= 60) {buf.writeln('仅展示前 60 个非空字段，请注明资料不完整。');break;}
                             final val = '${e.value ?? ''}'.trim();
                             if (val.isEmpty) continue;
-                            buf.writeln('- ${e.key}: ${val.length > 160 ? '${val.substring(0, 160)}…' : val}');
+                            buf.writeln('- ${e.key}: ${val.length > 380 ? '${val.substring(0, 380)}…（节选）' : val}');
                             count++;
                           }
                         }
@@ -712,7 +712,7 @@ class _NativeXflowSubmissionPageState extends State<NativeXflowSubmissionPage> {
                         TurtleBridge.instance.ask(
                           context,
                           TurtleContextRequest(
-                            source: 'approval',
+                            source: 'approval',objectKey:'${widget.businessId}:${detail.id}',autoSend:true,
                             title: '审批辅审 · $formTitle',
                             prompt: buf.toString(),
                           ),
@@ -741,11 +741,11 @@ class _NativeXflowSubmissionPageState extends State<NativeXflowSubmissionPage> {
                     buf.writeln('表单字段：');
                     var count = 0;
                     for (final e in detail.formData.entries) {
-                      if (count >= 18) break;
+                      if (count >= 60) {buf.writeln('仅展示前 60 个非空字段，请注明资料不完整。');break;}
                       final val = '${e.value ?? ''}'.trim();
                       if (val.isEmpty) continue;
                       buf.writeln(
-                        '- ${e.key}: ${val.length > 160 ? '${val.substring(0, 160)}…' : val}',
+                        '- ${e.key}: ${val.length > 380 ? '${val.substring(0, 380)}…（节选）' : val}',
                       );
                       count++;
                     }
@@ -756,7 +756,7 @@ class _NativeXflowSubmissionPageState extends State<NativeXflowSubmissionPage> {
                   TurtleBridge.instance.ask(
                     context,
                     TurtleContextRequest(
-                      source: 'approval',
+                      source: 'approval',objectKey:'${widget.businessId}:${detail.id}',autoSend:true,
                       title: '审批辅审 · $formTitle',
                       prompt: buf.toString(),
                     ),

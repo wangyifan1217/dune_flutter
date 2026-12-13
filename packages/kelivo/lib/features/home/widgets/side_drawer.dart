@@ -1849,6 +1849,24 @@ class _SideDrawerState extends State<SideDrawer> with TickerProviderStateMixin {
       enabledBorder: border,
       focusedBorder: border,
     );
+    final isDarkSearch = Theme.of(context).brightness == Brightness.dark;
+    final searchFill = isDarkSearch ? const Color(0xFF1F1B2E) : Colors.white;
+    final searchBorder = OutlineInputBorder(
+      borderRadius: border.borderRadius,
+      borderSide: BorderSide(
+        color: isDarkSearch
+            ? cs.primary.withValues(alpha: 0.18)
+            : const Color(0xFFE8E2F6),
+        width: 0.85,
+      ),
+    );
+    final searchFocusedBorder = OutlineInputBorder(
+      borderRadius: border.borderRadius,
+      borderSide: BorderSide(
+        color: cs.primary.withValues(alpha: isDarkSearch ? 0.55 : 0.45),
+        width: 1.0,
+      ),
+    );
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2),
       child: AnimatedSwitcher(
@@ -1864,7 +1882,10 @@ class _SideDrawerState extends State<SideDrawer> with TickerProviderStateMixin {
                 decoration: decoration.copyWith(
                   hintText: l10n.sideDrawerSearchAssistantsHint,
                   filled: true,
-                  fillColor: context.appColors.surfaceFill,
+                  fillColor: searchFill,
+                  border: searchBorder,
+                  enabledBorder: searchBorder,
+                  focusedBorder: searchFocusedBorder,
                 ),
                 textAlignVertical: TextAlignVertical.center,
                 style: style,
@@ -1874,7 +1895,7 @@ class _SideDrawerState extends State<SideDrawer> with TickerProviderStateMixin {
                 haptics: false,
                 focusable: true,
                 onTap: _openSearch,
-                baseColor: context.appColors.surfaceFill,
+                baseColor: searchFill,
                 borderRadius: border.borderRadius,
                 child: InputDecorator(
                   decoration: decoration.copyWith(
@@ -1882,6 +1903,9 @@ class _SideDrawerState extends State<SideDrawer> with TickerProviderStateMixin {
                     hintMaxLines: 1,
                     hintStyle: TextStyle(color: Theme.of(context).hintColor),
                     filled: false,
+                    border: searchBorder,
+                    enabledBorder: searchBorder,
+                    focusedBorder: searchFocusedBorder,
                   ),
                   baseStyle: style,
                   textAlignVertical: TextAlignVertical.center,
@@ -3455,27 +3479,46 @@ class _DesktopSidebarTabsState extends State<_DesktopSidebarTabs> {
             return Container(
               key: const ValueKey('desktopSidebarTabsSurface'),
               decoration: BoxDecoration(
-                color: context.appColors.surfaceFill,
-                borderRadius: BorderRadius.circular(16),
+                color: isDark
+                    ? const Color(0xFF1D1A2C)
+                    : const Color(0xFFF2EEFA),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: cs.primary.withValues(alpha: isDark ? 0.16 : 0.08),
+                  width: 0.7,
+                ),
               ),
               child: Stack(
                 children: [
                   // Selection knob
                   AnimatedPositioned(
-                    duration: const Duration(milliseconds: 140),
+                    duration: const Duration(milliseconds: 180),
                     curve: Curves.easeOutCubic,
                     left: pad + (idx == 0 ? 0 : segW),
                     top: pad,
                     bottom: pad,
                     width: segW,
                     child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 140),
+                      duration: const Duration(milliseconds: 180),
                       curve: Curves.easeOutCubic,
                       decoration: BoxDecoration(
-                        color: cs.primary.withValues(
-                          alpha: isDark ? 0.16 : 0.12,
+                        color: isDark ? const Color(0xFF2E2747) : Colors.white,
+                        borderRadius: BorderRadius.circular(11),
+                        border: Border.all(
+                          color: cs.primary.withValues(
+                            alpha: isDark ? 0.28 : 0.12,
+                          ),
+                          width: 0.7,
                         ),
-                        borderRadius: BorderRadius.circular(13),
+                        boxShadow: <BoxShadow>[
+                          BoxShadow(
+                            color: cs.primary.withValues(
+                              alpha: isDark ? 0.22 : 0.10,
+                            ),
+                            blurRadius: 8,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -3625,14 +3668,81 @@ class _DesktopTabViews extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return TabBarView(
       controller: controller,
       physics: const BouncingScrollPhysics(),
       children: [
-        // Assistants — leave as a non-virtualized children dump.
+        // Assistants — with subtle footer hint so single-assistant views stay balanced.
         ListView(
-          padding: const EdgeInsets.fromLTRB(10, 2, 10, 16),
-          children: [buildAssistants()],
+          padding: const EdgeInsets.fromLTRB(10, 6, 10, 16),
+          children: [
+            buildAssistants(),
+            const SizedBox(height: 16),
+            InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => controller.animateTo(
+                1,
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
+              ),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 11,
+                ),
+                decoration: BoxDecoration(
+                  color: isDark
+                      ? const Color(0xFF1F1B30)
+                      : const Color(0xFFF6F3FD),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: cs.primary.withValues(alpha: isDark ? 0.20 : 0.12),
+                    width: 0.7,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.forum_outlined,
+                      size: 15,
+                      color: cs.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '查看全部话题',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: AppFontWeights.semibold,
+                              color: cs.onSurface,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '轻副驾驶对话自动同步至此',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      size: 16,
+                      color: cs.primary.withValues(alpha: 0.8),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ),
         // Topics (conversations) — virtualized list owns scrolling.
         buildConversations(),

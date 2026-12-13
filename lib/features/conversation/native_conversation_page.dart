@@ -1719,6 +1719,7 @@ class _NativeConversationPageState extends State<NativeConversationPage>
         const Duration(milliseconds: 2500),
         (_) {
           if (!mounted || _loading) return;
+          if (windowsTrayIsWindowObscured()) return;
           _load(silent: true);
         },
       );

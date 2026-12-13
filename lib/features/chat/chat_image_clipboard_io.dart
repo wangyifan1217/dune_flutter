@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -17,17 +18,23 @@ Future<void> writeImageFileToClipboard(
       '${dir.path}${Platform.pathSeparator}dunes-chat-copy-${DateTime.now().millisecondsSinceEpoch}-$safeName';
   await File(path).writeAsBytes(imageBytes, flush: true);
   final escaped = path.replaceAll("'", "''");
-  final result = await Process.run('powershell', <String>[
-    '-NoProfile',
-    '-NoLogo',
-    '-NonInteractive',
-    '-Command',
-    "Set-Clipboard -Path '$escaped'",
-  ]);
-  if (result.exitCode != 0) {
-    debugPrint(
-      '[ChatImageClipboard] Set-Clipboard failed: ${result.stderr}',
-    );
+  try {
+    final result = await Process.run('powershell', <String>[
+      '-NoProfile',
+      '-NoLogo',
+      '-NonInteractive',
+      '-Command',
+      "Set-Clipboard -Path '$escaped'",
+    ]).timeout(const Duration(seconds: 6));
+    if (result.exitCode != 0) {
+      debugPrint(
+        '[ChatImageClipboard] Set-Clipboard failed: ${result.stderr}',
+      );
+    }
+  } on TimeoutException {
+    debugPrint('[ChatImageClipboard] Set-Clipboard timed out');
+  } catch (e) {
+    debugPrint('[ChatImageClipboard] Set-Clipboard error: $e');
   }
 }
 

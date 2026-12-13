@@ -3,6 +3,8 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 
 import '../auth/auth_session.dart';
+import '../chat/user_avatar_widget.dart';
+import '../conversation/conversation_service.dart';
 import '../shell/dunes_toast.dart';
 import 'permission_console_service.dart';
 
@@ -33,6 +35,9 @@ class _NativePermissionConsolePageState
     extends State<NativePermissionConsolePage> {
   late final PermissionConsoleService _service = PermissionConsoleService(
     widget.session,
+  );
+  late final ConversationService _avatarService = ConversationService(
+    session: widget.session,
   );
 
   _ConsoleTab _tab = _ConsoleTab.byFeature;
@@ -412,6 +417,10 @@ class _NativePermissionConsolePageState
                                 leading: _UserAvatarCircle(
                                   name: u.nameOrFallback,
                                   size: 34,
+                                  userId: u.id,
+                                  avatarPreset: u.avatarPreset,
+                                  avatarObjectKey: u.avatarObjectKey,
+                                  avatarService: _avatarService,
                                 ),
                                 title: Text(
                                   u.nameOrFallback,
@@ -600,6 +609,10 @@ class _NativePermissionConsolePageState
                           leading: _UserAvatarCircle(
                             name: u.nameOrFallback,
                             size: 34,
+                            userId: u.id,
+                            avatarPreset: u.avatarPreset,
+                            avatarObjectKey: u.avatarObjectKey,
+                            avatarService: _avatarService,
                           ),
                           title: Text(
                             u.nameOrFallback,
@@ -1660,7 +1673,14 @@ class _NativePermissionConsolePageState
                       padding: const EdgeInsets.symmetric(vertical: 8),
                       child: Row(
                         children: [
-                          _UserAvatarCircle(name: u.nameOrFallback, size: 36),
+                          _UserAvatarCircle(
+                            name: u.nameOrFallback,
+                            size: 36,
+                            userId: u.id,
+                            avatarPreset: u.avatarPreset,
+                            avatarObjectKey: u.avatarObjectKey,
+                            avatarService: _avatarService,
+                          ),
                           const SizedBox(width: 10),
                           Expanded(
                             child: Column(
@@ -1866,7 +1886,14 @@ class _NativePermissionConsolePageState
                   ),
                   child: Row(
                     children: [
-                      _UserAvatarCircle(name: u.nameOrFallback, size: 34),
+                      _UserAvatarCircle(
+                        name: u.nameOrFallback,
+                        size: 34,
+                        userId: u.id,
+                        avatarPreset: u.avatarPreset,
+                        avatarObjectKey: u.avatarObjectKey,
+                        avatarService: _avatarService,
+                      ),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Column(
@@ -1963,6 +1990,10 @@ class _NativePermissionConsolePageState
                           _UserAvatarCircle(
                             name: current.nameOrFallback,
                             size: 30,
+                            userId: current.id,
+                            avatarPreset: current.avatarPreset,
+                            avatarObjectKey: current.avatarObjectKey,
+                            avatarService: _avatarService,
                           ),
                         const SizedBox(width: 10),
                         Expanded(
@@ -2073,6 +2104,10 @@ class _NativePermissionConsolePageState
                           leading: _UserAvatarCircle(
                             name: u.nameOrFallback,
                             size: 34,
+                            userId: u.id,
+                            avatarPreset: u.avatarPreset,
+                            avatarObjectKey: u.avatarObjectKey,
+                            avatarService: _avatarService,
                           ),
                           title: Text(u.nameOrFallback),
                           subtitle: Text(
@@ -2124,7 +2159,14 @@ class _NativePermissionConsolePageState
           ),
           child: Row(
             children: [
-              _UserAvatarCircle(name: user.nameOrFallback, size: 42),
+              _UserAvatarCircle(
+                name: user.nameOrFallback,
+                size: 42,
+                userId: user.id,
+                avatarPreset: user.avatarPreset,
+                avatarObjectKey: user.avatarObjectKey,
+                avatarService: _avatarService,
+              ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -2620,14 +2662,38 @@ class _NativePermissionConsolePageState
 }
 
 class _UserAvatarCircle extends StatelessWidget {
-  const _UserAvatarCircle({required this.name, required this.size});
+  const _UserAvatarCircle({
+    required this.name,
+    required this.size,
+    this.userId = 0,
+    this.avatarPreset,
+    this.avatarObjectKey,
+    this.avatarService,
+  });
 
   final String name;
   final double size;
+  final int userId;
+  final String? avatarPreset;
+  final String? avatarObjectKey;
+  final ConversationService? avatarService;
 
   @override
   Widget build(BuildContext context) {
     final trimmed = name.trim();
+    final hasPreset = (avatarPreset ?? '').trim().isNotEmpty;
+    final hasKey = (avatarObjectKey ?? '').trim().isNotEmpty;
+    if (avatarService != null && (hasPreset || hasKey)) {
+      return ImUserAvatar(
+        initial: trimmed.isEmpty ? '?' : trimmed.characters.first,
+        seed: userId > 0 ? userId : trimmed.hashCode,
+        size: size,
+        borderRadius: size * 0.32,
+        avatarPreset: avatarPreset,
+        avatarObjectKey: avatarObjectKey,
+        avatarService: avatarService,
+      );
+    }
     final initial = trimmed.isEmpty
         ? '?'
         : trimmed.characters.take(trimmed.length >= 2 ? 2 : 1).toString();

@@ -71,7 +71,12 @@ class OfficeDocItem {
     this.sizeBytes = 0,
     this.version = 1,
     this.updatedAt,
-    this.canEdit = true,
+    this.canEdit = false,
+    this.canManage = false,
+    this.favorite = false,
+    this.sharedWithMe = false,
+    this.createdBy = 0,
+    this.lastOpened,
   });
 
   final int id;
@@ -82,6 +87,9 @@ class OfficeDocItem {
   final int version;
   final DateTime? updatedAt;
   final bool canEdit;
+  final bool canManage, favorite, sharedWithMe;
+  final int createdBy;
+  final DateTime? lastOpened;
 
   String get ext => officeExtensionOf(name);
   String get category => officeCategoryOf(name);
@@ -106,7 +114,39 @@ class OfficeDocItem {
       version: (json['version'] as num?)?.toInt() ?? 1,
       updatedAt: DateTime.tryParse('${json['updatedAt'] ?? ''}'),
       canEdit: json['canEdit'] == true,
+      canManage: json['canManage'] == true,
+      favorite: json['favorite'] == true,
+      sharedWithMe: json['sharedWithMe'] == true,
+      createdBy: (json['createdBy'] as num?)?.toInt() ?? 0,
+      lastOpened: DateTime.tryParse('${json['lastOpened'] ?? ""}'),
     );
+  }
+}
+
+enum OfficeView {
+  all('全部'),
+  recent('最近打开'),
+  mine('我创建的'),
+  shared('共享给我'),
+  favorites('收藏');
+
+  const OfficeView(this.title);
+  final String title;
+  List<OfficeDocItem> apply(List<OfficeDocItem> items, int uid) {
+    final rows = items
+        .where(
+          (it) => switch (this) {
+            OfficeView.all => true,
+            OfficeView.recent => it.lastOpened != null,
+            OfficeView.mine => it.createdBy == uid,
+            OfficeView.shared => it.sharedWithMe,
+            OfficeView.favorites => it.favorite,
+          },
+        )
+        .toList();
+    if (this == OfficeView.recent)
+      rows.sort((a, b) => b.lastOpened!.compareTo(a.lastOpened!));
+    return rows;
   }
 }
 
@@ -157,6 +197,30 @@ class OfficeDocsService {
 
   final AuthSession session;
   final http.Client _client;
+
+  void close() => _client.close();
+
+  Future<Map<String, dynamic>> manage(
+    int itemId,
+    String action, [
+    Map<String, dynamic>? body,
+  ]) async {
+    final path = '/drive/office/$action?itemId=$itemId';
+    final response =
+        await (body == null
+                ? dunesHttpGet(session, path, client: _client)
+                : dunesHttpPost(
+                    session,
+                    path,
+                    body: jsonEncode(body),
+                    client: _client,
+                  ))
+            .timeout(const Duration(seconds: 15));
+    final payload = _decode(response);
+    if (response.statusCode ~/ 100 != 2 || payload['success'] != true)
+      throw Exception(_message(payload, fallback: '操作未完成，请稍后重试'));
+    return Map<String, dynamic>.from(payload['data'] as Map);
+  }
 
   Future<List<OfficeDocItem>> listOfficeItems({String query = ''}) async {
     var path = '/drive/office/items';
@@ -233,6 +297,15 @@ class OfficeDocsService {
     );
     if (editor.editorUrl.isEmpty || editor.launchHtml.isEmpty) {
       throw Exception('在线编辑器地址为空');
+    }
+    final uri = editor.editorUri;
+    if (uri == null ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        !(uri.scheme == 'https' ||
+            uri.scheme == 'http' &&
+                const {'localhost', '127.0.0.1', '::1'}.contains(uri.host))) {
+      throw Exception('在线编辑器需要安全的 HTTPS 地址，请联系管理员');
     }
     return editor;
   }

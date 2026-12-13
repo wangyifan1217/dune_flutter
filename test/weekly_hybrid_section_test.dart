@@ -106,16 +106,22 @@ void main() {
     expect(find.text('本周概览'), findsOneWidget);
     expect(find.textContaining('待复核'), findsNothing);
     expect(find.text('AI 结构化融合'), findsNothing);
+    // 所有部门默认全收起：项目明细初始不可见
+    expect(find.text('交付验证'), findsNothing);
+    expect(find.text('主流程验证通过'), findsNothing);
+    // 吸顶导航 + 概览胶囊 + 部门卡片头共 3 处「技术中心」
+    expect(find.text('技术中心'), findsNWidgets(3));
+    // 点击吸顶导航条自动展开部门并显示项目明细
+    await tester.tap(find.text('技术中心').first);
+    await tester.pumpAndSettle();
     expect(find.text('交付验证'), findsOneWidget);
     expect(find.text('客户验收'), findsOneWidget);
     expect(find.text('科技进展'), findsOneWidget);
-    expect(find.text('技术中心'), findsNWidgets(2));
+    expect(find.text('主流程验证通过'), findsOneWidget);
+    // 再次点击部门卡片头可收起
     await tester.tap(find.text('技术中心').last);
     await tester.pumpAndSettle();
     expect(find.text('主流程验证通过'), findsNothing);
-    await tester.tap(find.text('技术中心').first);
-    await tester.pumpAndSettle();
-    expect(find.text('主流程验证通过'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.tap(find.byTooltip('关闭周报'));
     await tester.pumpAndSettle();

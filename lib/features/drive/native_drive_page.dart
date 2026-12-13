@@ -728,7 +728,7 @@ class _NativeDrivePageState extends State<NativeDrivePage> {
       TurtleBridge.instance.ask(
         context,
         TurtleContextRequest(
-          source: 'drive',
+          source: 'drive',objectKey:'${item.id}',
           title: '微盘分析 · ${item.name}',
           prompt:
               '【沙丘企业微盘文件上下文】\n所在空间：$spaceName\n文件名：${item.name}\n文件 ID：${item.id}\n\n请先结合企业微盘与知识库检索与「${item.name}」相关的内容，帮我提炼核心要点、关键数据与待办事项；如我需要沉淀总结，可调用 dunes_drive_save_note_draft 生成保存到企业微盘的确认卡片。',

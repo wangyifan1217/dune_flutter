@@ -77,9 +77,19 @@ void windowsTrayReveal() {
   unawaited(WindowsDesktopTray.instance.reveal());
 }
 
+DateTime? _lastWorkingSetTrimAt;
+const Duration _workingSetTrimCooldown = Duration(minutes: 5);
+
 /// 通知 Windows 回收进程闲置物理内存页（与微信/飞书 PC 收进托盘瘦身策略一致）。
+/// 增加冷却时间，避免频繁最小化/恢复时反复换出内存页导致缺页中断卡顿。
 void windowsTrayTrimWorkingSet() {
   if (!Platform.isWindows) return;
+  final now = DateTime.now();
+  if (_lastWorkingSetTrimAt != null &&
+      now.difference(_lastWorkingSetTrimAt!) < _workingSetTrimCooldown) {
+    return;
+  }
+  _lastWorkingSetTrimAt = now;
   try {
     final k32 = DynamicLibrary.open('kernel32.dll');
     final getCurrentProcess = k32.lookupFunction<
@@ -140,6 +150,7 @@ class WindowsDesktopTray with WindowListener, TrayListener {
   Timer? _flashTimer;
   Future<void> _iconChain = Future<void>.value();
   bool _iconBusy = false;
+  int _iconFailureCount = 0;
   String? _lastIconPath;
   String? _desiredIconPath;
   bool _syncFlashQueued = false;
@@ -580,9 +591,19 @@ class WindowsDesktopTray with WindowListener, TrayListener {
             if (_quitting) break;
             if (_lastIconPath == next) break;
             try {
-              await trayManager.setIcon(next);
+              await trayManager
+                  .setIcon(next)
+                  .timeout(const Duration(milliseconds: 500));
               _lastIconPath = next;
+              _iconFailureCount = 0;
             } catch (_) {
+              _iconFailureCount += 1;
+              if (_iconFailureCount >= 3 && _flashing) {
+                _flashTimer?.cancel();
+                _flashTimer = null;
+                _flashing = false;
+                _flashVisible = true;
+              }
               break;
             }
             final latest = _desiredIconPath ?? next;
@@ -613,12 +634,14 @@ class WindowsDesktopTray with WindowListener, TrayListener {
 
   Future<void> _startFlash() async {
     if (_flashing) return;
+    _iconFailureCount = 0;
     _flashing = true;
     _flashVisible = false;
     _flashTimer?.cancel();
     unawaited(_setTrayIcon(_trayIconBlank));
     unawaited(_pushPeekItems());
-    _flashTimer = Timer.periodic(const Duration(milliseconds: 500), (_) {
+    // 放宽至 850ms，降低对 Windows Explorer Shell_NotifyIcon 的同步 IPC 压力。
+    _flashTimer = Timer.periodic(const Duration(milliseconds: 850), (_) {
       if (_iconBusy) return;
       unawaited(_toggleFlashIcon());
     });

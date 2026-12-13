@@ -1,6 +1,11 @@
 import 'dart:ui' show ImageFilter, lerpDouble;
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
+
+bool get _skipPerFrameBlur =>
+    !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
 
 /// App-wide Apple-style "虚化展开 / 虚化收起" (Blur-Expand & Depth Dissolve)
 /// page transition builder.
@@ -95,6 +100,10 @@ class _AnimatedBlurWrapper extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Windows 办公机/核显/RDP 下逐帧全屏模糊易拖慢光栅线程，保留淡入缩放即可。
+    if (_skipPerFrameBlur) {
+      return child;
+    }
     final listenable = secondary == null
         ? primary
         : Listenable.merge(<Listenable>[primary, secondary!]);
@@ -171,24 +180,30 @@ class DunesBlurExpandSwitcher extends StatelessWidget {
               scale: Tween<double>(begin: beginScale, end: 1.0).animate(
                 animation,
               ),
-              child: AnimatedBuilder(
-                animation: animation,
-                child: transitionChild,
-                builder: (context, builtChild) {
-                  final t = animation.value.clamp(0.0, 1.0);
-                  final sigma = lerpDouble(maxBlur, 0.0, t)!.clamp(0.0, 6.5);
-                  final enabled = sigma > 0.2;
-                  return ImageFiltered(
-                    enabled: enabled,
-                    imageFilter: ImageFilter.blur(
-                      sigmaX: enabled ? sigma : 0.01,
-                      sigmaY: enabled ? sigma : 0.01,
-                      tileMode: TileMode.clamp,
+              child: _skipPerFrameBlur
+                  ? transitionChild
+                  : AnimatedBuilder(
+                      animation: animation,
+                      child: transitionChild,
+                      builder: (context, builtChild) {
+                        final t = animation.value.clamp(0.0, 1.0);
+                        final sigma = lerpDouble(
+                          maxBlur,
+                          0.0,
+                          t,
+                        )!.clamp(0.0, 6.5);
+                        final enabled = sigma > 0.2;
+                        return ImageFiltered(
+                          enabled: enabled,
+                          imageFilter: ImageFilter.blur(
+                            sigmaX: enabled ? sigma : 0.01,
+                            sigmaY: enabled ? sigma : 0.01,
+                            tileMode: TileMode.clamp,
+                          ),
+                          child: builtChild!,
+                        );
+                      },
                     ),
-                    child: builtChild!,
-                  );
-                },
-              ),
             ),
           ),
         );

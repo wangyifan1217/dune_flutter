@@ -2340,8 +2340,11 @@ class _ChatMessageWidgetState extends State<ChatMessageWidget> {
                 constraints: BoxConstraints(
                   maxWidth: MediaQuery.sizeOf(context).width * 0.75,
                 ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
+                child: Wrap(
+                  alignment: WrapAlignment.end,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 6,
+                  runSpacing: 2,
                   children: [
                     if (showUserActions) ...[
                       SizedBox(
@@ -2359,7 +2362,6 @@ class _ChatMessageWidgetState extends State<ChatMessageWidget> {
                           ),
                         ),
                       ),
-                      const SizedBox(width: 6),
                       SizedBox(
                         width: 28,
                         height: 28,
@@ -2375,7 +2377,6 @@ class _ChatMessageWidgetState extends State<ChatMessageWidget> {
                           ),
                         ),
                       ),
-                      const SizedBox(width: 6),
                       if (widget.onEdit != null) ...[
                         SizedBox(
                           width: 28,
@@ -2390,7 +2391,6 @@ class _ChatMessageWidgetState extends State<ChatMessageWidget> {
                             ),
                           ),
                         ),
-                        const SizedBox(width: 6),
                       ],
                       SizedBox(
                         width: 28,
@@ -2437,7 +2437,6 @@ class _ChatMessageWidgetState extends State<ChatMessageWidget> {
                       ),
                     ],
                     if (showVersionSwitcher) ...[
-                      if (showUserActions) const SizedBox(width: 6),
                       _BranchSelector(
                         index: widget.versionIndex ?? 0,
                         total: widget.versionCount ?? 1,

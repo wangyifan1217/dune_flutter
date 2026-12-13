@@ -129,8 +129,9 @@ class HomeDesktopScaffold extends StatelessWidget {
       appBar: appBarOverride ?? _buildAppBar(context, cs, topicsOnRight),
       body: body,
     );
-    final layout = Builder(
-      builder: (context) {
+    final layout = LayoutBuilder(
+      builder: (context, constraints) {
+        final isNarrow = compact || constraints.maxWidth < 680;
         final wallpaper =
             ChatFrostedBackdropScope.maybeOf(context)?.backgroundActive ??
             false;
@@ -138,10 +139,10 @@ class HomeDesktopScaffold extends StatelessWidget {
           color: cs.surface.withValues(alpha: wallpaper ? .12 : 1),
           child: chat,
         );
-        final sidebarWidth = compact
+        final sidebarWidth = isNarrow
             ? embeddedSidebarWidth.clamp(
                 0.0,
-                MediaQuery.sizeOf(context).width - 48,
+                (constraints.maxWidth - 48).clamp(0.0, double.infinity),
               )
             : embeddedSidebarWidth;
         return ClipRect(
@@ -151,11 +152,11 @@ class HomeDesktopScaffold extends StatelessWidget {
               Row(
                 children: [
                   AnimatedContainer(
-                    duration: compact || MediaQuery.disableAnimationsOf(context)
+                    duration: isNarrow || MediaQuery.disableAnimationsOf(context)
                         ? Duration.zero
                         : _sidebarAnimDuration,
                     curve: _sidebarAnimCurve,
-                    width: !compact && tabletSidebarOpen ? sidebarWidth : 0,
+                    width: !isNarrow && tabletSidebarOpen ? sidebarWidth : 0,
                   ),
                   Expanded(
                     child: _isDesktop
@@ -173,7 +174,7 @@ class HomeDesktopScaffold extends StatelessWidget {
                   ),
                 ],
               ),
-              if (compact && tabletSidebarOpen)
+              if (isNarrow && tabletSidebarOpen)
                 Positioned.fill(
                   child: ModalBarrier(
                     color: cs.scrim.withValues(alpha: .16),
@@ -205,7 +206,7 @@ class HomeDesktopScaffold extends StatelessWidget {
                   ),
                 ),
               ),
-              if (_isDesktop && !compact)
+              if (_isDesktop && !isNarrow)
                 AnimatedPositioned(
                   duration: MediaQuery.disableAnimationsOf(context)
                       ? Duration.zero
@@ -367,16 +368,22 @@ class HomeDesktopScaffold extends StatelessWidget {
 
       capsule = IosCardPress(
         borderRadius: BorderRadius.circular(20),
-        baseColor: Colors.transparent,
-        pressedBlendStrength: isDark ? 0.18 : 0.12,
+        baseColor: isDark ? const Color(0xFF221D36) : const Color(0xFFF5F1FD),
+        pressedBlendStrength: isDark ? 0.22 : 0.14,
         padding: EdgeInsets.zero,
         onTap: onSelectModel,
         child: AnimatedSize(
           duration: const Duration(milliseconds: 200),
           curve: Curves.easeOutCubic,
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            decoration: BoxDecoration(borderRadius: BorderRadius.circular(14)),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(
+                color: cs.primary.withValues(alpha: isDark ? 0.26 : 0.16),
+                width: 0.8,
+              ),
+            ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -388,14 +395,18 @@ class HomeDesktopScaffold extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 12,
                       height: 1.1,
-                      color: cs.onSurface.withValues(
-                        alpha: isDark ? 0.92 : 0.9,
-                      ),
-                      fontWeight: AppFontWeights.medium,
+                      color: isDark ? const Color(0xFFE7E0FF) : cs.primary,
+                      fontWeight: AppFontWeights.semibold,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
+                ),
+                const SizedBox(width: 3),
+                Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  size: 14,
+                  color: cs.primary.withValues(alpha: 0.78),
                 ),
               ],
             ),

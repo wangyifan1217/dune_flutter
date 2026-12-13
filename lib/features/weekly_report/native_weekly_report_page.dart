@@ -482,6 +482,7 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
     final dark = ImVisualTokens.isDark(context);
     final canvasBg = dark ? const Color(0xFF12121A) : const Color(0xFFF0EDF7);
     final accent = ImVisualTokens.accent(context);
+    final period=_tabIdx==0?_myBundle?.period:_dualTree?.period;
     final periodLabel = _tabIdx == 0
         ? (_myBundle?.period.label ?? '加载中…')
         : (_dualTree?.period.label ?? '加载中…');
@@ -515,17 +516,26 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                 compact: true,
                 tooltip: '带入当前周期周报上下文交给 Turtle 分析',
                 onTap: () {
+                  if(_loading||period==null){showDunesToast(context,'请等待本期数据加载完成');return;}
+                  final material=_tabIdx==0
+                      ? [_summaryCtrl.text,_highlightsCtrl.text,_risksCtrl.text,_nextPlanCtrl.text,
+                          for(final i in _draftItems)'${i.taskTitle}：${i.workDone}；${i.businessOutcome}']
+                      : [if(_hybridReport?.period.startDate==period.startDate)_hybridReport?.markdown??'',
+                          for(final row in _dualTree?.rows??const <WeeklyDualTreeRowModel>[])
+                            '${row.marketSector} ${row.marketTagL1} ${row.outcomes.join("；")} ${row.relatedTechProgress.join("；")}'];
+                  if(material.join().trim().isEmpty){showDunesToast(context,'本期暂无可分析的周报内容');return;}
                   final summaryBuf = StringBuffer()
                     ..writeln('【沙丘双树周报上下文】')
                     ..writeln('周期：$periodLabel')
+                    ..writeln(material.join('\n'))
                     ..writeln(
-                      '\n请帮我梳理本期周报的关键亮点、潜在风险和需要重点跟进的部门/事项；如有明确待办，可调用 dunes_task_create_draft 生成「创建千机任务」确认卡片。',
+                      '\n请帮我梳理本期周报的关键亮点、潜在风险和需要重点跟进的部门/事项。按项目关联科技、业务、经营，注明风险依据，不编造缺失数据。',
                     );
                   TurtleBridge.instance.ask(
                     context,
                     TurtleContextRequest(
                       source: 'weekly_report',
-                      title: '周报深挖 · $periodLabel',
+                      objectKey:'review:$_tabIdx:$_sectorFilter:${period.startDate}:${period.endDate}',autoSend:true,title: '周报深挖 · $periodLabel',
                       prompt: summaryBuf.toString(),
                     ),
                   );
@@ -546,16 +556,19 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
           if (widget.session.effectiveTurtleAccess &&
               !widget.session.isExternalUser)
             TurtleNudgeStrip(
-              message: '不想从零写周报？按本周任务和会议先拟草稿',
+              message: '根据本期任务和会议拟个人汇报草稿',
               actionLabel: '拟草稿',
               onAction: () {
+                if(_loading||period==null){showDunesToast(context,'请等待本期数据加载完成');return;}
                 TurtleBridge.instance.ask(
                   context,
                   TurtleContextRequest(
                     source: 'weekly_report',
-                    title: '拟周报草稿 · $periodLabel',
+                    objectKey:'draft:${period.startDate}:${period.endDate}',autoSend:true,
+                    periodStart:period.startDate,periodEnd:period.endDate,
+                    title: '拟个人汇报 · $periodLabel',
                     prompt:
-                        '请并行调用 dunes_tasks_list(scope="mine") 和 dunes_meetings_list，结合我本期（$periodLabel）的千机任务与会议纪要，帮我按「本周完成 / 推进中 / 风险阻塞 / 下周计划」草拟一份可直接提交的周报。',
+                        '结合我本期（$periodLabel）的千机任务与会议列表，帮我按「本周完成 / 推进中 / 风险阻塞 / 下周计划」草拟一份可直接提交的周报。',
                   ),
                 );
               },

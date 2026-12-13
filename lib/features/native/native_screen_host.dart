@@ -35,6 +35,8 @@ import '../reconciliation/native_reconciliation_assistant_page.dart';
 import '../auth/auth_session.dart';
 import '../ai_workspace/kelivo_host_export.dart';
 import '../ai_workspace/turtle_bridge.dart';
+import '../ai_workspace/turtle_jobs.dart';
+import '../ai_workspace/turtle_job_pill.dart';
 import '../auth/invite_qr_page.dart';
 import '../auth/qr_login_scan_page.dart';
 import '../chat/native_broadcast_page.dart';
@@ -574,6 +576,7 @@ class _NativeScreenHostState extends State<NativeScreenHost>
   void initState() {
     super.initState();
     HrPerformanceNavigation.bind(widget.navigation);
+    TurtleJobs.instance.attach(widget.session);
     TurtleBridge.instance.registerHost(
       onOpenTurtle: ({bool preferDrawer = false}) =>
           _openAiWorkspace(preferDrawer: preferDrawer),
@@ -695,6 +698,14 @@ class _NativeScreenHostState extends State<NativeScreenHost>
   void _handleTpnsNotificationClick(PushNotificationClick event) {
     _closeAiWorkspace();
     final eventType = event.eventType.trim().toLowerCase();
+    if (eventType == 'turtle_job') {
+      final session = widget.session;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(openTurtleNotification(context,session,event.customContent));
+      });
+      WidgetsBinding.instance.scheduleFrame();
+      return;
+    }
     if (event.isDuneAnnouncement) {
       if (widget.session.isExternalUser) {
         _fallbackToConversationListFromTpns();
@@ -875,7 +886,16 @@ class _NativeScreenHostState extends State<NativeScreenHost>
   }
 
   @override
+  void didUpdateWidget(covariant NativeScreenHost oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.session != widget.session) {
+      TurtleJobs.instance.attach(widget.session);
+    }
+  }
+
+  @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) TurtleJobs.instance.attach(widget.session);
     print('[Badge] lifecycle=$state activelyInChat=$_userActivelyInChat');
     UsageAnalytics.instance.onLifecycle(
       foreground: state == AppLifecycleState.resumed,
@@ -911,6 +931,11 @@ class _NativeScreenHostState extends State<NativeScreenHost>
         _userActivelyInChat = false;
       }
       _syncActiveViewReport();
+      if (state == AppLifecycleState.paused ||
+          state == AppLifecycleState.hidden) {
+        // 仅在真正切后台时释放解码位图缓存（排除 inactive，避免下拉通知栏误清）。
+        PaintingBinding.instance.imageCache.clear();
+      }
     } else if (state == AppLifecycleState.resumed) {
       unawaited(MeetingUploadCoordinator.instance.resumePending());
       // 与托盘 inactive→active 对齐：恢复时补拉当前会话最新消息。
@@ -926,6 +951,7 @@ class _NativeScreenHostState extends State<NativeScreenHost>
 
   @override
   void dispose() {
+    TurtleJobs.instance.detach();
     TurtleBridge.instance.unregisterHost();
     WidgetsBinding.instance.removeObserver(this);
     setWindowsTrayOnInactiveChanged(null);
@@ -2266,15 +2292,36 @@ class _NativeScreenHostState extends State<NativeScreenHost>
   void _handleTurtleDunesUri(Uri uri) {
     if (!mounted) return;
     final host = uri.host.toLowerCase();
-    final segs = uri.pathSegments.where((s) => s.trim().isNotEmpty).toList();
+    final segs = uri.pathSegments
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    final sub = segs.isNotEmpty ? segs.first.toLowerCase() : '';
+
     if (host == 'screen' && segs.isNotEmpty) {
       widget.navigation.go(segs.first.toUpperCase());
-    } else if (host == 'workbench') {
-      widget.navigation.go('W1');
-    } else if (host == 'approval') {
+    } else if (host == 'approval' ||
+        host == 'todo' ||
+        host == 'todos' ||
+        (host == 'workbench' &&
+            (sub == 'approval' || sub == 'approvals' || sub == 'todos'))) {
       widget.navigation.go('B1');
+    } else if (host == 'drive' || (host == 'workbench' && sub == 'drive')) {
+      widget.navigation.go('FD1');
+    } else if (host == 'kb' || (host == 'workbench' && sub == 'kb')) {
+      widget.navigation.go('K1');
+    } else if (host == 'meeting' ||
+        host == 'meetings' ||
+        (host == 'workbench' && (sub == 'meeting' || sub == 'meetings'))) {
+      widget.navigation.go('MM-L');
+    } else if (host == 'proposal' ||
+        host == 'proposals' ||
+        (host == 'workbench' && (sub == 'proposal' || sub == 'proposals'))) {
+      widget.navigation.go('P1');
     } else if (host == 'im') {
       widget.navigation.go('C1');
+    } else if (host == 'workbench' || host == 'tasks' || host == 'task') {
+      widget.navigation.go('W1');
     } else {
       widget.navigation.go('W1');
     }
@@ -5479,6 +5526,7 @@ class _NativeScreenHostState extends State<NativeScreenHost>
           session: widget.session,
           conversationHint: _selectedGroup!,
           onBack: widget.navigation.back,
+          onOpenAiSummary: _onOpenAiSummaryFromChat,
           onOpenSearch: (convId) {
             setState(() {
               _searchConversationId = convId;
@@ -5552,6 +5600,7 @@ class _NativeScreenHostState extends State<NativeScreenHost>
           onBack: widget.navigation.back,
           onOpenPrivateChat: _openPrivateByPeerId,
           conversationId: profileConvId,
+          onOpenAiSummary: _onOpenAiSummaryFromChat,
           onChatSettingsChanged: _onPrivateChatSettingsChanged,
           onCreateGroupWithContact: _startGroupFromContact,
           onOpenContactSearch: _openContactChatSearch,
@@ -5996,6 +6045,12 @@ class _NativeScreenHostState extends State<NativeScreenHost>
         fit: StackFit.expand,
         children: [
           body,
+          if (!_turtleVisible && widget.session.effectiveTurtleAccess && !widget.session.isExternalUser)
+            Positioned(
+              right: 16,
+              bottom: MediaQuery.paddingOf(context).bottom + (_turtleMounted && (_turtleQuickReturnVisible || _turtleWorking) ? 148 : 92),
+              child: TurtleJobPill(session: widget.session),
+            ),
           if (_turtleMounted &&
               !_turtleVisible &&
               (_turtleQuickReturnVisible ||

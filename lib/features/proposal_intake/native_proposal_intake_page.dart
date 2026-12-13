@@ -11774,7 +11774,7 @@ class _ProposalIntakeFormState extends State<ProposalIntakeForm> {
             TurtleBridge.instance.ask(
               context,
               TurtleContextRequest(
-                source: 'proposal',
+                source: 'proposal',objectKey:'${_row.id}',autoSend:true,
                 title: '提案辅审 · $title',
                 prompt:
                     '【沙丘提案上下文】\n提案标题：$title\n提案 ID：${_row.id}\n当前状态：${_row.status}\n\n请调用 dunes_proposal_detail(proposal_id: ${_row.id}) 获取完整报价、成本、毛利与 SLA 状态，并结合沙丘知识库历史同类案例做对标分析：1）标出异常成本项或毛利风险；2）检查是否有超时或待补材料；3）如需压力测试或催办，可切换 grill-me 或生成催办确认卡片。',

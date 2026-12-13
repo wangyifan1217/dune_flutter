@@ -987,7 +987,7 @@ class _ChatInputBarState extends State<ChatInputBar>
         : 0.5296 / SettingsProvider.defaultChatInputBackgroundOpacityLight;
     final targetOpacity = backgroundImageActive
         ? configuredOpacity * backgroundRatio
-        : configuredOpacity;
+        : configuredOpacity.clamp(isDark ? 0.90 : 0.94, 1.0).toDouble();
     final overlayAlpha = isDark ? (backgroundImageActive ? 0.09 : 0.07) : 0.02;
     final overlayTint = isDark
         ? theme.colorScheme.onSurface.withValues(alpha: overlayAlpha)
@@ -4706,22 +4706,45 @@ class _ChatInputBarState extends State<ChatInputBar>
                         borderRadius: BorderRadius.circular(20),
                         child: BackdropFilter(
                           filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-                          child: Container(
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 200),
+                            curve: Curves.easeOutCubic,
                             decoration: BoxDecoration(
                               // Translucent background over blurred content
                               color: inputFillColor,
                               borderRadius: BorderRadius.circular(20),
-                              // Use previous gray border for better contrast on white
                               border: Border.all(
-                                color: isDark
-                                    ? theme.colorScheme.onSurface.withValues(
-                                        alpha: 0.10,
+                                color: (widget.focusNode?.hasFocus ?? false)
+                                    ? theme.colorScheme.primary.withValues(
+                                        alpha: isDark ? 0.52 : 0.42,
                                       )
-                                    : theme.colorScheme.outline.withValues(
-                                        alpha: 0.20,
-                                      ),
-                                width: 1,
+                                    : (isDark
+                                          ? theme.colorScheme.primary
+                                                .withValues(alpha: 0.18)
+                                          : const Color(0xFFE6E0F5)),
+                                width: 0.9,
                               ),
+                              boxShadow: (widget.focusNode?.hasFocus ?? false)
+                                  ? <BoxShadow>[
+                                      BoxShadow(
+                                        color: theme.colorScheme.primary
+                                            .withValues(
+                                              alpha: isDark ? 0.20 : 0.12,
+                                            ),
+                                        blurRadius: 20,
+                                        offset: const Offset(0, 6),
+                                      ),
+                                    ]
+                                  : isDark
+                                  ? null
+                                  : <BoxShadow>[
+                                      BoxShadow(
+                                        color: const Color(0xFF2B1B5E)
+                                            .withValues(alpha: 0.05),
+                                        blurRadius: 16,
+                                        offset: const Offset(0, 4),
+                                      ),
+                                    ],
                             ),
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
@@ -5109,8 +5132,15 @@ class _ChatInputBarState extends State<ChatInputBar>
                                                       context,
                                                     ),
                                               ),
-                                              Row(
-                                                children: [
+                                              Flexible(
+                                                child: SingleChildScrollView(
+                                                  scrollDirection:
+                                                      Axis.horizontal,
+                                                  reverse: true,
+                                                  child: Row(
+                                                    mainAxisSize:
+                                                        MainAxisSize.min,
+                                                    children: [
                                                   if (widget
                                                       .showMoreButton) ...[
                                                     _CompactIconButton(
@@ -5184,27 +5214,29 @@ class _ChatInputBarState extends State<ChatInputBar>
                                                     ),
                                                     const SizedBox(width: 8),
                                                   ],
-                                                  _CompactSendButton(
-                                                    enabled:
-                                                        hasInput &&
-                                                        !_composerLocked &&
-                                                        !_hasUnreadyAttachments,
-                                                    loading:
-                                                        widget.loading &&
-                                                        (!hasInput ||
-                                                            _composerLocked),
-                                                    onSend: _handleSend,
-                                                    onStop: widget.loading
-                                                        ? widget.onStop
-                                                        : null,
-                                                    color: theme
-                                                        .colorScheme
-                                                        .primary,
-                                                    icon: Lucide.ArrowUp,
-                                                    tooltip: widget
-                                                        .sendButtonTooltip,
+                                                    _CompactSendButton(
+                                                      enabled:
+                                                          hasInput &&
+                                                          !_composerLocked &&
+                                                          !_hasUnreadyAttachments,
+                                                      loading:
+                                                          widget.loading &&
+                                                          (!hasInput ||
+                                                              _composerLocked),
+                                                      onSend: _handleSend,
+                                                      onStop: widget.loading
+                                                          ? widget.onStop
+                                                          : null,
+                                                      color: theme
+                                                          .colorScheme
+                                                          .primary,
+                                                      icon: Lucide.ArrowUp,
+                                                      tooltip: widget
+                                                          .sendButtonTooltip,
+                                                    ),
+                                                  ],
                                                   ),
-                                                ],
+                                                ),
                                               ),
                                             ],
                                           ),
@@ -5577,29 +5609,47 @@ class _CompactSendButton extends StatelessWidget {
         ? cs.onPrimary
         : cs.onSurface.withValues(alpha: 0.38);
 
-    final button = Material(
-      color: bg,
-      shape: const CircleBorder(),
-      child: InkWell(
-        customBorder: const CircleBorder(),
-        onTap: loading ? onStop : (enabled ? onSend : null),
-        child: Padding(
-          padding: const EdgeInsets.all(7),
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 200),
-            transitionBuilder: (child, anim) => ScaleTransition(
-              scale: anim,
-              child: FadeTransition(opacity: anim, child: child),
+    final active = enabled || loading;
+    final button = AnimatedContainer(
+      duration: const Duration(milliseconds: 200),
+      curve: Curves.easeOutCubic,
+      decoration: BoxDecoration(
+        color: bg,
+        shape: BoxShape.circle,
+        boxShadow: active
+            ? <BoxShadow>[
+                BoxShadow(
+                  color: color.withValues(alpha: 0.28),
+                  blurRadius: 10,
+                  offset: const Offset(0, 3),
+                ),
+              ]
+            : null,
+      ),
+      child: Material(
+        color: Colors.transparent,
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: loading ? onStop : (enabled ? onSend : null),
+          child: Padding(
+            padding: const EdgeInsets.all(7),
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 200),
+              transitionBuilder: (child, anim) => ScaleTransition(
+                scale: anim,
+                child: FadeTransition(opacity: anim, child: child),
+              ),
+              child: loading
+                  ? SvgPicture.asset(
+                      key: const ValueKey('stop'),
+                      'assets/icons/stop.svg',
+                      width: 18,
+                      height: 18,
+                      colorFilter: ColorFilter.mode(fg, BlendMode.srcIn),
+                    )
+                  : Icon(icon, key: const ValueKey('send'), size: 18, color: fg),
             ),
-            child: loading
-                ? SvgPicture.asset(
-                    key: const ValueKey('stop'),
-                    'assets/icons/stop.svg',
-                    width: 18,
-                    height: 18,
-                    colorFilter: ColorFilter.mode(fg, BlendMode.srcIn),
-                  )
-                : Icon(icon, key: const ValueKey('send'), size: 18, color: fg),
           ),
         ),
       ),

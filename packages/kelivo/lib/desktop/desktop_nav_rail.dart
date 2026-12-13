@@ -321,19 +321,27 @@ class _HoverCircleState extends State<_HoverCircle> {
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: AnimatedContainer(
-        duration: handoffDuration(context, 140),
+        duration: handoffDuration(context, 160),
         curve: handoffCurve,
         width: widget.size,
         height: widget.size,
         decoration: BoxDecoration(
           color: widget.selected
-              ? cs.primary.withValues(
-                  alpha: cs.brightness == Brightness.dark ? .16 : .12,
+              ? cs.primaryContainer.withValues(
+                  alpha: cs.brightness == Brightness.dark ? 0.55 : 0.90,
                 )
               : _hovered || _focused
-              ? cs.primary.withValues(alpha: 0.10)
+              ? cs.primary.withValues(alpha: 0.08)
               : Colors.transparent,
-          shape: BoxShape.circle,
+          borderRadius: BorderRadius.circular(13),
+          border: widget.selected
+              ? Border.all(
+                  color: cs.primary.withValues(
+                    alpha: cs.brightness == Brightness.dark ? 0.36 : 0.20,
+                  ),
+                  width: 0.8,
+                )
+              : null,
         ),
         alignment: Alignment.center,
         child: widget.child,

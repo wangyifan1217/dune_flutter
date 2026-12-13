@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/theme/dunes_theme.dart';
 import '../auth/auth_session.dart';
+import '../qianji/qianji_chat_panel.dart' show QianjiChatScopeGroup;
+import 'dunes_qianji_mcp_engine.dart';
 import 'turtle_bridge.dart';
 import 'turtle_entry_card.dart';
 import 'turtle_inline_chat_sheet.dart';
@@ -14,10 +18,12 @@ class TurtleQuickHubPanel extends StatefulWidget {
     super.key,
     required this.session,
     required this.onSwitchLegacy,
+    this.scopeGroups = const <QianjiChatScopeGroup>[],
   });
 
   final AuthSession session;
   final VoidCallback onSwitchLegacy;
+  final List<QianjiChatScopeGroup> scopeGroups;
 
   @override
   State<TurtleQuickHubPanel> createState() => _TurtleQuickHubPanelState();
@@ -25,13 +31,18 @@ class TurtleQuickHubPanel extends StatefulWidget {
 
 class _TurtleQuickHubPanelState extends State<TurtleQuickHubPanel> {
   final TextEditingController _inputCtrl = TextEditingController();
+  late final DunesQianjiMcpEngine _prefetchEngine = DunesQianjiMcpEngine(
+    originalSession: widget.session,
+  );
   bool _inInlineChat = false;
+  bool _prefetching = false;
   int _chatEpoch = 0;
   String? _initialChatPrompt;
   String? _initialChatTitle;
 
   @override
   void dispose() {
+    _prefetchEngine.close();
     _inputCtrl.dispose();
     super.dispose();
   }
@@ -52,11 +63,58 @@ class _TurtleQuickHubPanelState extends State<TurtleQuickHubPanel> {
     _openInlineChat(title: text, prompt: text);
   }
 
-  void _launchPreset({
+  Future<void> _launchPreset({
     required String title,
     required String prompt,
-  }) {
-    _openInlineChat(title: title, prompt: prompt);
+    List<String> prefetchModules = const <String>[],
+  }) async {
+    if (_prefetching) return;
+    if (prefetchModules.isEmpty) {
+      _openInlineChat(title: title, prompt: prompt);
+      return;
+    }
+    setState(() => _prefetching = true);
+    var enriched = prompt;
+    try {
+      final fetched = await Future.wait<({String module, String data})>(
+        prefetchModules.map((m) async {
+          final text = await _prefetchEngine
+              .fetchModuleSummary(
+                m,
+                args: m == 'work_profile' ? const {'scope': 'mine'} : const {},
+              )
+              .timeout(const Duration(seconds: 4));
+          return (module: m, data: text);
+        }),
+      );
+      final valid = fetched
+          .where(
+            (e) =>
+                e.data.isNotEmpty &&
+                !e.data.startsWith('查询失败') &&
+                !e.data.startsWith('当前账号无权'),
+          )
+          .toList(growable: false);
+      if (valid.isNotEmpty) {
+        final buf = StringBuffer()
+          ..writeln(prompt)
+          ..writeln('\n【已并行预取的最新沙丘实时数据（请直接基于以下数据输出分析，无需重复调用相同查询工具）】');
+        for (final item in valid) {
+          buf
+            ..writeln('\n### 模块：${item.module}')
+            ..writeln(item.data);
+        }
+        enriched = buf.toString();
+      }
+    } catch (_) {
+      // 预取超时或异常时平滑回退到常规工具调用
+    } finally {
+      if (mounted) {
+        setState(() => _prefetching = false);
+      }
+    }
+    if (!mounted) return;
+    _openInlineChat(title: title, prompt: enriched);
   }
 
   @override
@@ -81,77 +139,93 @@ class _TurtleQuickHubPanelState extends State<TurtleQuickHubPanel> {
       VoidCallback onTap,
     })>[
       (
-        icon: Icons.bolt_rounded,
-        color: const Color(0xFF7045B2),
-        title: '过一遍待办审批',
-        subtitle: '按金额与紧急度排序，快速划重点',
-        onTap: () => _launchPreset(
-          title: '待办审批速览',
-          prompt:
-              '请调用 dunes_todos_list 帮我梳理当前所有待办审批，按紧急程度排序并标出需要重点关注的金额或事项，附带 dunes://screen/B1 跳转链接。',
+        icon: Icons.account_balance_wallet_outlined,
+        color: const Color(0xFF7B5CD8),
+        title: '资金流向与月结分析',
+        subtitle: '查询资金流入流出 KPI、趋势与本月月结要点',
+        onTap: () => unawaited(
+          _launchPreset(
+            title: '资金流向与月结分析',
+            prefetchModules: const ['cash_flow', 'monthly_bill'],
+            prompt:
+                '请调用 dunes_qianji_query(module="cash_flow") 和 dunes_qianji_query(module="monthly_bill")，帮我汇总近期资金流向（核心 KPI、主要流入流出）与本月月结账单概况，指出值得重点关注的资金异动或大额项。',
+          ),
         ),
       ),
       (
-        icon: Icons.edit_note_rounded,
-        color: const Color(0xFF2563EB),
-        title: '按本周任务拟周报',
-        subtitle: '自动汇总千机任务与会议纪要成稿',
-        onTap: () => _launchPreset(
-          title: '拟本周周报草稿',
-          prompt:
-              '请并行调用 dunes_tasks_list(scope="mine") 和 dunes_meetings_list，结合我本周的任务与会议，帮我按「本周完成 / 推进中 / 风险阻塞 / 下周计划」草拟一份可直接提交的周报。',
+        icon: Icons.swap_horiz_rounded,
+        color: const Color(0xFF2F8F7E),
+        title: '资金借调与差旅排查',
+        subtitle: '梳理资金借调台账与近期差旅费用汇总',
+        onTap: () => unawaited(
+          _launchPreset(
+            title: '资金借调与差旅排查',
+            prefetchModules: const ['fund_secondments', 'travel_summary'],
+            prompt:
+                '请并行调用 dunes_qianji_query(module="fund_secondments") 和 dunes_qianji_query(module="travel_summary")，梳理当前资金借调主要记录及近期差旅支出汇总，标注需要跟进或核查的异常点。',
+          ),
         ),
       ),
       (
-        icon: Icons.radar_rounded,
+        icon: Icons.badge_outlined,
+        color: const Color(0xFF3B6E96),
+        title: '工作情况与员工画像',
+        subtitle: '查看工作画像指标与沙丘使用热力（默认本人）',
+        onTap: () => unawaited(
+          _launchPreset(
+            title: '工作情况与员工画像',
+            prefetchModules: const ['work_profile', 'app_usage'],
+            prompt:
+                '请调用 dunes_qianji_query(module="work_profile", scope="mine") 和 dunes_qianji_query(module="app_usage")，先帮我梳理我本人的工作情况/画像指标及沙丘活跃使用热力，给出效率与改进建议（如需看团队我再进一步指示）。',
+          ),
+        ),
+      ),
+      (
+        icon: Icons.timer_outlined,
         color: const Color(0xFFDC2626),
-        title: '今日管理雷达',
-        subtitle: '扫清超时提案、逾期任务与未落地会议',
-        onTap: () => _launchPreset(
-          title: '今日管理雷达',
-          prompt:
-              '请帮我生成今天的【沙丘管理雷达简报】：\n'
-              '1. 调用 dunes_todos_list 列出我当前最紧急的待办审批；\n'
-              '2. 调用 dunes_proposals_list 排查近期处于复核/审批中或可能超时的提案；\n'
-              '3. 调用 dunes_tasks_list(scope="team") 排查逾期或高优先级未完成千机任务；\n'
-              '4. 调用 dunes_meetings_list 查看最近 2 场会议是否有未建任务落地的行动项。\n'
-              '最后给出「今天最值得先处理的 3 件事」，附带可点击的 dunes:// 跳转链接。',
+        title: '提案时效与风控督导',
+        subtitle: '排查超时提案、复核卡点与 SLA 评分表现',
+        onTap: () => unawaited(
+          _launchPreset(
+            title: '提案时效与风控督导',
+            prefetchModules: const ['proposal_sla'],
+            prompt:
+                '请调用 dunes_qianji_query(module="proposal_sla") 和 dunes_proposals_list，汇总当前提案时效（SLA）看板数据与可能超时的重点提案，列出最需要优先催办或复核的事项，附带 [打开提案列表](dunes://workbench/proposals) 链接。',
+          ),
         ),
       ),
       (
-        icon: Icons.forum_rounded,
+        icon: Icons.forum_outlined,
         color: const Color(0xFFD97706),
-        title: '帮我把方案聊透',
-        subtitle: '逐条追问风险与边界，输出落地清单',
-        onTap: () => _launchPreset(
-          title: '方案深度追问',
-          prompt:
-              '请使用深度追问与方案压力测试模式（读取 grill-me 技能），先问我准备讨论什么想法、需求或业务方案，然后每次只聚焦 1 个最关键的决策点追问我并给出推荐选项，直到形成可落地的共识决策清单。',
+        title: '会话与知识库督导',
+        subtitle: '统计各部门 AI/IM 会话活跃度与知识库沉淀',
+        onTap: () => unawaited(
+          _launchPreset(
+            title: '会话与知识库督导',
+            prefetchModules: const ['session_supervise', 'kb_supervise'],
+            prompt:
+                '请并行调用 dunes_qianji_query(module="session_supervise") 和 dunes_qianji_query(module="kb_supervise")，按部门汇总 AI/IM 会话督导与知识库沉淀统计，标出表现突出的部门及待提升方向。',
+          ),
         ),
       ),
       (
-        icon: Icons.mic_none_rounded,
-        color: const Color(0xFF0F766E),
-        title: '会议纪要拆任务',
-        subtitle: '提炼行动项并批量建千机任务',
-        onTap: () => _launchPreset(
-          title: '会议纪要拆任务',
-          prompt:
-              '请先调用 dunes_meetings_list 列出我最近的 5 场会议纪要，并帮我找出最近一场有明确行动项的会议，读取详情后调用 dunes_task_batch_create_draft 生成可勾选的批量建千机任务清单。',
-        ),
-      ),
-      (
-        icon: Icons.assignment_outlined,
-        color: const Color(0xFF7C3AED),
-        title: '提案风控与对标',
-        subtitle: '查提案进度、成本毛利与历史案例',
-        onTap: () => _launchPreset(
-          title: '提案风控与对标',
-          prompt:
-              '请调用 dunes_proposals_list 列出我近期相关的提案及状态，标出正在复核、审批中或可能超时的重点提案；我选中其中某条后，再结合沙丘知识库历史案例帮我做成本毛利与风险对标。',
+        icon: Icons.manage_accounts_outlined,
+        color: const Color(0xFF6D28D9),
+        title: '研发账号消耗概览',
+        subtitle: '查看各部门研发账号使用情况与额度消耗',
+        onTap: () => unawaited(
+          _launchPreset(
+            title: '研发账号消耗概览',
+            prefetchModules: const ['cursor_accounts'],
+            prompt:
+                '请调用 dunes_qianji_query(module="cursor_accounts")，按部门汇总研发账号的活跃人数与消耗统计，指出消耗偏高或异常波动的部门与优化建议。',
+          ),
         ),
       ),
     ];
+
+    final isCompact = MediaQuery.sizeOf(context).width < 520;
+    final headerBg = isDark ? const Color(0xFF14131E) : const Color(0xFFFDFCFF);
 
     return Container(
       color: bg,
@@ -159,95 +233,200 @@ class _TurtleQuickHubPanelState extends State<TurtleQuickHubPanel> {
         bottom: false,
         child: Column(
           children: [
-            // 顶部极简导航条
+            // 顶部统一导航条（兼容 PC 宽屏与 App 窄屏）
             Container(
-              padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
+              height: 52,
+              padding: EdgeInsets.symmetric(horizontal: isCompact ? 12 : 16),
               decoration: BoxDecoration(
-                color: surface,
+                color: headerBg,
                 border: Border(bottom: BorderSide(color: border, width: 0.8)),
               ),
               child: Row(
                 children: [
                   Container(
-                    width: 30,
-                    height: 30,
+                    width: 32,
+                    height: 32,
                     decoration: BoxDecoration(
-                      color: isDark ? const Color(0xFF241E3A) : Colors.white,
-                      borderRadius: BorderRadius.circular(9),
+                      color: isDark ? const Color(0xFF211C38) : Colors.white,
+                      borderRadius: BorderRadius.circular(10),
                       border: Border.all(
                         color: DunesColors.brandPurple.withValues(
-                          alpha: isDark ? 0.35 : 0.16,
+                          alpha: isDark ? 0.34 : 0.16,
                         ),
+                        width: 0.8,
                       ),
+                      boxShadow: isDark
+                          ? null
+                          : <BoxShadow>[
+                              BoxShadow(
+                                color: DunesColors.brandPurple.withValues(
+                                  alpha: 0.08,
+                                ),
+                                blurRadius: 8,
+                                offset: const Offset(0, 2),
+                              ),
+                            ],
                     ),
+                    clipBehavior: Clip.antiAlias,
                     alignment: Alignment.center,
                     child: TurtleLogoMark(
-                      width: 24,
-                      height: 24,
+                      width: 26,
+                      height: 26,
                       variant: TurtleLogoVariant.inner,
                       rawOriginal: !isDark,
                       color: isDark ? Colors.white : const Color(0xFF111113),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Turtle 智能助手',
-                    style: TextStyle(
-                      fontSize: 15.5,
-                      fontWeight: FontWeight.w700,
-                      color: ink,
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            '饕 · Turtle',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: isCompact ? 14.5 : 15,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.2,
+                              color: ink,
+                            ),
+                          ),
+                        ),
+                        if (!isCompact) ...[
+                          const SizedBox(width: 7),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: DunesColors.brandPurple.withValues(
+                                alpha: isDark ? 0.22 : 0.09,
+                              ),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: const Text(
+                              '经营与督导分析',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                color: DunesColors.brandPurple,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
-                  const Spacer(),
+                  const SizedBox(width: 8),
                   if (_inInlineChat)
-                    TextButton.icon(
-                      style: TextButton.styleFrom(
-                        foregroundColor: muted,
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      onPressed: () => setState(() => _inInlineChat = false),
-                      icon: const Icon(Icons.arrow_back_rounded, size: 15),
-                      label: const Text(
-                        '快捷指令',
-                        style: TextStyle(fontSize: 12),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(9),
+                      onTap: () => setState(() => _inInlineChat = false),
+                      child: Container(
+                        height: 30,
+                        padding: EdgeInsets.symmetric(
+                          horizontal: isCompact ? 8 : 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.06)
+                              : const Color(0xFFF4F1FA),
+                          borderRadius: BorderRadius.circular(9),
+                          border: Border.all(color: border, width: 0.7),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.arrow_back_rounded,
+                              size: 14,
+                              color: ink.withValues(alpha: 0.8),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              isCompact ? '返回' : '返回首页',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: ink.withValues(alpha: 0.82),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     )
                   else
-                    TextButton.icon(
-                      style: TextButton.styleFrom(
-                        foregroundColor: muted,
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      onPressed: widget.onSwitchLegacy,
-                      icon: const Icon(Icons.grid_view_rounded, size: 15),
-                      label: const Text(
-                        '工具卡片',
-                        style: TextStyle(fontSize: 12),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(9),
+                      onTap: widget.onSwitchLegacy,
+                      child: Container(
+                        height: 30,
+                        padding: EdgeInsets.symmetric(
+                          horizontal: isCompact ? 8 : 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.06)
+                              : const Color(0xFFF4F1FA),
+                          borderRadius: BorderRadius.circular(9),
+                          border: Border.all(color: border, width: 0.7),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.grid_view_rounded,
+                              size: 14,
+                              color: ink.withValues(alpha: 0.8),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              isCompact ? '卡片' : '工具卡片',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: ink.withValues(alpha: 0.82),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  const SizedBox(width: 4),
-                  FilledButton.tonal(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: kTurtleBridgePurple.withValues(
-                        alpha: isDark ? 0.26 : 0.12,
-                      ),
-                      foregroundColor: kTurtleBridgePurple,
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      minimumSize: const Size(0, 30),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                    ),
-                    onPressed: () {
+                  const SizedBox(width: 6),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(9),
+                    onTap: () {
                       TurtleBridge.instance.openFullWorkspace(context);
                     },
-                    child: const Text(
-                      '完整工作区',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
+                    child: Container(
+                      height: 30,
+                      padding: EdgeInsets.symmetric(
+                        horizontal: isCompact ? 9 : 11,
+                      ),
+                      decoration: BoxDecoration(
+                        color: kTurtleBridgePurple.withValues(
+                          alpha: isDark ? 0.24 : 0.10,
+                        ),
+                        borderRadius: BorderRadius.circular(9),
+                        border: Border.all(
+                          color: kTurtleBridgePurple.withValues(
+                            alpha: isDark ? 0.36 : 0.20,
+                          ),
+                          width: 0.8,
+                        ),
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        isCompact ? '工作区' : '完整工作区',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: kTurtleBridgePurple,
+                        ),
                       ),
                     ),
                   ),
@@ -255,36 +434,53 @@ class _TurtleQuickHubPanelState extends State<TurtleQuickHubPanel> {
               ),
             ),
             Expanded(
-              child: _inInlineChat
-                  ? TurtleInlineChatView(
-                      key: ValueKey<int>(_chatEpoch),
-                      session: widget.session,
-                      initialPrompt: _initialChatPrompt,
-                      initialDisplayTitle: _initialChatTitle,
-                    )
-                  : Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 820),
-                  child: ListView(
-                    padding: const EdgeInsets.fromLTRB(16, 22, 16, 36),
-                    children: [
-                      // 问候标题
-                      Text(
-                        greeting,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 19,
-                          fontWeight: FontWeight.w700,
-                          color: ink,
-                          letterSpacing: -0.2,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        '已打通沙丘待办审批、千机任务、会议纪要、提案、微盘与知识库',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 12.5, color: muted),
-                      ),
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                child: _inInlineChat
+                    ? TurtleInlineChatView(
+                        key: ValueKey<String>('qianji_chat_$_chatEpoch'),
+                        session: widget.session,
+                        source: 'qianji',
+                        contextKey: 'qianji_hub',
+                        autoSendInitialPrompt: true,
+                        initialPrompt: _initialChatPrompt,
+                        initialDisplayTitle: _initialChatTitle,
+                      )
+                    : Center(
+                        key: const ValueKey<String>('qianji_home'),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 820),
+                          child: ListView(
+                            padding: EdgeInsets.fromLTRB(
+                              isCompact ? 14 : 18,
+                              isCompact ? 18 : 24,
+                              isCompact ? 14 : 18,
+                              36,
+                            ),
+                            children: [
+                              // 问候标题
+                              Text(
+                                greeting,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: isCompact ? 18 : 20,
+                                  fontWeight: FontWeight.w700,
+                                  color: ink,
+                                  letterSpacing: -0.25,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                '已接入资金流向、月结、资金借调、差旅、员工画像、使用热力、提案时效、督导与研发账号',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  height: 1.45,
+                                  color: muted,
+                                ),
+                              ),
                       const SizedBox(height: 18),
                       // 快捷提问输入框
                       Container(
@@ -320,7 +516,7 @@ class _TurtleQuickHubPanelState extends State<TurtleQuickHubPanel> {
                                 onSubmitted: (_) => _submitCustomPrompt(),
                                 style: TextStyle(fontSize: 14, color: ink),
                                 decoration: InputDecoration(
-                                  hintText: '直接输入问题，如：帮我查一下最近待办审批或某份提案…',
+                                  hintText: '直接提问，如：查一下本月资金流向、近期差旅汇总或提案时效…',
                                   hintStyle: TextStyle(
                                     fontSize: 13.5,
                                     color: muted.withValues(alpha: 0.72),
@@ -378,79 +574,219 @@ class _TurtleQuickHubPanelState extends State<TurtleQuickHubPanel> {
                       LayoutBuilder(
                         builder: (context, constraints) {
                           final cols = constraints.maxWidth >= 640 ? 3 : 2;
-                          final itemWidth =
-                              (constraints.maxWidth - (cols - 1) * 10) / cols;
-                          return Wrap(
-                            spacing: 10,
-                            runSpacing: 10,
+                          final rowCount = (cards.length / cols).ceil();
+                          return Column(
                             children: [
-                              for (final card in cards)
-                                SizedBox(
-                                  width: itemWidth,
-                                  child: InkWell(
-                                    borderRadius: BorderRadius.circular(14),
-                                    onTap: card.onTap,
-                                    child: Container(
-                                      padding: const EdgeInsets.all(13),
-                                      decoration: BoxDecoration(
-                                        color: surface,
-                                        borderRadius: BorderRadius.circular(14),
-                                        border: Border.all(color: border),
-                                      ),
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Container(
-                                            width: 30,
-                                            height: 30,
-                                            decoration: BoxDecoration(
-                                              color: card.color.withValues(
-                                                alpha: 0.12,
-                                              ),
-                                              borderRadius:
-                                                  BorderRadius.circular(8),
-                                            ),
-                                            child: Icon(
-                                              card.icon,
-                                              size: 16,
-                                              color: card.color,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 10),
-                                          Text(
-                                            card.title,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 13.5,
-                                              fontWeight: FontWeight.w700,
-                                              color: ink,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 3),
-                                          Text(
-                                            card.subtitle,
-                                            maxLines: 2,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 11.5,
-                                              height: 1.35,
-                                              color: muted,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
+                              for (var r = 0; r < rowCount; r++) ...[
+                                if (r > 0) const SizedBox(height: 10),
+                                IntrinsicHeight(
+                                  child: Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      for (var c = 0; c < cols; c++) ...[
+                                        if (c > 0) const SizedBox(width: 10),
+                                        Expanded(
+                                          child: r * cols + c < cards.length
+                                              ? Builder(
+                                                  builder: (_) {
+                                                    final card =
+                                                        cards[r * cols + c];
+                                                    return InkWell(
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                            14,
+                                                          ),
+                                                      onTap: card.onTap,
+                                                      child: Container(
+                                                        constraints:
+                                                            const BoxConstraints(
+                                                              minHeight: 112,
+                                                            ),
+                                                        padding:
+                                                            const EdgeInsets.all(
+                                                              13,
+                                                            ),
+                                                        decoration: BoxDecoration(
+                                                          color: surface,
+                                                          borderRadius:
+                                                              BorderRadius.circular(
+                                                                14,
+                                                              ),
+                                                          border: Border.all(
+                                                            color: isDark
+                                                                ? border
+                                                                : const Color(
+                                                                    0xFFE8E2F6,
+                                                                  ),
+                                                            width: 0.9,
+                                                          ),
+                                                          boxShadow: isDark
+                                                              ? null
+                                                              : <BoxShadow>[
+                                                                  BoxShadow(
+                                                                    color: const Color(
+                                                                      0xFF2B1B5E,
+                                                                    ).withValues(
+                                                                      alpha:
+                                                                          0.035,
+                                                                    ),
+                                                                    blurRadius:
+                                                                        10,
+                                                                    offset:
+                                                                        const Offset(
+                                                                          0,
+                                                                          2,
+                                                                        ),
+                                                                  ),
+                                                                ],
+                                                        ),
+                                                        child: Column(
+                                                          crossAxisAlignment:
+                                                              CrossAxisAlignment
+                                                                  .start,
+                                                          children: [
+                                                            Container(
+                                                              width: 30,
+                                                              height: 30,
+                                                              decoration: BoxDecoration(
+                                                                color: card
+                                                                    .color
+                                                                    .withValues(
+                                                                      alpha:
+                                                                          0.12,
+                                                                    ),
+                                                                borderRadius:
+                                                                    BorderRadius.circular(
+                                                                      9,
+                                                                    ),
+                                                              ),
+                                                              child: Icon(
+                                                                card.icon,
+                                                                size: 16,
+                                                                color:
+                                                                    card.color,
+                                                              ),
+                                                            ),
+                                                            const SizedBox(
+                                                              height: 10,
+                                                            ),
+                                                            Text(
+                                                              card.title,
+                                                              maxLines: 1,
+                                                              overflow:
+                                                                  TextOverflow
+                                                                      .ellipsis,
+                                                              style: TextStyle(
+                                                                fontSize: 13.5,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w700,
+                                                                color: ink,
+                                                              ),
+                                                            ),
+                                                            const SizedBox(
+                                                              height: 4,
+                                                            ),
+                                                            Text(
+                                                              card.subtitle,
+                                                              maxLines: 2,
+                                                              overflow:
+                                                                  TextOverflow
+                                                                      .ellipsis,
+                                                              style: TextStyle(
+                                                                fontSize: 11.5,
+                                                                height: 1.38,
+                                                                color: muted,
+                                                              ),
+                                                            ),
+                                                          ],
+                                                        ),
+                                                      ),
+                                                    );
+                                                  },
+                                                )
+                                              : const SizedBox.shrink(),
+                                        ),
+                                      ],
+                                    ],
                                   ),
                                 ),
+                              ],
                             ],
                           );
                         },
                       ),
+                      if (widget.scopeGroups.isNotEmpty) ...[
+                        const SizedBox(height: 22),
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.apps_rounded,
+                              size: 14,
+                              color: kTurtleBridgePurple,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              '饕子模块直达（支持在上方直接提问查询）',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: muted,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        for (final group in widget.scopeGroups) ...[
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  group.title,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: muted,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: [
+                                    for (final scope in group.scopes)
+                                      ActionChip(
+                                        label: Text(
+                                          scope.label,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w500,
+                                            color: ink,
+                                          ),
+                                        ),
+                                        backgroundColor: surface,
+                                        side: BorderSide(color: border),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            10,
+                                          ),
+                                        ),
+                                        onPressed: scope.onOpen,
+                                      ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
                     ],
                   ),
                 ),
+              ),
               ),
             ),
           ],

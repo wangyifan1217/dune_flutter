@@ -27,7 +27,37 @@ class Tag4Service {
   final HrPerformanceService _hrPerf;
   final TaskApi _tasks;
   final ContactService _contacts;
-  List<NativeContact>? _contactsCache;
+
+  static const Duration _kMonthCacheTtl = Duration(minutes: 2);
+  static const Duration _kContactsCacheTtl = Duration(minutes: 10);
+  static const int _kMaxMonthCacheEntries = 12;
+
+  static final Map<String, ({Tag4MonthSnapshot snapshot, DateTime cachedAt})>
+  _monthCache = <String, ({Tag4MonthSnapshot snapshot, DateTime cachedAt})>{};
+  static final Map<String, ({List<NativeContact> items, DateTime cachedAt})>
+  _sharedContactsCache =
+      <String, ({List<NativeContact> items, DateTime cachedAt})>{};
+
+  String get _accountCacheKey =>
+      '${session.apiBase.trim()}|${session.userId}|${session.effectiveTag4Scope}';
+
+  String _monthCacheKey(String monthKey) => '$_accountCacheKey|$monthKey';
+
+  /// 读取尚未过期的内存快照（供页面首帧秒开，不发起网络请求）。
+  Tag4MonthSnapshot? peekCachedMonth(String monthKey) {
+    final entry = _monthCache[_monthCacheKey(monthKey)];
+    if (entry == null) return null;
+    if (DateTime.now().difference(entry.cachedAt) > _kMonthCacheTtl) {
+      return null;
+    }
+    return entry.snapshot;
+  }
+
+  /// 清理当前或全部标签四内存缓存。
+  static void clearCache() {
+    _monthCache.clear();
+    _sharedContactsCache.clear();
+  }
 
   /// 严格按照组织用户配置的 `tag4Scope` 解析三视角权限（安全优先：未配置时默认仅 `self`）：
   /// - `none`: 隐藏入口
@@ -65,25 +95,114 @@ class Tag4Service {
   }
 
   /// 轻量拉取入口卡片所需的默认月份（上一个月）摘要（带静默容错）。
+  /// 优先复用已缓存快照；未命中时仅拉取个人范围接口，避免触发团队/全局大请求。
   Future<Tag4EntrySummary> loadEntrySummary() async {
     final now = DateTime.now();
     final prev = DateTime(now.year, now.month - 1, 1);
     final monthKey = '${prev.year}-${prev.month.toString().padLeft(2, '0')}';
-    final snap = await loadMonth(monthKey: monthKey);
+    final cached = peekCachedMonth(monthKey);
+    if (cached != null) {
+      return Tag4EntrySummary(
+        monthLabel: cached.monthLabel,
+        netSalary: cached.netSalary,
+        hasPayrollData: cached.hasPayrollData,
+        grade: cached.grade,
+        coefficient: cached.coefficient,
+        rewardPenaltyNet: cached.rewardPenaltyNet,
+        hasRewardSource: cached.hasRewardSource,
+        taskOnTimeRate: cached.taskOnTimeRate,
+      );
+    }
+
+    final parsed = _parseMonth(monthKey);
+    final monthLabel = '${parsed.year}年${parsed.month}月';
+    final userName = (session.displayName ?? '').trim().isNotEmpty
+        ? session.displayName!.trim()
+        : session.phone;
+    final resolvedAccess = resolveSessionAccess(session);
+
+    final results = await Future.wait<Object?>(<Future<Object?>>[
+      _safe<Map<String, dynamic>>(() => _workProfile.fetchMe(month: monthKey)),
+      _safe<TaskListPage>(() => _tasks.listTasksPage(scope: 'mine', size: 25)),
+      if (resolvedAccess.canViewPersonal)
+        _safe<Map<String, dynamic>>(
+          () => PayslipService(session).personalPayroll(monthKey),
+        )
+      else
+        Future<Object?>.value(null),
+      _safe<List<HrPerformanceRecord>>(
+        () => _fetchScopedHrRecords(
+          monthKey,
+          canExec: false,
+          canManager: false,
+        ),
+      ),
+    ]);
+
+    final meMap = results[0] as Map<String, dynamic>?;
+    final mineTasks =
+        (results[1] as TaskListPage?)?.items ?? const <TaskItem>[];
+    final personalPayroll = results[2] as Map<String, dynamic>?;
+    final hrRecords =
+        (results[3] as List<HrPerformanceRecord>?) ??
+        const <HrPerformanceRecord>[];
+    final importedAmounts = personalPayroll?['amounts'] is Map
+        ? Map<String, dynamic>.from(personalPayroll!['amounts'] as Map)
+        : null;
+
+    final myProfile = _extractMyProfile(meMap, null, userName);
+    final myHrRecord = _findMyHrRecord(hrRecords, userName);
+    final grade = _resolveGrade(myHrRecord, myProfile);
+    final coefficient = _resolveCoefficient(myHrRecord, grade);
+    final rewardPenaltyRecords = _buildPersonalRewardPenalties(
+      importedRows: (personalPayroll?['rewards'] as List? ?? const [])
+          .whereType<Map>()
+          .map((row) => Map<String, dynamic>.from(row))
+          .toList(),
+      monthKey: monthKey,
+    );
+    final rewardPenaltyNet = rewardPenaltyRecords
+        .where((r) => r.isMonetary)
+        .fold<double>(
+          0,
+          (sum, r) =>
+              sum + (r.kind == RewardPenaltyKind.reward ? r.amount : -r.amount),
+        );
+    final taskOnTimeRate = _calcOnTimeRate(
+      total: myProfile?.taskTotal ?? mineTasks.length,
+      completed:
+          myProfile?.taskCompleted ??
+          mineTasks
+              .where((t) => t.status == 'done' || t.progressPct >= 100)
+              .length,
+      overdue:
+          myProfile?.taskOverdue ?? mineTasks.where((t) => t.overdue).length,
+    );
+
     return Tag4EntrySummary(
-      monthLabel: snap.monthLabel,
-      netSalary: snap.netSalary,
-      hasPayrollData: snap.hasPayrollData,
-      grade: snap.grade,
-      coefficient: snap.coefficient,
-      rewardPenaltyNet: snap.rewardPenaltyNet,
-      hasRewardSource: snap.hasRewardSource,
-      taskOnTimeRate: snap.taskOnTimeRate,
+      monthLabel: monthLabel,
+      netSalary: importedAmounts == null
+          ? 0
+          : _toDouble(importedAmounts['实发金额']),
+      hasPayrollData: importedAmounts != null,
+      grade: grade,
+      coefficient: coefficient,
+      rewardPenaltyNet: rewardPenaltyNet,
+      hasRewardSource: personalPayroll != null,
+      taskOnTimeRate: taskOnTimeRate,
     );
   }
 
   /// 拉取指定月份的标签四全视角真实数据快照。
-  Future<Tag4MonthSnapshot> loadMonth({required String monthKey}) async {
+  Future<Tag4MonthSnapshot> loadMonth({
+    required String monthKey,
+    bool forceRefresh = false,
+  }) async {
+    if (!forceRefresh) {
+      final cached = peekCachedMonth(monthKey);
+      if (cached != null) return cached;
+    }
+
     final parsed = _parseMonth(monthKey);
     final totalDays = DateTime(parsed.year, parsed.month + 1, 0).day;
     final now = DateTime.now();
@@ -99,8 +218,8 @@ class Tag4Service {
     final canExec = resolvedAccess.canViewExecutive;
     final canManager = resolvedAccess.canViewManager;
 
-    // 1. 按组织用户配置的 tag4Scope 严格并行拉取对应范围数据（未授权不发起越权请求）
-    final probe = await Future.wait<Object?>(<Future<Object?>>[
+    // 单波并行拉取全部已授权数据（消除原本两波串行瀑布流等待）
+    final results = await Future.wait<Object?>(<Future<Object?>>[
       _safe<Map<String, dynamic>>(() => _workProfile.fetchMe(month: monthKey)),
       _safe<TaskListPage>(() => _tasks.listTasksPage(scope: 'mine', size: 25)),
       if (canManager)
@@ -110,7 +229,9 @@ class Tag4Service {
       else
         Future<Object?>.value(null),
       if (canManager)
-        _safe<List<NativeContact>>(() => _loadContactsCached())
+        _safe<List<NativeContact>>(
+          () => _loadContactsCached(forceRefresh: forceRefresh),
+        )
       else
         Future<Object?>.value(null),
       if (resolvedAccess.canViewPersonal)
@@ -119,20 +240,6 @@ class Tag4Service {
         )
       else
         Future<Object?>.value(null),
-    ]);
-
-    final personalPayroll = probe[4] as Map<String, dynamic>?;
-    final importedAmounts = personalPayroll?['amounts'] is Map
-        ? Map<String, dynamic>.from(personalPayroll!['amounts'] as Map)
-        : null;
-    final meMap = probe[0] as Map<String, dynamic>?;
-    final mineTasks = (probe[1] as TaskListPage?)?.items ?? const <TaskItem>[];
-    final teamSnap = probe[2] as WorkProfileTeamSnapshot?;
-    final contacts =
-        (probe[3] as List<NativeContact>?) ?? const <NativeContact>[];
-
-    // 2. 按已解析权限并行拉取对应范围的绩效、任务与 HR 导入薪酬/奖惩数据（不混用财务工资报表）
-    final privileged = await Future.wait<Object?>(<Future<Object?>>[
       _safe<List<HrPerformanceRecord>>(
         () => _fetchScopedHrRecords(
           monthKey,
@@ -160,17 +267,28 @@ class Tag4Service {
         Future<Object?>.value(null),
     ]);
 
+    final personalPayroll = results[4] as Map<String, dynamic>?;
+    final importedAmounts = personalPayroll?['amounts'] is Map
+        ? Map<String, dynamic>.from(personalPayroll!['amounts'] as Map)
+        : null;
+    final meMap = results[0] as Map<String, dynamic>?;
+    final mineTasks =
+        (results[1] as TaskListPage?)?.items ?? const <TaskItem>[];
+    final teamSnap = results[2] as WorkProfileTeamSnapshot?;
+    final contacts =
+        (results[3] as List<NativeContact>?) ?? const <NativeContact>[];
+
     final hrRecords =
-        (privileged[0] as List<HrPerformanceRecord>?) ??
+        (results[5] as List<HrPerformanceRecord>?) ??
         const <HrPerformanceRecord>[];
     final hrAlerts =
-        (privileged[1] as List<Map<String, dynamic>>?) ??
+        (results[6] as List<Map<String, dynamic>>?) ??
         const <Map<String, dynamic>>[];
-    final scopedPayroll = privileged[2] as Map<String, dynamic>?;
+    final scopedPayroll = results[7] as Map<String, dynamic>?;
     final teamTasks =
-        (privileged[3] as TaskListPage?)?.items ?? const <TaskItem>[];
+        (results[8] as TaskListPage?)?.items ?? const <TaskItem>[];
     final allTasks =
-        (privileged[4] as TaskListPage?)?.items ?? const <TaskItem>[];
+        (results[9] as TaskListPage?)?.items ?? const <TaskItem>[];
 
     final parsedPayrolls = _parseScopedHrPayroll(scopedPayroll);
     final loadedSources = <String>[
@@ -331,7 +449,7 @@ class Tag4Service {
         (myProfile?.departmentName ?? session.departmentName).trim(),
     ];
 
-    return Tag4MonthSnapshot(
+    final snapshot = Tag4MonthSnapshot(
       monthKey: monthKey,
       monthLabel: monthLabel,
       totalDays: totalDays,
@@ -379,13 +497,29 @@ class Tag4Service {
       companyGantt: companyGantt,
       companyDirectory: directory,
     );
+    _monthCache[_monthCacheKey(monthKey)] = (
+      snapshot: snapshot,
+      cachedAt: DateTime.now(),
+    );
+    while (_monthCache.length > _kMaxMonthCacheEntries) {
+      _monthCache.remove(_monthCache.keys.first);
+    }
+    return snapshot;
   }
 
-  Future<List<NativeContact>> _loadContactsCached() async {
-    final cached = _contactsCache;
-    if (cached != null && cached.isNotEmpty) return cached;
+  Future<List<NativeContact>> _loadContactsCached({
+    bool forceRefresh = false,
+  }) async {
+    final key = _accountCacheKey;
+    final cached = _sharedContactsCache[key];
+    if (!forceRefresh &&
+        cached != null &&
+        cached.items.isNotEmpty &&
+        DateTime.now().difference(cached.cachedAt) <= _kContactsCacheTtl) {
+      return cached.items;
+    }
     final fetched = await _contacts.fetchContacts();
-    _contactsCache = fetched;
+    _sharedContactsCache[key] = (items: fetched, cachedAt: DateTime.now());
     return fetched;
   }
 
@@ -403,13 +537,17 @@ class Tag4Service {
     required bool canManager,
   }) async {
     final scopes = <String>[if (canExec) 'all', if (canManager) 'team', 'mine'];
-    for (final scope in scopes) {
-      try {
-        final list = await _hrPerf.records(monthKey, scope);
-        if (list.isNotEmpty) return list;
-      } catch (_) {
-        // 无该范围权限时尝试下一范围
-      }
+    final results = await Future.wait<List<HrPerformanceRecord>>(
+      scopes.map((scope) async {
+        try {
+          return await _hrPerf.records(monthKey, scope);
+        } catch (_) {
+          return const <HrPerformanceRecord>[];
+        }
+      }),
+    );
+    for (final list in results) {
+      if (list.isNotEmpty) return list;
     }
     return const <HrPerformanceRecord>[];
   }

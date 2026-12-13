@@ -181,7 +181,9 @@ class DunesWorkbenchMcpEngine implements InMemoryMcpEngine {
     final size = _clampInt(args['limit'], 20, 1, 50);
     final params = <String, String>{
       'scope': scope.isEmpty ? 'mine' : scope,
-      'page': '0',
+      'page': '${_clampInt(args['page'], 0, 0, 1000)}',
+      if (args['from_date'] != null) 'dateFrom': '${args['from_date']}',
+      if (args['to_date'] != null) 'dateTo': '${args['to_date']}',
       'size': '$size',
       if (q.isNotEmpty) 'q': q,
       if (status.isNotEmpty) 'status': status,
@@ -203,7 +205,9 @@ class DunesWorkbenchMcpEngine implements InMemoryMcpEngine {
         'status': item['status'] ?? '',
         'priority': item['priority'] ?? '',
         'ownerName': item['ownerName'] ?? '',
-        'dueDate': item['dueDate'] ?? '',
+        'dueDate': item['dueDate'] ?? item['dueAt'] ?? '',
+        'startAt': item['startAt'],
+        'completedAt': item['completedAt'],
         'deepLink': 'dunes://workbench/tasks',
       };
     }).toList(growable: false);
@@ -994,6 +998,9 @@ class DunesWorkbenchMcpEngine implements InMemoryMcpEngine {
             'type': 'string',
             'description': '范围：mine（我的任务，默认）或 team（团队任务）',
           },
+          'page': {'type':'integer','description':'页码，从 0 开始'},
+          'from_date': {'type':'string','description':'周期开始 YYYY-MM-DD'},
+          'to_date': {'type':'string','description':'周期结束 YYYY-MM-DD'},
           'keyword': {'type': 'string', 'description': '搜索关键词'},
           'status': {'type': 'string', 'description': '状态筛选'},
           'limit': {'type': 'integer', 'description': '返回条数，默认 20'},

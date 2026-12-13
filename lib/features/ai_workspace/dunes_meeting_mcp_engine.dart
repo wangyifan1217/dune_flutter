@@ -99,6 +99,7 @@ class DunesMeetingMcpEngine implements InMemoryMcpEngine {
           }
           final q = <String, String>{
             'scope': 'supervise',
+            if (args['scope'] == 'mine') 'mineOnly': 'true',
             'q': (args['keyword'] ?? '').toString().trim(),
             'page': '${_number(args['page'], 0, 0, 10000)}',
             'size': '${_number(args['size'], 20, 1, 50)}',
@@ -168,12 +169,13 @@ class DunesMeetingMcpEngine implements InMemoryMcpEngine {
           'meetings': [
             for (final item in data['content'] as List)
               if (item is Map)
-                _select(item, const [
+                _select(item, [
                   'meetingId',
                   'id',
                   'title',
                   'meetingDate',
                   'status',
+                  if (args['scope'] == 'mine') 'summary',
                   'organizerUserId',
                   'organizerDisplayName',
                   'organizerUsername',

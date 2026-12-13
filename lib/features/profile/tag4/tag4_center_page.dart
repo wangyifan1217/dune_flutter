@@ -159,12 +159,30 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
   }
 
   Future<void> _loadMonth(String monthKey, {bool showToast = false}) async {
+    final cached = showToast ? null : _service.peekCachedMonth(monthKey);
+    if (cached != null) {
+      setState(() {
+        _monthKey = monthKey;
+        _liveSnapshot = cached;
+        _snapshotVersion++;
+        _loading = false;
+        if (!cached.access.allows(_perspective)) {
+          _perspective = cached.access.allowedPerspectives.isNotEmpty
+              ? cached.access.allowedPerspectives.first
+              : Tag4Perspective.personal;
+        }
+      });
+      return;
+    }
     setState(() {
       _monthKey = monthKey;
       _loading = true;
     });
     try {
-      final snap = await _service.loadMonth(monthKey: monthKey);
+      final snap = await _service.loadMonth(
+        monthKey: monthKey,
+        forceRefresh: showToast,
+      );
       if (!mounted || _monthKey != monthKey) return;
       setState(() {
         _liveSnapshot = snap;

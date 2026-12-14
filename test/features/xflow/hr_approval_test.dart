@@ -1,3 +1,9 @@
+import 'package:dunes_app/features/xflow/approval_list_digest.dart';
+import 'package:dunes_app/features/auth/auth_session.dart';
+import 'package:dunes_app/features/xflow/xflow_file_open.dart';
+import 'package:dunes_app/features/xflow/xflow_service.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:flutter/material.dart';
 import 'package:dunes_app/features/xflow/xflow_form_styles.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +15,94 @@ Widget host(Widget child) => MaterialApp(
   home: Scaffold(body: SingleChildScrollView(child: child)),
 );
 void main() {
+  test('招聘摘要展示部门岗位人数，隐藏薪酬和联系方式', () {
+    final lines = buildApprovalListHighlights(
+      form: {
+        'departmentName': '研发',
+        'headcountType': '新增编制',
+        'jobTitle': '开发',
+        'headcount': 2,
+        'salaryMin': 10000,
+        'phone': 'private',
+      },
+    );
+    expect(lines.map((l) => l.value), ['研发', '新增编制 · 开发 · 2人']);
+  });
+
+  test('人事附件忽略外部链接，通过登录会话向当前服务器请求', () async {
+    const id = '0123456789abcdef0123456789abcdef';
+    var count = 0;
+    final client = MockClient((r) async {
+      count++;
+      expect(
+        r.url.toString(),
+        'https://flow.example.test/api/v1/hr/private-attachments/$id',
+      );
+      expect(r.headers['Authorization'], 'Bearer test-session');
+      return http.Response.bytes([1, 2, 3], 200);
+    });
+    final service = XflowService(
+      session: const AuthSession(
+        phone: '',
+        userId: 1,
+        token: 'test-session',
+        apiBase: 'https://flow.example.test/api/v1',
+        roles: [],
+      ),
+      client: client,
+    );
+    final item = {
+      'hrPrivate': true,
+      'id': id,
+      'url': 'https://other.example.test/document.pdf',
+      'fileName': 'document.pdf',
+    };
+    expect(await fetchXflowAttachmentBytes(service: service, item: item), [
+      1,
+      2,
+      3,
+    ]);
+    await expectLater(
+      fetchXflowAttachmentBytes(
+        service: service,
+        item: {...item, 'id': 'invalid'},
+      ),
+      throwsException,
+    );
+    expect(count, 1);
+  });
+  testWidgets('部门可搜索选择，也可直接填写新部门', (t) async {
+    dynamic value = '';
+    final field = XflowField.fromJson({
+      'key': 'departmentId',
+      'type': 'select',
+      'label': '部门',
+      'options': [
+        {'label': '研发中心', 'value': '9'},
+      ],
+    });
+    await t.pumpWidget(
+      host(
+        StatefulBuilder(
+          builder: (context, set) => HrSearchField(
+            field: field,
+            value: value,
+            onChanged: (v) => set(() => value = v),
+          ),
+        ),
+      ),
+    );
+    await t.enterText(find.byType(TextField), '研发');
+    await t.pumpAndSettle();
+    await t.tap(find.text('研发中心'));
+    await t.pumpAndSettle();
+    expect(value, '9');
+    await t.enterText(find.byType(TextField), '新部门');
+    await t.testTextInput.receiveAction(TextInputAction.done);
+    await t.pumpAndSettle();
+    expect(value, '新部门');
+  });
+
   testWidgets('公司搜索、多选、回车添加和去重', (t) async {
     dynamic values = <String>[];
     final field = XflowField.fromJson({

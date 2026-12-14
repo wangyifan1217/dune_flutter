@@ -9,6 +9,36 @@ List<ApprovalListHighlight> buildApprovalListHighlights({
   List<XflowField> fields = const [],
   String title = '',
 }) {
+  // Human resources cards only expose the fields needed to identify the request.
+  final recruitment = form.containsKey('probationGoals') ||
+      form.containsKey('probationGoal1') || form.containsKey('headcountType');
+  final onboarding = form.containsKey('probationBaseSalary');
+  final probation = form.containsKey('probationSnapshot') ||
+      (form.containsKey('confirmationDate') && form.containsKey('defenseAttendees'));
+  final resignation = form.containsKey('expectedLeaveDate');
+  if (recruitment || onboarding || probation || resignation) {
+    String text(String key) => approvalListDisplayText(form[key]);
+    final dept = text('departmentName');
+    final person = text(onboarding ? 'name' : 'initiatorName');
+    final count = text('headcount');
+    final subject = [
+      if (recruitment) ...[
+        text('headcountType'),
+        text('jobTitle'),
+        if (count.isNotEmpty) '${count}人',
+      ] else ...[
+        text('jobTitle'),
+        if (onboarding) '入职 ${text('hireDate')}',
+        if (probation) '转正 ${text('confirmationDate')}',
+        if (resignation) '离职 ${text('expectedLeaveDate')}',
+      ],
+    ].where((v) => v.isNotEmpty).join(' · ');
+    return [
+      if (dept.isNotEmpty) ApprovalListHighlight(label: '部门', value: dept),
+      if (person.isNotEmpty) ApprovalListHighlight(label: onboarding ? '员工' : '发起人', value: person),
+      if (subject.isNotEmpty) ApprovalListHighlight(label: recruitment ? '招聘' : '事项', value: subject),
+    ];
+  }
   final buckets = _HighlightBuckets(title: title);
   final seen = <String>{};
   for (final field in fields) {

@@ -2422,7 +2422,10 @@ class _XflowFileThumbState extends State<_XflowFileThumb> {
   }
 
   Future<void> _load() async {
-    if (!xflowItemIsImage(widget.item, widget.fileName)) return;
+    if (isHrPrivateFile(widget.item) ||
+        !xflowItemIsImage(widget.item, widget.fileName)) {
+      return;
+    }
     try {
       final url = await widget.service.resolveFileUrl(widget.item);
       if (!mounted || url.isEmpty) return;

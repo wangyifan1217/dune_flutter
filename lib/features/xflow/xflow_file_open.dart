@@ -22,9 +22,8 @@ bool xflowItemIsPdf(Map<String, dynamic> item, String fileName) {
 bool xflowItemIsImage(Map<String, dynamic> item, String fileName) {
   final mime = (item['mimeType'] ?? '').toString().trim().toLowerCase();
   if (mime.startsWith('image/')) return true;
-  return RegExp(
-    r'\.(jpg|jpeg|png|heic|heif|gif|webp|bmp)$',
-  ).hasMatch(fileName.trim().toLowerCase());
+  return RegExp(r'\.(jpg|jpeg|png|heic|heif|gif|webp|bmp)$')
+      .hasMatch(fileName.trim().toLowerCase());
 }
 
 String xflowAttachmentFileName(Map<String, dynamic> item) {
@@ -37,11 +36,78 @@ String xflowAttachmentCacheKey(Map<String, dynamic> item, {String url = ''}) {
   return key;
 }
 
+bool isHrPrivateFile(Map<String, dynamic> item) =>
+    item['hrPrivate'] == true ||
+    item['backend'] == 'hr-private' ||
+    item['url'].toString().contains('/hr/private-attachments/');
+
+// Never forward a bearer token to a URL from form data. Always re-authorize
+// against this session's Flow endpoint before saving or previewing a file.
+Future<({Uint8List bytes, String fileName})> _privateFile(
+  XflowService service,
+  Map<String, dynamic> item,
+) {
+  final id = (item['id'] ?? item['objectKey'] ?? '').toString();
+  if (!RegExp(r'^[0-9a-fA-F]{32}$').hasMatch(id)) {
+    throw Exception('附件标识无效');
+  }
+  return service.downloadConfiguredFile(
+    path: '/hr/private-attachments/$id',
+    fileName: xflowAttachmentFileName(item),
+  );
+}
+
+Future<String?> _accessHrFile(
+  BuildContext context,
+  XflowService service,
+  Map<String, dynamic> item, {
+  required bool open,
+  bool preview = false,
+  bool reveal = false,
+}) async {
+  try {
+    final file = await _privateFile(service, item);
+    if (!context.mounted) return null;
+    final name = file.fileName;
+    if (open &&
+        preview &&
+        (xflowItemIsPdf(item, name) || xflowItemIsImage(item, name))) {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => xflowItemIsPdf(item, name)
+              ? _XflowPdfPreviewPage(fileName: name, bytes: file.bytes)
+              : _XflowImagePreviewPage(fileName: name, bytes: file.bytes),
+        ),
+      );
+      return null;
+    }
+    final path = await file_dl.saveBytesAsFile(file.bytes, name);
+    if (!kIsWeb && path != null && path.isNotEmpty) {
+      if (open) {
+        await file_dl.openLocalFile(path);
+      } else if (reveal) {
+        await file_dl.revealLocalFile(path);
+      }
+    }
+    return path;
+  } catch (e) {
+    if (context.mounted) {
+      showDunesToast(
+        context,
+        '无法读取人事附件：${friendlyErrorText(e)}',
+        kind: DunesToastKind.error,
+      );
+    }
+    return null;
+  }
+}
+
 /// 读取附件字节到内存，不落盘、不唤起系统下载。
 Future<Uint8List> fetchXflowAttachmentBytes({
   required XflowService service,
   required Map<String, dynamic> item,
 }) async {
+  if (isHrPrivateFile(item)) return (await _privateFile(service, item)).bytes;
   final url = await service.resolveFileUrl(item);
   if (url.isEmpty) {
     throw Exception('无法获取文件链接');
@@ -64,7 +130,7 @@ Future<Uint8List> fetchXflowAttachmentBytes({
 
 /// 本地是否已有该审批附件缓存（对齐微盘「已下载」状态）。
 Future<bool> isXflowAttachmentDownloaded(Map<String, dynamic> item) async {
-  if (kIsWeb) return false;
+  if (kIsWeb || isHrPrivateFile(item)) return false;
   final fileName = xflowAttachmentFileName(item);
   final cacheKey = xflowAttachmentCacheKey(item);
   if (cacheKey.isEmpty) return false;
@@ -81,6 +147,8 @@ Future<String?> downloadXflowAttachment({
   bool force = false,
   bool reveal = true,
 }) async {
+  if (isHrPrivateFile(item))
+    return _accessHrFile(context, service, item, open: false, reveal: reveal);
   final fileName = xflowAttachmentFileName(item);
   final url = await service.resolveFileUrl(item);
   if (url.isEmpty) {
@@ -167,6 +235,16 @@ Future<void> openXflowAttachment({
   required Map<String, dynamic> item,
   bool preferPreview = false,
 }) async {
+  if (isHrPrivateFile(item)) {
+    await _accessHrFile(
+      context,
+      service,
+      item,
+      open: true,
+      preview: preferPreview,
+    );
+    return;
+  }
   final fileName = xflowAttachmentFileName(item);
   final url = await service.resolveFileUrl(item);
   if (url.isEmpty) {

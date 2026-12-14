@@ -42,6 +42,10 @@ class EmbeddedNavigationScope extends InheritedWidget {
   static EmbeddedNavigationScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<EmbeddedNavigationScope>();
 
+  /// Non-listening lookup safe to call from async callbacks and ValueNotifier listeners.
+  static EmbeddedNavigationScope? readOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<EmbeddedNavigationScope>();
+
   @override
   bool updateShouldNotify(EmbeddedNavigationScope oldWidget) =>
       oldWidget.onReturn != onReturn ||

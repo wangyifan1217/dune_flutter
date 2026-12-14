@@ -1,3 +1,5 @@
+import 'hr_approval_fields.dart';
+
 import 'dart:async';
 import 'dart:developer' as developer;
 
@@ -71,6 +73,28 @@ class _NativeXflowFormPageState extends State<NativeXflowFormPage>
     with WidgetsBindingObserver {
   late final XflowService _service;
   XflowTemplateDetail? _template;
+  String _hrError = '';
+  bool _syncingGoals = false;
+  Future<void> _refreshGoals() async {
+    if (_syncingGoals) return;
+    setState(() => _syncingGoals = true);
+    try {
+      final data = await _service.fetchHrPrefill(
+        templateKey: widget.templateKey,
+      );
+      if (!mounted) return;
+      setState(() {
+        _values['hireDate'] = data['hireDate'] ?? '';
+        _values['probationSnapshot'] = data['probationSnapshot'] ?? [];
+        _hrError = data['syncError']?.toString() ?? '';
+      });
+    } catch (_) {
+      if (mounted) setState(() => _hrError = '同步失败，请重试');
+    } finally {
+      if (mounted) setState(() => _syncingGoals = false);
+    }
+  }
+
   XflowProposalDetail? _editingDetail;
   XflowSubmissionDetail? _editingSubmission;
   Map<String, dynamic> _detailConfig = const {};
@@ -713,19 +737,51 @@ class _NativeXflowFormPageState extends State<NativeXflowFormPage>
   Future<List<XflowField>> _applyHrPrefillAndOptions(
     List<XflowField> fields,
   ) async {
+    final key = widget.templateKey;
+    if (key == 'hr-recruitment' && !_values.containsKey('probationGoals')) {
+      final old = [
+        for (var i = 1; i <= 3; i++)
+          if (_values['probationGoal$i'] != null)
+            {
+              'goal': _values['probationGoal$i'],
+              'metric1': _values['probationMetric$i'],
+            },
+      ];
+      if (old.isNotEmpty) _values['probationGoals'] = old;
+    }
+    if (key == 'hr-onboarding') {
+      _values.remove('postApprovalStatus');
+      _applyHrDerivedValues('probationBaseSalary');
+      _applyHrDerivedValues('regularBaseSalary');
+    }
     try {
-      final prefill = await _service.fetchHrPrefill();
-      for (final key in [
-        'initiatorName',
-        'departmentName',
-        'jobTitle',
-        'hireDate',
-        'postCategory',
-      ]) {
-        final existing = (_values[key] ?? '').toString().trim();
-        final incoming = (prefill[key] ?? '').toString().trim();
-        if (existing.isEmpty && incoming.isNotEmpty) {
-          _values[key] = incoming;
+      final prefill = await _service.fetchHrPrefill(templateKey: key);
+      _hrError = '';
+      if (key == 'hr-probation' || key == 'hr-resignation') {
+        for (final k in [
+          'initiatorName',
+          'departmentName',
+          'jobTitle',
+          'hireDate',
+        ]) {
+          _values[k] = prefill[k] ?? '';
+        }
+        if (key == 'hr-probation') {
+          _values['probationSnapshot'] = prefill['probationSnapshot'] ?? [];
+          _hrError = prefill['syncError']?.toString() ?? '';
+          if ((_values['confirmationDate'] ?? '').toString().isEmpty)
+            _values['confirmationDate'] = prefill['confirmationDate'] ?? '';
+        }
+      } else if (key != 'hr-onboarding' && key != 'hr-recruitment') {
+        for (final k in [
+          'initiatorName',
+          'departmentName',
+          'jobTitle',
+          'hireDate',
+          'postCategory',
+        ]) {
+          if ((_values[k] ?? '').toString().isEmpty)
+            _values[k] = prefill[k] ?? '';
         }
       }
       final deptOpts = (prefill['departments'] as List? ?? const [])
@@ -784,6 +840,9 @@ class _NativeXflowFormPageState extends State<NativeXflowFormPage>
           })
           .toList(growable: false);
     } catch (_) {
+      _hrError = '人事信息加载失败，请重试';
+      if (key == 'hr-probation' || key == 'hr-resignation')
+        _values.remove('hireDate');
       return fields;
     }
   }
@@ -798,9 +857,7 @@ class _NativeXflowFormPageState extends State<NativeXflowFormPage>
       final opt = deptField?.options
           .where((o) => o.value == selected)
           .firstOrNull;
-      if (opt != null && opt.label.isNotEmpty) {
-        _values['departmentName'] = opt.label;
-      }
+      _values['departmentName'] = opt?.label ?? selected;
     }
     if (widget.templateKey == 'hr-onboarding') {
       if (changedKey == 'hireDate' || changedKey == 'probationMonths') {
@@ -917,7 +974,20 @@ class _NativeXflowFormPageState extends State<NativeXflowFormPage>
       );
       if (!mounted) return;
       // Refresh rules without reloading or clearing user-entered form values.
-      setState(() => _template = fresh);
+      final fields = widget.templateKey.startsWith('hr-')
+          ? await _applyHrPrefillAndOptions(fresh.fields)
+          : fresh.fields;
+      if (!mounted) return;
+      setState(
+        () => _template = XflowTemplateDetail(
+          templateKey: fresh.templateKey,
+          title: fresh.title,
+          fields: fields,
+          stages: fresh.stages,
+          layout: fresh.layout,
+          raw: fresh.raw,
+        ),
+      );
     } catch (e) {
       if (mounted) {
         showDunesToast(
@@ -931,6 +1001,14 @@ class _NativeXflowFormPageState extends State<NativeXflowFormPage>
       if (mounted) setState(() => _checkingPolicy = false);
     }
     if (!mounted) return;
+    if (widget.templateKey == 'hr-recruitment') {
+      final lo = double.tryParse('${_values["salaryMin"]}');
+      final hi = double.tryParse('${_values["salaryMax"]}');
+      if (lo != null && hi != null && (lo < 0 || hi < lo)) {
+        showDunesToast(context, '薪酬下限不能为负数或高于上限', kind: DunesToastKind.error);
+        return;
+      }
+    }
     final miss = _missingRequired();
     if (miss.isNotEmpty) {
       showDunesToast(
@@ -1560,7 +1638,34 @@ class _NativeXflowFormPageState extends State<NativeXflowFormPage>
                                         )
                                         .toList(),
                               values: _values,
-                              layout: _template!.layout,
+                              layout: {
+                                ..._template!.layout,
+                                if (widget.templateKey.startsWith('hr-'))
+                                  'hrForm': widget.templateKey,
+                              },
+                              fieldOverride: (f) {
+                                if (widget.templateKey == 'hr-probation' &&
+                                    f.key == 'probationSnapshot') {
+                                  return HrGoalOverview(
+                                    goals:
+                                        _values['probationSnapshot'] as List? ??
+                                        const [],
+                                    error: _hrError,
+                                    onRefresh: _refreshGoals,
+                                    loading: _syncingGoals,
+                                  );
+                                }
+                                if ((widget.templateKey == 'hr-probation' ||
+                                        widget.templateKey ==
+                                            'hr-resignation') &&
+                                    f.key == 'hireDate' &&
+                                    (_values['hireDate'] ?? '')
+                                        .toString()
+                                        .isEmpty) {
+                                  return const Text('入职时间缺失，请联系人事核对薪人薪事花名册');
+                                }
+                                return null;
+                              },
                               service: _service,
                               embedded: true,
                               showProgressCard:

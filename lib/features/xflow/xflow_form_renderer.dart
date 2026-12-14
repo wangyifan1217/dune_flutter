@@ -10,6 +10,7 @@ import 'xflow_bill_cascade_field.dart';
 import 'xflow_detail_logic.dart';
 import 'xflow_form_styles.dart';
 import 'xflow_models.dart';
+import 'hr_approval_fields.dart';
 import 'xflow_service.dart';
 import 'xflow_upload_field.dart';
 import 'electronic_reimbursement_form.dart';
@@ -76,6 +77,10 @@ class _XflowFormRendererState extends State<XflowFormRenderer> {
   Widget build(BuildContext context) {
     final hiddenKeys = <String>{};
     final actionKeys = <String>{};
+    if (widget.layout['hrForm'] == 'hr-onboarding')
+      hiddenKeys.addAll(hrSalaryKeys.skip(1));
+    if (widget.layout['hrForm'] == 'hr-recruitment')
+      hiddenKeys.add('salaryMax');
     for (final field in widget.fields) {
       if (field.type == 'row') hiddenKeys.addAll(field.children);
       if (field.type == 'action' &&
@@ -286,6 +291,27 @@ class _XflowFormRendererState extends State<XflowFormRenderer> {
   Widget _fieldWidget(XflowField field, {bool inRow = false}) {
     final override = widget.fieldOverride?.call(field);
     if (override != null) return override;
+    if (widget.layout['hrForm'] == 'hr-onboarding' &&
+        field.key == hrSalaryKeys.first)
+      return HrSalary(values: widget.values, onChanged: widget.onChanged);
+    if (widget.layout['hrForm'] == 'hr-recruitment' && field.key == 'salaryMin')
+      return HrSalary(
+        values: widget.values,
+        onChanged: widget.onChanged,
+        range: true,
+      );
+    if (field.raw['hrSearch'] == true && !field.readonly) {
+      return _fieldWrap(
+        field,
+        HrSearchField(
+          key: ValueKey(field.key),
+          field: field,
+          value: widget.values[field.key],
+          onChanged: (v) => widget.onChanged(field.key, v),
+        ),
+        inRow: inRow,
+      );
+    }
     if (field.type == 'row') return _rowField(field);
     if (_isUserField(field)) return _userField(field, inRow: inRow);
     if (field.type == 'proposal') return _proposalField(field, inRow: inRow);
@@ -687,9 +713,8 @@ class _XflowFormRendererState extends State<XflowFormRenderer> {
     final meta = field.raw['meta'];
     if (meta is! Map) return false;
     if ('${meta['fillFromLinkedProposal'] ?? ''}'.trim().isEmpty) return false;
-    return linkedProposalProjectName(
-      widget.values['linkedProposal'],
-    ).isNotEmpty;
+    return linkedProposalProjectName(widget.values['linkedProposal'])
+        .isNotEmpty;
   }
 
   Widget _basicField(XflowField field, {bool inRow = false}) {
@@ -700,7 +725,7 @@ class _XflowFormRendererState extends State<XflowFormRenderer> {
       'money' => const TextInputType.numberWithOptions(decimal: true),
       _ => TextInputType.text,
     };
-    final maxLines = field.type == 'textarea' ? 5 : 1;
+    final maxLines = field.type == 'textarea' ? null : 1;
     return _fieldWrap(
       field,
       _XflowTextField(
@@ -1559,7 +1584,7 @@ class _XflowFormRendererState extends State<XflowFormRenderer> {
         value: group[col.key]?.toString() ?? '',
         keyboardType: keyboardType,
         minLines: 1,
-        maxLines: col.type == 'textarea' ? 5 : 1,
+        maxLines: col.type == 'textarea' ? null : 1,
         readOnly: col.readonly,
         style: col.type == 'money' || col.type == 'number'
             ? xfInputTextStyle(context: context, mono: true)
@@ -2848,7 +2873,7 @@ class _XflowTextField extends StatefulWidget {
   final String value;
   final TextInputType keyboardType;
   final int minLines;
-  final int maxLines;
+  final int? maxLines;
   final bool readOnly;
   final TextStyle style;
   final InputDecoration decoration;
@@ -2886,7 +2911,10 @@ class _XflowTextFieldState extends State<_XflowTextField> {
   Widget build(BuildContext context) {
     return TextFormField(
       controller: _controller,
-      keyboardType: widget.keyboardType,
+      keyboardType: widget.maxLines == null
+          ? TextInputType.multiline
+          : widget.keyboardType,
+      textInputAction: widget.maxLines == null ? TextInputAction.newline : null,
       minLines: widget.minLines,
       maxLines: widget.maxLines,
       readOnly: widget.readOnly,

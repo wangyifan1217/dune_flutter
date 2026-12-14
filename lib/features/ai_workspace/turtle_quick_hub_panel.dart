@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../core/theme/dunes_theme.dart';
 import '../auth/auth_session.dart';
 import '../qianji/qianji_chat_panel.dart' show QianjiChatScopeGroup;
+import '../shell/dunes_main_tab_bar.dart';
 import 'dunes_qianji_mcp_engine.dart';
 import 'turtle_bridge.dart';
 import 'turtle_entry_card.dart';
@@ -434,31 +435,52 @@ class _TurtleQuickHubPanelState extends State<TurtleQuickHubPanel> {
               ),
             ),
             Expanded(
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 220),
-                switchInCurve: Curves.easeOutCubic,
-                switchOutCurve: Curves.easeInCubic,
-                child: _inInlineChat
-                    ? TurtleInlineChatView(
-                        key: ValueKey<String>('qianji_chat_$_chatEpoch'),
-                        session: widget.session,
-                        source: 'qianji',
-                        contextKey: 'qianji_hub',
-                        autoSendInitialPrompt: true,
-                        initialPrompt: _initialChatPrompt,
-                        initialDisplayTitle: _initialChatTitle,
-                      )
-                    : Center(
-                        key: const ValueKey<String>('qianji_home'),
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 820),
-                          child: ListView(
-                            padding: EdgeInsets.fromLTRB(
-                              isCompact ? 14 : 18,
-                              isCompact ? 18 : 24,
-                              isCompact ? 14 : 18,
-                              36,
+              child: Builder(
+                builder: (context) {
+                  final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+                  final chatBottomClearance = keyboard > 0
+                      ? 0.0
+                      : dunesAppBottomNavVisualExtent(context) +
+                            MeetingRecordingChromeInset.of(context);
+                  return AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 220),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    child: _inInlineChat
+                        ? Padding(
+                            key: ValueKey<String>('qianji_chat_$_chatEpoch'),
+                            padding: EdgeInsets.only(
+                              bottom: chatBottomClearance > 0
+                                  ? chatBottomClearance + 8
+                                  : 0,
                             ),
+                            child: MediaQuery.removePadding(
+                              context: context,
+                              removeBottom: chatBottomClearance > 0,
+                              child: TurtleInlineChatView(
+                                session: widget.session,
+                                source: 'qianji',
+                                contextKey: 'qianji_hub',
+                                autoSendInitialPrompt: true,
+                                initialPrompt: _initialChatPrompt,
+                                initialDisplayTitle: _initialChatTitle,
+                              ),
+                            ),
+                          )
+                        : Center(
+                            key: const ValueKey<String>('qianji_home'),
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 820),
+                              child: ListView(
+                                padding: EdgeInsets.fromLTRB(
+                                  isCompact ? 14 : 18,
+                                  isCompact ? 18 : 24,
+                                  isCompact ? 14 : 18,
+                                  dunesAppBottomNavContentPadding(
+                                    context,
+                                    fallback: 36,
+                                  ),
+                                ),
                             children: [
                               // 问候标题
                               Text(
@@ -787,6 +809,8 @@ class _TurtleQuickHubPanelState extends State<TurtleQuickHubPanel> {
                   ),
                 ),
               ),
+              );
+                },
               ),
             ),
           ],

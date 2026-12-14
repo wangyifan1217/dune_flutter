@@ -6050,6 +6050,7 @@ class _NativeScreenHostState extends State<NativeScreenHost>
           body,
           if (!_turtleVisible && widget.session.effectiveTurtleAccess && !widget.session.isExternalUser)
             Positioned(
+              key: const ValueKey<String>('turtle-job-pill-overlay'),
               right: 16,
               bottom: MediaQuery.paddingOf(context).bottom + (_turtleMounted && (_turtleQuickReturnVisible || _turtleWorking) ? 148 : 92),
               child: TurtleJobPill(session: widget.session),
@@ -6060,6 +6061,7 @@ class _NativeScreenHostState extends State<NativeScreenHost>
                   (_turtleWorking && !_turtleWorkingPillDismissed)) &&
               !widget.session.isExternalUser)
             Positioned(
+              key: const ValueKey<String>('turtle-quick-return-overlay'),
               right: 16,
               bottom: MediaQuery.paddingOf(context).bottom + 92,
               child: TurtleQuickReturnPill(
@@ -6077,6 +6079,9 @@ class _NativeScreenHostState extends State<NativeScreenHost>
             ),
           if (_turtleMounted && !widget.session.isExternalUser)
             Positioned(
+              key: ValueKey<String>(
+                'turtle-host-overlay-${widget.session.userId}-${widget.session.apiBase}',
+              ),
               top: 0,
               bottom: 0,
               right: 0,

@@ -1583,14 +1583,17 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
     var available = filterUnused(
       _myBundle?.candidates ?? const <WeeklyReportItemModel>[],
     );
-    final selectedKeys = <String>{};
+    final selectedItems = <String, WeeklyReportItemModel>{};
     String itemKey(WeeklyReportItemModel c, int idx) => c.taskId != null
         ? 't:${c.taskId}'
         : (c.proposalId != null ? propKey(c) : 'i:$idx');
 
     var query = '';
+    String? remoteMatchedQuery;
     var typeFilter = 'all'; // all | task | proposal
     var searching = false;
+    var initialFetchTriggered = false;
+    var searchSeq = 0;
     Timer? debounce;
 
     await showModalBottomSheet<void>(
@@ -1605,21 +1608,35 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
         return StatefulBuilder(
           builder: (ctx, setSheetState) {
             Future<void> triggerRemoteSearch(String qText) async {
+              final seq = ++searchSeq;
+              final normalized = qText.trim();
               setSheetState(() => searching = true);
               try {
-                final remote = await _api.searchCandidates(query: qText);
-                if (!ctx.mounted) return;
+                final remote = await _api.searchCandidates(query: normalized);
+                if (!ctx.mounted || seq != searchSeq) return;
                 setSheetState(() {
                   available = filterUnused(remote);
+                  remoteMatchedQuery = normalized;
                   searching = false;
                 });
               } catch (_) {
-                if (!ctx.mounted) return;
+                if (!ctx.mounted || seq != searchSeq) return;
                 setSheetState(() => searching = false);
               }
             }
 
-            final q = query.trim().toLowerCase();
+            if (!initialFetchTriggered) {
+              initialFetchTriggered = true;
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (ctx.mounted) {
+                  unawaited(triggerRemoteSearch(''));
+                }
+              });
+            }
+
+            final qRaw = query.trim();
+            final q = qRaw.toLowerCase();
+            final trustRemote = remoteMatchedQuery == qRaw;
             final filtered = <int>[
               for (var i = 0; i < available.length; i++)
                 if ((typeFilter == 'all' ||
@@ -1628,10 +1645,15 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                             available[i].proposalId != null) ||
                         (typeFilter == 'task' && available[i].taskId != null)) &&
                     (q.isEmpty ||
+                        trustRemote ||
                         available[i].taskTitle.toLowerCase().contains(q) ||
                         available[i].marketSector.toLowerCase().contains(q) ||
                         available[i].marketTagL1.toLowerCase().contains(q) ||
-                        available[i].techProductL1.toLowerCase().contains(q)))
+                        available[i].marketChannel.toLowerCase().contains(q) ||
+                        available[i].techProductL1.toLowerCase().contains(q) ||
+                        available[i].techCapabilityL2.toLowerCase().contains(q) ||
+                        '${available[i].taskId ?? ''}'.contains(q) ||
+                        '${available[i].proposalId ?? ''}'.contains(q)))
                   i,
             ];
             return SafeArea(
@@ -1795,7 +1817,7 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                             final idx = filtered[listIdx];
                             final c = available[idx];
                             final key = itemKey(c, idx);
-                            final checked = selectedKeys.contains(key);
+                            final checked = selectedItems.containsKey(key);
                             final isProposalOnly =
                                 c.taskId == null && c.proposalId != null;
                             final tags = [
@@ -1811,9 +1833,9 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                                 HapticFeedback.selectionClick();
                                 setSheetState(() {
                                   if (checked) {
-                                    selectedKeys.remove(key);
+                                    selectedItems.remove(key);
                                   } else {
-                                    selectedKeys.add(key);
+                                    selectedItems[key] = c;
                                   }
                                 });
                               },
@@ -2018,19 +2040,13 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                             label: const Text('新增临时事项'),
                           ),
                         ),
-                        if (selectedKeys.isNotEmpty) ...[
+                        if (selectedItems.isNotEmpty) ...[
                           const SizedBox(width: 10),
                           Expanded(
                             child: FilledButton.icon(
                               onPressed: () {
                                 setState(() {
-                                  for (var i = 0; i < available.length; i++) {
-                                    final c = available[i];
-                                    if (!selectedKeys.contains(
-                                      itemKey(c, i),
-                                    )) {
-                                      continue;
-                                    }
+                                  for (final c in selectedItems.values) {
                                     _draftItems.add(
                                       WeeklyReportItemModel(
                                         taskId: c.taskId,
@@ -2058,7 +2074,7 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                                 ),
                               ),
                               icon: const Icon(Icons.check_rounded, size: 16),
-                              label: Text('确认加入 (${selectedKeys.length})'),
+                              label: Text('确认加入 (${selectedItems.length})'),
                             ),
                           ),
                         ],

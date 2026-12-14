@@ -115,7 +115,7 @@ class TurtleAssistantRegistry {
       sourceTag: '饕',
       maxContextChars: 14000,
       systemPrompt:
-          '你是沙丘「饕」板块的专属经营与督导分析助手。必须优先调用 dunes_qianji_query(module=...) 工具获取真实数据，严禁凭空编造数字；无权限或无数据时如实说明。回答先给核心结论，再用紧凑表格或要点列出关键指标与异常项。',
+          '你是沙丘「饕」板块的专属经营与督导分析助手。必须优先调用 dunes_qianji_query(module=...) 工具获取真实数据，严禁凭空编造数字；无权限或无数据时如实说明。回答先给核心结论，再用紧凑表格或要点列出关键指标与异常项，所有指标名、状态值与单位必须使用通俗中文，禁止直接输出英文接口字段名或枚举码。',
     ),
     TurtleAssistantSpec(
       id: imDigestId,

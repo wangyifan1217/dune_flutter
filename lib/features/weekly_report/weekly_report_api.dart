@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../../core/http/session_http.dart';
 import '../auth/auth_session.dart';
 import 'weekly_report_models.dart';
 
@@ -69,20 +71,193 @@ class WeeklyReportApi {
     String query = '',
     int limit = 50,
   }) async {
-    final resp = await http.get(
-      _uri('weekly-reports/candidates', {
-        if (query.trim().isNotEmpty) 'q': query.trim(),
+    final trimmed = query.trim();
+    final primaryQuery = Uri(
+      queryParameters: {
+        if (trimmed.isNotEmpty) 'q': trimmed,
         'limit': '$limit',
-      }),
-      headers: _headers,
-    );
-    final data = Map<String, dynamic>.from(_unwrap(resp) as Map);
-    return (data['items'] as List? ?? const [])
-        .whereType<Map>()
-        .map(
-          (e) => WeeklyReportItemModel.fromJson(Map<String, dynamic>.from(e)),
-        )
-        .toList(growable: false);
+      },
+    ).query;
+
+    Future<List<WeeklyReportItemModel>> fetchPrimary() async {
+      final resp = await dunesHttpGet(
+        session,
+        '/qianji/weekly-reports/candidates?$primaryQuery',
+      ).timeout(const Duration(seconds: 12));
+      final data = Map<String, dynamic>.from(_unwrap(resp) as Map);
+      return (data['items'] as List? ?? const [])
+          .whereType<Map>()
+          .map(
+            (e) => WeeklyReportItemModel.fromJson(Map<String, dynamic>.from(e)),
+          )
+          .toList(growable: false);
+    }
+
+    Future<List<WeeklyReportItemModel>> fetchMyTasks() async {
+      final qs = Uri(
+        queryParameters: {
+          'scope': 'mine',
+          'page': '0',
+          'size': '30',
+          if (trimmed.isNotEmpty) 'q': trimmed,
+        },
+      ).query;
+      final resp = await dunesHttpGet(
+        session,
+        '/qianji/tasks?$qs',
+      ).timeout(const Duration(seconds: 10));
+      final data = _unwrap(resp);
+      final rawList = data is Map && data['items'] is List
+          ? data['items'] as List
+          : (data is List ? data : const []);
+      final out = <WeeklyReportItemModel>[];
+      for (final raw in rawList) {
+        if (raw is! Map) continue;
+        final id = (raw['id'] as num?)?.toInt();
+        if (id == null || id <= 0) continue;
+        final title = '${raw['title'] ?? ''}'.trim();
+        if (title.isEmpty) continue;
+        final ownerId = (raw['ownerId'] as num?)?.toInt();
+        final sourceRole = ownerId == session.userId ? 'owner' : 'participant';
+        final progress = (raw['progress'] as num?)?.toInt() ?? 0;
+        final proposalId = (raw['proposalId'] as num?)?.toInt();
+        final proposalKind = '${raw['proposalKind'] ?? ''}'.trim();
+        out.add(
+          WeeklyReportItemModel(
+            taskId: id,
+            proposalId: (proposalId != null && proposalId > 0)
+                ? proposalId
+                : null,
+            proposalKind: proposalKind,
+            sourceRole: sourceRole,
+            marketSector: '${raw['marketSector'] ?? raw['sector'] ?? ''}'.trim(),
+            marketTagL1: '${raw['marketTagL1'] ?? ''}'.trim(),
+            techProductL1: '${raw['techProductL1'] ?? ''}'.trim(),
+            taskTitle: title,
+            selfEvalProgress: progress.clamp(0, 100),
+          ),
+        );
+      }
+      return out;
+    }
+
+    Future<List<WeeklyReportItemModel>> fetchRelatedIntakes() async {
+      final qs = Uri(
+        queryParameters: {
+          'related': '1',
+          'page': '0',
+          'pageSize': '30',
+          if (trimmed.isNotEmpty) 'q': trimmed,
+        },
+      ).query;
+      final resp = await dunesHttpGet(
+        session,
+        '/proposal-intakes?$qs',
+      ).timeout(const Duration(seconds: 10));
+      final data = _unwrap(resp);
+      final rawList = data is Map && data['items'] is List
+          ? data['items'] as List
+          : (data is List ? data : const []);
+      final out = <WeeklyReportItemModel>[];
+      for (final raw in rawList) {
+        if (raw is! Map) continue;
+        final id = (raw['id'] as num?)?.toInt();
+        if (id == null || id <= 0) continue;
+        final title =
+            '${raw['title'] ?? raw['projectName'] ?? raw['customerName'] ?? ''}'
+                .trim();
+        if (title.isEmpty) continue;
+        final sector = '${raw['sector'] ?? raw['marketSector'] ?? ''}'.trim();
+        out.add(
+          WeeklyReportItemModel(
+            proposalId: id,
+            proposalKind: 'intake',
+            sourceRole: 'proposal_checkin',
+            marketSector: sector,
+            taskTitle: title,
+          ),
+        );
+      }
+      return out;
+    }
+
+    Future<List<WeeklyReportItemModel>> fetchRelatedFunding() async {
+      final qs = Uri(
+        queryParameters: {
+          'scope': 'mine',
+          'page': '0',
+          'pageSize': '30',
+          if (trimmed.isNotEmpty) 'q': trimmed,
+        },
+      ).query;
+      final resp = await dunesHttpGet(
+        session,
+        '/funding-proposals?$qs',
+      ).timeout(const Duration(seconds: 10));
+      final data = _unwrap(resp);
+      final rawList = data is Map && data['items'] is List
+          ? data['items'] as List
+          : (data is List ? data : const []);
+      final out = <WeeklyReportItemModel>[];
+      for (final raw in rawList) {
+        if (raw is! Map) continue;
+        final id = (raw['id'] as num?)?.toInt();
+        if (id == null || id <= 0) continue;
+        final title =
+            '${raw['title'] ?? raw['projectName'] ?? raw['proposalNo'] ?? ''}'
+                .trim();
+        if (title.isEmpty) continue;
+        out.add(
+          WeeklyReportItemModel(
+            proposalId: id,
+            proposalKind: 'funding',
+            sourceRole: 'proposal_checkin',
+            marketSector: '${raw['sector'] ?? ''}'.trim(),
+            taskTitle: title,
+          ),
+        );
+      }
+      return out;
+    }
+
+    Future<List<WeeklyReportItemModel>> safeFetch(
+      Future<List<WeeklyReportItemModel>> Function() loader,
+    ) async {
+      try {
+        return await loader();
+      } catch (_) {
+        return const <WeeklyReportItemModel>[];
+      }
+    }
+
+    final results = await Future.wait<List<WeeklyReportItemModel>>([
+      safeFetch(fetchPrimary),
+      safeFetch(fetchMyTasks),
+      safeFetch(fetchRelatedIntakes),
+      safeFetch(fetchRelatedFunding),
+    ]);
+
+    final merged = <WeeklyReportItemModel>[];
+    final seenTaskIds = <int>{};
+    final seenProposalKeys = <String>{};
+
+    for (final list in results) {
+      for (final item in list) {
+        if (item.taskId != null && item.taskId! > 0) {
+          if (!seenTaskIds.add(item.taskId!)) continue;
+          merged.add(item);
+        } else if (item.proposalId != null && item.proposalId! > 0) {
+          final kind = item.proposalKind.trim().toLowerCase();
+          final normalizedKind = kind.isEmpty ? 'intake' : kind;
+          final key = '$normalizedKind:${item.proposalId}';
+          if (!seenProposalKeys.add(key)) continue;
+          merged.add(item);
+        } else {
+          merged.add(item);
+        }
+      }
+    }
+    return merged;
   }
 
   Future<WeeklyReportModel> saveMy({

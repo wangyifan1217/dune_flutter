@@ -390,6 +390,179 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
         ? Colors.white.withValues(alpha: 0.62)
         : const Color(0xFF6B6680);
 
+    final isCompactHeader = MediaQuery.sizeOf(context).width < 600;
+    final turtleAskButton = TurtleAskButton(
+      label: 'Turtle 诊断',
+      compact: true,
+      tooltip: '结合当前月份与筛选视角交给 Turtle 诊断分析',
+      onTap: () {
+        TurtleBridge.instance.ask(
+          context,
+          TurtleContextRequest(
+            source: 'tag4',
+            title: '标签四诊断 · $_monthKey',
+            prompt:
+                '【沙丘标签四上下文】\n月份：$_monthKey\n\n请帮我结合人效、考勤、薪资与奖惩维度梳理分析框架，指出最值得关注的异常指标或管理跟进重点；如有需要跟进的事项，可调用 dunes_task_create_draft 生成「创建千机任务」确认卡片。',
+          ),
+        );
+      },
+    );
+    final monthStepper = Container(
+      height: 32,
+      decoration: BoxDecoration(
+        color: isDark
+            ? Colors.white.withValues(alpha: 0.08)
+            : DunesColors.brandPurpleSoft,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          InkWell(
+            borderRadius: const BorderRadius.horizontal(
+              left: Radius.circular(10),
+            ),
+            onTap: () => _stepMonth(-1),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+              child: Icon(
+                Icons.chevron_left_rounded,
+                size: 16,
+                color: isDark ? Colors.white70 : DunesColors.brandPurple,
+              ),
+            ),
+          ),
+          InkWell(
+            onTap: _openMonthPicker,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(
+                    Icons.calendar_today_rounded,
+                    size: 12.5,
+                    color: isDark
+                        ? const Color(0xFFD2C2FF)
+                        : DunesColors.brandPurple,
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    _monthKey,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: isDark ? Colors.white : DunesColors.brandPurpleDeep,
+                      fontFeatures: _kTnum,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          InkWell(
+            borderRadius: const BorderRadius.horizontal(
+              right: Radius.circular(10),
+            ),
+            onTap: _canStepNextMonth ? () => _stepMonth(1) : null,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+              child: Icon(
+                Icons.chevron_right_rounded,
+                size: 16,
+                color: _canStepNextMonth
+                    ? (isDark ? Colors.white70 : DunesColors.brandPurple)
+                    : sub.withValues(alpha: 0.35),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    final utilityButtons = <Widget>[
+      Tooltip(
+        message: '刷新实时数据',
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: _loading
+              ? null
+              : () {
+                  HapticFeedback.selectionClick();
+                  _loadMonth(_monthKey, showToast: true);
+                },
+          child: Container(
+            width: 32,
+            height: 32,
+            decoration: BoxDecoration(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.08)
+                  : const Color(0xFFF1EEF8),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            alignment: Alignment.center,
+            child: Icon(
+              Icons.refresh_rounded,
+              size: 16,
+              color: _loading ? sub : ink,
+            ),
+          ),
+        ),
+      ),
+      const SizedBox(width: 8),
+      Tooltip(
+        message: _masked
+            ? '验证显示薪资金额（长按可切换手势/安全码）'
+            : '隐藏薪资金额（长按可切换手势/安全码）',
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: () => unawaited(_toggleMask()),
+          onLongPress: () => unawaited(_managePrivacyLock()),
+          child: Container(
+            width: 32,
+            height: 32,
+            decoration: BoxDecoration(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.08)
+                  : const Color(0xFFF1EEF8),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            alignment: Alignment.center,
+            child: Icon(
+              _masked
+                  ? Icons.visibility_off_outlined
+                  : Icons.visibility_outlined,
+              size: 16,
+              color: ink,
+            ),
+          ),
+        ),
+      ),
+      const SizedBox(width: 8),
+      Tooltip(
+        message: '重置手势 / 安全码',
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: () => unawaited(_managePrivacyLock()),
+          child: Container(
+            width: 32,
+            height: 32,
+            decoration: BoxDecoration(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.08)
+                  : const Color(0xFFF1EEF8),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            alignment: Alignment.center,
+            child: Icon(
+              Icons.lock_reset_rounded,
+              size: 16,
+              color: ink,
+            ),
+          ),
+        ),
+      ),
+    ];
+
     return ColoredBox(
       color: pageBg,
       child: SafeArea(
@@ -398,7 +571,12 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
           children: [
             // 顶部精细导航栏
             Container(
-              padding: const EdgeInsets.fromLTRB(10, 10, 14, 12),
+              padding: EdgeInsets.fromLTRB(
+                isCompactHeader ? 6 : 10,
+                isCompactHeader ? 6 : 10,
+                14,
+                12,
+              ),
               decoration: BoxDecoration(
                 color: headerBg,
                 border: Border(bottom: BorderSide(color: border, width: 0.8)),
@@ -420,6 +598,8 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
                       Expanded(
                         child: Text(
                           '标签四',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 16.5,
                             fontWeight: FontWeight.w700,
@@ -428,199 +608,30 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
                           ),
                         ),
                       ),
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: TurtleAskButton(
-                          label: 'Turtle 诊断',
-                          compact: true,
-                          tooltip: '结合当前月份与筛选视角交给 Turtle 诊断分析',
-                          onTap: () {
-                            TurtleBridge.instance.ask(
-                              context,
-                              TurtleContextRequest(
-                                source: 'tag4',
-                                title: '标签四诊断 · $_monthKey',
-                                prompt:
-                                    '【沙丘标签四上下文】\n月份：$_monthKey\n\n请帮我结合人效、考勤、薪资与奖惩维度梳理分析框架，指出最值得关注的异常指标或管理跟进重点；如有需要跟进的事项，可调用 dunes_task_create_draft 生成「创建千机任务」确认卡片。',
-                              ),
-                            );
-                          },
+                      if (!isCompactHeader) ...[
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: turtleAskButton,
                         ),
-                      ),
-                      // 月份步进与原生年月选择器（对齐沙丘全局 DunesMonthPicker）
-                      Container(
-                        height: 32,
-                        decoration: BoxDecoration(
-                          color: isDark
-                              ? Colors.white.withValues(alpha: 0.08)
-                              : DunesColors.brandPurpleSoft,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            InkWell(
-                              borderRadius: const BorderRadius.horizontal(
-                                left: Radius.circular(10),
-                              ),
-                              onTap: () => _stepMonth(-1),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 6,
-                                ),
-                                child: Icon(
-                                  Icons.chevron_left_rounded,
-                                  size: 16,
-                                  color: isDark
-                                      ? Colors.white70
-                                      : DunesColors.brandPurple,
-                                ),
-                              ),
-                            ),
-                            InkWell(
-                              onTap: _openMonthPicker,
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 4,
-                                  vertical: 6,
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: <Widget>[
-                                    Icon(
-                                      Icons.calendar_today_rounded,
-                                      size: 12.5,
-                                      color: isDark
-                                          ? const Color(0xFFD2C2FF)
-                                          : DunesColors.brandPurple,
-                                    ),
-                                    const SizedBox(width: 5),
-                                    Text(
-                                      _monthKey,
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700,
-                                        color: isDark
-                                            ? Colors.white
-                                            : DunesColors.brandPurpleDeep,
-                                        fontFeatures: _kTnum,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            InkWell(
-                              borderRadius: const BorderRadius.horizontal(
-                                right: Radius.circular(10),
-                              ),
-                              onTap: _canStepNextMonth
-                                  ? () => _stepMonth(1)
-                                  : null,
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 6,
-                                ),
-                                child: Icon(
-                                  Icons.chevron_right_rounded,
-                                  size: 16,
-                                  color: _canStepNextMonth
-                                      ? (isDark
-                                            ? Colors.white70
-                                            : DunesColors.brandPurple)
-                                      : sub.withValues(alpha: 0.35),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Tooltip(
-                        message: '刷新实时数据',
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(10),
-                          onTap: _loading
-                              ? null
-                              : () {
-                                  HapticFeedback.selectionClick();
-                                  _loadMonth(_monthKey, showToast: true);
-                                },
-                          child: Container(
-                            width: 32,
-                            height: 32,
-                            decoration: BoxDecoration(
-                              color: isDark
-                                  ? Colors.white.withValues(alpha: 0.08)
-                                  : const Color(0xFFF1EEF8),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            alignment: Alignment.center,
-                            child: Icon(
-                              Icons.refresh_rounded,
-                              size: 16,
-                              color: _loading ? sub : ink,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Tooltip(
-                        message: _masked
-                            ? '验证显示薪资金额（长按可切换手势/安全码）'
-                            : '隐藏薪资金额（长按可切换手势/安全码）',
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(10),
-                          onTap: () => unawaited(_toggleMask()),
-                          onLongPress: () => unawaited(_managePrivacyLock()),
-                          child: Container(
-                            width: 32,
-                            height: 32,
-                            decoration: BoxDecoration(
-                              color: isDark
-                                  ? Colors.white.withValues(alpha: 0.08)
-                                  : const Color(0xFFF1EEF8),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            alignment: Alignment.center,
-                            child: Icon(
-                              _masked
-                                  ? Icons.visibility_off_outlined
-                                  : Icons.visibility_outlined,
-                              size: 16,
-                              color: ink,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Tooltip(
-                        message: '重置手势 / 安全码',
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(10),
-                          onTap: () => unawaited(_managePrivacyLock()),
-                          child: Container(
-                            width: 32,
-                            height: 32,
-                            decoration: BoxDecoration(
-                              color: isDark
-                                  ? Colors.white.withValues(alpha: 0.08)
-                                  : const Color(0xFFF1EEF8),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            alignment: Alignment.center,
-                            child: Icon(
-                              Icons.lock_reset_rounded,
-                              size: 16,
-                              color: ink,
-                            ),
-                          ),
-                        ),
-                      ),
+                        monthStepper,
+                        const SizedBox(width: 8),
+                      ],
+                      ...utilityButtons,
                     ],
                   ),
+                  if (isCompactHeader) ...[
+                    const SizedBox(height: 6),
+                    Padding(
+                      padding: const EdgeInsets.only(left: 8),
+                      child: Row(
+                        children: [
+                          monthStepper,
+                          const Spacer(),
+                          turtleAskButton,
+                        ],
+                      ),
+                    ),
+                  ],
                   if (_access.allowedPerspectives.length > 1) ...[
                     const SizedBox(height: 10),
                     // 按权限动态展示视角浮岛分段切换器（普通员工仅看本人时自动隐藏）

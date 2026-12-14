@@ -1,3 +1,5 @@
+import 'hr_approval_fields.dart';
+
 import 'package:flutter/material.dart';
 
 import 'xflow_detail_comments.dart';
@@ -38,6 +40,39 @@ class XflowDetailRenderer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cfg = bundle.detailConfig;
+    final values = Map<String, dynamic>.from(bundle.detail.formValues);
+    final recruitment =
+        values.containsKey('probationGoals') ||
+        values.containsKey('probationGoal1') ||
+        bundle.fields.any((f) => f.key == 'probationGoals');
+    final onboarding = values.containsKey('probationBaseSalary');
+    if ((onboarding || recruitment) &&
+        (values['departmentName'] ?? '').toString().isNotEmpty)
+      values['departmentId'] = values['departmentName'];
+    final detailFields = [
+      for (final f in bundle.fields)
+        if (f.key != 'probationSnapshot' &&
+            (!recruitment || !['salaryMin', 'salaryMax'].contains(f.key)) &&
+            (!onboarding || !hrSalaryKeys.contains(f.key)))
+          f,
+      for (final e in <String, String>{
+        if (recruitment && values['probationGoals'] == null)
+          for (var i = 1; i <= 3; i++) ...{
+            'probationGoal$i': '考核目标 $i',
+            'probationMetric$i': '量化指标 $i',
+          },
+        if (onboarding) 'postApprovalStatus': '审批后员工状态',
+        if (values['probationSnapshot'] == null) 'taskCompletion': '任务完成情况',
+      }.entries)
+        if (values.containsKey(e.key) &&
+            !bundle.fields.any((f) => f.key == e.key))
+          XflowField.fromJson({
+            'key': e.key,
+            'type': 'textarea',
+            'label': e.value,
+          }),
+    ];
+
     final showPush = cfg['showPushContext'] != false;
     final showCc = cfg['showCcCard'] != false;
     final showTrack = cfg['showApprovalFlow'] != false;
@@ -68,15 +103,15 @@ class XflowDetailRenderer extends StatelessWidget {
         Builder(
           builder: (context) {
             var sections = buildSectionsByDetailConfig(
-              bundle.fields,
-              bundle.detail.formValues,
+              detailFields,
+              values,
               cfg,
               bundle.detail,
             );
             if (sections.isEmpty) {
               sections = buildFieldSections(
-                bundle.fields,
-                bundle.detail.formValues,
+                detailFields,
+                values,
                 bundle.detail,
               );
             }
@@ -92,6 +127,18 @@ class XflowDetailRenderer extends StatelessWidget {
             );
           },
         ),
+        if (recruitment || onboarding)
+          XfDetCard(
+            title: recruitment ? '招聘薪酬' : '薪资对比',
+            marginBottom: 10,
+            child: HrSalary(values: values, range: recruitment),
+          ),
+        if (values['probationSnapshot'] is List)
+          XfDetCard(
+            title: '转正考核',
+            marginBottom: 10,
+            child: HrGoalOverview(goals: values['probationSnapshot'] as List),
+          ),
         XfDetTaskCompletionCard(
           form: bundle.detail.formValues,
           service: service,
@@ -99,10 +146,11 @@ class XflowDetailRenderer extends StatelessWidget {
         ),
         XfDetCommentsSection(
           service: service,
-          businessType: (bundle.detail.raw['businessType'] ?? 'PROPOSAL')
-              .toString()
-              .trim()
-              .isEmpty
+          businessType:
+              (bundle.detail.raw['businessType'] ?? 'PROPOSAL')
+                  .toString()
+                  .trim()
+                  .isEmpty
               ? 'PROPOSAL'
               : (bundle.detail.raw['businessType'] ?? 'PROPOSAL').toString(),
           businessId: bundle.detail.id,
@@ -118,8 +166,8 @@ class XflowDetailRenderer extends StatelessWidget {
               if (((cc['userId'] ?? cc['id']) as num?)?.toInt() != null)
                 ApprovalStakeholderPerson(
                   id: ((cc['userId'] ?? cc['id']) as num).toInt(),
-                  displayName:
-                      (cc['displayName'] ?? cc['name'] ?? '').toString(),
+                  displayName: (cc['displayName'] ?? cc['name'] ?? '')
+                      .toString(),
                 ),
           ],
         ),

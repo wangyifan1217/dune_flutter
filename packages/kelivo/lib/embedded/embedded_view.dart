@@ -199,12 +199,17 @@ class _KelivoEmbeddedViewState extends State<KelivoEmbeddedView> {
     } catch (_) {}
   }
 
+  bool _inlineDuplicatesCleaned = false;
+
   Future<void> _syncSessionsToWorkspace() async {
     final runtime = _runtime;
     final sessions = widget.syncedSessions?.value;
     if (runtime == null || sessions == null || sessions.isEmpty) return;
     _syncInFlight = true;
     try {
+      // 必须先等待 ChatService.init() 完成，否则 getAllConversations/getConversation 会返回空导致每次都新建重复会话。
+      await runtime.chat.init();
+      if (!mounted || _runtime != runtime) return;
       _loadSyncedConversationMap(runtime);
       var mapDirty = false;
       Map<String, String>? inlineConvIndex;
@@ -212,7 +217,7 @@ class _KelivoEmbeddedViewState extends State<KelivoEmbeddedView> {
       Future<Map<String, String>> ensureInlineConvIndex() async {
         if (inlineConvIndex != null) return inlineConvIndex!;
         final index = <String, String>{};
-        // 必须从持久化层 loadMessages 恢复，不能仅读内存缓存 getMessages（冷启动/重载时为空会导致每次重复建新会话）。
+        final groupedByPrefix = <String, List<({String convId, int msgCount})>>{};
         for (final c in runtime.chat.getAllConversations()) {
           final cached = runtime.chat.getMessages(c.id);
           final msgs = cached.isNotEmpty
@@ -222,14 +227,38 @@ class _KelivoEmbeddedViewState extends State<KelivoEmbeddedView> {
             if (m.id.startsWith('inline:')) {
               final sep = m.id.indexOf(':', 7);
               if (sep > 7) {
-                index.putIfAbsent(m.id.substring(0, sep + 1), () => c.id);
+                final prefix = m.id.substring(0, sep + 1);
+                groupedByPrefix.putIfAbsent(prefix, () => []).add((
+                  convId: c.id,
+                  msgCount: msgs.length,
+                ));
               }
               break;
             }
           }
         }
+        // 自动清理历史遗留的同一轻驾驶舱会话重复副本：保留消息最全的一条，删除多余重复会话。
+        for (final entry in groupedByPrefix.entries) {
+          final list = entry.value;
+          list.sort((a, b) => b.msgCount.compareTo(a.msgCount));
+          final keeper = list.first.convId;
+          index[entry.key] = keeper;
+          if (!_inlineDuplicatesCleaned && list.length > 1) {
+            for (final dup in list.skip(1)) {
+              try {
+                await runtime.chat.deleteConversation(dup.convId);
+              } catch (_) {}
+            }
+          }
+        }
+        _inlineDuplicatesCleaned = true;
         inlineConvIndex = index;
         return index;
+      }
+
+      // 首次进入先执行一次索引与历史重复清理，即使本地映射已存在也顺带清掉之前累积的重复会话。
+      if (!_inlineDuplicatesCleaned) {
+        await ensureInlineConvIndex();
       }
 
       for (final s in sessions) {

@@ -90,9 +90,13 @@ class _XflowUploadFieldState extends State<XflowUploadField> {
         : (base['extensions'] as List?)?.cast<String>() ?? const <String>[];
     return {
       'variant': base['variant'] ?? 'plan',
-      'hint': _hintWithMaxFiles(base['hint'] as String?),
+      'hint': widget.field.raw['hrPrivate'] == true
+          ? '${extensions.join(" / ").toUpperCase()} · 最多 $_maxFiles 个'
+          : _hintWithMaxFiles(base['hint'] as String?),
       'title': base['title'] ?? '点击选择或拖拽文件',
-      'desc': base['desc'] ?? '上传后自动保存到文件服务器',
+      'desc': widget.field.raw['hrPrivate'] == true
+          ? '单个不超过 20 MB · 仅审批相关人员可查看'
+          : base['desc'] ?? '上传后自动保存到文件服务器',
       'extensions': extensions,
       'maxBytes': base['maxBytes'] ?? 20 * 1024 * 1024,
       'icon': base['icon'] ?? Icons.upload_outlined,
@@ -191,7 +195,9 @@ class _XflowUploadFieldState extends State<XflowUploadField> {
     try {
       final meta = _uploadMeta;
       final exts = (meta['extensions'] as List).cast<String>();
-      if (_needsPhotosPermission(exts) && !await ensurePhotosPermission()) {
+      if (widget.field.raw['hrPrivate'] != true &&
+          _needsPhotosPermission(exts) &&
+          !await ensurePhotosPermission()) {
         final status = await Permission.photos.status;
         _toast(photosPermissionHint(status));
         return;
@@ -333,9 +339,13 @@ class _XflowUploadFieldState extends State<XflowUploadField> {
       'heic': 'image/heic',
       'heif': 'image/heif',
       'pdf': 'application/pdf',
+      'xls': 'application/vnd.ms-excel',
+      'xlsx':
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'ppt': 'application/vnd.ms-powerpoint',
+      'pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
       'doc': 'application/msword',
-      'docx':
-          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     };
     return exts
         .map((e) => map[e.toLowerCase()] ?? '')
@@ -414,7 +424,8 @@ class _XflowUploadFieldState extends State<XflowUploadField> {
       if ('${item['invoiceStatus'] ?? ''}'.isNotEmpty) continue;
       final id = '${item['id'] ?? item['objectKey'] ?? item['fileName'] ?? ''}';
       if (id.isEmpty || !_recognizingIds.add(id)) continue;
-      final name = '${item['fileName'] ?? item['name'] ?? 'invoice.pdf'}'.trim();
+      final name = '${item['fileName'] ?? item['name'] ?? 'invoice.pdf'}'
+          .trim();
       try {
         final url = await widget.service.resolveFileUrl(item);
         if (url.isEmpty || !mounted) continue;
@@ -1095,13 +1106,11 @@ String _moneyText(double value) => value.toStringAsFixed(2);
 /// 同一组报销明细里，已识别发票回填发票金额、发票明细、税额。
 /// 多张发票金额和税额相加；明细一行一张。识别不了或重复报销的不计入。
 Map<String, String> xflowInvoiceFormFill(List<Map<String, dynamic>> items) {
-  final active = items.where((item) => '${item['status'] ?? 'done'}' != 'error');
+  final active = items.where(
+    (item) => '${item['status'] ?? 'done'}' != 'error',
+  );
   if (active.isEmpty) {
-    return const {
-      'invoiceAmount': '',
-      'invoiceDetail': '',
-      'taxAmount': '',
-    };
+    return const {'invoiceAmount': '', 'invoiceDetail': '', 'taxAmount': ''};
   }
   var total = 0.0;
   var tax = 0.0;

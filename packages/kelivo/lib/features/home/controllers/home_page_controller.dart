@@ -1675,7 +1675,8 @@ class HomePageController extends ChangeNotifier {
   String? _lastHandledHostPromptId;
 
   void _attachHostPromptBridge() {
-    final listenable = EmbeddedNavigationScope.maybeOf(_context)?.promptRequest;
+    if (!_context.mounted) return;
+    final listenable = EmbeddedNavigationScope.readOf(_context)?.promptRequest;
     if (identical(listenable, _hostPromptListenable)) {
       _handleHostPromptRequest();
       return;
@@ -1700,9 +1701,11 @@ class HomePageController extends ChangeNotifier {
       _handledHostPromptIds.clear();
     }
     _handledHostPromptIds.add(payload.id);
-    EmbeddedNavigationScope.maybeOf(_context)?.onPromptConsumed?.call(
-      payload.id,
-    );
+    if (_context.mounted) {
+      EmbeddedNavigationScope.readOf(_context)?.onPromptConsumed?.call(
+        payload.id,
+      );
+    }
     unawaited(_dispatchHostPrompt(payload, text));
   }
 

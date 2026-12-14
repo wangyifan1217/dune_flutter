@@ -2684,7 +2684,8 @@ class XflowService {
     ];
   }
 
-  Future<Map<String, dynamic>> fetchHrPrefill() => _request('/hr/prefill');
+  Future<Map<String, dynamic>> fetchHrPrefill({String templateKey = ''}) =>
+      _request('/hr/prefill?template=${Uri.encodeQueryComponent(templateKey)}');
 
   String hrPrivateAttachmentUrl(String id) =>
       _uri('/hr/private-attachments/${Uri.encodeComponent(id)}').toString();

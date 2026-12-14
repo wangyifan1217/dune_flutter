@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:dunes_app/features/xflow/xflow_form_styles.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:dunes_app/features/xflow/hr_approval_fields.dart';
 import 'package:dunes_app/features/xflow/xflow_form_renderer.dart';
@@ -130,9 +131,12 @@ void main() {
     await t.pumpAndSettle();
     await t.enterText(find.byType(TextFormField).last, '第一行\n第二行');
     await t.pumpAndSettle();
-    await t.tap(find.text('新增考核目标'));
+    await t.tap(find.textContaining('新增考核目标'));
     await t.pumpAndSettle();
     expect(values['probationGoals'].length, 2);
     expect(values['probationGoals'][0]['description'], '第一行\n第二行');
+    await t.tap(find.byType(XfRemoveButton).last);
+    await t.pumpAndSettle();
+    expect(values['probationGoals'].length, 1);
   });
 }

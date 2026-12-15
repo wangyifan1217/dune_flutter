@@ -15179,6 +15179,17 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
   final Set<String> _autoDetailAttempts = {};
   final Map<String, String> _detailErrors = {};
 
+  /// 2026-12-15 · 秒开：点进二级 / 三级时，先记下点的那一行（列表行 / 上一级子行），
+  /// 详情接口回来之前用它画头部，子列表区转圈，不再整页 loader 干等。
+  /// 键 = '$type:$key|周期'（周期变了就不用旧行）。
+  final Map<String, Map<String, dynamic>> _detailSeeds = {};
+
+  void _seedDetail(String type, String key, Map<String, dynamic>? row) {
+    if (row == null || row.isEmpty) return;
+    if (_detailSeeds.length >= 32) _detailSeeds.clear();
+    _detailSeeds['$type:$key|$_detailPeriodCacheKey'] = Map<String, dynamic>.from(row);
+  }
+
   /// Track which period+offset each detail was loaded with.
   ///   Key = '$type:$key' (matches _detailEntityMap lookup)
   ///   Value = '$_period:$_periodOffset' (period key at load time)
@@ -15477,6 +15488,10 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
   String _pnlKey = '';
   int _pnlRequest = 0;
   bool _pnlUnavailable = false;
+
+  /// 2026-12-15 · 资管损益卡默认收起：只留抬头（标题 · 张数 · 总数），点抬头展开。
+  ///   大数卡「损益 ±x万 ›」跳过来时自动展开。
+  bool _pnlCardOpen = false;
 
   bool get _pnlPeriod => true;
 
@@ -16778,12 +16793,18 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       _openPnlSheet();
       return;
     }
-    Scrollable.ensureVisible(
-      ctx,
-      duration: const Duration(milliseconds: 380),
-      curve: Curves.easeOutCubic,
-      alignment: 0.04,
-    );
+    // 卡默认收起：跳过来时先展开，下一帧再滚（展开后高度变了）。
+    if (!_pnlCardOpen) setState(() => _pnlCardOpen = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final c = _pnlPanelKey.currentContext;
+      if (c == null || !mounted) return;
+      Scrollable.ensureVisible(
+        c,
+        duration: const Duration(milliseconds: 380),
+        curve: Curves.easeOutCubic,
+        alignment: 0.04,
+      );
+    });
   }
 
   /// 当前这一屏能看的损益：按产品分好（'' = 未归属），连同合计。
@@ -17114,7 +17135,28 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
             softWrap: false,
             style: LhTypography.sans(size: 13, color: mute, context: context),
           ),
+        const SizedBox(width: 4),
+        AnimatedRotation(
+          turns: _pnlCardOpen ? 0.5 : 0,
+          duration: const Duration(milliseconds: 180),
+          child: Icon(Icons.keyboard_arrow_down_rounded, size: 20, color: primary),
+        ),
       ],
+    );
+    // 抬头整行可点：展开 / 收起。
+    final headerTap = Semantics(
+      button: true,
+      expanded: _pnlCardOpen,
+      label: _pnlCardOpen ? '收起资管损益' : '展开资管损益',
+      child: _LhScrollSafeTap(
+        onTap: () {
+          LighthouseFeedback.instance.play(
+            _pnlCardOpen ? LighthouseFeedbackKind.collapse : LighthouseFeedbackKind.expand,
+          );
+          setState(() => _pnlCardOpen = !_pnlCardOpen);
+        },
+        child: header,
+      ),
     );
 
     final body = <Widget>[];
@@ -17393,10 +17435,23 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            header,
-            for (final w in body) ...[SizedBox(height: compact ? 10 : 14), w],
-            SizedBox(height: compact ? 12 : 16),
-            footer,
+            headerTap,
+            AnimatedSize(
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topCenter,
+              child: !_pnlCardOpen
+                  ? const SizedBox(width: double.infinity)
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (final w in body) ...[SizedBox(height: compact ? 10 : 14), w],
+                        SizedBox(height: compact ? 12 : 16),
+                        footer,
+                      ],
+                    ),
+            ),
           ],
         ),
       ),
@@ -19928,6 +19983,18 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     return subseq(name) || subseq(group);
   }
 
+  /// 2026-12-15 · 二级 / 三级 / 四级的子列表都能搜（原来只有 SKU）：提示语按当前子维。
+  String _detailSearchHint(String sub) => switch (sub) {
+    'productName' => '搜索 SKU 名称…',
+    'supply' => '搜索省份 / 集团…',
+    'channel' => '搜索渠道…',
+    'project' => '搜索项目…',
+    'product' => '搜索产品…',
+    'people' => '搜索姓名…',
+    'supplierCode' => '搜索供应商编码…',
+    _ => '搜索…',
+  };
+
   Widget _buildDetailSkuSearchBar() {
     final active = _detailSkuQuery.trim().isNotEmpty;
     return Padding(
@@ -19978,7 +20045,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
                 ),
                 decoration: InputDecoration(
                   isDense: true,
-                  hintText: '搜索 SKU 名称…',
+                  hintText: _detailSearchHint(_detailSubTab),
                   hintStyle: LhTypography.sans(
                     size: 12,
                     color: DunesColors.resolve(context, LhColors.mute2),
@@ -20867,6 +20934,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     }
     if (_loadingDetails.contains(requestKey)) return;
     _loadingDetails.add(requestKey);
+    final watch = Stopwatch()..start();
     // 记录本次拉取用的 period+offset+range —— _buildDetailView 会用它做过期检测
     try {
       final data = await _service.fetchDetail(
@@ -20886,6 +20954,8 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
         return;
       }
       detail['_deltaAvailable'] = data['deltaAvailable'] != false;
+      // 2026-12-15 · 量一下二级 / 三级点开要等多久（和后端「lighthouse detail timing」对着看）。
+      debugPrint('[lighthouse] detail $detailKey ${requestedPeriod}/$requestedOffset fetched in ${watch.elapsedMilliseconds}ms');
       setState(() {
         final base = _bundle ?? LighthouseDataBundle.empty();
         _bundle = base.withDetail(type, key, detail);
@@ -24395,25 +24465,8 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     if (!_heroQuickActionsVisible) {
       // 2026-12-08 · 二级 / 三级跟首页同款：卡顶也有「今日 | 本月」。
       //   利润 | 资金、利润分布、今日异动都是全公司口径，详情页不挂。
-      if (!_detailHeroQuickRowVisible) return hero;
-      return Padding(
-        padding: const EdgeInsets.only(top: 3),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Align(
-              alignment: Alignment.centerRight,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerRight,
-                child: _buildHeroPeriodQuick(),
-              ),
-            ),
-            const SizedBox(height: 7),
-            hero,
-          ],
-        ),
-      );
+      // 2026-12-15 · 详情页的「今日 | 本月」挪到标题行右端（见 _buildHero），这里不再单占一行。
+      return hero;
     }
     // 今日异动：只有「今日」分时卡带（见 _buildIntradayHero 里的 _moversShown）。
     final movers = withMovers ? _moversShown : null;
@@ -33063,7 +33116,6 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     List<String>? profitLabelsOverride,
     String? summaryTitle,
     Widget? summaryTitleWidget,
-    Widget? summaryCard,
     bool showFilters = true,
   }) {
     final showMonthlyPnl = totalsOverride == null && _monthlyHeroBase;
@@ -33547,14 +33599,15 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
                   onTap: () => unawaited(_showModuleVisibility()),
                 ),
               ],
+              // 二级 / 三级：「今日 | 本月」放在标题行（原来在大数卡上面单占一行）。
+              if (totalsOverride != null && _detailHeroQuickRowVisible) ...[
+                const SizedBox(width: 8),
+                _buildHeroPeriodQuick(),
+              ],
               const SizedBox(width: 4),
               shareIcon,
             ],
           ),
-          if (summaryCard != null) ...[
-            const SizedBox(height: 10),
-            summaryCard,
-          ],
           // 拍平版的结构全靠线：标题行下这条是「汇总从这里开始」。
           // 比其它分隔线重一档，它是这一屏里层级最高的一条。
           if (lighthouseHeroUsesFlatLayout && totalsOverride == null) ...[
@@ -37248,9 +37301,8 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
         : LhPressScale(
             child: _statCell(
             keyId: key,
-            label: _heroShowsBeforePnl && (key == 'profit' || key == 'netProfit')
-                ? '${_kRailLabels[key] ?? key}（账面）'
-                : (_kRailLabels[key] ?? key),
+            // 2026-12-15 · 「（账面）」不再挂在格子里（「净利润（账面」放不下），改写在利润栏头。
+            label: _kRailLabels[key] ?? key,
             value: value,
             isRate: isRate,
             focusKey: focusKey,
@@ -37430,7 +37482,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
         tile(cell('rate', v('rate'), isRate: true, large: true), warm: false),
       ),
     ].whereType<Widget>().toList();
-    final profit = section('profit', '利润', Icons.trending_up_rounded, [
+    final profit = section('profit', _heroShowsBeforePnl ? '利润 · 账面' : '利润', Icons.trending_up_rounded, [
       Padding(
         padding: const EdgeInsets.fromLTRB(6, 0, 6, 2),
         child: Column(
@@ -46311,9 +46363,8 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
                       _clearEquityFocus();
                       _detailSubTab = t.key;
                       _detailPage = 1;
-                      if (t.key != 'productName') {
-                        _resetDetailSkuSearch();
-                      }
+                      // 换子维就清空搜索（省份的字搜不到渠道里）。
+                      _resetDetailSkuSearch();
                       if (t.key != 'people') {
                         _ensureTrendLoaded(t.key);
                       }
@@ -59503,7 +59554,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
             );
           }
           final a = c.isRate
-              ? (number: v.toStringAsFixed(1), unit: '%')
+              ? (number: v.toStringAsFixed(2), unit: '%')
               : amount(c.key, v);
           final d = deltaOf(c.key, isRate: c.isRate);
           return LhCardCell(
@@ -59569,7 +59620,8 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       ),
       margin: LhCardKpi(
         label: '毛利率',
-        number: gm == null ? '—' : gm.toStringAsFixed(1),
+        // 2026-12-15 · 两位小数，和经营概览、大数卡对上（原来一处 3.7%、一处 3.67%）。
+        number: gm == null ? '—' : gm.toStringAsFixed(2),
         unit: gm == null ? '' : '%',
         missing: gm == null,
         delta: gmDelta.text,
@@ -59583,25 +59635,29 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
           ? null
           : LighthouseWeekStrip(
               days: weekDays,
+              monthly: _period == 'month',
               onTapDay: (i) => toggleWeek(i),
             ),
       weekChart: !weekOpen || weekDays == null
           ? null
           : LighthouseWeekTrendChart(
               days: weekDays,
-              // 14 天只在大图开着时才组（数字条只要 7 天）。
-              longDays: _ledgerWeekDays(
-                r,
-                trend,
-                tab: tab,
-                showHeader: showHeader,
-                committedProfit: profit,
-                count: 14,
-              ),
+              monthly: _period == 'month',
+              // 14 天只在大图开着时才组（数字条只要 7 天）；月没有 14 个月的走势。
+              longDays: _period == 'month'
+                  ? null
+                  : _ledgerWeekDays(
+                      r,
+                      trend,
+                      tab: tab,
+                      showHeader: showHeader,
+                      committedProfit: profit,
+                      count: 14,
+                    ),
               initialTipIndex: weekReveal ? _ledgerWeekTip : null,
               reveal: weekReveal,
               onCollapse: toggleWeek,
-              title: '每日利润',
+              title: _period == 'month' ? '每月利润' : '每日利润',
               animationKey: '$tab|$name|$group|$_periodOffset',
             ),
     );
@@ -59615,7 +59671,8 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
   ///     找不到 → null（图上写「—」），不拿前一天顶；
   ///   · 上月同日不足 [kLhWeekMomMinBase]（1000 元）也写「—」：小基数的环比动不动 >999%，没意义；
   ///     整页那天例外（跟卡上的环比走）。
-  /// 只做「日 · 产品 / 供给方列表」（产品含细分子卡）；周 / 月 / 自定义区间、详情摘要卡仍是小走势。
+  /// 只做「日 / 月 · 产品 / 供给方列表」（产品含细分子卡）；周 / 自定义区间、详情摘要卡仍是小走势。
+  /// 月见 [_ledgerMonthDays]（2026-12-15）。
   /// 细分子卡的走势来自产品二级详情的 productL3（点开细分时已在拉），没到就先不给。
   List<LhIntradayDay>? _ledgerWeekDays(
     Map<String, dynamic> r,
@@ -59625,13 +59682,17 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     double? committedProfit,
     int count = 7,
   }) {
-    if (_period != 'day' || _isCustomRange) return null;
+    final monthly = _period == 'month';
+    if ((_period != 'day' && !monthly) || _isCustomRange) return null;
     if (!lighthouseLedgerWeekTabs.contains(tab) ||
         !showHeader ||
         _detailKey != null) {
       return null;
     }
     if (trend == null) return null;
+    if (monthly) {
+      return count > 7 ? null : _ledgerMonthDays(r, trend, committedProfit: committedProfit);
+    }
     final rawKeys = trend['keys'];
     final series = _seriesFromTrendMap(trend, 'profit');
     if (rawKeys is! List || rawKeys.isEmpty || series.isEmpty) return null;
@@ -59685,48 +59746,58 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     return out;
   }
 
-  Widget _buildLedgerDetailSummaryCard(Map<String, dynamic> row, String tab) {
-    final useGmv = lighthouseLedgerSummaryReplacesVerifiedWithGmv(
-      product: row['name']?.toString(),
-      parent: _grossMarginContextProduct,
-      basis: _rowMarginBasis(row),
-    );
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: DunesColors.resolve(
-          context,
-          Colors.white,
-          role: DunesColorRole.surface,
+  /// 2026-12-15 · 月 · 产品列表卡的近 7 个月数字条（同日的那条）。
+  /// 月走势本来就是近 7 个月（lighthouse-go period.go：月 → stat_month 往前 6 个月）：
+  ///   · 整页那个月：数用卡上的大数，环比用卡上的环比（后端 vs 上月），三处对得上；
+  ///   · 其余月：环比 = 比走势里的前一个月；最早那个月没有前一月 → 「—」；
+  ///   · 前一月不足 [kLhWeekMomMinBase] 也写「—」（同日）。
+  /// [LhIntradayDay.offset] 按月算：0 = 本月，-1 = 上月…
+  List<LhIntradayDay>? _ledgerMonthDays(
+    Map<String, dynamic> r,
+    Map<String, dynamic> trend, {
+    double? committedProfit,
+  }) {
+    final rawKeys = trend['keys'];
+    final series = _seriesFromTrendMap(trend, 'profit');
+    if (rawKeys is! List || rawKeys.isEmpty || series.isEmpty) return null;
+    // 键是 stat_month（2026-12）；月序号 = 年 × 12 + 月 − 1。
+    final byMonth = <int, double>{};
+    final n = math.min(rawKeys.length, series.length);
+    for (var j = 1; j <= n; j++) {
+      final m = RegExp(r'(\d{4})\D?(\d{1,2})').firstMatch('${rawKeys[rawKeys.length - j]}');
+      final v = series[series.length - j];
+      if (m == null || !v.isFinite) continue;
+      byMonth[int.parse(m.group(1)!) * 12 + int.parse(m.group(2)!) - 1] = v;
+    }
+    if (byMonth.isEmpty) return null;
+
+    final now = _nowCST();
+    final thisIdx = now.year * 12 + now.month - 1;
+    final endIdx = thisIdx + _periodOffset;
+    final rowDelta = _ledgerDelta(r, 'profit');
+    final out = <LhIntradayDay>[];
+    for (var k = -6; k <= 0; k++) {
+      final idx = endIdx + k;
+      final useCommitted = k == 0 && committedProfit != null;
+      final v = useCommitted ? committedProfit : byMonth[idx];
+      final base = byMonth[idx - 1];
+      double? mom;
+      if (useCommitted) {
+        mom = rowDelta != null && rowDelta.isFinite ? rowDelta : null;
+      } else if (v != null && base != null && base.abs() >= kLhWeekMomMinBase) {
+        mom = (v - base) / base.abs() * 100;
+      }
+      out.add(
+        LhIntradayDay(
+          date: DateTime(idx ~/ 12, idx % 12 + 1),
+          offset: idx - thisIdx,
+          value: v,
+          mom: mom,
         ),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: DunesColors.resolve(
-            context,
-            const Color(0xFFE4DBF2),
-            role: DunesColorRole.border,
-          ),
-        ),
-      ),
-      child: LayoutBuilder(
-        builder: (context, constraints) => _ledgerCardV2(
-          row,
-          null,
-          tab: tab,
-          name: row['name']?.toString() ?? '',
-          group: '',
-          groupColor: LhColors.product,
-          isChild: false,
-          showHeader: false,
-          gridCols: [
-            for (final c in _ledgerSummaryCols(constraints.maxWidth, tab))
-              if (c.key == 'verifiedSales' && useGmv)
-                _LedgerCol('gmv', 'GMV', false, c.width)
-              else
-                c,
-          ],
-        ),
-      ),
-    );
+      );
+    }
+    if (out.where((d) => d.value != null).length < 2) return null;
+    return out;
   }
 
   List<Widget> _buildLedgerRowGroup(
@@ -59822,6 +59893,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       }
       // 点行即发起 detail 请求，与页面切换并行，缩短首屏等待。
       _captureMainListScroll();
+      _seedDetail(tab, detKey, r);
       unawaited(_loadDetail(tab, detKey));
       setState(() {
         _closeMetricPage();
@@ -60504,12 +60576,14 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     required String l3,
     required String l1,
     required String l2,
+    Map<String, dynamic>? seed,
   }) {
     if (l3.trim().isEmpty || l2.trim().isEmpty) return;
     final detKey = lighthouseProductL3DetailKey(l3: l3, l1: l1, l2: l2);
     final fromType = _detailKey == null ? null : _detailType;
     final fromKey = _detailKey;
     if (fromKey == null) _captureMainListScroll();
+    _seedDetail('product', detKey, seed);
     unawaited(_loadDetail('product', detKey));
     setState(() {
       _closeMetricPage();
@@ -60573,6 +60647,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
         l3: child['name']?.toString() ?? '',
         l1: l1,
         l2: l2,
+        seed: child,
       );
     }
     if (_drillKey != null || _codeDrillKey != null) return null;
@@ -63497,18 +63572,18 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     final productL3 = type == 'product'
         ? lighthouseParseProductL3Key(_detailKey ?? '')
         : null;
+    // 2026-12-15 · 名字只写一遍：一级写「从哪个列表、哪一类」，二级写点的那一行，
+    //   原来一级、二级都带着产品名，还都挂「详情 / 列表」，一行字挤成两行（截图反馈）。
     final level1Parts = <String>[
       '$rootDimension列表',
-      rootDisplayName,
       if (rootGroupLabel.isNotEmpty) rootGroupLabel,
     ];
     final level1Label = level1Parts.join(' · ');
     final level2Label = isDrill
-        ? '$rootDisplayName详情 · ${_detailDimLabel(_drillDim!)}列表'
-        : '$rootDisplayName详情';
+        ? '$rootDisplayName · ${_detailDimLabel(_drillDim!)}'
+        : rootDisplayName;
     final level3Label = isDrill
-        ? '${_detailDimLabel(_drillDim!)}详情 · $_drillDisplayName'
-              '${_drillGroup.isNotEmpty ? ' · $_drillGroup' : ''}'
+        ? '$_drillDisplayName${_drillGroup.isNotEmpty ? ' · $_drillGroup' : ''}'
         : '';
 
     Widget step({
@@ -63517,61 +63592,31 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       required bool isCurrent,
       VoidCallback? onTap,
     }) {
-      final content = Container(
-        constraints: const BoxConstraints(minHeight: 48),
-        padding: const EdgeInsets.fromLTRB(7, 5, 7, 5),
-        decoration: BoxDecoration(
-          border: Border(
-            bottom: BorderSide(
-              color: isCurrent
-                  ? DunesColors.resolve(
-                      context,
-                      _LhPlum.primary,
-                      role: DunesColorRole.border,
-                    )
-                  : Colors.transparent,
-              width: isCurrent ? 2 : 0,
-            ),
+      // 2026-12-15 · 一行小字「产品列表 · 能源 › 中石化普惠现金券」：原来每级一格、
+      //   高 48、上面还挂「一级 · L1」编号，比标题还占地方（截图反馈）。可点的级用紫字。
+      final content = Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: LhTypography.sans(
+            size: 12,
+            color: isCurrent
+                ? DunesColors.resolve(context, _LhPlum.deep)
+                : (onTap != null
+                      ? DunesColors.resolve(context, _LhPlum.primary)
+                      : DunesColors.resolve(context, LhColors.ink2)),
+            weight: isCurrent ? FontWeight.w700 : FontWeight.w500,
+            height: 1.2,
+            context: context,
           ),
         ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              level,
-              style: LhTypography.mono(
-                size: 7.5,
-                color: isCurrent
-                    ? DunesColors.resolve(context, _LhPlum.primary)
-                    : DunesColors.resolve(context, LhColors.mute2),
-                weight: FontWeight.w700,
-                letterSpacing: 0.7,
-                height: 1.0,
-                context: context,
-              ),
-            ),
-            const SizedBox(height: 4),
-            LhScrollText(
-              label,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: LhTypography.sans(
-                size: 9.5,
-                color: isCurrent
-                    ? DunesColors.resolve(context, _LhPlum.deep)
-                    : DunesColors.resolve(context, LhColors.ink2),
-                weight: isCurrent ? FontWeight.w700 : FontWeight.w600,
-                height: 1.15,
-                context: context,
-              ),
-            ),
-          ],
-        ),
       );
-      return Expanded(
+      return Flexible(
+        flex: isCurrent ? 3 : 2,
         child: onTap == null
-            ? content
+            ? Semantics(label: '$level：$label', child: content)
             : Semantics(
                 button: true,
                 label: '返回$level：$label',
@@ -63585,7 +63630,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     }
 
     Widget divider() => Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 1),
+      padding: const EdgeInsets.symmetric(horizontal: 2),
       child: Icon(
         Icons.chevron_right_rounded,
         size: 14,
@@ -63593,32 +63638,15 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       ),
     );
 
-    return Container(
+    return SizedBox(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 5),
-      decoration: BoxDecoration(
-        color: DunesColors.resolve(
-          context,
-          const Color(0xFFFAF9FD),
-          role: DunesColorRole.surface,
-        ),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: DunesColors.resolve(
-            context,
-            _LhPlum.line,
-            role: DunesColorRole.border,
-          ),
-          width: 0.6,
-        ),
-      ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: productL3 != null
             ? [
                 // 三级详情：一级列表 → 二级（可点回）→ 三级 [→ 交叉维]。
                 step(
-                  level: '一级 · L1',
+                  level: '一级',
                   label: [
                     '产品列表',
                     if (productL3.l1.isNotEmpty) productL3.l1,
@@ -63628,8 +63656,8 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
                 ),
                 divider(),
                 step(
-                  level: '二级 · L2',
-                  label: '${productL3.l2}详情',
+                  level: '二级',
+                  label: productL3.l2,
                   isCurrent: false,
                   onTap: () => _returnToProductL2FromBreadcrumb(
                     productL3.l2,
@@ -63638,15 +63666,15 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
                 ),
                 divider(),
                 step(
-                  level: '三级 · L3',
-                  label: '${productL3.l3}详情',
+                  level: '三级',
+                  label: productL3.l3,
                   isCurrent: !isDrill,
                   onTap: isDrill ? _returnToDetailLevel2FromBreadcrumb : null,
                 ),
                 if (isDrill) ...[
                   divider(),
                   step(
-                    level: '四级 · L4',
+                    level: '四级',
                     label:
                         '${_detailDimLabel(_drillDim!)} · $_drillDisplayName',
                     isCurrent: true,
@@ -63655,21 +63683,21 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
               ]
             : [
                 step(
-                  level: '一级 · L1',
+                  level: '一级',
                   label: level1Label,
                   isCurrent: false,
                   onTap: _returnToLighthouseRootFromBreadcrumb,
                 ),
                 divider(),
                 step(
-                  level: '二级 · L2',
+                  level: '二级',
                   label: level2Label,
                   isCurrent: !isDrill,
                   onTap: isDrill ? _returnToDetailLevel2FromBreadcrumb : null,
                 ),
                 if (isDrill) ...[
                   divider(),
-                  step(level: '三级 · L3', label: level3Label, isCurrent: true),
+                  step(level: '三级', label: level3Label, isCurrent: true),
                 ],
               ],
       ),
@@ -63864,6 +63892,9 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       }
     }
 
+    // 2026-12-15 · 秒开：详情没回来、也没报错时，先用点进来那一行画头部（seedOnly），
+    //   子列表区转圈；详情一回来整页换成详情的数。没有种子（分享、外链跳入等）照旧整页 loader。
+    var seedOnly = false;
     if (detailDict == null) {
       // 首次进入 detail —— 触发一次 load (幂等: 内部有 _loadingDetails 去重)
       if (_autoDetailAttempts.add(autoLoadKey)) {
@@ -63876,6 +63907,13 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
           }
         });
       }
+      final seed = _detailSeeds['$detailKeyStr|$currentPeriodKey'];
+      if (seed != null && _detailErrors[autoLoadKey] == null) {
+        detailDict = seed;
+        seedOnly = true;
+      }
+    }
+    if (detailDict == null) {
       return _buildDetailLoadingSkeleton(
         error: _detailErrors[autoLoadKey],
         onRetry: () {
@@ -63904,6 +63942,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     final isDrill = _drillKey != null && _drillDim != null;
 
     if (!isDrill &&
+        !seedOnly &&
         !_detailHasDrillMaps(detailDict) &&
         !_detailDrillReloadAttempted &&
         !_detailDrillRefreshPending &&
@@ -63950,6 +63989,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     }
 
     // 二级汇总：一律直读详情接口 payload（L2/L3），禁止回退列表行拼凑。
+    // 唯一例外是详情回来之前的占位（seedOnly）：先用点进来那一行，回来立刻换掉。
     final summaryEntity = Map<String, dynamic>.from(viewDict);
     final summaryTotals = _heroTotalsFromRow(summaryEntity);
 
@@ -64043,19 +64083,19 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     }
 
     final isSkuTab = _detailSubTab == 'productName';
-    final filteredSubRows = isSkuTab && _detailSkuQuery.trim().isNotEmpty
+    final detailSearching = _detailSkuQuery.trim().isNotEmpty;
+    final filteredSubRows = detailSearching
         ? subRows.where((r) => _skuRowMatchesQuery(r, _detailSkuQuery)).toList()
         : subRows;
 
     // 路径条回答“从哪来”；这行带业务 Logo 的小标题回答“当前在哪”。
     // 维度放在开头，保证产品/供给/渠道能命中对应图标。
+    // 2026-12-15 · 标题只写当前是谁：「从哪来」面包屑已经写了，原来标题又把整条路径重复一遍。
     final heroTitle = isDrill
-        ? '${_detailDimLabel(_drillDim!)} · $rootDisplayName · $_drillDisplayName详情'
-              '${_drillGroup.isNotEmpty ? ' · $_drillGroup' : ''}'
+        ? '$_drillDisplayName${_drillGroup.isNotEmpty ? ' · $_drillGroup' : ''}'
         : productL3Key != null
-        ? '产品三级 · ${productL3Key.l2} › ${productL3Key.l3}详情'
-        : '${_detailRootLabel(type)} · $rootDisplayName详情'
-              '${rootGroupLabel.isNotEmpty ? ' · $rootGroupLabel' : ''}';
+        ? productL3Key.l3
+        : '$rootDisplayName${rootGroupLabel.isNotEmpty ? ' · $rootGroupLabel' : ''}';
 
     return Column(
       children: [
@@ -64130,10 +64170,8 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
                         rootGroupLabel: rootGroupLabel,
                         isDrill: isDrill,
                       ),
-                      summaryCard:
-                          _usesLedgerCards(type)
-                          ? _buildLedgerDetailSummaryCard(summaryEntity, type)
-                          : null,
+                      // 2026-12-15 · 不再挂账本汇总卡：利润 / 毛利率 / 销售额… 和下面的
+                      //   今日盈利大数卡、经营概览是同一组数，一页重复三遍（截图反馈）。
                       showFilters: false,
                     ),
                   ),
@@ -64203,7 +64241,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
                           viewDict: viewDict,
                           activeSubRows: subRows,
                         ),
-                        if (isSkuTab) _buildDetailSkuSearchBar(),
+                        if (!seedOnly) _buildDetailSkuSearchBar(),
                         _buildSortbar(anchorScope: _detailRouteKey()),
                         Container(
                           height: 1,
@@ -64213,13 +64251,46 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
                             role: DunesColorRole.surface,
                           ),
                         ),
-                        if (filteredSubRows.isEmpty)
+                        if (seedOnly)
+                          // 详情还在路上：只有这一块转圈，头部已经是点进来那一行的数。
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 40),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: DunesColors.resolve(
+                                      context,
+                                      _LhPlum.primary,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                                Text(
+                                  '正在加载明细…',
+                                  style: LhTypography.sans(
+                                    size: 12,
+                                    color: DunesColors.resolve(
+                                      context,
+                                      LhColors.mute,
+                                    ),
+                                    context: context,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          )
+                        else if (filteredSubRows.isEmpty)
                           Padding(
                             padding: const EdgeInsets.symmetric(vertical: 40),
                             child: Center(
                               child: Text(
-                                isSkuTab && _detailSkuQuery.trim().isNotEmpty
-                                    ? '无匹配 SKU'
+                                detailSearching
+                                    ? (isSkuTab ? '无匹配 SKU' : '没有找到匹配的结果')
                                     : '暂无数据',
                                 style: LhTypography.sans(
                                   size: 12,
@@ -64282,18 +64353,19 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
                                         : isProductL3SubTab
                                         // 三级行进的是整页三级详情，不是交叉维 drill。
                                         ? (row) => _openProductL3Detail(
+                                            seed: row,
                                             l3: row['name']?.toString() ?? '',
                                             l1:
-                                                (detailDict['group']
+                                                (detailDict!['group']
                                                             ?.toString() ??
                                                         '')
                                                     .isNotEmpty
-                                                ? detailDict['group'].toString()
+                                                ? detailDict!['group'].toString()
                                                 : rootGroupLabel,
                                             l2: rootDisplayName,
                                           )
                                         : (row) => _openDetailDrill(
-                                            detailDict: detailDict,
+                                            detailDict: detailDict!,
                                             dim: _detailSubTab,
                                             row: row,
                                           ),

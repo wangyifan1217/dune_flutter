@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show compute;
 import 'package:http/http.dart' as http;
 
 import '../auth/auth_session.dart';
@@ -1068,7 +1070,10 @@ class LighthouseService {
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
       throw Exception('$errorPrefix: HTTP ${resp.statusCode}');
     }
-    final decoded = jsonDecode(resp.body);
+    // 2026-12-15 · 大包（二级详情动辄几百 KB）放到后台 isolate 解析，不卡界面。
+    final decoded = resp.bodyBytes.length >= _kBackgroundDecodeBytes
+        ? await compute(_decodeJsonBytes, resp.bodyBytes)
+        : jsonDecode(resp.body);
     if (decoded is! Map) {
       throw Exception('$errorPrefix: 数据格式错误');
     }
@@ -1143,3 +1148,9 @@ class LighthouseBfException implements Exception {
   @override
   String toString() => message;
 }
+
+/// 超过这么大的响应放到后台 isolate 里解析（见 _fetchData）。
+const int _kBackgroundDecodeBytes = 128 * 1024;
+
+/// compute 用的顶层函数：UTF-8 字节 → JSON。
+Object? _decodeJsonBytes(Uint8List bytes) => jsonDecode(utf8.decode(bytes));

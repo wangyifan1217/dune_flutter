@@ -8,8 +8,8 @@ part of 'lighthouse_zg.dart';
 //   金额一律是元，可空：空 = 没有这笔数，不当 0。计划手填，实际已收付按银行流水现算。
 //   一个月一条计划（草稿 / 执行中 / 已结束），灯塔只读。
 //
-//   页面自上而下：执行进度 → 计划流向（期初 + 回款 → 板块 → 付款 + 期末）→ 资金日历
-//   （每天计划收付与估算余额，点一天看当天）→ 各板块执行 → 计划明细。
+//   页面只放「各板块执行」（2026-12-15 精简：去掉执行进度、计划流向、资金日历）；
+//   计划已建但金额没填时放「计划明细」。收入写 +，支出写 −，颜色只留缺口提示。
 //
 //   口径：分类行按接口规则推出 收 / 付 / 净 —— 项目回款或只填回款 = 收；项目付款或只填付款 = 付；
 //   本月利润或两边都填 = 净（实际 = 收入 − 支出）。执行进度只算收、付两类。
@@ -227,38 +227,6 @@ class LhFpDays {
   final List<LhFpDay> days;
 }
 
-/// 日历每一天的估算余额：期初 + 过去用实际（没有流水按 0）+ 今天用实际（没有则用计划）+ 未来用计划。
-class _FpBalance {
-  _FpBalance(this.day, this.balance, this.past, this.today);
-  final LhFpDay day;
-  final double balance;
-  final bool past;
-  final bool today;
-}
-
-List<_FpBalance> _fpBalances(LhFpDays days, double opening, DateTime now) {
-  var bal = opening;
-  final t = DateTime(now.year, now.month, now.day);
-  final out = <_FpBalance>[];
-  for (final d in days.days) {
-    final date = d.date;
-    if (date == null) continue;
-    final day = DateTime(date.year, date.month, date.day);
-    final isPast = day.isBefore(t);
-    final isToday = day == t;
-    if (isPast) {
-      bal += d.actualNet ?? 0;
-    } else if (isToday) {
-      bal += d.actualNet ?? d.planNet;
-    } else {
-      bal += d.planNet;
-    }
-    out.add(_FpBalance(d, bal, isPast, isToday));
-  }
-  return out;
-}
-
-/// 万的紧凑写法（日历格子用）：620 → 620，12,345 → 1.23亿。
 /// 带单位的万：1,234.56万；空 = —。
 String _wu(double? yuan) => yuan == null ? '—' : '${lhBfWan(yuan)}万';
 
@@ -270,13 +238,6 @@ String _swu(double? yuan) {
 
 /// 负数用全角减号、带单位。
 String _nwu(double v) => v < 0 ? '−${lhBfWan(-v)}万' : '${lhBfWan(v)}万';
-
-String _fpCompactWan(double yuan) {
-  final w = yuan.abs() / 10000;
-  if (w >= 10000) return '${(w / 10000).toStringAsFixed(2)}亿';
-  if (w >= 100) return '${w.toStringAsFixed(0)}万';
-  return '${w.toStringAsFixed(w >= 10 ? 1 : 2)}万';
-}
 
 String _fpMonthParam(DateTime m) => '${m.year}-${m.month.toString().padLeft(2, '0')}';
 String _fpMd(DateTime d) => '${d.month.toString().padLeft(2, '0')}.${d.day.toString().padLeft(2, '0')}';
@@ -345,18 +306,7 @@ class _FundPlanPageState extends State<LighthouseFundPlanPage> {
   LhFundPlan? _plan;
   String? _planError;
   bool _planLoading = true;
-  LhFpDays? _days;
-  String? _daysError;
-  bool _daysLoading = true;
-  DateTime? _selected;
   final Set<String> _openAccounts = {};
-
-  /// 今日计划（planDate = 今天），只在看当月时拉。
-  LhFundPlan? _today;
-  bool _todayLoading = false;
-
-  /// 计划流向里点中的节点。
-  String? _flowSel;
 
   /// 周期浮岛：月 / 日。日粒度单独拉当天计划。
   LhZgPeriod _period = const LhZgPeriod.month();
@@ -374,39 +324,11 @@ class _FundPlanPageState extends State<LighthouseFundPlanPage> {
       _plan = init;
       _planLoading = false;
     }
-    _selected = DateTime(now.year, now.month, now.day);
     unawaited(_reload());
   }
 
   Future<void> _reload() async {
-    await Future.wait([_fetchPlan(), _fetchDays(), _fetchToday()]);
-  }
-
-  Future<void> _fetchToday() async {
-    // 可能在 initState 里同步跑到这里，只改字段不 setState；拿到结果后再统一刷新。
-    if (!_isCurrentMonth) {
-      _today = null;
-      return;
-    }
-    final m = _month;
-    final now = DateTime.now();
-    final date = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
-    _todayLoading = true;
-    try {
-      final data = await widget.service.fetchFundPlan(planDate: date);
-      if (!mounted || m != _month) return;
-      setState(() {
-        _today = LhFundPlan.fromJson(data);
-        _todayLoading = false;
-      });
-    } catch (_) {
-      // 今日面板拿不到就退回「余额」面板，不报错。
-      if (!mounted || m != _month) return;
-      setState(() {
-        _today = null;
-        _todayLoading = false;
-      });
-    }
+    await _fetchPlan();
   }
 
   Future<void> _fetchPlan() async {
@@ -428,50 +350,23 @@ class _FundPlanPageState extends State<LighthouseFundPlanPage> {
     }
   }
 
-  Future<void> _fetchDays() async {
-    final m = _month;
-    try {
-      final data = await widget.service.fetchFundPlanDays(planMonth: _fpMonthParam(m));
-      if (!mounted || m != _month) return;
-      setState(() {
-        _days = LhFpDays.fromJson(data);
-        _daysError = null;
-        _daysLoading = false;
-      });
-    } catch (e) {
-      if (!mounted || m != _month) return;
-      setState(() {
-        _daysError = '$e'.replaceFirst('Exception: ', '');
-        _daysLoading = false;
-      });
-    }
-  }
-
   /// 周期浮岛切换：月 = 原来的整月页面；日 = 当天计划（planDate）。
   void _setPeriod(LhZgPeriod p) {
     if (p == _period) return;
-    final now = DateTime.now();
     final m = p.month;
     final monthChanged = m != _month;
     setState(() {
       _period = p;
-      _flowSel = null;
       if (monthChanged) {
         _month = m;
         _plan = null;
-        _days = null;
         _planError = null;
-        _daysError = null;
         _planLoading = true;
-        _daysLoading = true;
-        _today = null;
-        _selected = m.year == now.year && m.month == now.month ? DateTime(now.year, now.month, now.day) : m;
       }
       if (p.isDay) {
         _dayPlan = null;
         _dayError = null;
         _dayLoading = true;
-        _selected = p.day;
       }
     });
     if (monthChanged) unawaited(_reload());
@@ -509,7 +404,7 @@ class _FundPlanPageState extends State<LighthouseFundPlanPage> {
     await Future.wait([_reload(), if (_period.isDay) _fetchDay()]);
   }
 
-  /// 日粒度页面：当日执行 → 当日计划流向 → 各板块当日。
+  /// 日粒度页面：只放各板块当日执行。
   List<Widget> _dayView(BuildContext context) {
     final p = _dayPlan;
     final d = _period.day;
@@ -523,52 +418,6 @@ class _FundPlanPageState extends State<LighthouseFundPlanPage> {
       return [_statusBox(context, '$label 计划里没有收付')];
     }
     return [
-      Container(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
-        decoration: _cardDeco(context),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _sectionHead(
-              context,
-              icon: Icons.today_outlined,
-              title: '当日执行',
-              chip: label,
-              trailing: p.fixture ? _tag(context, '样例数据', _kFpWarn, _kFpWarnSoft) : null,
-            ),
-            const SizedBox(height: 10),
-            IntrinsicHeight(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(
-                    child: _execPanel(
-                      context,
-                      title: '当日 · 计划',
-                      titleColor: _kFin,
-                      tint: _kFin,
-                      inActual: p.inKindActual,
-                      inPlan: p.inKindPlan,
-                      outActual: p.outKindActual,
-                      outPlan: p.outKindPlan,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: _panel(context, [
-                      _cell(context, label: '当日计划净流入', value: _signedWan(p.net), color: (p.net ?? 0) < 0 ? _kFpOut : _kFpIn),
-                      _cell(context, label: '期初余额', value: lhBfWan(p.opening), color: _kFin),
-                    ], title: '余额', titleColor: _kFin),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-      const SizedBox(height: 10),
-      _flowCard(context, p),
-      const SizedBox(height: 10),
       _sectorCard(context, p),
     ];
   }
@@ -606,14 +455,7 @@ class _FundPlanPageState extends State<LighthouseFundPlanPage> {
         ..add(const SizedBox(height: 10))
         ..add(_linesCard(context, plan));
     } else {
-      children
-        ..add(_summaryCard(context, plan))
-        ..add(const SizedBox(height: 10))
-        ..add(_flowCard(context, plan))
-        ..add(const SizedBox(height: 10))
-        ..add(_calendarCard(context, plan))
-        ..add(const SizedBox(height: 10))
-        ..add(_sectorCard(context, plan));
+      children.add(_sectorCard(context, plan));
     }
     return _scaffold(
       context,
@@ -655,640 +497,6 @@ class _FundPlanPageState extends State<LighthouseFundPlanPage> {
     );
   }
 
-  // ── 执行进度 ───────────────────────────────────────────────────────────
-
-  Widget _summaryCard(BuildContext context, LhFundPlan p) {
-    final tp = _timeProgress;
-    final fetched = p.fetchedAt;
-    final low = _lowest(p);
-    final end = _monthEnd(p);
-    final lowDate = low?.day.date;
-    final today = _today;
-    final showToday = _isCurrentMonth && today != null && today.exists && !today.restricted && !today.unavailable;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
-      decoration: _cardDeco(context),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _sectionHead(
-            context,
-            icon: Icons.event_note_outlined,
-            title: '执行进度',
-            chip: '${_month.month} 月',
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (p.fixture) ...[_tag(context, '样例数据', _kFpWarn, _kFpWarnSoft), const SizedBox(width: 6)],
-                if (p.statusLabel.isNotEmpty) _tag(context, p.statusLabel, _kDeep, _kLavender),
-              ],
-            ),
-          ),
-          const SizedBox(height: 10),
-          _verdict(context, p, tp),
-          const SizedBox(height: 10),
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: _execPanel(
-                    context,
-                    title: '本月 · 整月计划',
-                    titleColor: _kDeep,
-                    inActual: p.inKindActual,
-                    inPlan: p.inKindPlan,
-                    outActual: p.outKindActual,
-                    outPlan: p.outKindPlan,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: showToday
-                      ? _execPanel(
-                          context,
-                          title: '今日 · ${_fpMd(DateTime.now())}',
-                          titleColor: _kFin,
-                          tint: _kFin,
-                          inActual: today!.inKindActual,
-                          inPlan: today.inKindPlan,
-                          outActual: today.outKindActual,
-                          outPlan: today.outKindPlan,
-                        )
-                      : _panel(context, [
-                          _cell(context, label: '期初余额', value: lhBfWan(p.opening), color: _kFin),
-                          _cell(
-                            context,
-                            label: '计划净流入',
-                            value: _signedWan(p.net),
-                            color: (p.net ?? 0) < 0 ? _kFpOut : _kFpIn,
-                          ),
-                        ], tint: _kFin, title: _isCurrentMonth && _todayLoading ? '今日 · 加载中' : '余额', titleColor: _kFin),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 8),
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (showToday) ...[
-                  Expanded(
-                    child: _panel(context, [
-                      _cell(context, label: '期初余额', value: lhBfWan(p.opening), color: _kFin),
-                      _cell(
-                        context,
-                        label: '计划净流入',
-                        value: _signedWan(p.net),
-                        color: (p.net ?? 0) < 0 ? _kFpOut : _kFpIn,
-                      ),
-                    ], title: '余额', titleColor: _kFin),
-                  ),
-                  const SizedBox(width: 8),
-                ],
-                Expanded(
-                  child: _panel(context, [
-                    _cell(
-                      context,
-                      label: '预计最低余额',
-                      value: low == null ? '—' : lhBfWan(low.balance),
-                      color: low != null && low.balance < 0 ? _kFpWarn : _kInk,
-                      badge: lowDate == null ? null : '${_fpMd(lowDate)} 周${_kFpWeek[lowDate.weekday - 1]}',
-                      badgeColor: _kFpWarn,
-                    ),
-                    _cell(context, label: '月末预计', value: end == null ? '—' : lhBfWan(end)),
-                  ], title: '日历推算', titleColor: _kFpWarn),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            '进度只算收、付两类分类行（本月利润等净额行不计）· 时间进度 ${(tp * 100).round()}%'
-            '${fetched == null ? '' : ' · 实际数实时计算 ${fetched.hour.toString().padLeft(2, '0')}:${fetched.minute.toString().padLeft(2, '0')}'}',
-            style: _sans(context, size: 10, color: _kMute, height: 1.4),
-          ),
-        ],
-      ),
-    );
-  }
-
-  bool get _isCurrentMonth {
-    final now = DateTime.now();
-    return _month.year == now.year && _month.month == now.month;
-  }
-
-  /// 一句话结论：走到第几、回款和付款各自是什么状态。只用接口给的数推，不加判断。
-  Widget _verdict(BuildContext context, LhFundPlan p, double tp) {
-    String state(double actual, double plan) {
-      if (plan <= 0) return '没有计划';
-      final r = actual / plan;
-      if (r < 0) return '实际为负';
-      if (r >= 1) return '已超过整月计划';
-      final gap = ((r - tp) * 100).round();
-      return gap >= 0 ? '快于时间 $gap 个点' : '慢于时间 ${-gap} 个点';
-    }
-
-    String pct(double actual, double plan) => plan > 0 ? '${(actual / plan * 100).toStringAsFixed(0)}%' : '—';
-    Widget line(Color dot, String name, String value, Color vc, String tail) => Padding(
-      padding: const EdgeInsets.only(top: 6),
-      child: Row(
-        children: [
-          Container(width: 7, height: 7, decoration: BoxDecoration(color: _fg(context, dot), shape: BoxShape.circle)),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text.rich(
-              TextSpan(
-                style: _sans(context, size: 12.5, color: _kInk),
-                children: [
-                  TextSpan(text: '$name '),
-                  TextSpan(text: value, style: _mono(context, size: 12.5, weight: FontWeight.w700, color: vc)),
-                  TextSpan(text: ' · $tail', style: _sans(context, size: 12, color: _kInk2)),
-                ],
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ],
-      ),
-    );
-    final outNeg = p.outKindPlan > 0 && p.outKindActual < 0;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
-      decoration: BoxDecoration(
-        color: _bg(context, const Color(0xFFFBFAFD)),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: _ln(context, _kLine), width: 0.8),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text.rich(
-            TextSpan(
-              style: _sans(context, size: 15.5, weight: FontWeight.w700, color: _kInk),
-              children: [
-                TextSpan(text: '${_month.month} 月计划走到 '),
-                TextSpan(
-                  text: '${(tp * 100).round()}%',
-                  style: _mono(context, size: 16, weight: FontWeight.w700, color: _kPurple),
-                ),
-              ],
-            ),
-          ),
-          line(_kFpIn, '回款', pct(p.inKindActual, p.inKindPlan), _kFpIn, state(p.inKindActual, p.inKindPlan)),
-          line(_kFpOut, '付款', pct(p.outKindActual, p.outKindPlan), outNeg ? _kFpWarn : _kFpOut, state(p.outKindActual, p.outKindPlan)),
-        ],
-      ),
-    );
-  }
-
-  /// 执行面板：已收 / 已付（角标 = 完成比例），最后一行写计划数。
-  Widget _execPanel(
-    BuildContext context, {
-    required String title,
-    required Color titleColor,
-    Color? tint,
-    required double inActual,
-    required double inPlan,
-    required double outActual,
-    required double outPlan,
-  }) {
-    String? pct(double a, double plan) => plan > 0 ? '${(a / plan * 100).toStringAsFixed(0)}%' : null;
-    return _panel(context, [
-      _cell(context, label: '已收', value: lhBfWan(inActual), color: _kFpIn, badge: pct(inActual, inPlan) ?? '无计划', badgeColor: _kFpIn),
-      _cell(
-        context,
-        label: '已付',
-        value: lhBfWan(outActual),
-        color: outActual < 0 ? _kFpWarn : _kFpOut,
-        badge: pct(outActual, outPlan) ?? '无计划',
-        badgeColor: outActual < 0 ? _kFpWarn : _kFpOut,
-      ),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(9, 5, 8, 6),
-        child: Text(
-          '计划 收 ${lhBfWan(inPlan)} · 付 ${lhBfWan(outPlan)}',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: _mono(context, size: 9, color: _kInk2),
-        ),
-      ),
-    ], tint: tint, title: title, titleColor: titleColor);
-  }
-
-  List<_FpBalance>? _balances(LhFundPlan p) {
-    final d = _days;
-    if (d == null || d.restricted || d.unavailable || d.days.isEmpty) return null;
-    return _fpBalances(d, p.opening ?? 0, DateTime.now());
-  }
-
-  /// 预计最低：从今天起往后找；整月都过去了就在全月里找。
-  _FpBalance? _lowest(LhFundPlan p) {
-    final bs = _balances(p);
-    if (bs == null || bs.isEmpty) return null;
-    final upcoming = bs.where((b) => !b.past).toList();
-    final pool = upcoming.isEmpty ? bs : upcoming;
-    return pool.reduce((a, b) => b.balance < a.balance ? b : a);
-  }
-
-  double? _monthEnd(LhFundPlan p) {
-    final bs = _balances(p);
-    return bs == null || bs.isEmpty ? null : bs.last.balance;
-  }
-
-  // ── 计划流向 ───────────────────────────────────────────────────────────
-
-  Widget _flowCard(BuildContext context, LhFundPlan p) {
-    final secs = p.sectors.where((s) => (s.opening ?? 0) + (s.inPlan ?? 0) + (s.outPlan ?? 0) > 0).toList();
-    final gaps = <double>[for (final s in secs) s.projectedEnd < 0 ? -s.projectedEnd : 0.0];
-    final open = _fpSum(secs.map((s) => s.opening));
-    final pin = _fpSum(secs.map((s) => s.inPlan));
-    final pout = _fpSum(secs.map((s) => s.outPlan));
-    final gapTotal = gaps.fold<double>(0, (a, b) => a + b);
-    final endTotal = _fpSum(secs.map((s) => s.projectedEnd > 0 ? s.projectedEnd : 0.0));
-    final srcTotal = open + pin + gapTotal;
-    final dstTotal = pout + endTotal;
-    final left = <_SkNode>[
-      if (open > 0) _SkNode('open', '期初余额', _wu(open), open, _kFin, share: _skShare('资金来源', open, srcTotal)),
-      if (pin > 0) _SkNode('pin', '回款计划', _wu(pin), pin, _kFpIn, share: _skShare('资金来源', pin, srcTotal)),
-      if (gapTotal > 0)
-        _SkNode('gap', '资金缺口', _wu(gapTotal), gapTotal, _kFpWarn, dashed: true, share: _skShare('资金来源', gapTotal, srcTotal)),
-    ];
-    final mid = <_SkNode>[
-      for (var i = 0; i < secs.length; i++)
-        _SkNode(
-          's$i',
-          secs[i].name,
-          _wu((secs[i].opening ?? 0) + (secs[i].inPlan ?? 0) + gaps[i]),
-          (secs[i].opening ?? 0) + (secs[i].inPlan ?? 0) + gaps[i],
-          _kDeep,
-          share: _skShare('全部板块', (secs[i].opening ?? 0) + (secs[i].inPlan ?? 0) + gaps[i], srcTotal),
-        ),
-    ];
-    final right = <_SkNode>[
-      if (pout > 0) _SkNode('pout', '付款计划', _wu(pout), pout, _kFpOut, share: _skShare('资金去向', pout, dstTotal)),
-      if (endTotal > 0) _SkNode('end', '预计期末', _wu(endTotal), endTotal, _kFin, share: _skShare('资金去向', endTotal, dstTotal)),
-    ];
-    final links = <_SkLink>[];
-    for (var i = 0; i < secs.length; i++) {
-      final s = secs[i];
-      final o = s.opening ?? 0;
-      final pi = s.inPlan ?? 0;
-      final po = s.outPlan ?? 0;
-      if (o > 0) links.add(_SkLink('open', 's$i', o, const Color(0xFFB8CCDD), 0.75));
-      if (pi > 0) links.add(_SkLink('pin', 's$i', pi, const Color(0xFFB9ABE3), 0.7));
-      if (gaps[i] > 0) links.add(_SkLink('gap', 's$i', gaps[i], _kFpWarn, 0.45));
-      if (po > 0) links.add(_SkLink('s$i', 'pout', po, const Color(0xFFEBCBA9), 0.75));
-      if (s.projectedEnd > 0) links.add(_SkLink('s$i', 'end', s.projectedEnd, const Color(0xFF9DBAD2), 0.65));
-    }
-    final gapNames = <String>[
-      for (var i = 0; i < secs.length; i++)
-        if (gaps[i] > 0) '${secs[i].name} ${_wu(gaps[i])}',
-    ];
-    final ok = left.isNotEmpty && mid.isNotEmpty && right.isNotEmpty;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-      decoration: _cardDeco(context),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _sectionHead(
-            context,
-            icon: Icons.account_tree_outlined,
-            title: '计划流向',
-            trailing: Text(
-              _swu(p.net),
-              style: _mono(context, size: 14, weight: FontWeight.w700, color: (p.net ?? 0) < 0 ? _kFpOut : _kFpIn),
-            ),
-          ),
-          const SizedBox(height: 4),
-          Padding(
-            padding: const EdgeInsets.only(left: 30),
-            child: Text(
-              '期初 + 回款计划 → 各板块 → 付款计划 + 预计期末',
-              style: _sans(context, size: 10.5, color: _kInk2),
-            ),
-          ),
-          const SizedBox(height: 8),
-          if (!ok)
-            _hintLine(context, '计划里还没有金额')
-          else ...[
-            _SkChart(
-              height: 64.0 + 46.0 * mid.length,
-              dataKey: Object.hashAll([for (final l in links) l.v]),
-              selected: _flowSel,
-              onSelect: (id) => setState(() => _flowSel = id),
-              builder: (t) => _SkPainter(
-                t: t,
-                cols: [left, mid, right],
-                links: links,
-                selected: _flowSel,
-                label: _sans(context, size: 11, weight: FontWeight.w600),
-                sub: _mono(context, size: 9.5, color: _kMute),
-                halo: _bg(context, Colors.white),
-                resolve: (c) => _fg(context, c),
-              ),
-            ),
-            _skFocus(
-              context,
-              cols: [left, mid, right],
-              links: links,
-              selected: _flowSel,
-              onClear: () => setState(() => _flowSel = null),
-            ),
-          ],
-          if (gapNames.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
-              decoration: BoxDecoration(color: _bg(context, _kFpWarnSoft), borderRadius: BorderRadius.circular(8)),
-              child: Row(
-                children: [
-                  Icon(Icons.warning_amber_rounded, size: 14, color: _fg(context, _kFpWarn)),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      '${gapNames.join('、')}：计划付款超过期初 + 回款',
-                      style: _sans(context, size: 10.5, weight: FontWeight.w600, color: _kFpWarn),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _hintLine(BuildContext context, String text) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 14),
-    child: Text(text, textAlign: TextAlign.center, style: _sans(context, size: 11.5, color: _kInk2)),
-  );
-
-  // ── 资金日历 ───────────────────────────────────────────────────────────
-
-  Widget _calendarCard(BuildContext context, LhFundPlan p) {
-    final d = _days;
-    Widget body;
-    if (_daysLoading && d == null) {
-      body = _hintLine(context, '逐日拉取中…');
-    } else if (d == null) {
-      body = _hintLine(context, _daysError ?? '暂无数据');
-    } else if (d.restricted) {
-      body = _hintLine(context, '暂无权限');
-    } else if (d.unavailable) {
-      body = _hintLine(context, '资管接口未配置');
-    } else {
-      body = _calendar(context, p, d);
-    }
-    final failed = d?.failed ?? 0;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-      decoration: _cardDeco(context),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _sectionHead(
-            context,
-            icon: Icons.calendar_month_outlined,
-            title: '资金日历',
-            chip: _fpMonthParam(_month),
-            trailing: failed > 0 ? _tag(context, '$failed 天未取到', _kFpWarn, _kFpWarnSoft) : null,
-          ),
-          const SizedBox(height: 4),
-          Padding(
-            padding: const EdgeInsets.only(left: 30),
-            child: Text('每天的计划收付；过去显示实际净额。点一天看当天', style: _sans(context, size: 10.5, color: _kInk2)),
-          ),
-          const SizedBox(height: 10),
-          body,
-        ],
-      ),
-    );
-  }
-
-  Widget _calendar(BuildContext context, LhFundPlan p, LhFpDays d) {
-    final bs = _fpBalances(d, p.opening ?? 0, DateTime.now());
-    final low = _lowest(p);
-    final byDay = <int, _FpBalance>{
-      for (final b in bs) b.day.date!.day: b,
-    };
-    final first = DateTime(_month.year, _month.month);
-    final lead = first.weekday - 1;
-    final n = DateTime(_month.year, _month.month + 1, 0).day;
-    final rows = ((lead + n) / 7).ceil();
-    var maxAbs = 0.0;
-    for (final b in bs) {
-      final v = (b.day.actualNet ?? 0).abs();
-      if (v > maxAbs) maxAbs = v;
-    }
-    final sel = _selected;
-    final selB = sel != null && sel.year == _month.year && sel.month == _month.month ? byDay[sel.day] : null;
-
-    Widget cell(int i) {
-      final dayNo = i - lead + 1;
-      if (dayNo < 1 || dayNo > n) return const SizedBox.shrink();
-      final b = byDay[dayNo];
-      final date = DateTime(_month.year, _month.month, dayNo);
-      final isSel = sel == date;
-      final isLow = low != null && b != null && low.day.date == b.day.date;
-      final isToday = b?.today ?? false;
-      double? v;
-      var actual = false;
-      if (b != null) {
-        final a = b.day.actualNet;
-        if ((b.past || isToday) && a != null) {
-          v = a;
-          actual = true;
-        } else if (!b.past && b.day.hasPlan) {
-          v = b.day.planNet;
-        }
-      }
-      final pos = (v ?? 0) >= 0;
-      final c = pos ? _kFpIn : _kFpOut;
-      final alpha = actual && maxAbs > 0 ? (24 + 80 * (v!.abs() / maxAbs)).round() : 0;
-      final weekend = date.weekday >= 6;
-      final borderColor = isSel
-          ? _kInk
-          : isLow
-          ? _kFpWarn
-          : isToday
-          ? _kPurple
-          : _kEdge;
-      return GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () => setState(() => _selected = date),
-        child: Container(
-          margin: const EdgeInsets.all(2),
-          padding: const EdgeInsets.fromLTRB(4, 4, 3, 3),
-          decoration: BoxDecoration(
-            color: alpha > 0 ? _fg(context, c).withAlpha(alpha) : _bg(context, Colors.white),
-            borderRadius: BorderRadius.circular(7),
-            border: Border.all(
-              color: borderColor == _kEdge ? _ln(context, _kEdge) : _fg(context, borderColor),
-              width: borderColor == _kEdge ? 0.7 : 1.4,
-            ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Text('$dayNo', style: _mono(context, size: 10, weight: FontWeight.w700, color: weekend ? _kMute : _kInk)),
-                  const Spacer(),
-                  if (isLow)
-                    Container(
-                      width: 5,
-                      height: 5,
-                      decoration: BoxDecoration(color: _fg(context, _kFpWarn), shape: BoxShape.circle),
-                    )
-                  else if (b?.day.failed ?? false)
-                    Icon(Icons.error_outline_rounded, size: 9, color: _fg(context, _kMute)),
-                ],
-              ),
-              const Spacer(),
-              if (v != null)
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    '${pos ? '+' : '−'}${_fpCompactWan(v)}',
-                    style: _mono(
-                      context,
-                      size: 9.5,
-                      weight: FontWeight.w700,
-                      color: actual ? (pos ? _kDeep : _kFpWarn) : c,
-                    ),
-                  ),
-                ),
-              if (v != null && !actual)
-                Container(
-                  margin: const EdgeInsets.only(top: 2),
-                  height: 2,
-                  width: 14,
-                  color: _fg(context, c).withAlpha(140),
-                ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            for (var i = 0; i < 7; i++)
-              Expanded(
-                child: Center(
-                  child: Text(
-                    _kFpWeek[i],
-                    style: _sans(context, size: 10, weight: FontWeight.w600, color: i >= 5 ? _kMute : _kInk2),
-                  ),
-                ),
-              ),
-          ],
-        ),
-        const SizedBox(height: 4),
-        for (var r = 0; r < rows; r++)
-          SizedBox(
-            height: 50,
-            child: Row(children: [for (var c = 0; c < 7; c++) Expanded(child: cell(r * 7 + c))]),
-          ),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 12,
-          runSpacing: 4,
-          children: [
-            _legend(context, '实际净流入', _kFpIn.withAlpha(90)),
-            _legend(context, '实际净流出', _kFpOut.withAlpha(90)),
-            _legend(context, '计划（带下划线）', Colors.white, border: _kEdge),
-            _legend(context, '预计最低', Colors.white, border: _kFpWarn),
-          ],
-        ),
-        if (selB != null) ...[const SizedBox(height: 10), _dayDetail(context, selB)],
-      ],
-    );
-  }
-
-  Widget _legend(BuildContext context, String text, Color fill, {Color? border}) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Container(
-        width: 12,
-        height: 9,
-        decoration: BoxDecoration(
-          color: _fg(context, fill),
-          borderRadius: BorderRadius.circular(2),
-          border: border == null ? null : Border.all(color: _fg(context, border), width: 1),
-        ),
-      ),
-      const SizedBox(width: 4),
-      Text(text, style: _sans(context, size: 9.5, color: _kInk2)),
-    ],
-  );
-
-  Widget _dayDetail(BuildContext context, _FpBalance b) {
-    final d = b.day;
-    final date = d.date!;
-    final state = b.past ? '已过' : (b.today ? '今天' : '未来 · 只有计划');
-    final rows = d.rows;
-    final actual = d.actualNet;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
-      decoration: BoxDecoration(color: _bg(context, _kNeutralPanel), borderRadius: BorderRadius.circular(12)),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Text('${_fpMd(date)} 周${_kFpWeek[date.weekday - 1]}', style: _sans(context, size: 12.5, weight: FontWeight.w700)),
-              const SizedBox(width: 8),
-              _tag(context, state, b.past ? _kInk2 : _kDeep, b.past ? _kGreySoft : _kLavender),
-              const Spacer(),
-              Text(b.past || b.today ? '估算余额 ' : '预计余额 ', style: _sans(context, size: 10, color: _kInk2)),
-              Text(
-                _nwu(b.balance),
-                style: _mono(context, size: 11, weight: FontWeight.w700, color: b.balance < 0 ? _kFpWarn : _kInk),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(child: _cell(context, label: '计划收', value: lhBfWan(d.inPlan), color: _kFpIn)),
-              Expanded(child: _cell(context, label: '计划付', value: lhBfWan(d.outPlan), color: _kFpOut)),
-              Expanded(
-                child: _cell(
-                  context,
-                  label: '实际净额',
-                  value: actual == null ? '—' : _signedWan(actual),
-                  color: actual == null ? _kMute : (actual >= 0 ? _kFpIn : _kFpOut),
-                ),
-              ),
-            ],
-          ),
-          if (d.failed)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text('这一天没有取到，下拉刷新重试', style: _sans(context, size: 10.5, color: _kFpWarn)),
-            )
-          else if (rows.isEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(d.exists ? '当天没有记入计划' : '该月没有计划', style: _sans(context, size: 10.5, color: _kInk2)),
-            )
-          else
-            for (final r in rows) _lineRow(context, r.$2, sector: r.$1, day: true),
-        ],
-      ),
-    );
-  }
-
   // ── 各板块执行 ─────────────────────────────────────────────────────────
 
   Widget _sectorCard(BuildContext context, LhFundPlan p) {
@@ -1321,7 +529,6 @@ class _FundPlanPageState extends State<LighthouseFundPlanPage> {
     final empty = s.opening == null && s.inPlan == null && s.outPlan == null;
     String? pct(double a, double plan) => plan > 0 ? '${(a / plan * 100).toStringAsFixed(0)}%' : null;
     String? share(double v, double total) => total > 0 && v > 0 ? '占${(v / total * 100).toStringAsFixed(0)}%' : null;
-    final outNeg = s.outKindActual < 0;
     final names = [for (final l in s.lines) l.name.isEmpty ? '未命名分类' : l.name];
     return _LhRowCard(
       key: ValueKey('fp-sector-${_fpMonthParam(_month)}-${s.name}'),
@@ -1331,26 +538,20 @@ class _FundPlanPageState extends State<LighthouseFundPlanPage> {
       mainLabel: '计划净流入',
       mainHint: '期初 ${_wu(s.opening)}',
       mainValue: _signedWan(s.net),
-      mainColor: (s.net ?? 0) < 0 ? _kFpOut : _kInk,
+      mainColor: _kInk,
       mainBadge: empty ? null : '预计期末 ${_nwu(end)}',
-      mainBadgeColor: end < 0 ? _kFpWarn : _kInk2,
+      mainBadgeColor: _kInk2,
       accent: _kPurple,
+      // 收入写 +，支出写 −（已付为负 = 净退回，显示成 +）；不再用紫 / 橙区分。
       panels: [
         _panel(context, [
-          _cell(context, label: '已收', value: lhBfWan(s.inKindActual), color: _kFpIn, badge: pct(s.inKindActual, s.inKindPlan), badgeColor: _kFpIn),
-          _cell(context, label: '回款计划', value: lhBfWan(s.inKindPlan), badge: share(s.inKindPlan, inTotal), badgeColor: _kInk2),
-        ], tint: _kFpIn, title: '回款', titleColor: _kFpIn),
+          _cell(context, label: '已收', value: _signedWan(s.inKindActual), badge: pct(s.inKindActual, s.inKindPlan)),
+          _cell(context, label: '回款计划', value: _signedWan(s.inKindPlan), badge: share(s.inKindPlan, inTotal)),
+        ], title: '回款'),
         _panel(context, [
-          _cell(
-            context,
-            label: '已付',
-            value: lhBfWan(s.outKindActual),
-            color: outNeg ? _kFpWarn : _kFpOut,
-            badge: pct(s.outKindActual, s.outKindPlan),
-            badgeColor: outNeg ? _kFpWarn : _kFpOut,
-          ),
-          _cell(context, label: '付款计划', value: lhBfWan(s.outKindPlan), badge: share(s.outKindPlan, outTotal), badgeColor: _kInk2),
-        ], tint: _kFpOut, title: '付款', titleColor: _kFpOut),
+          _cell(context, label: '已付', value: _signedWan(-s.outKindActual), badge: pct(s.outKindActual, s.outKindPlan)),
+          _cell(context, label: '付款计划', value: _signedWan(-s.outKindPlan), badge: share(s.outKindPlan, outTotal)),
+        ], title: '付款'),
       ],
       expandKicker: '分类 ${s.lines.length}',
       expandPreview: [
@@ -1415,7 +616,7 @@ class _FundPlanPageState extends State<LighthouseFundPlanPage> {
                 if (!inCard)
                   Text(
                     _swu(s.net),
-                    style: _mono(context, size: 10.5, weight: FontWeight.w700, color: (s.net ?? 0) < 0 ? _kFpOut : _kFpIn),
+                    style: _mono(context, size: 10.5, weight: FontWeight.w700, color: _kInk),
                   ),
                 if (inCard && s.accounts.isNotEmpty)
                   Text(open ? '收起账户' : '看账户', style: _sans(context, size: 10, weight: FontWeight.w600, color: _kPurple)),
@@ -1442,7 +643,7 @@ class _FundPlanPageState extends State<LighthouseFundPlanPage> {
                       a.balance == null
                           ? '无余额记录'
                           : '${_wu(a.balance)}${a.balanceDate.isEmpty ? '' : ' · ${lhBfShortDate(a.balanceDate)}'}',
-                      style: _mono(context, size: 9.5, color: a.balance == null ? _kFpWarn : _kInk2),
+                      style: _mono(context, size: 9.5, color: a.balance == null ? _kMute : _kInk2),
                     ),
                   ],
                 ),
@@ -1460,25 +661,27 @@ class _FundPlanPageState extends State<LighthouseFundPlanPage> {
     );
   }
 
-  Widget _lineRow(BuildContext context, LhFpLine l, {String? sector, bool day = false}) {
-    final (label, fg, soft) = switch (l.kind) {
-      LhFpKind.inflow => ('收', _kFpIn, _kLavender),
-      LhFpKind.outflow => ('付', _kFpOut, _kFpOutSoft),
-      LhFpKind.net => ('净', _kFin, _kFinSoft),
+  Widget _lineRow(BuildContext context, LhFpLine l) {
+    final label = switch (l.kind) {
+      LhFpKind.inflow => '收',
+      LhFpKind.outflow => '付',
+      LhFpKind.net => '净',
     };
+    // 收入 +，支出 −：付款行的计划 / 实际取反再带符号。
+    String signed(double? v) => _swu(v == null ? null : (l.kind == LhFpKind.outflow ? -v : v));
     final double? plan = switch (l.kind) {
       LhFpKind.inflow => l.inPlan,
       LhFpKind.outflow => l.outPlan,
       LhFpKind.net => l.inPlan == null && l.outPlan == null ? null : (l.inPlan ?? 0) - (l.outPlan ?? 0),
     };
     final rem = l.remaining;
-    final note = [if (sector != null) sector, if (l.remark.isNotEmpty) l.remark].join(' · ');
+    final note = l.remark;
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 6),
       decoration: BoxDecoration(border: Border(top: BorderSide(color: _ln(context, _kLine), width: 0.6))),
       child: Row(
         children: [
-          _tag(context, label, fg, soft),
+          _tag(context, label, _kInk2, _kNeutralPanel),
           const SizedBox(width: 7),
           Expanded(
             flex: 5,
@@ -1496,25 +699,20 @@ class _FundPlanPageState extends State<LighthouseFundPlanPage> {
               ],
             ),
           ),
-          Expanded(flex: 4, child: _mini(context, day ? '当日计划' : '计划', plan == null ? '—' : _signedOrPlain(plan, l.kind), fg)),
-          Expanded(flex: 4, child: _mini(context, '实际', l.actual == null ? '无流水' : _wu(l.actual), _kInk)),
+          Expanded(flex: 4, child: _mini(context, '计划', signed(plan), _kInk)),
+          Expanded(flex: 4, child: _mini(context, '实际', l.actual == null ? '无流水' : signed(l.actual), _kInk)),
           Expanded(
             flex: 4,
             child: _mini(
               context,
               '剩余',
               rem == null ? '—' : _nwu(rem),
-              rem != null && rem < 0 ? _kFpWarn : _kInk2,
+              _kInk2,
             ),
           ),
         ],
       ),
     );
-  }
-
-  String _signedOrPlain(double v, LhFpKind k) {
-    if (k != LhFpKind.net) return _wu(v);
-    return _nwu(v);
   }
 
   Widget _mini(BuildContext context, String label, String value, Color c) => Column(

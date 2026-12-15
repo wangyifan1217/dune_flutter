@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:Kelivo/embedded/embedded_view.dart'
+import 'package:Kelivo/embedded/host_bridge.dart'
     show HostSyncedSession, HostWorkspaceAssistant;
 
 import '../auth/auth_session_coordinator.dart';

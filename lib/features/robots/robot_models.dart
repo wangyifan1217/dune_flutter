@@ -194,7 +194,7 @@ abstract final class RobotCatalog {
     id: weeklyReportKey,
     name: '沙丘周报',
     category: '通知触达',
-    desc: '每周推送上周的 AI 双树周报',
+    desc: '每周推送上周的沙丘经营周报',
     skin: Color(0xFFEBC4A4),
     hair: Color(0xFF40335D),
     accent: Color(0xFF7C4DC9),

@@ -10,6 +10,16 @@ List<ApprovalListHighlight> buildApprovalListHighlights({
   String title = '',
 }) {
   // Human resources cards only expose the fields needed to identify the request.
+  if (form.containsKey('changeMatter') && form.containsKey('affectedCount')) {
+    final date = approvalListDisplayText(form['effectiveDate']);
+    final count = approvalListDisplayText(form['affectedCount']);
+    final matter = approvalListDisplayText(form['changeMatter']);
+    return [
+      if (date.isNotEmpty) ApprovalListHighlight(label: '生效日期', value: date),
+      if (count.isNotEmpty) ApprovalListHighlight(label: '涉及人数', value: '${count}人'),
+      if (matter.isNotEmpty) ApprovalListHighlight(label: '变更事项', value: matter),
+    ];
+  }
   final recruitment = form.containsKey('probationGoals') ||
       form.containsKey('probationGoal1') || form.containsKey('headcountType');
   final onboarding = form.containsKey('probationBaseSalary');

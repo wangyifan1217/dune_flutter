@@ -3,6 +3,22 @@ import 'package:flutter/material.dart';
 import 'xflow_models.dart';
 import 'xflow_form_styles.dart';
 
+const hrLaborChangeKey = 'hr-labor-relation-change';
+
+String hrLaborChangeTitle(dynamic value) {
+  final raw = (value ?? '').toString().trim();
+  final date = DateTime.tryParse(raw);
+  if (date == null || date.year < 1 || date.toIso8601String().split('T').first != raw) {
+    return '劳动关系变更申请';
+  }
+  return '${date.year}年${date.month}月员工劳动关系变更申请';
+}
+
+bool validLaborChangeCount(dynamic value) {
+  final count = int.tryParse((value ?? '').toString().trim(), radix: 10);
+  return count != null && count > 0 && count <= 2147483647;
+}
+
 /// Keep IDs for known departments, but allow a free-form name for new teams.
 class HrSearchField extends StatefulWidget {
   const HrSearchField({

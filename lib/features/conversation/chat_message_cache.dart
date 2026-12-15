@@ -22,18 +22,16 @@ class ChatMessageCache {
 
   void put(int conversationId, List<NativeChatMessage> messages) {
     if (conversationId <= 0) return;
-    final positive = <NativeChatMessage>[
-      for (final m in messages)
-        if (m.id > 0) m,
-    ];
+    final positive = <NativeChatMessage>[];
+    for (int i = messages.length - 1; i >= 0 && positive.length < maxMessagesPerConversation; i--) {
+      final m = messages[i];
+      if (m.id > 0) positive.add(m);
+    }
     if (positive.isEmpty) {
       remove(conversationId);
       return;
     }
-    final trimmed = positive.length > maxMessagesPerConversation
-        ? positive.sublist(positive.length - maxMessagesPerConversation)
-        : positive;
-    _byConv[conversationId] = List<NativeChatMessage>.from(trimmed);
+    _byConv[conversationId] = positive.reversed.toList();
     _lru.remove(conversationId);
     _lru.add(conversationId);
     while (_lru.length > maxConversations) {

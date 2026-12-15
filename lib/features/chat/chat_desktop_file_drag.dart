@@ -11,44 +11,51 @@ const _kChannel = MethodChannel('nova.dunes/desktop_file_drag');
 class ChatDesktopFileDragSession {
   ChatDesktopFileDragSession._();
 
-  static String? path;
+  static List<String> paths = const [];
   static DateTime? endedAt;
 
   static bool shouldIgnoreChatDrop(Iterable<String> droppedPaths) {
-    final src = (path ?? '').trim();
-    if (src.isEmpty) return false;
+    final srcs = paths
+        .map((p) => p.trim())
+        .where((p) => p.isNotEmpty)
+        .toList(growable: false);
+    if (srcs.isEmpty) return false;
     final dropped = droppedPaths
         .map((p) => p.trim())
         .where((p) => p.isNotEmpty)
         .toList(growable: false);
-    if (dropped.length != 1) return false;
-    if (!_samePath(dropped.first, src)) return false;
+    if (dropped.length != srcs.length) return false;
+    final normalizedSrcs = srcs.map(_normalize).toSet();
+    final normalizedDropped = dropped.map(_normalize).toSet();
+    if (normalizedDropped.length != normalizedSrcs.length ||
+        !normalizedSrcs.containsAll(normalizedDropped)) {
+      return false;
+    }
     final ended = endedAt;
     if (ended == null) return true;
     return DateTime.now().difference(ended) < const Duration(milliseconds: 800);
   }
 
-  static bool _samePath(String a, String b) {
-    final left = a.replaceAll('/', '\\').toLowerCase();
-    final right = b.replaceAll('/', '\\').toLowerCase();
-    return left == right;
-  }
+  static String _normalize(String value) =>
+      value.replaceAll('/', '\\').toLowerCase();
 }
 
-/// 把会话里已落盘的文件/图片拖到资源管理器或 Finder。
+/// 把会话里已落盘的文件/图片（支持单文件或多文件）拖到资源管理器或 Finder。
 ///
 /// 仅 Windows / macOS 生效；操作为复制，不会挪走应用内缓存。
 class ChatDesktopFileDrag extends StatefulWidget {
   const ChatDesktopFileDrag({
     super.key,
     required this.fileName,
-    required this.resolveLocalPath,
+    this.resolveLocalPath,
+    this.resolveLocalPaths,
     required this.child,
     this.enabled = true,
-  });
+  }) : assert(resolveLocalPath != null || resolveLocalPaths != null);
 
   final String fileName;
-  final Future<String?> Function() resolveLocalPath;
+  final Future<String?> Function()? resolveLocalPath;
+  final Future<List<String>> Function()? resolveLocalPaths;
   final Widget child;
   final bool enabled;
 
@@ -58,10 +65,22 @@ class ChatDesktopFileDrag extends StatefulWidget {
 
 class _ChatDesktopFileDragState extends State<ChatDesktopFileDrag> {
   var _starting = false;
-  Future<String?>? _warmPath;
+  Future<List<String>>? _warmPaths;
+
+  Future<List<String>> _resolveAll() async {
+    if (widget.resolveLocalPaths != null) {
+      final list = await widget.resolveLocalPaths!();
+      return list
+          .map((p) => p.trim())
+          .where((p) => p.isNotEmpty)
+          .toList(growable: false);
+    }
+    final single = ((await widget.resolveLocalPath?.call()) ?? '').trim();
+    return single.isEmpty ? const <String>[] : <String>[single];
+  }
 
   void _warm() {
-    _warmPath ??= widget.resolveLocalPath();
+    _warmPaths ??= _resolveAll();
   }
 
   Future<void> _beginDrag() async {
@@ -69,14 +88,18 @@ class _ChatDesktopFileDragState extends State<ChatDesktopFileDrag> {
     _starting = true;
     _warm();
     try {
-      final path = ((await _warmPath)?.trim()) ?? '';
-      _warmPath = null;
-      if (!mounted || path.isEmpty) return;
-      ChatDesktopFileDragSession.path = path;
+      final resolved = await _warmPaths;
+      _warmPaths = null;
+      final paths = (resolved ?? const <String>[])
+          .map((p) => p.trim())
+          .where((p) => p.isNotEmpty)
+          .toList(growable: false);
+      if (!mounted || paths.isEmpty) return;
+      ChatDesktopFileDragSession.paths = paths;
       ChatDesktopFileDragSession.endedAt = null;
       try {
         await _kChannel.invokeMethod<void>('start', <String, dynamic>{
-          'paths': <String>[path],
+          'paths': paths,
           'fileName': widget.fileName,
         });
       } finally {

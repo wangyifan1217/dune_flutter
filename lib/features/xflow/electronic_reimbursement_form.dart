@@ -31,6 +31,7 @@ const kReimbursementExpenseTypes = [
   '福利',
   '测试费',
   '公司车辆',
+  '电脑补贴',
 ];
 
 final _expenseTypeOptions = [

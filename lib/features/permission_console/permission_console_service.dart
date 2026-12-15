@@ -30,6 +30,7 @@ class PermissionDef {
     required this.description,
     this.isHighRisk = false,
     this.isTag4Scope = false,
+    this.isWeeklyReportScope = false,
     this.isTaskSubKey = false,
   });
 
@@ -39,6 +40,7 @@ class PermissionDef {
   final String description;
   final bool isHighRisk;
   final bool isTag4Scope;
+  final bool isWeeklyReportScope;
   final bool isTaskSubKey;
 
   String get taskSubKey =>
@@ -218,6 +220,14 @@ const List<PermissionDef> kPermissionDefs = [
     domainId: 'qianji',
     label: '周报月报入口',
     description: '查看与提交工作周报、月报与季报',
+  ),
+  PermissionDef(
+    key: 'dunesWeeklyReportScope',
+    domainId: 'qianji',
+    label: '沙丘经营周报 · IM推送',
+    description: '控制每周一 08:30 沙丘周报 IM 推送与视角：不推送 / 板块负责人 / 老板全局',
+    isHighRisk: true,
+    isWeeklyReportScope: true,
   ),
   PermissionDef(
     key: 'weeklyReportDualTreeAccess',
@@ -432,6 +442,12 @@ const Map<String, String> kTag4ScopeLabels = {
   'all': '全局',
 };
 
+const Map<String, String> kWeeklyReportScopeLabels = {
+  'none': '不推送',
+  'leader': '板块负责人',
+  'boss': '老板全局',
+};
+
 class PermissionUserItem {
   const PermissionUserItem({
     required this.id,
@@ -445,6 +461,7 @@ class PermissionUserItem {
     required this.roles,
     required this.permissions,
     required this.tag4Scope,
+    this.dunesWeeklyReportScope = 'none',
     required this.taskPermissions,
   });
 
@@ -459,6 +476,7 @@ class PermissionUserItem {
   final List<String> roles;
   final Map<String, bool> permissions;
   final String tag4Scope;
+  final String dunesWeeklyReportScope;
   final Map<String, bool> taskPermissions;
 
   String get nameOrFallback =>
@@ -474,6 +492,10 @@ class PermissionUserItem {
   bool isAuthorizedFor(PermissionDef def) {
     if (def.isTag4Scope) {
       return tag4Scope == 'all' || tag4Scope == 'team';
+    }
+    if (def.isWeeklyReportScope) {
+      return dunesWeeklyReportScope == 'boss' ||
+          dunesWeeklyReportScope == 'leader';
     }
     if (def.isTaskSubKey) {
       return taskPermissions[def.taskSubKey] == true;
@@ -493,6 +515,11 @@ class PermissionUserItem {
     for (final def in kPermissionDefs) {
       if (def.isTag4Scope) {
         if (tag4Scope == 'team' || tag4Scope == 'all') count++;
+      } else if (def.isWeeklyReportScope) {
+        if (dunesWeeklyReportScope == 'leader' ||
+            dunesWeeklyReportScope == 'boss') {
+          count++;
+        }
       } else if (boolValueFor(def)) {
         count++;
       }
@@ -514,6 +541,24 @@ class PermissionUserItem {
         roles: roles,
         permissions: permissions,
         tag4Scope: value.toString(),
+        dunesWeeklyReportScope: dunesWeeklyReportScope,
+        taskPermissions: taskPermissions,
+      );
+    }
+    if (key == 'dunesWeeklyReportScope') {
+      return PermissionUserItem(
+        id: id,
+        username: username,
+        displayName: displayName,
+        phone: phone,
+        departmentName: departmentName,
+        title: title,
+        avatarPreset: avatarPreset,
+        avatarObjectKey: avatarObjectKey,
+        roles: roles,
+        permissions: permissions,
+        tag4Scope: tag4Scope,
+        dunesWeeklyReportScope: value.toString(),
         taskPermissions: taskPermissions,
       );
     }
@@ -533,6 +578,7 @@ class PermissionUserItem {
         roles: roles,
         permissions: permissions,
         tag4Scope: tag4Scope,
+        dunesWeeklyReportScope: dunesWeeklyReportScope,
         taskPermissions: nextTask,
       );
     }
@@ -550,6 +596,7 @@ class PermissionUserItem {
       roles: roles,
       permissions: nextPerms,
       tag4Scope: tag4Scope,
+      dunesWeeklyReportScope: dunesWeeklyReportScope,
       taskPermissions: taskPermissions,
     );
   }
@@ -583,6 +630,8 @@ class PermissionUserItem {
           .toList(growable: false),
       permissions: perms,
       tag4Scope: (json['tag4Scope'] ?? 'self').toString().trim().toLowerCase(),
+      dunesWeeklyReportScope:
+          (json['dunesWeeklyReportScope'] ?? 'none').toString().trim().toLowerCase(),
       taskPermissions: tasks,
     );
   }

@@ -54,6 +54,7 @@ class _NativePermissionConsolePageState
   String _featureQuery = '';
   String _selectedPermKey = kPermissionDefs.first.key;
   String _tag4FilterScope = 'all_non_self'; // 'all_non_self' | 'all' | 'team' | 'self' | 'none'
+  String _weeklyReportFilterScope = 'active'; // 'active' | 'boss' | 'leader' | 'none'
 
   // By-person state
   final TextEditingController _personSearchCtrl = TextEditingController();
@@ -156,6 +157,15 @@ class _NativePermissionConsolePageState
           .where((u) => u.tag4Scope == 'all' || u.tag4Scope == 'team')
           .toList(growable: false);
     }
+    if (def.isWeeklyReportScope) {
+      return _users
+          .where(
+            (u) =>
+                u.dunesWeeklyReportScope == 'boss' ||
+                u.dunesWeeklyReportScope == 'leader',
+          )
+          .toList(growable: false);
+    }
     return _users.where((u) => u.boolValueFor(def)).toList(growable: false);
   }
 
@@ -209,10 +219,16 @@ class _NativePermissionConsolePageState
       } else {
         final oldVal = def.isTag4Scope
             ? (kTag4ScopeLabels[user.tag4Scope] ?? user.tag4Scope)
-            : (user.boolValueFor(def) ? '开启' : '关闭');
+            : def.isWeeklyReportScope
+                ? (kWeeklyReportScopeLabels[user.dunesWeeklyReportScope] ??
+                    user.dunesWeeklyReportScope)
+                : (user.boolValueFor(def) ? '开启' : '关闭');
         final newVal = def.isTag4Scope
             ? (kTag4ScopeLabels[nextValue.toString()] ?? nextValue.toString())
-            : (nextValue == true ? '开启' : '关闭');
+            : def.isWeeklyReportScope
+                ? (kWeeklyReportScopeLabels[nextValue.toString()] ??
+                    nextValue.toString())
+                : (nextValue == true ? '开启' : '关闭');
         _audits = [
           PermissionAuditItem(
             id: DateTime.now().millisecondsSinceEpoch,
@@ -231,7 +247,10 @@ class _NativePermissionConsolePageState
       if (!mounted) return;
       final valLabel = def.isTag4Scope
           ? (kTag4ScopeLabels[nextValue.toString()] ?? nextValue.toString())
-          : (nextValue == true ? '已开启' : '已关闭');
+          : def.isWeeklyReportScope
+              ? (kWeeklyReportScopeLabels[nextValue.toString()] ??
+                  nextValue.toString())
+              : (nextValue == true ? '已开启' : '已关闭');
       showDunesToast(context, '${user.nameOrFallback} · ${def.label} $valLabel');
     } catch (e) {
       if (!mounted) return;
@@ -249,7 +268,11 @@ class _NativePermissionConsolePageState
 
   Future<void> _batchGrant(PermissionDef def, List<int> userIds) async {
     if (userIds.isEmpty) return;
-    final nextVal = def.isTag4Scope ? 'all' : true;
+    final nextVal = def.isTag4Scope
+        ? 'all'
+        : def.isWeeklyReportScope
+            ? 'leader'
+            : true;
     final prevUsers = _users;
     final idSet = userIds.toSet();
     setState(() {
@@ -337,7 +360,9 @@ class _NativePermissionConsolePageState
                               Text(
                                 def.isTag4Scope
                                     ? '选中成员将设为「全局」查看范围'
-                                    : '选中后点击底部按钮立即开通权限',
+                                    : def.isWeeklyReportScope
+                                        ? '选中成员将默认设为「板块负责人」推送视角'
+                                        : '选中后点击底部按钮立即开通权限',
                                 style: TextStyle(
                                   fontSize: 12,
                                   color: Theme.of(ctx)
@@ -709,6 +734,7 @@ class _NativePermissionConsolePageState
               roles: u.roles,
               permissions: copiedPerms,
               tag4Scope: picked.tag4Scope,
+              dunesWeeklyReportScope: picked.dunesWeeklyReportScope,
               taskPermissions: Map<String, bool>.from(picked.taskPermissions),
             );
           }).toList(growable: false);
@@ -1485,7 +1511,7 @@ class _NativePermissionConsolePageState
     final border = isDark ? const Color(0xFF2B2738) : const Color(0xFFE9E4F2);
     final holders = _authorizedUsersFor(def);
 
-    // For tag4Scope, allow viewing all users filtered by scope
+    // For tag4Scope / dunesWeeklyReportScope, allow viewing users filtered by scope
     final displayUsers = def.isTag4Scope
         ? _users.where((u) {
             if (_tag4FilterScope == 'all_non_self') {
@@ -1493,7 +1519,15 @@ class _NativePermissionConsolePageState
             }
             return u.tag4Scope == _tag4FilterScope;
           }).toList(growable: false)
-        : holders;
+        : def.isWeeklyReportScope
+            ? _users.where((u) {
+                if (_weeklyReportFilterScope == 'active') {
+                  return u.dunesWeeklyReportScope == 'boss' ||
+                      u.dunesWeeklyReportScope == 'leader';
+                }
+                return u.dunesWeeklyReportScope == _weeklyReportFilterScope;
+              }).toList(growable: false)
+            : holders;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1618,6 +1652,37 @@ class _NativePermissionConsolePageState
               ),
             ),
           ),
+        if (def.isWeeklyReportScope)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  _buildWeeklyReportFilterPill(
+                    'active',
+                    '全部已开通 (${holders.length})',
+                    onStateChanged,
+                  ),
+                  _buildWeeklyReportFilterPill(
+                    'boss',
+                    '老板全局 (${_users.where((u) => u.dunesWeeklyReportScope == 'boss').length})',
+                    onStateChanged,
+                  ),
+                  _buildWeeklyReportFilterPill(
+                    'leader',
+                    '板块负责人 (${_users.where((u) => u.dunesWeeklyReportScope == 'leader').length})',
+                    onStateChanged,
+                  ),
+                  _buildWeeklyReportFilterPill(
+                    'none',
+                    '不推送 (${_users.where((u) => u.dunesWeeklyReportScope == 'none').length})',
+                    onStateChanged,
+                  ),
+                ],
+              ),
+            ),
+          ),
         Divider(height: 1, color: border),
         Expanded(
           child: displayUsers.isEmpty
@@ -1717,6 +1782,15 @@ class _NativePermissionConsolePageState
                                 onStateChanged?.call();
                               },
                             )
+                          else if (def.isWeeklyReportScope)
+                            _WeeklyReportScopeSelector(
+                              value: u.dunesWeeklyReportScope,
+                              disabled: busy,
+                              onChanged: (next) async {
+                                await _toggleSingle(u, def, next);
+                                onStateChanged?.call();
+                              },
+                            )
                           else
                             Switch.adaptive(
                               value: u.boolValueFor(def),
@@ -1752,6 +1826,48 @@ class _NativePermissionConsolePageState
         borderRadius: BorderRadius.circular(15),
         onTap: () {
           setState(() => _tag4FilterScope = value);
+          onStateChanged?.call();
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+          decoration: BoxDecoration(
+            color: active
+                ? _kBrandPurple
+                : (isDark ? const Color(0xFF232030) : const Color(0xFFF3EFF9)),
+            borderRadius: BorderRadius.circular(15),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+              color: active
+                  ? Colors.white
+                  : Theme.of(context)
+                      .colorScheme
+                      .onSurface
+                      .withValues(alpha: 0.72),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWeeklyReportFilterPill(
+    String value,
+    String label,
+    VoidCallback? onStateChanged,
+  ) {
+    final active = _weeklyReportFilterScope == value;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(15),
+        onTap: () {
+          setState(() => _weeklyReportFilterScope = value);
           onStateChanged?.call();
         },
         child: AnimatedContainer(
@@ -2329,6 +2445,13 @@ class _NativePermissionConsolePageState
                               onChanged: (next) =>
                                   _toggleSingle(user, def, next),
                             )
+                          else if (def.isWeeklyReportScope)
+                            _WeeklyReportScopeSelector(
+                              value: user.dunesWeeklyReportScope,
+                              disabled: busy,
+                              onChanged: (next) =>
+                                  _toggleSingle(user, def, next),
+                            )
                           else
                             Switch.adaptive(
                               value: user.boolValueFor(def),
@@ -2492,9 +2615,10 @@ class _NativePermissionConsolePageState
         roles: const ['ADMIN', 'BOSS'],
         permissions: {
           for (final d in kPermissionDefs)
-            if (!d.isTag4Scope && !d.isTaskSubKey) d.key: true,
+            if (!d.isTag4Scope && !d.isWeeklyReportScope && !d.isTaskSubKey) d.key: true,
         },
         tag4Scope: 'all',
+        dunesWeeklyReportScope: 'boss',
         taskPermissions: const {
           'pending': true,
           'teamSummary': true,
@@ -2757,6 +2881,61 @@ class _Tag4ScopeSelector extends StatelessWidget {
               ),
               child: Text(
                 kTag4ScopeLabels[opt] ?? opt,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: selected
+                      ? Colors.white
+                      : Theme.of(context)
+                          .colorScheme
+                          .onSurface
+                          .withValues(alpha: 0.72),
+                ),
+              ),
+            ),
+          );
+        }).toList(growable: false),
+      ),
+    );
+  }
+}
+
+class _WeeklyReportScopeSelector extends StatelessWidget {
+  const _WeeklyReportScopeSelector({
+    required this.value,
+    required this.disabled,
+    required this.onChanged,
+  });
+
+  final String value;
+  final bool disabled;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    const options = <String>['none', 'leader', 'boss'];
+    return Container(
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF262333) : const Color(0xFFF3EFF9),
+        borderRadius: BorderRadius.circular(9),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: options.map((opt) {
+          final selected = value == opt;
+          return InkWell(
+            borderRadius: BorderRadius.circular(7),
+            onTap: disabled || selected ? null : () => onChanged(opt),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: selected ? _kBrandPurple : Colors.transparent,
+                borderRadius: BorderRadius.circular(7),
+              ),
+              child: Text(
+                kWeeklyReportScopeLabels[opt] ?? opt,
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: selected ? FontWeight.w700 : FontWeight.w500,

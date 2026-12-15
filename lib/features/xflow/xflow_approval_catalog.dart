@@ -152,6 +152,7 @@ const List<XflowApprovalGroup> _xflowApprovalGroups = [
       'hr-social-insurance',
       'hr-social-insurance-supplement',
       'hr-computer-subsidy',
+      'hr-labor-relation-change',
     ],
   ),
   XflowApprovalGroup(

@@ -6,10 +6,12 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../../core/http/session_http.dart';
+import '../../core/platform/desktop_features.dart';
 import '../../core/network/desktop_network_settings.dart';
 import '../auth/auth_session_coordinator.dart';
 import '../auth/auth_session.dart';
 import '../desktop/windows_desktop_tray.dart';
+import 'presence_refresh.dart';
 
 class ConversationRealtimeEvent {
   ConversationRealtimeEvent({
@@ -248,37 +250,62 @@ class ConversationRealtimeService {
     unawaited(refreshOnlinePresence());
   }
 
-  Future<void> refreshOnlinePresence() async {
+  late PresenceRefresh _presenceRefresh = PresenceRefresh(_readPresence);
+
+  Future<void> refreshOnlinePresence() =>
+      isDesktopCommOnly ? _presenceRefresh.refresh() : _readPresence();
+
+  void _schedulePresence() {
+    if (_closed) return;
+    if (isDesktopCommOnly) {
+      // The desktop host refreshes immediately on restore. IM events still flow.
+      if (windowsTrayIsWindowObscured()) return;
+      _presenceRefresh.schedule();
+    } else {
+      unawaited(refreshOnlinePresence());
+    }
+  }
+
+  Future<void> _readPresence() async {
     final ws = _ws;
-    if (ws == null || ws.state != centrifuge.State.connected) return;
+    if (_closed || ws == null || ws.state != centrifuge.State.connected) return;
     if (_presenceDenied) {
       _setOnlineUsers(<int>{_session.userId});
       return;
     }
+    final conv = _presenceConvId;
+    final peer = _presencePeerUserId;
     final ids = <int>{_session.userId};
     try {
       final online = await _presenceFromChannel('online');
       ids.addAll(online);
     } catch (e) {
-      _maybeMarkPresenceDenied(e);
+      if (identical(ws, _ws)) _maybeMarkPresenceDenied(e);
     }
-    if (_presenceConvId > 0 && _presencePeerUserId > 0) {
+    if (!identical(ws, _ws) || _closed) return;
+    if (conv > 0 && peer > 0) {
       try {
         final convOnline = await _presenceFromChannel(
-          _conversationChannel(_presenceConvId),
+          _conversationChannel(conv),
         );
-        if (convOnline.contains(_presencePeerUserId)) {
-          ids.add(_presencePeerUserId);
+        if (convOnline.contains(peer)) {
+          ids.add(peer);
         }
       } catch (e) {
-        _maybeMarkPresenceDenied(e);
+        if (identical(ws, _ws)) _maybeMarkPresenceDenied(e);
       }
     }
-    _setOnlineUsers(ids);
+    if (!_closed && identical(ws, _ws) && conv == _presenceConvId && peer == _presencePeerUserId) {
+      _setOnlineUsers(ids);
+    }
   }
 
   Future<void> disconnect() async {
     final ws = _ws;
+    if (isDesktopCommOnly) {
+      _presenceRefresh.close();
+      _presenceRefresh = PresenceRefresh(_readPresence);
+    }
     _ws = null;
     _presenceTimer?.cancel();
     _presenceTimer = null;
@@ -326,7 +353,10 @@ class ConversationRealtimeService {
   Future<Set<int>> _presenceFromChannel(String channel) async {
     final ws = _ws;
     if (ws == null || channel.isEmpty) return <int>{};
-    final result = await ws.presence(channel);
+    final request = ws.presence(channel);
+    final result = isDesktopCommOnly
+        ? await request.timeout(const Duration(seconds: 8))
+        : await request;
     final ids = <int>{};
     for (final client in result.clients.values) {
       final uid = _presenceUserId(client);
@@ -405,13 +435,13 @@ class ConversationRealtimeService {
     sub.publication.listen((evt) => _dispatchPublication(evt.data, channel));
     if (channel == 'online') {
       try {
-        sub.subscribed.listen((_) => unawaited(refreshOnlinePresence()));
+        sub.subscribed.listen((_) => _schedulePresence());
       } catch (_) {}
       try {
-        sub.join.listen((_) => unawaited(refreshOnlinePresence()));
+        sub.join.listen((_) => _schedulePresence());
       } catch (_) {}
       try {
-        sub.leave.listen((_) => unawaited(refreshOnlinePresence()));
+        sub.leave.listen((_) => _schedulePresence());
       } catch (_) {}
     }
     _subs[channel] = sub;
@@ -450,7 +480,7 @@ class ConversationRealtimeService {
       _detachedConvIds.remove(convId);
     }
     if (channel == 'online' || _isPresenceLikeType(type)) {
-      unawaited(refreshOnlinePresence());
+      _schedulePresence();
     }
     if (type.isEmpty) return;
     _events.add(

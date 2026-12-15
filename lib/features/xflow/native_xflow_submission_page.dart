@@ -14,6 +14,7 @@ import 'approval_chat_share.dart';
 import 'approval_pending_nav.dart';
 import 'native_b10_page.dart';
 import 'task_todo_actions.dart';
+import 'computer_subsidy.dart';
 import 'xflow_detail_comments.dart';
 import 'xflow_bill_refresh.dart';
 import 'xflow_bill_cascade.dart';
@@ -459,7 +460,13 @@ class _NativeXflowSubmissionPageState extends State<NativeXflowSubmissionPage> {
       showDunesToast(context, '预览模式：不会真正提交审批');
       return;
     }
+    List<String>? checks;
+    if (_detail?.businessType == 'HR_COMPUTER_SUBSIDY') {
+      checks = await confirmComputerChecks(context, _service, todo.id);
+      if (!mounted || checks == null) return;
+    }
     await _service.completeTodo(
+      computerChecks: checks,
       todoId: todo.id,
       approve: true,
       comment: comment,

@@ -1,5 +1,8 @@
 import 'dart:async';
 
+import 'features/desktop/desktop_stall_monitor_stub.dart'
+    if (dart.library.io) 'features/desktop/desktop_stall_monitor.dart';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -19,6 +22,7 @@ import 'features/chat/im_celebration.dart';
 import 'features/desktop/desktop_esc_minimize.dart';
 import 'features/desktop/desktop_window_title_bar.dart';
 import 'features/desktop/windows_desktop_tray.dart';
+import 'features/desktop/windows_frame_binding.dart';
 import 'features/push/push_service.dart';
 import 'features/conversation/reply_sla_gallery_page.dart';
 import 'features/shell/splash_screen.dart';
@@ -160,7 +164,13 @@ Future<void> _initializeDesktopRuntime() async {
 }
 
 Future<void> main(List<String> args) async {
-  WidgetsFlutterBinding.ensureInitialized();
+  if (!kIsWeb &&
+      defaultTargetPlatform == TargetPlatform.windows &&
+      (args.isEmpty || args.first != 'multi_window')) {
+    WindowsFrameBinding();
+  } else {
+    WidgetsFlutterBinding.ensureInitialized();
+  }
   if (isDesktopCommOnly) {
     // 收敛桌面端全局图片内存缓存上限，避免高分屏聊天原图长期堆积导致内存暴涨。
     PaintingBinding.instance.imageCache.maximumSize = 180;
@@ -222,6 +232,7 @@ Future<void> main(List<String> args) async {
     // 托盘/窗口管理是可选能力，等首帧后再初始化，避免插件异常让启动白屏。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_initializeDesktopRuntime());
+      unawaited(startDesktopStallMonitor());
     });
   }
 }

@@ -363,6 +363,14 @@ class _XflowUploadFieldState extends State<XflowUploadField> {
       final isHrPrivate = widget.field.raw['hrPrivate'] == true;
       final data = isHrPrivate
           ? await widget.service.uploadHrPrivateAttachment(
+              computer: widget.field.raw['computerInvoice'] == true
+                  ? 'invoice'
+                  : const [
+                      'orderProof',
+                      'warrantyProof',
+                    ].contains(widget.field.key)
+                  ? 'proof'
+                  : '',
               bytes: bytes,
               fileName: fileName,
               onProgress: (pct) {
@@ -382,6 +390,13 @@ class _XflowUploadFieldState extends State<XflowUploadField> {
             );
       if (isHrPrivate) {
         final id = '${data['id'] ?? ''}'.trim();
+        if (widget.field.raw['computerInvoice'] == true) {
+          item['invoiceTotal'] = data['invoiceTotal'];
+          if (mounted)
+            _toast(
+              data['invoiceTotal'] == null ? '未识别到价税合计，请手动填写' : '已识别含税金额，请核对',
+            );
+        }
         item
           ..['status'] = 'done'
           ..['progress'] = 100

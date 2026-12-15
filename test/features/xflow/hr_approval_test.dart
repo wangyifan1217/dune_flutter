@@ -15,6 +15,31 @@ Widget host(Widget child) => MaterialApp(
   home: Scaffold(body: SingleChildScrollView(child: child)),
 );
 void main() {
+  test('劳动关系变更按生效月份生成标题，只接受正整数人数', () {
+    expect(hrLaborChangeTitle('2026-12-01'), '2026年12月员工劳动关系变更申请');
+    expect(hrLaborChangeTitle('2027-01-31'), '2027年1月员工劳动关系变更申请');
+    expect(hrLaborChangeTitle('2027-02-29'), '劳动关系变更申请');
+    expect(validLaborChangeCount('12'), isTrue);
+    for (final count in [null, '', 0, -1, '1.5', '0x10']) {
+      expect(validLaborChangeCount(count), isFalse);
+    }
+  });
+
+  test('劳动关系变更摘要不包含附件和原因', () {
+    final lines = buildApprovalListHighlights(
+      form: {
+        'effectiveDate': '2026-12-01',
+        'affectedCount': 12,
+        'changeMatter': '合同主体变更',
+        'changeReason': '内部说明',
+        'attachments': [
+          {'fileName': '人员名单.xlsx'},
+        ],
+      },
+    );
+    expect(lines.map((e) => e.value), ['2026-12-01', '12人', '合同主体变更']);
+  });
+
   test('招聘摘要展示部门岗位人数，隐藏薪酬和联系方式', () {
     final lines = buildApprovalListHighlights(
       form: {

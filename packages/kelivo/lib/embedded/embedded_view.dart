@@ -102,6 +102,7 @@ class _KelivoEmbeddedViewState extends State<KelivoEmbeddedView> {
   Timer? _chatScanTimer;
   Timer? _workingWatchdogTimer;
   static const String _kSyncedInlineConvMapKey = 'host_synced_inline_conv_map_v1';
+  static const String _kDeletedSyncedConvMarker = '__deleted__';
   final Map<String, String> _syncedConversationIds = <String, String>{};
   bool _syncedMapLoaded = false;
   bool _syncInFlight = false;
@@ -203,8 +204,10 @@ class _KelivoEmbeddedViewState extends State<KelivoEmbeddedView> {
 
   Future<void> _syncSessionsToWorkspace() async {
     final runtime = _runtime;
-    final sessions = widget.syncedSessions?.value;
-    if (runtime == null || sessions == null || sessions.isEmpty) return;
+    final sessions = widget.syncedSessions?.value ?? const <HostSyncedSession>[];
+    if (runtime == null || (sessions.isEmpty && _inlineDuplicatesCleaned)) {
+      return;
+    }
     _syncInFlight = true;
     try {
       // 必须先等待 ChatService.init() 完成，否则 getAllConversations/getConversation 会返回空导致每次都新建重复会话。
@@ -264,6 +267,10 @@ class _KelivoEmbeddedViewState extends State<KelivoEmbeddedView> {
       for (final s in sessions) {
         if (s.messages.isEmpty) continue;
         var convId = _syncedConversationIds[s.sessionId];
+        if (convId == _kDeletedSyncedConvMarker) {
+          // 用户已在 Turtle 工作台中删除过该同步会话，不再重新恢复。
+          continue;
+        }
         if (convId == null || runtime.chat.getConversation(convId) == null) {
           final prefix = 'inline:${s.sessionId}:';
           final index = await ensureInlineConvIndex();
@@ -271,6 +278,11 @@ class _KelivoEmbeddedViewState extends State<KelivoEmbeddedView> {
           if (matchedConvId != null &&
               runtime.chat.getConversation(matchedConvId) != null) {
             convId = matchedConvId;
+          } else if (convId != null) {
+            // 之前曾同步过（convId 有记录），但现在工作台中已找不到且无其他副本，说明被用户手动删除。
+            _syncedConversationIds[s.sessionId] = _kDeletedSyncedConvMarker;
+            mapDirty = true;
+            continue;
           } else {
             final created = await runtime.chat.createConversation(
               title: s.title,

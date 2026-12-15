@@ -568,19 +568,26 @@ class ToolHandlerService {
       return '${name}_${DateTime.now().microsecondsSinceEpoch}';
     }
 
+    // Compare against the conversation's actual persisted assistantId (which may
+    // be null for default/synced conversations), not the resolved fallback
+    // assistant?.id, otherwise every MCP tool call falsely throws context_changed.
+    final boundAssistantId = permissionChat != null && conversationId != null
+        ? permissionChat.getConversation(conversationId)?.assistantId
+        : assistant?.id;
+
     ToolCallPermission permissionFor(String name, String? toolCallId) =>
         ToolCallPermission(
           toolName: name,
           toolCallId: approvalIdFor(name, toolCallId),
           conversationId: conversationId,
-          assistantId: assistant?.id,
+          assistantId: boundAssistantId,
           approvals: approvalService,
           stateChanges: permissionChat,
           readState: () => permissionChat != null && conversationId != null
               ? ConversationToolPermissions.forChat(
                   permissionChat,
                 ).read(conversationId)
-              : ToolPermissionState(assistantId: assistant?.id),
+              : ToolPermissionState(assistantId: boundAssistantId),
         );
     Future<Object?> approveAndExecuteMcp(
       String name,

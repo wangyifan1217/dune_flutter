@@ -10,6 +10,7 @@ import 'xflow_bill_cascade_field.dart';
 import 'xflow_detail_logic.dart';
 import 'xflow_form_styles.dart';
 import 'xflow_models.dart';
+import 'computer_subsidy.dart';
 import 'hr_approval_fields.dart';
 import 'xflow_service.dart';
 import 'xflow_upload_field.dart';
@@ -332,6 +333,12 @@ class _XflowFormRendererState extends State<XflowFormRenderer> {
       );
     }
     switch (field.type) {
+      case 'computerCommitment':
+        return ComputerCommitment(
+          service: widget.service!,
+          value: widget.values[field.key],
+          onChanged: (v) => widget.onChanged(field.key, v),
+        );
       case 'section':
         return _sectionField(field);
       case 'pill':
@@ -2179,6 +2186,19 @@ class _XflowFormRendererState extends State<XflowFormRenderer> {
           compact: inRow,
         ),
         child,
+        if (field.raw['guide'] is String)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              field.raw['guide'] as String,
+              style: DunesTypography.sans(
+                fontSize: 12,
+                color: DunesColors.resolve(context, DunesColors.text3),
+                height: 1.4,
+                context: context,
+              ),
+            ),
+          ),
         if (hint != null && hint.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 4),

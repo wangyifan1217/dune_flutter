@@ -11,13 +11,15 @@ class ChatDesktopFileDrag extends StatelessWidget {
   const ChatDesktopFileDrag({
     super.key,
     required this.fileName,
-    required this.resolveLocalPath,
+    this.resolveLocalPath,
+    this.resolveLocalPaths,
     required this.child,
     this.enabled = true,
   });
 
   final String fileName;
-  final Future<String?> Function() resolveLocalPath;
+  final Future<String?> Function()? resolveLocalPath;
+  final Future<List<String>> Function()? resolveLocalPaths;
   final Widget child;
   final bool enabled;
 

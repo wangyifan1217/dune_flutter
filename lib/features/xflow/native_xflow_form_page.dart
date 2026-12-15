@@ -1,3 +1,4 @@
+import 'computer_subsidy.dart';
 import 'hr_approval_fields.dart';
 
 import 'dart:async';
@@ -629,6 +630,9 @@ class _NativeXflowFormPageState extends State<NativeXflowFormPage>
     final template = _template;
     if (template == null) return;
     XflowLinkage.recompute(template.fields, template.layout, _values);
+    if (widget.templateKey == hrLaborChangeKey) {
+      _values['title'] = hrLaborChangeTitle(_values['effectiveDate']);
+    }
     if (widget.templateKey == kElectronicReimbursementTemplateKey) {
       applyElectronicReimbursementSettlement(_values);
     }
@@ -754,10 +758,27 @@ class _NativeXflowFormPageState extends State<NativeXflowFormPage>
       _applyHrDerivedValues('probationBaseSalary');
       _applyHrDerivedValues('regularBaseSalary');
     }
+    if (key == hrLaborChangeKey) {
+      _values['initiatorName'] = widget.session.displayName ?? '';
+      _values['departmentName'] = widget.session.departmentName;
+      _values['title'] = hrLaborChangeTitle(_values['effectiveDate']);
+    }
     try {
       final prefill = await _service.fetchHrPrefill(templateKey: key);
+      if (key == hrLaborChangeKey) {
+        for (final k in ['initiatorName', 'departmentName']) {
+          _values[k] = prefill[k] ?? _values[k];
+        }
+        return fields;
+      }
       _hrError = '';
-      if (key == 'hr-probation' || key == 'hr-resignation') {
+      if (key == computerKey) {
+        _values.remove('applicantType');
+        for (final k in ['initiatorName', 'departmentName', 'postCategory']) {
+          _values[k] = prefill[k] ?? '';
+        }
+        updateComputerAmounts(_values);
+      } else if (key == 'hr-probation' || key == 'hr-resignation') {
         for (final k in [
           'initiatorName',
           'departmentName',
@@ -849,6 +870,19 @@ class _NativeXflowFormPageState extends State<NativeXflowFormPage>
 
   void _applyHrDerivedValues(String changedKey) {
     if (!widget.templateKey.startsWith('hr-')) return;
+    if (widget.templateKey == computerKey) {
+      if (changedKey == 'invoiceAttachments') {
+        final files = _values[changedKey] as List? ?? [];
+        final file = files.whereType<Map>().firstOrNull;
+        if (file == null || file['status'] != 'done') {
+          _values.remove('invoiceAmount');
+        } else if (file['invoiceTotal'] != null) {
+          _values['invoiceAmount'] = file['invoiceTotal'];
+        }
+      }
+      updateComputerAmounts(_values);
+      return;
+    }
     if (changedKey == 'departmentId') {
       final deptField = _template?.fields
           .where((f) => f.key == 'departmentId')
@@ -1009,6 +1043,10 @@ class _NativeXflowFormPageState extends State<NativeXflowFormPage>
         return;
       }
     }
+    if (widget.templateKey == computerKey && _hrError.isNotEmpty) {
+      showDunesToast(context, _hrError, kind: DunesToastKind.error);
+      return;
+    }
     final miss = _missingRequired();
     if (miss.isNotEmpty) {
       showDunesToast(
@@ -1016,6 +1054,11 @@ class _NativeXflowFormPageState extends State<NativeXflowFormPage>
         '请填写：${miss.take(3).join('、')}${miss.length > 3 ? '…' : ''}',
         kind: DunesToastKind.error,
       );
+      return;
+    }
+    if (widget.templateKey == hrLaborChangeKey &&
+        !validLaborChangeCount(_values['affectedCount'])) {
+      showDunesToast(context, '涉及变更人数必须为正整数', kind: DunesToastKind.error);
       return;
     }
     final invoiceProblem = xflowInvoiceSubmitProblem(
@@ -1443,7 +1486,13 @@ class _NativeXflowFormPageState extends State<NativeXflowFormPage>
     return name.isEmpty ? '提案' : name;
   }
 
-  String get _pageTitle => _isEditing ? '编辑$_templateName' : '新建$_templateName';
+  String get _pageTitle {
+    if (widget.templateKey == hrLaborChangeKey &&
+        (_values['effectiveDate'] ?? '').toString().isNotEmpty) {
+      return hrLaborChangeTitle(_values['effectiveDate']);
+    }
+    return _isEditing ? '编辑$_templateName' : '新建$_templateName';
+  }
 
   String get _pageCrumb {
     final templateObj = _template?.raw['template'];
@@ -1617,6 +1666,10 @@ class _NativeXflowFormPageState extends State<NativeXflowFormPage>
                               ),
                             ),
                             if (_proposalLinkRequired) _proposalReferenceCard(),
+                            if (widget.templateKey ==
+                                    kElectronicReimbursementTemplateKey &&
+                                _values['reimbursementType'] == '补贴报销')
+                              ComputerBalance(service: _service),
                             XflowFormRenderer(
                               fields: _isDelegatedPendingInitiate
                                   ? _effectiveFields

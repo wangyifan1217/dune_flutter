@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../core/theme/dunes_theme.dart';
+import 'dunes_weekly_report_dialogs.dart';
+import 'dunes_weekly_report_models.dart';
 import 'robot_markdown.dart';
 import 'robot_models.dart';
 
@@ -20,20 +22,30 @@ class DunesWeeklyReportCard extends StatelessWidget {
   const DunesWeeklyReportCard({
     super.key,
     required this.markdown,
+    this.payload,
+    this.onOpenDetail,
+    this.onRemind,
     this.onForward,
     this.forwardBusy = false,
     this.deliveryLabel,
     this.scheduledDelivery = false,
   }) : _readingMode = false;
 
-  const DunesWeeklyReportCard._reading({required this.markdown})
-    : _readingMode = true,
-      onForward = null,
-      forwardBusy = false,
-      deliveryLabel = null,
-      scheduledDelivery = false;
+  const DunesWeeklyReportCard._reading({
+    required this.markdown,
+    this.payload,
+    this.onOpenDetail,
+  }) : _readingMode = true,
+       onRemind = null,
+       onForward = null,
+       forwardBusy = false,
+       deliveryLabel = null,
+       scheduledDelivery = false;
 
   final String markdown;
+  final Map<String, dynamic>? payload;
+  final DunesWeeklyDetailOpener? onOpenDetail;
+  final DunesWeeklyRemindHandler? onRemind;
   final VoidCallback? onForward;
   final bool forwardBusy;
   final String? deliveryLabel;
@@ -84,13 +96,24 @@ class DunesWeeklyReportCard extends StatelessWidget {
   String _money(String text, {bool positiveSign = false}) {
     final match = _amount.firstMatch(text.trim());
     if (match == null) return text;
+    final numeric = double.tryParse(
+      '${match.group(2)!}${match.group(3) != null ? '.${match.group(3)}' : ''}',
+    );
+    final sign = match.group(1)!;
+    if (numeric != null && numeric >= 100000) {
+      final yi = (numeric / 10000).toStringAsFixed(2).replaceFirst(
+        RegExp(r'\.?0+$'),
+        '',
+      );
+      final plus = positiveSign && sign.isEmpty && numeric > 0;
+      return '${plus ? '+' : sign}$yi亿';
+    }
     final whole = match.group(2)!;
     final fraction = (match.group(3) ?? '').replaceFirst(RegExp(r'0+$'), '');
     final digits = whole.replaceAllMapped(
       RegExp(r'(\d)(?=(\d{3})+$)'),
       (m) => '${m[1]},',
     );
-    final sign = match.group(1)!;
     final plus =
         positiveSign &&
         sign.isEmpty &&
@@ -120,6 +143,9 @@ class DunesWeeklyReportCard extends StatelessWidget {
     '成本审批': Icons.account_balance_wallet_outlined,
     '部门一览': Icons.groups_outlined,
     '会议纪要': Icons.calendar_today_outlined,
+    '知识库': Icons.menu_book_outlined,
+    '知识库（非会议纪要）': Icons.menu_book_outlined,
+    '消息履约': Icons.mark_chat_unread_outlined,
     '差旅': Icons.flight_takeoff_rounded,
   };
   static final _proposalTotals = RegExp(
@@ -129,11 +155,19 @@ class DunesWeeklyReportCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final executive = DunesExecutiveWeeklyReport.fromPayload(payload);
     final sections = markdown.trim().split(_heading);
     final header = sections.first.split('\n');
     final purple = DunesColors.resolve(context, _purple);
     final surface = _surface(context, const Color(0xFFFAF9FF));
     final line = _line(context);
+    final allMarkdownSections = sections.skip(1).toList(growable: false);
+    final nonDeptSections = allMarkdownSections
+        .where((s) => s.split('\n').first.trim() != '部门一览')
+        .toList(growable: false);
+    final deptOverviewMarkdownSection = allMarkdownSections
+        .where((s) => s.split('\n').first.trim() == '部门一览')
+        .firstOrNull;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -188,13 +222,67 @@ class DunesWeeklyReportCard extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            header.first.replaceFirst(RegExp(r'^#\s+'), ''),
+                            header.first.trim().isEmpty
+                                ? '沙丘经营周报'
+                                : header.first.replaceFirst(
+                                    RegExp(r'^#\s+'),
+                                    '',
+                                  ),
                             style: _style(context, 18, weight: FontWeight.w900),
                           ),
-                          if (header.length > 1)
-                            Text(
-                              _reportPeriod(header.skip(1).join(' ').trim()),
-                              style: _style(context, 10),
+                          if (header.length > 1 ||
+                              (executive != null &&
+                                  (executive.periodLabel.isNotEmpty ||
+                                      executive.scopeBadge.isNotEmpty)))
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 3,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                if (header.length > 1)
+                                  Text(
+                                    _reportPeriod(
+                                      header.skip(1).join(' ').trim(),
+                                    ),
+                                    style: _style(context, 10),
+                                  )
+                                else if (executive != null &&
+                                    executive.periodLabel.isNotEmpty)
+                                  Text(
+                                    executive.periodLabel,
+                                    style: _style(context, 10),
+                                  ),
+                                if (executive != null &&
+                                    executive.scopeBadge.isNotEmpty)
+                                  DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      color: _surface(
+                                        context,
+                                        executive.viewScope == 'leader'
+                                            ? _blueFill
+                                            : _purpleFill,
+                                      ),
+                                      borderRadius: BorderRadius.circular(5),
+                                    ),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 5,
+                                        vertical: 1.5,
+                                      ),
+                                      child: Text(
+                                        executive.scopeBadge,
+                                        style: _style(
+                                          context,
+                                          9,
+                                          color: executive.viewScope == 'leader'
+                                              ? _blueInk
+                                              : _purple,
+                                          weight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
                             ),
                         ],
                       ),
@@ -211,50 +299,54 @@ class DunesWeeklyReportCard extends StatelessWidget {
                     ),
                   ],
                 ),
-                for (final section in sections.skip(1)) ...[
+                if (executive != null) _topAlertStrip(context, executive),
+                for (final section in nonDeptSections) ...[
                   const SizedBox(height: 5),
                   Divider(height: 1, color: line),
                   const SizedBox(height: 4),
-                  Row(
-                    children: [
-                      Icon(
-                        _icons[section.split('\n').first] ??
-                            Icons.insights_outlined,
-                        size: 17,
-                        color: purple,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          section.split('\n').first,
-                          style: _style(context, 13, weight: FontWeight.w800),
-                        ),
-                      ),
-                      if (section.startsWith('实际经营\n') &&
-                          section.contains('销售额 **'))
-                        Flexible(
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: _surface(context, _purpleFill),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 2,
-                              ),
-                              child: Text(
-                                '实际周度经营数据',
-                                textAlign: TextAlign.center,
-                                style: _style(context, 9),
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
+                  _buildMarkdownSectionBlock(context, section, executive),
+                ],
+                if (executive?.planComparison case final comparison?) ...[
+                  const SizedBox(height: 5),
+                  Divider(height: 1, color: line),
+                  const SizedBox(height: 4),
+                  _planComparisonSection(context, comparison),
+                ],
+                if (executive?.departmentAnalysis case final analysis?) ...[
+                  const SizedBox(height: 5),
+                  Divider(height: 1, color: line),
+                  const SizedBox(height: 4),
+                  _departmentAnalysisSection(context, analysis),
+                ],
+                if (executive != null &&
+                    executive.departmentRows.isNotEmpty) ...[
+                  const SizedBox(height: 5),
+                  Divider(height: 1, color: line),
+                  const SizedBox(height: 4),
+                  _sectionHeader(
+                    context,
+                    icon: Icons.groups_outlined,
+                    title: executive.overviewTableTitle,
+                    trailingHint: executive.viewScope == 'leader'
+                        ? '点行看详情'
+                        : '点部门看档案',
+                    onHelpTap: () => _openMethodology(
+                      context,
+                      title: '部门一览',
+                      periodLabel: executive.periodLabel,
+                    ),
                   ),
                   const SizedBox(height: 4),
-                  _sectionBody(context, section),
+                  _interactiveDepartmentTable(context, executive),
+                ] else if (deptOverviewMarkdownSection != null) ...[
+                  const SizedBox(height: 5),
+                  Divider(height: 1, color: line),
+                  const SizedBox(height: 4),
+                  _buildMarkdownSectionBlock(
+                    context,
+                    deptOverviewMarkdownSection,
+                    executive,
+                  ),
                 ],
                 if (onForward != null) ...[
                   const SizedBox(height: 10),
@@ -267,7 +359,38 @@ class DunesWeeklyReportCard extends StatelessWidget {
                         padding: const EdgeInsets.symmetric(horizontal: 8),
                         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       ),
-                      onPressed: forwardBusy ? null : onForward,
+                      onPressed: forwardBusy
+                          ? null
+                          : () {
+                              if (executive != null &&
+                                  executive.viewScope == 'executive') {
+                                showDialog<void>(
+                                  context: context,
+                                  builder: (dCtx) => AlertDialog(
+                                    title: const Text('确认转发高管全局版周报？'),
+                                    content: const Text(
+                                      '当前为高管全局版，包含公司总利润、全局资金池及各部门横向数据。确认要转发给其他会话吗？',
+                                    ),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () =>
+                                            Navigator.of(dCtx).pop(),
+                                        child: const Text('取消'),
+                                      ),
+                                      FilledButton(
+                                        onPressed: () {
+                                          Navigator.of(dCtx).pop();
+                                          onForward!();
+                                        },
+                                        child: const Text('确认转发'),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              } else {
+                                onForward!();
+                              }
+                            },
                       icon: const Icon(
                         Icons.reply_rounded,
                         size: 20,
@@ -291,6 +414,851 @@ class DunesWeeklyReportCard extends StatelessWidget {
     );
   }
 
+  Widget _buildMarkdownSectionBlock(
+    BuildContext context,
+    String section,
+    DunesExecutiveWeeklyReport? executive,
+  ) {
+    final title = section.split('\n').first.trim();
+    final drilldown = executive?.sectionFor(title);
+    final hasDrilldown = drilldown != null && drilldown.hasDetails;
+    final useInteractiveDeptTable =
+        title == '部门一览' &&
+        executive != null &&
+        executive.departmentRows.isNotEmpty;
+
+    final useCompactSummaryStrip =
+        hasDrilldown &&
+        const {'会议纪要', '知识库', '知识库（非会议纪要）', '消息履约', '差旅'}.contains(title);
+
+    if (useCompactSummaryStrip) {
+      final firstLine = section
+          .split('\n')
+          .skip(1)
+          .map((l) => l.trim())
+          .firstWhere(
+            (l) => l.isNotEmpty && !l.startsWith('数据来源：'),
+            orElse: () => drilldown.subtitle,
+          )
+          .replaceAll('**', '')
+          .replaceAll('　', ' · ');
+      return Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(6),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => showWeeklySectionDrilldownModal(
+            context,
+            section: drilldown,
+            onOpenDetail: onOpenDetail,
+            onRemind: onRemind,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: Row(
+              children: [
+                Icon(
+                  _icons[title] ?? Icons.insights_outlined,
+                  size: 16,
+                  color: DunesColors.resolve(context, _purple),
+                ),
+                const SizedBox(width: 7),
+                Text(title, style: _style(context, 12, weight: FontWeight.w800)),
+                _helpIconButton(
+                  context,
+                  title: title,
+                  sourceLabel: drilldown.sourceLabel,
+                  formulaNote: drilldown.formulaNote,
+                  periodLabel: executive?.periodLabel ?? '',
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(
+                    firstLine,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: _style(context, 10.5),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  '明细',
+                  style: _style(
+                    context,
+                    10,
+                    color: _purple,
+                    weight: FontWeight.w700,
+                  ),
+                ),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 14,
+                  color: DunesColors.resolve(context, _purple),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    final header = _sectionHeader(
+      context,
+      icon: _icons[title] ?? Icons.insights_outlined,
+      title: title,
+      badge: section.startsWith('实际经营\n') && section.contains('销售额 **')
+          ? '实际周度经营数据'
+          : null,
+      trailingHint: useInteractiveDeptTable
+          ? '点部门看档案'
+          : (hasDrilldown ? '明细' : null),
+      onHelpTap: () => _openMethodology(
+        context,
+        title: title,
+        sourceLabel: drilldown?.sourceLabel ?? '',
+        formulaNote: drilldown?.formulaNote ?? '',
+        periodLabel: executive?.periodLabel ?? '',
+      ),
+      onTap: hasDrilldown
+          ? () => showWeeklySectionDrilldownModal(
+              context,
+              section: drilldown,
+              onOpenDetail: onOpenDetail,
+            )
+          : null,
+    );
+
+    final body = useInteractiveDeptTable
+        ? _interactiveDepartmentTable(context, executive)
+        : _sectionBody(context, section, drilldown: drilldown);
+
+    if (!hasDrilldown || useInteractiveDeptTable) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [header, const SizedBox(height: 4), body],
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        header,
+        const SizedBox(height: 4),
+        Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => showWeeklySectionDrilldownModal(
+              context,
+              section: drilldown,
+              onOpenDetail: onOpenDetail,
+            ),
+            child: body,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _sectionHeader(
+    BuildContext context, {
+    required IconData icon,
+    required String title,
+    String? badge,
+    String? trailingHint,
+    VoidCallback? onHelpTap,
+    VoidCallback? onTap,
+  }) {
+    final purple = DunesColors.resolve(context, _purple);
+    final row = Row(
+      children: [
+        Icon(icon, size: 17, color: purple),
+        const SizedBox(width: 8),
+        Text(title, style: _style(context, 13, weight: FontWeight.w800)),
+        if (onHelpTap != null)
+          Tooltip(
+            message: '查看「$title」数据依据与计算口径',
+            child: InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: onHelpTap,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                child: Icon(
+                  Icons.help_outline_rounded,
+                  size: 13.5,
+                  color: purple.withValues(alpha: 0.55),
+                ),
+              ),
+            ),
+          ),
+        const Spacer(),
+        if (badge != null && badge.isNotEmpty) ...[
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: _surface(context, _purpleFill),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              child: Text(
+                badge,
+                textAlign: TextAlign.center,
+                style: _style(context, 9),
+              ),
+            ),
+          ),
+        ],
+        if (trailingHint != null && trailingHint.isNotEmpty) ...[
+          const SizedBox(width: 6),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                trailingHint,
+                style: _style(
+                  context,
+                  10,
+                  color: _purple,
+                  weight: FontWeight.w700,
+                ),
+              ),
+              Icon(Icons.chevron_right_rounded, size: 14, color: purple),
+            ],
+          ),
+        ],
+      ],
+    );
+    if (onTap == null) return row;
+    return InkWell(
+      borderRadius: BorderRadius.circular(6),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 1),
+        child: row,
+      ),
+    );
+  }
+
+  Widget _helpIconButton(
+    BuildContext context, {
+    required String title,
+    String sourceLabel = '',
+    String formulaNote = '',
+    String periodLabel = '',
+  }) {
+    final purple = DunesColors.resolve(context, _purple);
+    return Tooltip(
+      message: '查看「$title」数据依据与计算口径',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: () => _openMethodology(
+          context,
+          title: title,
+          sourceLabel: sourceLabel,
+          formulaNote: formulaNote,
+          periodLabel: periodLabel,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+          child: Icon(
+            Icons.help_outline_rounded,
+            size: 13,
+            color: purple.withValues(alpha: 0.55),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openMethodology(
+    BuildContext context, {
+    required String title,
+    String sourceLabel = '',
+    String formulaNote = '',
+    String periodLabel = '',
+  }) {
+    final (defaultSource, defaultFormula) = _defaultMethodology(title);
+    showSectionMethodologyDialog(
+      context,
+      title: title,
+      sourceLabel: sourceLabel.isNotEmpty ? sourceLabel : defaultSource,
+      methodology: formulaNote.isNotEmpty ? formulaNote : defaultFormula,
+      periodLabel: periodLabel,
+    );
+  }
+
+  static (String, String) _defaultMethodology(String title) => switch (title) {
+    '灯塔资管' => (
+      '灯塔资管 · 资金流水、渠道应收台账、资金计划',
+      '• 资金流水覆盖天数：按统计周期内已录入银行流水的自然日计数。\n'
+          '• 逾期占比 = 渠道逾期金额 ÷ 渠道应收总额。\n'
+          '• 资金池变动与待追回返利摘录自运营中心本周填报周报。',
+    ),
+    '实际经营' => (
+      '灯塔 · 经营账本',
+      '• 销售额、核销额、利润取自灯塔经营账本自然周实际发生额。\n'
+          '• 周环比 = (本周实际 − 上周实际) ÷ 上周实际。\n'
+          '• 核销率 = 核销额 ÷ 销售额；利润率 = 利润 ÷ 销售额。',
+    ),
+    '提案进展' => (
+      '提案审批系统、提案时效监控、合同归集',
+      '• 新建/通过/在审笔数按本周提案创建与审批完成时间归集。\n'
+          '• 销售提案年化规模按已完成提案的预计年化金额汇总，超 10 亿自动按「亿」展示。\n'
+          '• 超时提案取自当前停留在复核节点且超过规定时限的在审单。',
+    ),
+    '成本审批' => (
+      '费用审批与成本归集台账（按审批通过时间）',
+      '• 仅统计本周期内已审批通过的费用单，按项目、业务、税务、经营四类归集金额与笔数。',
+    ),
+    '会议纪要' => (
+      '会议纪要台账（按会议日期及组织者所属大口归并）',
+      '• 统计本周已录入会议场数及已生成纪要份数，子部门自动向上归入对应一级大口。',
+    ),
+    '知识库' || '知识库（非会议纪要）' => (
+      '知识库文档台账（已过滤会议纪要）',
+      '• 统计本周新增上传的业务、技术、方案与规范类文档，已自动排除系统同步及手动上传的会议纪要。',
+    ),
+    '差旅' => (
+      '差旅管理 · 携程已入库订单与用车核查',
+      '• 按本周已入库订单汇总机票、酒店、火车与用车费用，按出行人省份统计分布。',
+    ),
+    '消息履约' => (
+      '消息回复履约台账（本周必回消息统计）',
+      '• 统计本周产生回复义务的必回消息总数、已回复数、待回复数及触发短信催办次数。\n'
+          '• 回复率 = 已回复条数 ÷ 本周必回总条数。',
+    ),
+    '计划兑现' => (
+      '双周填报周报逐条比对（上周下周计划 vs 本周实际进展）',
+      '• 仅纳入连续两周均提交周报的部门；上周未填报下周计划的部门如实标注、不纳入达成率分母。\n'
+          '• 达成率 = 已达成项数 ÷ 上周计划总项数；每条判定均绑定上周与本周周报原文依据。',
+    ),
+    '部门周报' => (
+      '千机填报周报（本周各部门已提交记录）',
+      '• 对比 7 个考核大口清单统计已交/未交部门；\n'
+          '• 进展、风险、协同均由本周已提交周报原文提炼，每条强制绑定周报编号与原文摘录。',
+    ),
+    '部门一览' => (
+      '各业务台账 + 千机主任务 + 填报周报（按方案 B 归并）',
+      '• 业务部门（通信板块、能源板块）统计本周完成提案笔数；\n'
+          '• 非业务部门统计千机主任务（不含子任务）本周完成数及当前逾期数；\n'
+          '• 含多个子组的大口若存在局部未交周报，按「已交组数/总组数」标橙提醒。',
+    ),
+    _ => ('沙丘经营周报汇总台账', '按当前周报统计周期自动汇总生成。'),
+  };
+
+  Widget _topAlertStrip(
+    BuildContext context,
+    DunesExecutiveWeeklyReport executive,
+  ) {
+    final pills = <Widget>[];
+    final proposalSection = executive.sectionFor('提案进展');
+    final overdueGroup = proposalSection?.groups
+        .where((g) => g.key == 'overdue')
+        .firstOrNull;
+    if (overdueGroup != null &&
+        (overdueGroup.badge.isNotEmpty || overdueGroup.items.isNotEmpty)) {
+      final count = overdueGroup.badge.isNotEmpty
+          ? overdueGroup.badge
+          : '${overdueGroup.items.length}';
+      pills.add(
+        InkWell(
+          borderRadius: BorderRadius.circular(5),
+          onTap: () => showWeeklySectionDrilldownModal(
+            context,
+            section: proposalSection!,
+            onOpenDetail: onOpenDetail,
+            onRemind: onRemind,
+            initialGroupKey: 'overdue',
+          ),
+          child: _labelChip(context, '超时提案', count, _redFill),
+        ),
+      );
+    }
+    final financeSection = executive.sectionFor('灯塔资管');
+    final missingCashflow = financeSection?.groups
+        .where((g) => g.key == 'missing_cashflow')
+        .firstOrNull;
+    if (missingCashflow != null &&
+        (missingCashflow.badge.isNotEmpty || missingCashflow.items.isNotEmpty)) {
+      pills.add(
+        InkWell(
+          borderRadius: BorderRadius.circular(5),
+          onTap: () => showWeeklySectionDrilldownModal(
+            context,
+            section: financeSection!,
+            onOpenDetail: onOpenDetail,
+            initialGroupKey: 'missing_cashflow',
+          ),
+          child: _labelChip(
+            context,
+            '流水待补',
+            missingCashflow.badge.isNotEmpty
+                ? missingCashflow.badge
+                : '${missingCashflow.items.length}',
+            _goldFill,
+          ),
+        ),
+      );
+    }
+    final comparison = executive.planComparison;
+    if (comparison != null && comparison.alertCount > 0) {
+      pills.add(
+        InkWell(
+          borderRadius: BorderRadius.circular(5),
+          onTap: () => showPlanComparisonModal(
+            context,
+            comparison: comparison,
+            onOpenDetail: onOpenDetail,
+            initialFilter: 'alert',
+          ),
+          child: _labelChip(
+            context,
+            '计划滞后/未提',
+            '${comparison.alertCount}',
+            _redFill,
+          ),
+        ),
+      );
+    }
+    final overdueTasksSection = executive.sectionFor('逾期任务');
+    if (overdueTasksSection != null && overdueTasksSection.hasDetails) {
+      final badge = overdueTasksSection.groups.isNotEmpty &&
+              overdueTasksSection.groups.first.badge.isNotEmpty
+          ? overdueTasksSection.groups.first.badge
+          : '${overdueTasksSection.groups.fold<int>(0, (s, g) => s + g.items.length)}';
+      pills.add(
+        InkWell(
+          borderRadius: BorderRadius.circular(5),
+          onTap: () => showWeeklySectionDrilldownModal(
+            context,
+            section: overdueTasksSection,
+            onOpenDetail: onOpenDetail,
+            onRemind: onRemind,
+          ),
+          child: _labelChip(context, '逾期主任务', badge, _redFill),
+        ),
+      );
+    }
+    if (pills.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 5, bottom: 2),
+      child: Wrap(spacing: 6, runSpacing: 4, children: pills),
+    );
+  }
+
+  Widget _departmentAnalysisSection(
+    BuildContext context,
+    DunesDepartmentAnalysis analysis,
+  ) {
+    final topHighlight = analysis.highlights.isEmpty
+        ? '暂无重点进展提炼'
+        : analysis.highlights.first.summary;
+    final topRisk = analysis.risks.isEmpty
+        ? '本期无上报风险阻塞'
+        : analysis.risks.first.summary;
+    final topCoord = analysis.coordinations.isEmpty
+        ? '本期无跨部门待协同项'
+        : analysis.coordinations.first.summary;
+
+    return _stack([
+      _sectionHeader(
+        context,
+        icon: Icons.assignment_turned_in_outlined,
+        title: '部门周报',
+        badge: '已交 ${analysis.submittedCount} 份',
+        trailingHint: '详情与原文',
+        onHelpTap: () => _openMethodology(
+          context,
+          title: '部门周报',
+          sourceLabel: analysis.sourceLabel,
+        ),
+        onTap: () => showDepartmentAnalysisModal(
+          context,
+          analysis: analysis,
+          onOpenDetail: onOpenDetail,
+        ),
+      ),
+      if (analysis.submittedDepartments.isNotEmpty)
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: [
+            _labelChip(
+              context,
+              '已提交',
+              analysis.submittedDepartments.join('、'),
+              _tealFill,
+            ),
+          ],
+        ),
+      _clickableInsightRow(
+        context,
+        label: '进展 ${analysis.highlights.length}',
+        icon: Icons.check_circle_outline_rounded,
+        fill: _tealFill,
+        text: topHighlight,
+        onTap: () => showDepartmentAnalysisModal(
+          context,
+          analysis: analysis,
+          onOpenDetail: onOpenDetail,
+          initialCategory: 'highlights',
+        ),
+      ),
+      _clickableInsightRow(
+        context,
+        label: '风险 ${analysis.risks.length}',
+        icon: Icons.warning_amber_rounded,
+        fill: _redFill,
+        text: topRisk,
+        onTap: () => showDepartmentAnalysisModal(
+          context,
+          analysis: analysis,
+          onOpenDetail: onOpenDetail,
+          initialCategory: 'risks',
+        ),
+      ),
+      _clickableInsightRow(
+        context,
+        label: '协同 ${analysis.coordinations.length}',
+        icon: Icons.handshake_outlined,
+        fill: _goldFill,
+        text: topCoord,
+        onTap: () => showDepartmentAnalysisModal(
+          context,
+          analysis: analysis,
+          onOpenDetail: onOpenDetail,
+          initialCategory: 'coordinations',
+        ),
+      ),
+    ]);
+  }
+
+  Widget _clickableInsightRow(
+    BuildContext context, {
+    required String label,
+    required IconData icon,
+    required Color fill,
+    required String text,
+    required VoidCallback onTap,
+  }) => Material(
+    color: Colors.transparent,
+    borderRadius: BorderRadius.circular(6),
+    clipBehavior: Clip.antiAlias,
+    child: InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: _surface(context, fill),
+                borderRadius: BorderRadius.circular(5),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      icon,
+                      size: 12,
+                      color: DunesColors.resolve(
+                        context,
+                        fill == _redFill
+                            ? _redInk
+                            : fill == _tealFill
+                            ? _tealInk
+                            : _goldInk,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      label,
+                      style: _style(context, 10, weight: FontWeight.w800),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                text,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: _style(context, 10.5),
+              ),
+            ),
+            Icon(
+              Icons.chevron_right_rounded,
+              size: 14,
+              color: DunesColors.resolve(context, _purple).withValues(alpha: 0.6),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  Widget _planComparisonSection(
+    BuildContext context,
+    DunesPlanComparison comparison,
+  ) {
+    final segments = <(int count, Color color, String label)>[
+      (comparison.achievedCount, _palette[0], '已达成 ${comparison.achievedCount}'),
+      (
+        comparison.inProgressCount,
+        _palette[1],
+        '推进中 ${comparison.inProgressCount}',
+      ),
+      (comparison.alertCount, _coral, '滞后/未提 ${comparison.alertCount}'),
+    ];
+    final alerts = comparison.alertItems.take(2).toList(growable: false);
+
+    return _stack([
+      _sectionHeader(
+        context,
+        icon: Icons.track_changes_rounded,
+        title: '计划兑现',
+        badge: '达成率 ${comparison.achievementRatePercent}%',
+        trailingHint: '双周对比',
+        onHelpTap: () => _openMethodology(
+          context,
+          title: '计划兑现',
+          sourceLabel: comparison.sourceLabel,
+        ),
+        onTap: () => showPlanComparisonModal(
+          context,
+          comparison: comparison,
+          onOpenDetail: onOpenDetail,
+        ),
+      ),
+      Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(6),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => showPlanComparisonModal(
+            context,
+            comparison: comparison,
+            onOpenDetail: onOpenDetail,
+          ),
+          child: _stack([
+            _metricsText(context, [
+              '上周计划 ',
+              '${comparison.totalCount}',
+              '项  ·  已达成 ',
+              '${comparison.achievedCount}',
+              '项  ·  滞后/未提 ',
+              '${comparison.alertCount}',
+              '项',
+            ], align: TextAlign.left),
+            if (comparison.totalCount > 0)
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: SizedBox(
+                  height: 11,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final seg in segments)
+                        if (seg.$1 > 0)
+                          Expanded(
+                            flex: seg.$1,
+                            child: ColoredBox(color: seg.$2),
+                          ),
+                    ],
+                  ),
+                ),
+              ),
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              spacing: 9,
+              runSpacing: 4,
+              children: [
+                for (final seg in segments)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.circle, size: 7, color: seg.$2),
+                      const SizedBox(width: 4),
+                      Text(seg.$3, style: _style(context, 10)),
+                    ],
+                  ),
+              ],
+            ),
+          ]),
+        ),
+      ),
+      if (alerts.isNotEmpty)
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: [
+            for (final alert in alerts)
+              InkWell(
+                borderRadius: BorderRadius.circular(5),
+                onTap: () => showPlanComparisonModal(
+                  context,
+                  comparison: comparison,
+                  onOpenDetail: onOpenDetail,
+                  initialFilter: 'alert',
+                ),
+                child: _labelChip(
+                  context,
+                  '${alert.department} · ${alert.status.label}',
+                  alert.previousPlanQuote.length > 14
+                      ? '${alert.previousPlanQuote.substring(0, 14)}…'
+                      : alert.previousPlanQuote,
+                  _redFill,
+                ),
+              ),
+          ],
+        ),
+    ]);
+  }
+
+  Widget _interactiveDepartmentTable(
+    BuildContext context,
+    DunesExecutiveWeeklyReport executive,
+  ) {
+    final rows = executive.departmentRows;
+    final headerBg = _surface(context, const Color(0xFFE2DDF8));
+    final bodyBg = _surface(context, const Color(0xFFF6F4FC));
+    final line = _line(context);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(5),
+      child: Container(
+        decoration: BoxDecoration(
+          border: Border.all(color: line),
+          borderRadius: BorderRadius.circular(5),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              color: headerBg,
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+              child: Row(
+                children: [
+                  _deptCell(context, '部门', flex: 3, header: true, alignLeft: true),
+                  _deptCell(context, '提案/主任务', flex: 3, header: true),
+                  _deptCell(context, '成本', flex: 2, header: true),
+                  _deptCell(context, '周报', flex: 2, header: true),
+                  _deptCell(context, '计划达成', flex: 2, header: true),
+                ],
+              ),
+            ),
+            for (final row in rows)
+              Material(
+                color: bodyBg,
+                child: InkWell(
+                  onTap: () => showDepartmentCompositeModal(
+                    context,
+                    department: row.department,
+                    row: row,
+                    analysis: executive.departmentAnalysis,
+                    comparison: executive.planComparison,
+                    onOpenDetail: onOpenDetail,
+                  ),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      border: Border(top: BorderSide(color: line)),
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 5,
+                    ),
+                    child: Row(
+                      children: [
+                        _deptCell(
+                          context,
+                          row.department,
+                          flex: 3,
+                          alignLeft: true,
+                          color: _purple,
+                        ),
+                        _deptCell(
+                          context,
+                          row.primaryWorkLabel,
+                          flex: 3,
+                          color: row.taskOverdueCount >= 10
+                              ? _redInk
+                              : (row.isBusiness ? _ink : _blueInk),
+                        ),
+                        _deptCell(context, row.costApproved, flex: 2),
+                        _deptCell(
+                          context,
+                          row.resolvedWeeklyReportLabel,
+                          flex: 2,
+                          color: row.isPartiallyMissingReport
+                              ? _goldInk
+                              : (row.weeklyReportSubmitted
+                                    ? _tealInk
+                                    : _redInk),
+                        ),
+                        _deptCell(
+                          context,
+                          row.planRateLabel.isEmpty ? '-' : row.planRateLabel,
+                          flex: 2,
+                          color: _planRateColor(row.planRateLabel),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Color _planRateColor(String label) {
+    final frac = RegExp(r'(\d+)\s*/\s*(\d+)').firstMatch(label);
+    if (frac != null) {
+      final done = int.tryParse(frac.group(1)!) ?? 0;
+      final total = int.tryParse(frac.group(2)!) ?? 0;
+      if (total <= 0) return _ink;
+      final pct = (done * 100) ~/ total;
+      if (pct >= 80) return _tealInk;
+      if (pct > 0) return _goldInk;
+      return _redInk;
+    }
+    final m = RegExp(r'(\d+)%').firstMatch(label);
+    if (m == null) return _ink;
+    final pct = int.tryParse(m.group(1)!) ?? 0;
+    if (pct >= 80) return _tealInk;
+    if (pct > 0) return _goldInk;
+    return _redInk;
+  }
+
+  Widget _deptCell(
+    BuildContext context,
+    String text, {
+    required int flex,
+    bool header = false,
+    bool alignLeft = false,
+    Color color = _ink,
+  }) => Expanded(
+    flex: flex,
+    child: Text(
+      text,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      textAlign: alignLeft ? TextAlign.left : TextAlign.center,
+      style: _style(
+        context,
+        9.5,
+        color: color,
+        weight: header ? FontWeight.w800 : FontWeight.w600,
+      ),
+    ),
+  );
+
   static String _reportPeriod(String period) => period.replaceFirstMapped(
     RegExp(r'^(\d{4})\.(\d{2})\.(\d{2})\s*–\s*(?:(\d{4})\.)?(\d{2})\.(\d{2})'),
     (date) {
@@ -307,27 +1275,55 @@ class DunesWeeklyReportCard extends StatelessWidget {
   );
 
   void _showDetails(BuildContext context) {
-    showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('数据明细与口径'),
-        content: SizedBox(
-          width: 680,
-          child: SingleChildScrollView(
-            child: RobotMarkdown(markdown: markdown),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('关闭'),
-          ),
-        ],
-      ),
+    final executive = DunesExecutiveWeeklyReport.fromPayload(payload);
+    final sections = markdown.trim().split(_heading);
+    final header = sections.first.split('\n');
+    final period = header.length > 1
+        ? _reportPeriod(header.skip(1).join(' ').trim())
+        : (executive?.periodLabel ?? '');
+
+    final titles = <String>[
+      for (final s in sections.skip(1))
+        if (s.split('\n').first.trim().isNotEmpty) s.split('\n').first.trim(),
+      if (executive?.planComparison != null) '计划兑现',
+      if (executive?.departmentAnalysis != null) '部门周报',
+      if (executive != null &&
+          executive.departmentRows.isNotEmpty &&
+          !sections.skip(1).any((s) => s.split('\n').first.trim() == '部门一览'))
+        '部门一览',
+    ];
+    final seen = <String>{};
+    final entries = <({String title, String source, String formula})>[];
+    for (final title in titles) {
+      if (!seen.add(title)) continue;
+      final drill = executive?.sectionFor(title);
+      final (defSource, defFormula) = _defaultMethodology(title);
+      final src = title == '部门周报'
+          ? (executive?.departmentAnalysis?.sourceLabel ?? defSource)
+          : title == '计划兑现'
+          ? (executive?.planComparison?.sourceLabel ?? defSource)
+          : (drill?.sourceLabel.isNotEmpty == true
+                ? drill!.sourceLabel
+                : defSource);
+      final formula = drill?.formulaNote.isNotEmpty == true
+          ? drill!.formulaNote
+          : defFormula;
+      entries.add((title: title, source: src, formula: formula));
+    }
+
+    showReportOverviewMethodologyModal(
+      context,
+      periodLabel: period,
+      entries: entries,
+      rawMarkdown: markdown,
     );
   }
 
-  Widget _sectionBody(BuildContext context, String section) {
+  Widget _sectionBody(
+    BuildContext context,
+    String section, {
+    DunesReportSectionDrilldown? drilldown,
+  }) {
     final divider = section.indexOf('\n');
     if (divider < 0) return const SizedBox.shrink();
     final title = section.substring(0, divider).trim();
@@ -336,8 +1332,8 @@ class DunesWeeklyReportCard extends StatelessWidget {
     return switch (title) {
       '灯塔资管' => _financeSection(context, displayed),
       '实际经营' => _operationsSection(context, displayed),
-      '提案进展' => _proposalsSection(context, displayed),
-      '成本审批' => _costSection(context, displayed),
+      '提案进展' => _proposalsSection(context, displayed, drilldown: drilldown),
+      '成本审批' => _costSection(context, displayed, drilldown: drilldown),
       '会议纪要' => _meetingsSection(context, displayed),
       '差旅' => _travelSection(context, displayed),
       '部门一览' => _markdown(
@@ -407,7 +1403,7 @@ class DunesWeeklyReportCard extends StatelessWidget {
         ]),
       if (receivables != null)
         Text(
-          '渠道应收 ${_money(receivables.group(1)!)} · 逾期 ${_money(receivables.group(2)!)}／${receivables.group(3)}张',
+          _formatReceivablesLine(receivables),
           style: _style(context, 10.5),
         ),
       _markdown(
@@ -445,11 +1441,35 @@ class DunesWeeklyReportCard extends StatelessWidget {
     ]);
   }
 
+  String _formatReceivablesLine(RegExpMatch receivables) {
+    final totalStr = receivables.group(1)!;
+    final overdueStr = receivables.group(2)!;
+    final countStr = receivables.group(3)!;
+    final total = _parseWan(totalStr);
+    final overdue = _parseWan(overdueStr);
+    final ratio = (total != null && overdue != null && total > 0)
+        ? '（${(overdue * 100 / total).toStringAsFixed(1)}%）'
+        : '';
+    return '渠道应收 ${_money(totalStr)} · 逾期 ${_money(overdueStr)}$ratio／$countStr张';
+  }
+
+  double? _parseWan(String raw) {
+    final m = _amount.firstMatch(raw.trim());
+    if (m == null) return null;
+    final numStr =
+        '${m.group(1) ?? ''}${m.group(2)!}${m.group(3) != null ? '.${m.group(3)}' : ''}';
+    return double.tryParse(numStr);
+  }
+
   Widget _operationsSection(BuildContext context, List<String> lines) {
     final rows = lines
         .map(_operation.firstMatch)
         .whereType<RegExpMatch>()
         .toList();
+    double? salesWan;
+    for (final row in rows) {
+      if (row[1] == '销售额') salesWan = _parseWan(row[2]!);
+    }
     const tones = [
       (_tealInk, _tealFill),
       (_blueInk, _blueFill),
@@ -464,7 +1484,7 @@ class DunesWeeklyReportCard extends StatelessWidget {
               _money(row[2]!),
               tones[const ['销售额', '核销额', '利润'].indexOf(row[1]!)].$1,
               tones[const ['销售额', '核销额', '利润'].indexOf(row[1]!)].$2,
-              note: row[3]!.replaceFirst(' · ', ''),
+              note: _operationNote(row[1]!, row[2]!, row[3]!, salesWan),
             ),
         ]),
       _markdown(
@@ -474,7 +1494,31 @@ class DunesWeeklyReportCard extends StatelessWidget {
     ]);
   }
 
-  Widget _proposalsSection(BuildContext context, List<String> lines) {
+  String _operationNote(
+    String label,
+    String rawAmount,
+    String rawNote,
+    double? salesWan,
+  ) {
+    final base = rawNote.replaceFirst(' · ', '').trim();
+    final val = _parseWan(rawAmount);
+    if (salesWan == null || salesWan <= 0 || val == null) return base;
+    if (label == '核销额') {
+      final rate = (val * 100 / salesWan).toStringAsFixed(1);
+      return base.isEmpty ? '核销率 $rate%' : '$base · 核销率 $rate%';
+    }
+    if (label == '利润') {
+      final margin = (val * 100 / salesWan).toStringAsFixed(2);
+      return base.isEmpty ? '利润率 $margin%' : '$base · 利润率 $margin%';
+    }
+    return base;
+  }
+
+  Widget _proposalsSection(
+    BuildContext context,
+    List<String> lines, {
+    DunesReportSectionDrilldown? drilldown,
+  }) {
     final totals = lines.isEmpty
         ? null
         : _proposalTotals.firstMatch(lines.first);
@@ -527,15 +1571,30 @@ class DunesWeeklyReportCard extends StatelessWidget {
             .join('\n'),
       ),
       if (hasSales)
-        _salesPanel(
-          context,
-          saleIndex >= 0 ? lines[saleIndex].replaceAll('**', '') : '销售提案',
-          scale,
-          lines
-              .skip(extrasStart)
-              .map(_product.firstMatch)
-              .whereType<RegExpMatch>()
-              .toList(),
+        Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: (drilldown != null && drilldown.hasDetails)
+                ? () => showWeeklySectionDrilldownModal(
+                    context,
+                    section: drilldown,
+                    onOpenDetail: onOpenDetail,
+                    initialGroupKey: 'sales',
+                  )
+                : null,
+            child: _salesPanel(
+              context,
+              saleIndex >= 0 ? lines[saleIndex].replaceAll('**', '') : '销售提案',
+              scale,
+              lines
+                  .skip(extrasStart)
+                  .map(_product.firstMatch)
+                  .whereType<RegExpMatch>()
+                  .toList(),
+            ),
+          ),
         ),
       if (hasSales || reviewIndex >= 0)
         _proposalDetails(
@@ -544,6 +1603,7 @@ class DunesWeeklyReportCard extends StatelessWidget {
               .skip(hasSales ? extrasStart : reviewIndex)
               .where((line) => !_product.hasMatch(line))
               .toList(),
+          drilldown: drilldown,
         ),
     ]);
   }
@@ -639,7 +1699,11 @@ class DunesWeeklyReportCard extends StatelessWidget {
     ),
   );
 
-  Widget _proposalDetails(BuildContext context, List<String> lines) {
+  Widget _proposalDetails(
+    BuildContext context,
+    List<String> lines, {
+    DunesReportSectionDrilldown? drilldown,
+  }) {
     final reviewIndex = lines.indexWhere(_reviewTitle.hasMatch);
     final beforeReview = reviewIndex < 0 ? lines : lines.take(reviewIndex);
     final notes = beforeReview.where((line) => line.trim().isNotEmpty).toList();
@@ -703,7 +1767,20 @@ class DunesWeeklyReportCard extends StatelessWidget {
                 stages[i][2]!,
                 [_tealFill, _blueFill, _purpleFill][i % 3],
               ),
-            _labelChip(context, '其中超时', review[1]!, _redFill),
+            if (drilldown != null && drilldown.hasDetails)
+              InkWell(
+                borderRadius: BorderRadius.circular(5),
+                onTap: () => showWeeklySectionDrilldownModal(
+                  context,
+                  section: drilldown,
+                  onOpenDetail: onOpenDetail,
+                  onRemind: onRemind,
+                  initialGroupKey: 'overdue',
+                ),
+                child: _labelChip(context, '其中超时', review[1]!, _redFill),
+              )
+            else
+              _labelChip(context, '其中超时', review[1]!, _redFill),
           ],
         ),
       ],
@@ -786,7 +1863,11 @@ class DunesWeeklyReportCard extends StatelessWidget {
     ),
   );
 
-  Widget _costSection(BuildContext context, List<String> lines) {
+  Widget _costSection(
+    BuildContext context,
+    List<String> lines, {
+    DunesReportSectionDrilldown? drilldown,
+  }) {
     final total = lines.isEmpty ? null : _costTotal.firstMatch(lines.first);
     final rows = lines.map(_cost.firstMatch).whereType<RegExpMatch>().toList();
     if (total == null || rows.isEmpty) {
@@ -825,16 +1906,27 @@ class DunesWeeklyReportCard extends StatelessWidget {
         runSpacing: 4,
         children: [
           for (var i = 0; i < rows.length; i++)
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.circle, size: 7, color: colors[i % colors.length]),
-                const SizedBox(width: 4),
-                Text(
-                  '${rows[i][1]} ${_money('${rows[i][3]} 万元')}',
-                  style: _style(context, 10),
-                ),
-              ],
+            InkWell(
+              borderRadius: BorderRadius.circular(4),
+              onTap: (drilldown != null && drilldown.hasDetails)
+                  ? () => showWeeklySectionDrilldownModal(
+                      context,
+                      section: drilldown,
+                      onOpenDetail: onOpenDetail,
+                      initialGroupKey: rows[i][1]!,
+                    )
+                  : null,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.circle, size: 7, color: colors[i % colors.length]),
+                  const SizedBox(width: 4),
+                  Text(
+                    '${rows[i][1]} ${_money('${rows[i][3]} 万元')}',
+                    style: _style(context, 10),
+                  ),
+                ],
+              ),
             ),
         ],
       ),
@@ -1331,16 +2423,31 @@ bool isForwardedDunesWeeklyReport(Map<String, dynamic>? payload) =>
     payload?['forwardedFromRobot'] == true;
 
 class DunesWeeklyReportShareTile extends StatelessWidget {
-  const DunesWeeklyReportShareTile({super.key, required this.markdown});
+  const DunesWeeklyReportShareTile({
+    super.key,
+    required this.markdown,
+    this.payload,
+    this.onOpenDetail,
+    this.onForward,
+  });
 
   final String markdown;
+  final Map<String, dynamic>? payload;
+  final DunesWeeklyDetailOpener? onOpenDetail;
+  final VoidCallback? onForward;
 
   @override
   Widget build(BuildContext context) {
+    final executive = DunesExecutiveWeeklyReport.fromPayload(payload);
     final lines = markdown.trim().split('\n');
     final period = lines.length > 1 && !lines[1].startsWith('#')
         ? DunesWeeklyReportCard._reportPeriod(lines[1].trim())
-        : '';
+        : (executive?.periodLabel ?? '');
+    final subtitleParts = <String>[
+      if (period.isNotEmpty) period,
+      if (executive?.planComparison != null)
+        '计划达成 ${executive!.planComparison!.achievementRatePercent}%',
+    ];
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 320),
       child: Card(
@@ -1349,7 +2456,9 @@ class DunesWeeklyReportShareTile extends StatelessWidget {
           dense: true,
           leading: const Icon(Icons.bar_chart_rounded),
           title: const Text('沙丘经营周报'),
-          subtitle: Text(period.isEmpty ? '查看周报' : period),
+          subtitle: Text(
+            subtitleParts.isEmpty ? '查看周报' : subtitleParts.join(' · '),
+          ),
           trailing: const Icon(Icons.chevron_right_rounded),
           onTap: () => Navigator.of(context, rootNavigator: true).push(
             MaterialPageRoute<void>(
@@ -1361,6 +2470,17 @@ class DunesWeeklyReportShareTile extends StatelessWidget {
                     onPressed: () => Navigator.of(context).pop(),
                     icon: const Icon(Icons.close),
                   ),
+                  actions: [
+                    if (onForward != null)
+                      IconButton(
+                        tooltip: '转发周报',
+                        onPressed: onForward,
+                        icon: const Icon(
+                          Icons.reply_rounded,
+                          textDirection: TextDirection.rtl,
+                        ),
+                      ),
+                  ],
                 ),
                 body: SafeArea(
                   top: false,
@@ -1371,6 +2491,8 @@ class DunesWeeklyReportShareTile extends StatelessWidget {
                         constraints: const BoxConstraints(maxWidth: 720),
                         child: DunesWeeklyReportCard._reading(
                           markdown: markdown,
+                          payload: payload,
+                          onOpenDetail: onOpenDetail,
                         ),
                       ),
                     ),

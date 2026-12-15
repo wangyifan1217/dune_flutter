@@ -59,7 +59,17 @@ class NativeWeeklyReportPage extends StatefulWidget {
 class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
   late final WeeklyReportApi _api = WeeklyReportApi(widget.session);
   late String _periodType = widget.initialPeriodType; // week | month | quarter
-  late DateTime _anchor = widget.initialDate ?? DateTime.now();
+  late DateTime _anchor =
+      widget.initialDate ?? _defaultAnchorForPeriod(widget.initialPeriodType);
+
+  static DateTime _defaultAnchorForPeriod(String periodType, [DateTime? now]) {
+    final base = now ?? DateTime.now();
+    // 国内按「周一 ~ 周日」为一周，周日默认前移 1 天落在刚结束的这一周，避免周日提前切到下一周空周期。
+    if (periodType == 'week' && base.weekday == DateTime.sunday) {
+      return base.subtract(const Duration(days: 1));
+    }
+    return base;
+  }
   late int _tabIdx = widget.initialTab; // 0 = 我的周报, 1 = 三列双树汇总, 2 = 待我复核
   late String _dualView = widget.initialDualView; // executive | detail
   String _groupBy = 'market'; // market | tech
@@ -487,6 +497,7 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
         ? (_myBundle?.period.label ?? '加载中…')
         : (_dualTree?.period.label ?? '加载中…');
 
+    final isCompactTop = MediaQuery.sizeOf(context).width < 520;
     return Scaffold(
       backgroundColor: canvasBg,
       appBar: AppBar(
@@ -494,14 +505,17 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
+        titleSpacing: isCompactTop ? 0 : null,
         leading: widget.onBack != null
             ? BackButton(onPressed: widget.onBack)
             : null,
         title: Text(
-          '周报与双树汇报',
+          isCompactTop ? '周报' : '周报与双树汇报',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: DunesTypography.sans(
             context: context,
-            fontSize: 17,
+            fontSize: isCompactTop ? 16.5 : 17,
             fontWeight: FontWeight.w700,
             letterSpacing: -0.2,
             color: DunesColors.resolve(context, DunesColors.text),
@@ -635,6 +649,7 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
 
   Widget _buildTopToolbar(String periodLabel) {
     final dark = ImVisualTokens.isDark(context);
+    final isCompact = MediaQuery.sizeOf(context).width < 520;
     final accent = ImVisualTokens.accent(context);
     final accentText = ImVisualTokens.accentText(context);
     final border = ImVisualTokens.hairlineBorder(context);
@@ -693,7 +708,10 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
         pressedScale: 0.96,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 150),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          padding: EdgeInsets.symmetric(
+            horizontal: isCompact ? 8 : 10,
+            vertical: 5,
+          ),
           decoration: BoxDecoration(
             color: active ? activeBg : Colors.transparent,
             borderRadius: BorderRadius.circular(8),
@@ -723,7 +741,12 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
     }
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+      padding: EdgeInsets.fromLTRB(
+        isCompact ? 12 : 16,
+        isCompact ? 2 : 4,
+        isCompact ? 12 : 16,
+        isCompact ? 10 : 12,
+      ),
       decoration: BoxDecoration(
         color: dark ? const Color(0xFF12121A) : const Color(0xFFF0EDF7),
         border: Border(bottom: BorderSide(color: border, width: 0.7)),
@@ -764,7 +787,7 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                       },
                     ),
                     if (_canViewDualTree)
-                      segTab('三列双树汇总', _tabIdx == 1, () {
+                      segTab(isCompact ? '双树汇总' : '三列双树汇总', _tabIdx == 1, () {
                         if (_tabIdx == 1) return;
                         setState(() => _tabIdx = 1);
                         unawaited(_load());
@@ -772,7 +795,7 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                   ],
                 ),
               ),
-              const SizedBox(height: 10),
+              SizedBox(height: isCompact ? 8 : 10),
               // 第二行：周期切换（我的周报仅按周填报；双树汇总支持周/月/季自动聚合）+ 日期翻页器
               Row(
                 children: [
@@ -782,8 +805,8 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                           ? '月报与季报由周报自动汇总，请在「三列双树汇总」切换查看'
                           : '个人周报仅按周填报提交',
                       child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
+                        padding: EdgeInsets.symmetric(
+                          horizontal: isCompact ? 8 : 10,
                           vertical: 5,
                         ),
                         decoration: BoxDecoration(
@@ -800,7 +823,7 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                             ),
                             const SizedBox(width: 4),
                             Text(
-                              '按周填报（月/季自动汇总）',
+                              isCompact ? '按周' : '按周填报（月/季自动汇总）',
                               style: DunesTypography.sans(
                                 context: context,
                                 fontSize: 11.5,
@@ -822,78 +845,89 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          periodPill('week', '周报'),
-                          periodPill('month', '月报'),
-                          periodPill('quarter', '季报'),
+                          periodPill('week', isCompact ? '周' : '周报'),
+                          periodPill('month', isCompact ? '月' : '月报'),
+                          periodPill('quarter', isCompact ? '季' : '季报'),
                         ],
                       ),
                     ),
-                  const Spacer(),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 4,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: activeBg,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: border, width: 0.7),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        InkWell(
-                          borderRadius: BorderRadius.circular(8),
-                          onTap: () => _shiftPeriod(-1),
-                          child: Padding(
-                            padding: const EdgeInsets.all(4),
-                            child: Icon(
-                              Icons.chevron_left_rounded,
-                              size: 18,
-                              color: accent,
-                            ),
-                          ),
+                  SizedBox(width: isCompact ? 6 : 12),
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: Container(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: isCompact ? 2 : 4,
+                          vertical: 2,
                         ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
-                          child: Text(
-                            periodLabel,
-                            style: DunesTypography.sans(
-                              context: context,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: DunesColors.resolve(
-                                context,
-                                DunesColors.text,
+                        decoration: BoxDecoration(
+                          color: activeBg,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: border, width: 0.7),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            InkWell(
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: () => _shiftPeriod(-1),
+                              child: Padding(
+                                padding: EdgeInsets.all(isCompact ? 3 : 4),
+                                child: Icon(
+                                  Icons.chevron_left_rounded,
+                                  size: isCompact ? 17 : 18,
+                                  color: accent,
+                                ),
                               ),
                             ),
-                          ),
-                        ),
-                        InkWell(
-                          borderRadius: BorderRadius.circular(8),
-                          onTap: () => _shiftPeriod(1),
-                          child: Padding(
-                            padding: const EdgeInsets.all(4),
-                            child: Icon(
-                              Icons.chevron_right_rounded,
-                              size: 18,
-                              color: accent,
+                            Flexible(
+                              child: Padding(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: isCompact ? 3 : 6,
+                                ),
+                                child: Text(
+                                  periodLabel,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: DunesTypography.sans(
+                                    context: context,
+                                    fontSize: isCompact ? 11.5 : 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: DunesColors.resolve(
+                                      context,
+                                      DunesColors.text,
+                                    ),
+                                  ),
+                                ),
+                              ),
                             ),
-                          ),
+                            InkWell(
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: () => _shiftPeriod(1),
+                              child: Padding(
+                                padding: EdgeInsets.all(isCompact ? 3 : 4),
+                                child: Icon(
+                                  Icons.chevron_right_rounded,
+                                  size: isCompact ? 17 : 18,
+                                  color: accent,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
                   ),
                   if (_tabIdx == 0 || _tabIdx == 1) ...[
-                    const SizedBox(width: 6),
+                    SizedBox(width: isCompact ? 5 : 6),
                     InkWell(
                       borderRadius: BorderRadius.circular(10),
                       onTap: _tabIdx == 0
                           ? _openMyHistorySheet
                           : _openHybridHistorySheet,
                       child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
+                        padding: EdgeInsets.symmetric(
+                          horizontal: isCompact ? 7 : 10,
                           vertical: 6,
                         ),
                         decoration: BoxDecoration(
@@ -909,9 +943,9 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                               size: 14,
                               color: accentText,
                             ),
-                            const SizedBox(width: 4),
+                            const SizedBox(width: 3),
                             Text(
-                              _tabIdx == 0 ? '历史' : '历史归档',
+                              (isCompact || _tabIdx == 0) ? '历史' : '历史归档',
                               style: DunesTypography.sans(
                                 context: context,
                                 fontSize: 11.5,

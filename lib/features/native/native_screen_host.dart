@@ -1,3 +1,4 @@
+import '../chat/chat_media_cache.dart';
 import '../hr_performance/hr_performance_notice_page.dart';
 import '../hr_performance/hr_performance_screen.dart';
 import '../profile/performance_center_page.dart';
@@ -459,6 +460,7 @@ class _NativeScreenHostState extends State<NativeScreenHost>
   bool _turtleWorking = false;
   String? _turtleWorkingTitle;
   bool _turtleWorkingPillDismissed = false;
+  Timer? _desktopCacheIdleTimer;
   Timer? _turtleIdleUnloadTimer;
   static const Duration _turtleIdleUnloadDelay = Duration(minutes: 5);
   static const Duration _turtleObscuredIdleUnloadDelay = Duration(minutes: 1);
@@ -637,16 +639,16 @@ class _NativeScreenHostState extends State<NativeScreenHost>
   }
 
   void _onDesktopWindowObscuredChanged() {
+    _desktopCacheIdleTimer?.cancel();
     if (!mounted) return;
     if (windowsTrayIsWindowObscured()) {
       _holdDesktopChatForObscuredWindow();
-      // 窗口最小化或收进托盘时释放非活跃解码图片缓存，并通知 Windows 回收闲置物理内存页。
-      PaintingBinding.instance.imageCache.clear();
       _scheduleTurtleIdleUnloadIfNeeded();
-      Future<void>.delayed(const Duration(milliseconds: 300), () {
-        if (mounted && windowsTrayIsWindowObscured()) {
-          windowsTrayTrimWorkingSet();
-        }
+      // Brief window switches should not evict hot pages from the process.
+      _desktopCacheIdleTimer = Timer(const Duration(minutes: 1), () {
+        if (!mounted || !windowsTrayIsWindowObscured()) return;
+        trimDesktopChatMedia();
+        PaintingBinding.instance.imageCache.clear();
       });
       return;
     }
@@ -951,6 +953,7 @@ class _NativeScreenHostState extends State<NativeScreenHost>
 
   @override
   void dispose() {
+    _desktopCacheIdleTimer?.cancel();
     TurtleJobs.instance.detach();
     TurtleBridge.instance.unregisterHost();
     WidgetsBinding.instance.removeObserver(this);
@@ -2257,12 +2260,6 @@ class _NativeScreenHostState extends State<NativeScreenHost>
         _turtleMounted = false;
         _turtleQuickReturnVisible = false;
         _turtleWorkingPillDismissed = false;
-      });
-      Future<void>.delayed(const Duration(milliseconds: 400), () {
-        if (mounted && !_turtleMounted) {
-          PaintingBinding.instance.imageCache.clear();
-          windowsTrayTrimWorkingSet();
-        }
       });
     });
   }

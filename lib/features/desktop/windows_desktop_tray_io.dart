@@ -4,12 +4,15 @@ import 'dart:io' show Platform, exit;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show WidgetsBinding;
 import 'package:bitsdojo_window/bitsdojo_window.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../../core/layout/chat_layout.dart';
+import 'windows_frame_binding.dart';
 import 'windows_tray_unread_item.dart';
+import 'tray_icon_writer.dart';
 
 /// [ExitProcess] 会执行所有 DLL_PROCESS_DETACH，某个 Flutter 原生插件
 /// 卡在卸载回调时，进程会变成无窗口却无法再启动的“半退出”状态。
@@ -125,6 +128,33 @@ Future<void> windowsTrayPrepareQuitForAppUpdate({bool exitProcess = false}) =>
 Future<void> windowsTrayRearmPreventCloseAfterUpdateCancelled() =>
     WindowsDesktopTray.instance.rearmPreventCloseAfterUpdateCancelled();
 
+// Focus events can arrive out of order when minimizing via the taskbar.
+// Only throttle when Win32 confirms that this main window is actually hidden.
+void _watchWindowsFrames(ValueListenable<bool> obscured) {
+  final binding = WidgetsBinding.instance;
+  if (binding is! WindowsFrameBinding) return;
+  try {
+    final hwnd = appWindow.handle;
+    if (hwnd == null || hwnd == 0) return;
+    final user = DynamicLibrary.open('user32.dll');
+    final valid = user.lookupFunction<Int32 Function(IntPtr), int Function(int)>(
+      'IsWindow',
+    );
+    final iconic = user.lookupFunction<Int32 Function(IntPtr), int Function(int)>(
+      'IsIconic',
+    );
+    final visible = user.lookupFunction<Int32 Function(IntPtr), int Function(int)>(
+      'IsWindowVisible',
+    );
+    binding.watchWindow(
+      () => (iconic(hwnd) != 0 || visible(hwnd) == 0) && valid(hwnd) != 0,
+      obscured,
+    );
+  } catch (error) {
+    debugPrint('[Tray] Native frame throttling unavailable: $error');
+  }
+}
+
 /// 关闭进托盘；最小化/收起到托盘且有未读时托盘图标闪烁。
 /// 注意：仅「失焦」不闪烁——Windows 上切窗/弹层会频繁 blur，闪烁会像图标自己狂抖。
 class WindowsDesktopTray with WindowListener, TrayListener {
@@ -148,11 +178,17 @@ class WindowsDesktopTray with WindowListener, TrayListener {
   bool? _lastInactiveNotified;
   final ValueNotifier<bool> _windowObscured = ValueNotifier<bool>(false);
   Timer? _flashTimer;
-  Future<void> _iconChain = Future<void>.value();
-  bool _iconBusy = false;
-  int _iconFailureCount = 0;
-  String? _lastIconPath;
-  String? _desiredIconPath;
+  late final _iconWriter = TrayIconWriter(
+    (path) async { await trayManager.setIcon(path); },
+    () {
+      _flashTimer?.cancel();
+      _flashTimer = null;
+      _flashing = false;
+      _flashVisible = true;
+      unawaited(_setTrayIcon(_trayIcon));
+    },
+  );
+  bool get _iconBusy => _iconWriter.busy;
   bool _syncFlashQueued = false;
   String _trayIcon = _trayIconWin;
   String _trayIconBlank = _trayIconWinBlank;
@@ -196,6 +232,7 @@ class WindowsDesktopTray with WindowListener, TrayListener {
 
     await windowManager.ensureInitialized();
     windowManager.addListener(this);
+    if (Platform.isWindows) _watchWindowsFrames(_windowObscured);
 
     // 默认普通窗口（非最大化），可拖拽缩放；最小尺寸高于双栏断点，避免缩成 APP 布局。
     const windowOptions = WindowOptions(
@@ -539,7 +576,7 @@ class WindowsDesktopTray with WindowListener, TrayListener {
     _flashTimer = null;
     _flashing = false;
     _syncFlashQueued = false;
-    _desiredIconPath = null;
+    _iconWriter.dispose();
     _allowQuit = true;
 
     // 看门狗：即便后续 await 被插件拖死，仍强制杀进程。
@@ -573,54 +610,8 @@ class WindowsDesktopTray with WindowListener, TrayListener {
     _hardTerminateProcess(0);
   }
 
-  Future<void> _setTrayIcon(String path) {
-    if (_quitting) return Future<void>.value();
-    // 合并为目标路径：弱网/高负载时 setIcon 变慢，禁止无限排队导致「补帧狂抖」。
-    _desiredIconPath = path;
-    if (_iconBusy) return _iconChain;
-    if (_lastIconPath == path) return _iconChain;
-
-    _iconBusy = true;
-    final target = path;
-    _iconChain = _iconChain
-        .catchError((_) {})
-        .then((_) async {
-          if (_quitting) return;
-          var next = _desiredIconPath ?? target;
-          while (true) {
-            if (_quitting) break;
-            if (_lastIconPath == next) break;
-            try {
-              await trayManager
-                  .setIcon(next)
-                  .timeout(const Duration(milliseconds: 500));
-              _lastIconPath = next;
-              _iconFailureCount = 0;
-            } catch (_) {
-              _iconFailureCount += 1;
-              if (_iconFailureCount >= 3 && _flashing) {
-                _flashTimer?.cancel();
-                _flashTimer = null;
-                _flashing = false;
-                _flashVisible = true;
-              }
-              break;
-            }
-            final latest = _desiredIconPath ?? next;
-            if (latest == next) break;
-            next = latest;
-          }
-        })
-        .whenComplete(() {
-          _iconBusy = false;
-          if (_quitting) return;
-          final latest = _desiredIconPath;
-          if (latest != null && latest != _lastIconPath) {
-            unawaited(_setTrayIcon(latest));
-          }
-        });
-    return _iconChain;
-  }
+  Future<void> _setTrayIcon(String path) =>
+      _quitting ? Future<void>.value() : _iconWriter.set(path);
 
   Future<void> _syncFlash() async {
     if (_shouldFlashTray) {
@@ -634,7 +625,6 @@ class WindowsDesktopTray with WindowListener, TrayListener {
 
   Future<void> _startFlash() async {
     if (_flashing) return;
-    _iconFailureCount = 0;
     _flashing = true;
     _flashVisible = false;
     _flashTimer?.cancel();

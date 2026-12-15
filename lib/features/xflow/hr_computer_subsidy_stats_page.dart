@@ -131,7 +131,8 @@ class _HrComputerSubsidyStatsPageState
                 final brand = '${item['brand'] ?? ''}';
                 final model = '${item['model'] ?? ''}';
                 final serial = '${item['serialNo'] ?? ''}';
-                final monthly = (item['monthlyYuan'] as num?)?.toInt() ?? 0;
+                final monthly = (item['monthlyYuan'] as num? ?? 0)
+                    .toStringAsFixed(2);
                 final remaining =
                     (item['remainingMonths'] as num?)?.toInt() ?? 0;
                 final ipguard = '${item['itIpguardCompat'] ?? ''}';

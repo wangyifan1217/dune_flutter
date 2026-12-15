@@ -1680,7 +1680,13 @@ class XflowService {
     );
   }
 
+  Future<Map<String, dynamic>> computerChecks(int id) =>
+      _request('/hr/computer-subsidies/checks/$id');
+  Future<Map<String, dynamic>> computerBalance() =>
+      _request('/hr/computer-subsidies/balance');
+
   Future<void> completeTodo({
+    List<String>? computerChecks,
     required int todoId,
     required bool approve,
     required String comment,
@@ -1689,6 +1695,7 @@ class XflowService {
       '/todos/$todoId/complete',
       method: 'POST',
       body: <String, dynamic>{
+        if (computerChecks != null) 'computerChecks': computerChecks,
         'decision': approve ? 'APPROVED' : 'REJECTED',
         'comment': comment,
       },
@@ -2691,12 +2698,20 @@ class XflowService {
       _uri('/hr/private-attachments/${Uri.encodeComponent(id)}').toString();
 
   Future<Map<String, dynamic>> uploadHrPrivateAttachment({
+    String computer = '',
     required Uint8List bytes,
     required String fileName,
     void Function(int progress)? onProgress,
   }) async {
     onProgress?.call(5);
-    final req = http.MultipartRequest('POST', _uri('/hr/private-attachments'));
+    final req = http.MultipartRequest(
+      'POST',
+      _uri(
+        computer.isEmpty
+            ? '/hr/private-attachments'
+            : '/hr/private-attachments?computer=$computer',
+      ),
+    );
     req.headers['Authorization'] = 'Bearer ${session.token}';
     req.files.add(
       http.MultipartFile.fromBytes('file', bytes, filename: fileName),
@@ -2706,7 +2721,14 @@ class XflowService {
     final bodyText = await streamed.stream.bytesToString();
     onProgress?.call(85);
     if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
-      throw Exception('人事附件上传失败: HTTP ${streamed.statusCode}');
+      final message = streamed.statusCode == 413
+          ? '附件过大，请检查文件大小或联系管理员核对上传限制'
+          : '人事附件上传失败: HTTP ${streamed.statusCode}';
+      try {
+        throw Exception(_apiMessage(_decode(bodyText), message));
+      } on FormatException {
+        throw Exception(message);
+      }
     }
     final map = _decode(bodyText);
     if (map['success'] == false) {

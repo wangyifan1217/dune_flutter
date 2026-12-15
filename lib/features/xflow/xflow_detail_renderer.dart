@@ -1,3 +1,4 @@
+import 'computer_subsidy.dart';
 import 'hr_approval_fields.dart';
 
 import 'package:flutter/material.dart';
@@ -51,7 +52,8 @@ class XflowDetailRenderer extends StatelessWidget {
       values['departmentId'] = values['departmentName'];
     final detailFields = [
       for (final f in bundle.fields)
-        if (f.key != 'probationSnapshot' &&
+        if (f.key != 'computerCommitment' &&
+            f.key != 'probationSnapshot' &&
             (!recruitment || !['salaryMin', 'salaryMax'].contains(f.key)) &&
             (!onboarding || !hrSalaryKeys.contains(f.key)))
           f,
@@ -127,6 +129,15 @@ class XflowDetailRenderer extends StatelessWidget {
             );
           },
         ),
+        if (values.containsKey('computerCommitment'))
+          XfDetCard(
+            title: '承诺书',
+            marginBottom: 10,
+            child: ComputerCommitment(
+              service: service,
+              value: values['computerCommitment'],
+            ),
+          ),
         if (recruitment || onboarding)
           XfDetCard(
             title: recruitment ? '招聘薪酬' : '薪资对比',

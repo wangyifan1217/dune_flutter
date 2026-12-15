@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
+import '../../core/platform/desktop_features.dart';
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
 
@@ -210,7 +211,7 @@ class ConversationService {
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
       throw Exception('会话列表加载失败: HTTP ${resp.statusCode}');
     }
-    final body = _decode(_responseBody(resp));
+    final body = await _decodeHistory(resp, inbox: true);
     if (body['success'] == false) {
       throw Exception((body['message'] ?? '会话列表加载失败').toString());
     }
@@ -500,7 +501,7 @@ class ConversationService {
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
       throw Exception('消息加载失败: HTTP ${resp.statusCode}');
     }
-    final body = _decode(resp.body);
+    final body = await _decodeHistory(resp);
     if (body['success'] == false) {
       throw Exception((body['message'] ?? '消息加载失败').toString());
     }
@@ -2793,7 +2794,21 @@ class ConversationService {
     return _statusRowsFromPayload(data);
   }
 
-  String _responseBody(http.Response resp) {
+  Future<Map<String, dynamic>> _decodeHistory(http.Response resp, {bool inbox = false}) {
+    if (isDesktopCommOnly && resp.bodyBytes.length >= 256 * 1024) {
+      return compute(_parseHistory, (resp.bodyBytes, resp.headers, inbox),
+          debugLabel: 'IM history JSON');
+    }
+    return Future.value(_decode(inbox ? _responseBody(resp) : resp.body));
+  }
+
+  static Map<String, dynamic> _parseHistory(
+      (List<int>, Map<String, String>, bool) input) {
+    final response = http.Response.bytes(input.$1, 200, headers: input.$2);
+    return _decode(input.$3 ? _responseBody(response) : response.body);
+  }
+
+  static String _responseBody(http.Response resp) {
     try {
       return utf8.decode(resp.bodyBytes, allowMalformed: true);
     } catch (_) {
@@ -2805,7 +2820,7 @@ class ConversationService {
     }
   }
 
-  bool _looksLikeHtml(String text) {
+  static bool _looksLikeHtml(String text) {
     final t = text.trimLeft();
     if (t.isEmpty) return false;
     final head = (t.length > 24 ? t.substring(0, 24) : t).toLowerCase();
@@ -2815,7 +2830,7 @@ class ConversationService {
         head.startsWith('<body');
   }
 
-  Map<String, dynamic> _decode(String body) {
+  static Map<String, dynamic> _decode(String body) {
     final content = body.trim();
     if (content.isEmpty) return const <String, dynamic>{};
     if (_looksLikeHtml(content)) {

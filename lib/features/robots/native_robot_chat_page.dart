@@ -22,8 +22,8 @@ import '../conversation/inbox_format.dart';
 import '../shell/dunes_toast.dart';
 import 'robot_analyzing_coordinator.dart';
 import 'robot_catalog_cache.dart';
-import '../weekly_report/dual_tree_weekly_report_card.dart';
 import 'dunes_weekly_report_card.dart';
+import 'dunes_weekly_report_nav.dart';
 import 'robot_character.dart';
 import 'robot_consult_api.dart';
 import 'robot_markdown.dart';
@@ -732,8 +732,7 @@ class _NativeRobotChatPageState extends State<NativeRobotChatPage> {
         conversationId,
         markdown,
         payload: <String, dynamic>{
-          if (_isWeeklyReport && isDualTreeWeeklyReportPayload(message.payload))
-            ...?message.payload,
+          if (_isWeeklyReport && message.payload != null) ...?message.payload,
           'robotMarkdown': true,
           'robotKey': _robotKey,
           'robotName':
@@ -1305,24 +1304,28 @@ class _NativeRobotChatPageState extends State<NativeRobotChatPage> {
                       constraints: const BoxConstraints(maxWidth: 560),
                       child: Padding(
                         padding: const EdgeInsets.only(bottom: 18),
-                        child: isDualTreeWeeklyReportPayload(m.payload)
-                            ? DualTreeWeeklyReportShareTile(
-                                markdown: m.bodyText,
-                                payload: m.payload,
-                                session: widget.session,
-                                onForward: _forwardingWeeklyReport
-                                    ? null
-                                    : () => unawaited(_forwardWeeklyReport(m)),
-                              )
-                            : DunesWeeklyReportCard(
-                                markdown: m.bodyText,
-                                deliveryLabel: time,
-                                scheduledDelivery: false,
-                                forwardBusy: _forwardingWeeklyReport,
-                                onForward: m.bodyText.trim().isEmpty
-                                    ? null
-                                    : () => unawaited(_forwardWeeklyReport(m)),
-                              ),
+                        child: DunesWeeklyReportCard(
+                          markdown: m.bodyText,
+                          payload: m.payload,
+                          onOpenDetail: (
+                            ctx, {
+                            int? taskId,
+                            int? proposalId,
+                            String proposalKind = '',
+                          }) => openDunesWeeklyReportLinkedDetail(
+                            ctx,
+                            session: widget.session,
+                            taskId: taskId,
+                            proposalId: proposalId,
+                            proposalKind: proposalKind,
+                          ),
+                          deliveryLabel: time,
+                          scheduledDelivery: false,
+                          forwardBusy: _forwardingWeeklyReport,
+                          onForward: m.bodyText.trim().isEmpty
+                              ? null
+                              : () => unawaited(_forwardWeeklyReport(m)),
+                        ),
                       ),
                     ),
                   ),

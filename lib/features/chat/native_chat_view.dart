@@ -1,4 +1,5 @@
 import 'desktop_message_menu.dart';
+import 'desktop_message_window.dart';
 import 'desktop_attachment_feedback.dart';
 import 'chat_file_upload_source.dart';
 import '../../core/widgets/dunes_text_selection_toolbar.dart';
@@ -37,7 +38,6 @@ import '../conversation/chat_message_cache.dart';
 import '../conversation/conversation_inbox_realtime.dart';
 import '../conversation/conversation_models.dart';
 import '../conversation/conversation_picker_sheet.dart';
-import '../conversation/conversation_realtime_dedup.dart';
 import '../conversation/conversation_realtime_hub.dart';
 import '../conversation/conversation_realtime_service.dart';
 import '../conversation/conversation_service.dart';
@@ -61,6 +61,7 @@ import '../hr_performance/hr_performance_chat_card.dart';
 import '../kpi/kpi_summary_person_sheet.dart';
 import '../ai_workspace/turtle_im_share_card.dart';
 import '../robots/dunes_weekly_report_card.dart';
+import '../robots/dunes_weekly_report_nav.dart';
 import '../weekly_report/dual_tree_weekly_report_card.dart';
 import '../robots/robot_markdown.dart';
 import '../shell/dunes_toast.dart';
@@ -234,6 +235,8 @@ class _ChatImageGroupContent extends StatefulWidget {
     required this.conversationId,
     required this.onOpenImage,
     required this.onLongPressStart,
+    this.wrapSingleDrag,
+    this.wrapGroupDrag,
   });
 
   final List<NativeChatMessage> messages;
@@ -242,6 +245,9 @@ class _ChatImageGroupContent extends StatefulWidget {
   final int? conversationId;
   final ValueChanged<NativeChatMessage> onOpenImage;
   final GestureLongPressStartCallback? onLongPressStart;
+  final Widget Function(NativeChatMessage message, Widget child)? wrapSingleDrag;
+  final Widget Function(List<NativeChatMessage> messages, Widget child)?
+  wrapGroupDrag;
 
   @override
   State<_ChatImageGroupContent> createState() => _ChatImageGroupContentState();
@@ -605,14 +611,27 @@ class _ChatImageGroupContentState extends State<_ChatImageGroupContent> {
                                   _dragOffsetX.abs() * -0.025,
                                   0,
                                 ),
-                                child: _photoCard(
-                                  front,
-                                  width: cardWidth - 14,
-                                  height: cardHeight - 8,
-                                  onTap: () => widget.onOpenImage(front),
-                                  fillCard: true,
-                                  allowLongPress: !mobileSwipe,
-                                ),
+                                child: widget.wrapGroupDrag != null
+                                    ? widget.wrapGroupDrag!(
+                                        images,
+                                        _photoCard(
+                                          front,
+                                          width: cardWidth - 14,
+                                          height: cardHeight - 8,
+                                          onTap: () =>
+                                              widget.onOpenImage(front),
+                                          fillCard: true,
+                                          allowLongPress: !mobileSwipe,
+                                        ),
+                                      )
+                                    : _photoCard(
+                                        front,
+                                        width: cardWidth - 14,
+                                        height: cardHeight - 8,
+                                        onTap: () => widget.onOpenImage(front),
+                                        fillCard: true,
+                                        allowLongPress: !mobileSwipe,
+                                      ),
                               ),
                             ),
                           ),
@@ -630,12 +649,22 @@ class _ChatImageGroupContentState extends State<_ChatImageGroupContent> {
                       for (final message in images)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 8),
-                          child: _photoCard(
-                            message,
-                            width: cardWidth,
-                            height: photoHeight,
-                            onTap: () => widget.onOpenImage(message),
-                          ),
+                          child: widget.wrapSingleDrag != null
+                              ? widget.wrapSingleDrag!(
+                                  message,
+                                  _photoCard(
+                                    message,
+                                    width: cardWidth,
+                                    height: photoHeight,
+                                    onTap: () => widget.onOpenImage(message),
+                                  ),
+                                )
+                              : _photoCard(
+                                  message,
+                                  width: cardWidth,
+                                  height: photoHeight,
+                                  onTap: () => widget.onOpenImage(message),
+                                ),
                         ),
                     ],
                   ),
@@ -781,7 +810,6 @@ class _NativeChatViewState extends State<NativeChatView>
     with WidgetsBindingObserver {
   late final ConversationService _service;
   late final ConversationRealtimeService _realtime;
-  final ConversationRealtimeDedup _realtimeDedup = ConversationRealtimeDedup();
   final ImagePicker _imagePicker = ImagePicker();
   final TextEditingController _inputController = TextEditingController();
   int? _turtleEntryNewest;
@@ -1933,11 +1961,10 @@ class _NativeChatViewState extends State<NativeChatView>
       return;
     }
 
-    final isNew = _realtimeDedup.consume(event);
     var handled = false;
 
     if (event.type == 'message' || event.type == 'system_flow') {
-      handled = _appendRealtimeMessage(event, allowDup: !isNew);
+      handled = _appendRealtimeMessage(event);
     } else if (event.type == 'message_recalled') {
       handled = _patchRecalledMessage(event);
     } else if (event.type == 'message_updated') {
@@ -2024,21 +2051,43 @@ class _NativeChatViewState extends State<NativeChatView>
     return true;
   }
 
-  bool _appendRealtimeMessage(
-    ConversationRealtimeEvent event, {
-    required bool allowDup,
-  }) {
+  void _insertLiveMessage(NativeChatMessage msg) {
+    if (!isDesktopCommOnly || (_messages.isNotEmpty && msg.id <= _messages.last.id)) {
+      _messages = _mergeMessages(_messages, [msg]);
+      return;
+    }
+    final oldLength = _messages.length;
+    _messages = appendDesktopMessage(
+      _messages,
+      msg,
+      canRoll: oldLength >= desktopMessageHighWater &&
+          !_locatedMode && !_locating && !_hasNewer &&
+          !_loadingOlder && !_loadingNewer && !_olderScrollRestorePending &&
+          !_messageMultiSelectMode && !_userScrollActive &&
+          _highlightMessageId == null && _scrollRestoreAnchorId == null &&
+          (_sessionUnreadCount == 0 || _unreadJumpDismissed) &&
+          _hasStableChatViewport && !_isBrowsingHistory && _isNearBottom,
+    );
+    if (_messages.length < oldLength) {
+      _hasMore = true;
+      _scrollRestoreKeys.removeWhere((id, _) => id < _messages.first.id);
+    }
+  }
+
+  bool _appendRealtimeMessage(ConversationRealtimeEvent event) {
     final raw = event.raw['message'];
     if (raw is! Map<String, dynamic>) return false;
     final msg = _service.mapMessage(raw);
     if (msg.id <= 0) return false;
-    if (!allowDup && _messages.any((m) => m.id == msg.id)) return true;
-    if (_messages.any((m) => m.id == msg.id)) return true;
+    if ((!isDesktopCommOnly || _messages.isEmpty || msg.id <= _messages.last.id) &&
+        _messages.any((m) => m.id == msg.id)) {
+      return true;
+    }
 
     final stickBottom = !_isBrowsingHistory && _isNearBottom;
     final prevNewestId = _newestMessageId;
     void apply() {
-      _messages = _mergeMessages(_messages, [msg]);
+      _insertLiveMessage(msg);
       if (stickBottom) {
         _clearPendingNewMessages();
       } else {
@@ -4337,7 +4386,7 @@ class _NativeChatViewState extends State<NativeChatView>
     final enriched = _enrichMessages([sent]);
     final msg = enriched.isEmpty ? sent : enriched.first;
     setState(() {
-      _messages = _mergeMessages(_messages, [msg]);
+      _insertLiveMessage(msg);
     });
     _rememberCachedMessages();
     return true;
@@ -6726,7 +6775,8 @@ class _NativeChatViewState extends State<NativeChatView>
         _replySlaTicker = null;
         return;
       }
-      if (windowsTrayIsWindowObscured()) return;
+      if (windowsTrayIsWindowObscured() ||
+          (isDesktopCommOnly && !TickerMode.getValuesNotifier(context).value.enabled)) return;
       final nextTarget = _replySlaJumpTargetId;
       final targetChanged = nextTarget != _replySlaTrackedJumpTarget;
       setState(() {
@@ -8780,6 +8830,9 @@ class _NativeChatViewState extends State<NativeChatView>
   Future<String> _resolveMediaUrl(String source) {
     if (_mediaUrlCache.containsKey(source)) return _mediaUrlCache[source]!;
     final future = _service.resolveMediaUrl(source);
+    if (isDesktopCommOnly && _mediaUrlCache.length >= 256) {
+      _mediaUrlCache.remove(_mediaUrlCache.keys.first);
+    }
     _mediaUrlCache[source] = future;
     return future;
   }
@@ -9679,6 +9732,44 @@ class _NativeChatViewState extends State<NativeChatView>
     );
   }
 
+  Widget _wrapDesktopImageGroupDrag({
+    required List<NativeChatMessage> messages,
+    required Widget child,
+    bool enabled = true,
+  }) {
+    if (!isDesktopCommOnly ||
+        !enabled ||
+        _messageMultiSelectMode ||
+        messages.isEmpty) {
+      return child;
+    }
+    final first = messages.first;
+    final firstName = ConversationService.mediaFileName(
+      first.payload,
+      fallback: 'image-${first.id}.jpg',
+    );
+    return ChatDesktopFileDrag(
+      fileName: firstName,
+      resolveLocalPaths: () async {
+        final paths = await Future.wait<String?>(
+          messages.map((msg) {
+            final name = ConversationService.mediaFileName(
+              msg.payload,
+              fallback: 'image-${msg.id}.jpg',
+            );
+            return _resolveChatAttachmentPathForDrag(msg.payload, name);
+          }),
+        );
+        return paths
+            .whereType<String>()
+            .map((p) => p.trim())
+            .where((p) => p.isNotEmpty)
+            .toList(growable: false);
+      },
+      child: child,
+    );
+  }
+
   Future<String?> _saveAttachmentToDisk(
     Map<String, dynamic>? payload,
     String fileName, {
@@ -10485,21 +10576,27 @@ class _NativeChatViewState extends State<NativeChatView>
         ),
       );
     }
-    if (isDualTreeWeeklyReportPayload(m.payload)) {
+    if (isForwardedDunesWeeklyReport(m.payload) ||
+        isDualTreeWeeklyReportPayload(m.payload)) {
       return Align(
         alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-        child: DualTreeWeeklyReportShareTile(
+        child: DunesWeeklyReportShareTile(
           markdown: m.bodyText,
           payload: m.payload,
-          session: widget.session,
+          onOpenDetail: (
+            ctx, {
+            int? taskId,
+            int? proposalId,
+            String proposalKind = '',
+          }) => openDunesWeeklyReportLinkedDetail(
+            ctx,
+            session: widget.session,
+            taskId: taskId,
+            proposalId: proposalId,
+            proposalKind: proposalKind,
+          ),
           onForward: () => _forwardMessage(m),
         ),
-      );
-    }
-    if (isForwardedDunesWeeklyReport(m.payload)) {
-      return Align(
-        alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-        child: DunesWeeklyReportShareTile(markdown: m.bodyText),
       );
     }
     if (_isRobotMarkdownPayload(m.payload)) {
@@ -10787,15 +10884,24 @@ class _NativeChatViewState extends State<NativeChatView>
       );
     }
     if(isHrPerformancePayload(e.payload)){return HrPerformanceChatCard(payload:e.payload!,session:widget.session);}
-    if (isDualTreeWeeklyReportPayload(e.payload)) {
-      return DualTreeWeeklyReportShareTile(
+    if (isForwardedDunesWeeklyReport(e.payload) ||
+        isDualTreeWeeklyReportPayload(e.payload)) {
+      return DunesWeeklyReportShareTile(
         markdown: e.text,
         payload: e.payload,
-        session: widget.session,
+        onOpenDetail: (
+          ctx, {
+          int? taskId,
+          int? proposalId,
+          String proposalKind = '',
+        }) => openDunesWeeklyReportLinkedDetail(
+          ctx,
+          session: widget.session,
+          taskId: taskId,
+          proposalId: proposalId,
+          proposalKind: proposalKind,
+        ),
       );
-    }
-    if (isForwardedDunesWeeklyReport(e.payload)) {
-      return DunesWeeklyReportShareTile(markdown: e.text);
     }
     if (_isRobotMarkdownPayload(e.payload)) {
       final kpiSummary = KpiScoreSummaryData.fromMessage(e.payload, e.text);
@@ -12505,6 +12611,32 @@ class _NativeChatViewState extends State<NativeChatView>
                                                                           .globalPosition,
                                                                     ),
                                                                   ),
+                                                            wrapSingleDrag:
+                                                                (
+                                                                  image,
+                                                                  cardChild,
+                                                                ) => _wrapDesktopFileDrag(
+                                                                  payload: image
+                                                                      .payload,
+                                                                  fileName: ConversationService.mediaFileName(
+                                                                    image
+                                                                        .payload,
+                                                                    fallback:
+                                                                        'image-${image.id}.jpg',
+                                                                  ),
+                                                                  child:
+                                                                      cardChild,
+                                                                ),
+                                                            wrapGroupDrag:
+                                                                (
+                                                                  groupImages,
+                                                                  cardChild,
+                                                                ) => _wrapDesktopImageGroupDrag(
+                                                                  messages:
+                                                                      groupImages,
+                                                                  child:
+                                                                      cardChild,
+                                                                ),
                                                           )
                                                         : _buildMessageWidget(
                                                             m,

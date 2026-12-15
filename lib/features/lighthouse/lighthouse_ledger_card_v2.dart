@@ -138,6 +138,7 @@ class LighthouseLedgerCardV2 extends StatelessWidget {
     this.showHeader = true,
     this.weekChart,
     this.weekStrip,
+    this.intraday,
   });
 
   /// 01 / 02…；细分子卡为 null。
@@ -177,6 +178,10 @@ class LighthouseLedgerCardV2 extends StatelessWidget {
   /// 近7天没展开大图时：利润 / 毛利率下面一条紧凑数字条（7 格「日期 / 当天数 / 环比」）。
   /// 有 [weekChart] 时不画。
   final Widget? weekStrip;
+
+  /// 2026-12-15 · 「详情」那格左边的分时小图（[LighthouseMiniIntraday]）。
+  /// 只在那格至少占两列时放，详情入口缩成「详情 →」。
+  final Widget? intraday;
 
   @override
   Widget build(BuildContext context) {
@@ -373,6 +378,7 @@ class LighthouseLedgerCardV2 extends StatelessWidget {
             cells: cells,
             linkText: linkText,
             onLink: onOpenDetail,
+            intraday: intraday,
           ),
         ),
       ],
@@ -571,11 +577,17 @@ class _KpiTile extends StatelessWidget {
 }
 
 class _CellGrid extends StatelessWidget {
-  const _CellGrid({required this.cells, required this.linkText, this.onLink});
+  const _CellGrid({
+    required this.cells,
+    required this.linkText,
+    this.onLink,
+    this.intraday,
+  });
 
   final List<LhCardCell> cells;
   final String linkText;
   final VoidCallback? onLink;
+  final Widget? intraday;
 
   @override
   Widget build(BuildContext context) {
@@ -585,9 +597,58 @@ class _CellGrid extends StatelessWidget {
       role: DunesColorRole.border,
     );
     final purple = DunesColors.resolve(context, _kPurple);
+    const cols = 3;
+    // 详情那格占几列：格子数正好排满时它单独占一整行。
+    final linkSpan = cells.length % cols == 0 ? cols : cols - cells.length % cols;
+    final mini = onLink != null && linkSpan >= 2 ? intraday : null;
     final items = <Widget>[
       for (final cell in cells) _Cell(cell: cell),
-      if (onLink != null)
+      if (onLink != null && mini != null)
+        // 2026-12-15 · 分时小图 + 缩短的「详情 →」。
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(8, 7, 6, 7),
+                child: mini,
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Container(width: 1, color: line),
+            ),
+            LhPressScale(
+              scale: 0.94,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onLink,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  child: Center(
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '详情',
+                          style: LhTypography.sans(
+                            context: context,
+                            size: 12,
+                            weight: FontWeight.w700,
+                            color: purple,
+                          ),
+                        ),
+                        const SizedBox(width: 2),
+                        Icon(Icons.arrow_forward_rounded, size: 14, color: purple),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        )
+      else if (onLink != null)
         LhPressScale(
           scale: 0.94,
           child: GestureDetector(
@@ -624,7 +685,6 @@ class _CellGrid extends StatelessWidget {
           ),
         ),
     ];
-    const cols = 3;
     final rows = <Widget>[];
     for (var start = 0; start < items.length; start += cols) {
       final rowItems = items.sublist(

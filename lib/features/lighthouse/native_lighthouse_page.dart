@@ -15320,6 +15320,9 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
   /// 点数字条某一格打开大图时，大图一出来就弹那一天的浮层（数字条里的下标）。
   int? _ledgerWeekTip;
 
+  /// 2026-12-15 · 大图从卡上的分时小图点开：先看分时。
+  bool _ledgerWeekMinute = false;
+
   /// 刚点开大图（下一帧消费掉）：只有这一下滚到图、弹浮层。
   bool _ledgerWeekReveal = false;
 
@@ -15554,6 +15557,17 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
   /// 'min' = 分时，'week' = 近7天（2026-11-23 · 默认近7天）。
   String _intradayView = 'week';
 
+  /// 2026-12-15 · 列表卡分时小图：键 '$tab|$date' → 行键（产品 = 名字；供给 = 名字|分类，
+  /// 分类空 = 全省合计）→ 当天 / 前一天的 (分钟, 元)。今天的 2 分钟后重拉。
+  final Map<String, Map<String, ({List<(int, double)> today, List<(int, double)> prev})>>
+      _rowIntraday = {};
+  final Map<String, DateTime> _rowIntradayAt = {};
+  final Set<String> _rowIntradayLoading = {};
+
+  /// 2026-12-15 · 转发卡里带的新版大数卡快照（见 [_heroShareSnapshot]）；接收端照着画。
+  Map<String, dynamic>? _sharedHero;
+  String _sharedHeroView = 'week';
+
   /// 「指标|日期」→ 那天的合计。整页翻到往前某天后日走势可能不再含今天，拿之前见过的数兜底。
   final Map<String, double> _intradayDayMemo = {};
 
@@ -15768,6 +15782,62 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     } finally {
       _intradayLoading.remove(key);
     }
+  }
+
+  /// 列表卡分时小图取数（一次整张列表）。失败记一份空表，不重试刷屏，下次换周期再拉。
+  Future<void> _ensureRowIntraday(String tab, int offset) async {
+    if (widget.sharedCard != null) return;
+    final date = _intradayDateKey(offset);
+    final key = '$tab|$date';
+    final at = _rowIntradayAt[key];
+    final fresh = _rowIntraday.containsKey(key) &&
+        (offset != 0 || (at != null && _nowCST().difference(at) < const Duration(minutes: 2)));
+    if (fresh || !_rowIntradayLoading.add(key)) return;
+    List<(int, double)> pts(Object? raw) => [
+      if (raw is List)
+        for (final p in raw)
+          if (p is List && p.length >= 2 && p[0] is num && p[1] is num)
+            ((p[0] as num).toInt(), (p[1] as num).toDouble()),
+    ];
+    try {
+      final data = await _service.fetchIntradayRows(tab: tab, date: offset == 0 ? null : date);
+      if (!mounted) return;
+      final rows = <String, ({List<(int, double)> today, List<(int, double)> prev})>{};
+      // 老后端不认 date 会给回今天：日期对不上就当没有。
+      if (data['restricted'] != true && (data['date']?.toString() ?? date) == date) {
+        for (final r in (data['rows'] as List? ?? const [])) {
+          if (r is! Map) continue;
+          final name = r['name']?.toString() ?? '';
+          if (name.isEmpty) continue;
+          final group = r['group']?.toString() ?? '';
+          rows[tab == 'supply' ? '$name|$group' : name] = (today: pts(r['today']), prev: pts(r['prev']));
+        }
+      }
+      setState(() {
+        if (_rowIntraday.length >= 16) _rowIntraday.clear();
+        _rowIntraday[key] = rows;
+        _rowIntradayAt[key] = _nowCST();
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _rowIntraday[key] = {};
+        _rowIntradayAt[key] = _nowCST();
+      });
+    } finally {
+      _rowIntradayLoading.remove(key);
+    }
+  }
+
+  /// 一张列表卡的分时小图数据；没拉到 / 没有这一行 → null。
+  ({List<(int, double)> today, List<(int, double)> prev})? _rowIntradayFor(
+    String tab,
+    String name,
+    String group,
+  ) {
+    final rows = _rowIntraday['$tab|${_intradayDateKey(_periodOffset)}'];
+    if (rows == null) return null;
+    return tab == 'supply' ? rows['$name|$group'] : rows[name];
   }
 
   /// 日期条单击 / 近7天浮层「看当天分时」：只换这张卡（大数 + 分时换成那天），切到分时。
@@ -16329,6 +16399,127 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       footer: _detailKey != null ? null : _stackedHeroBiButton(),
       asOfMinute: asOf.hour * 60 + asOf.minute,
       clockMinute: clockRef.hour * 60 + clockRef.minute,
+    );
+  }
+
+  /// 2026-12-15 · 转发汇总大数卡时，把新版大数卡当下的数（近7天 / 分时 / 近7个月）一起带上，
+  /// 接收端照着画（[_buildSharedSnapshotHero]）。转发卡打开时不再取数，没有快照就只能退回老样子。
+  /// 分时每个点只留当前指标，七天加起来几十 KB，远在卡片 512KB 上限内。
+  Map<String, dynamic>? _heroShareSnapshot({
+    required String metric,
+    required double value,
+    required bool isRate,
+    required ({double pct, bool isUp})? delta,
+    required Map<String, double>? totalsOverride,
+  }) {
+    if (!value.isFinite) return null;
+    Map<String, dynamic> dayJson(LhIntradayDay d) => {
+      'date': d.date.toIso8601String(),
+      'offset': d.offset,
+      if (d.value != null && d.value!.isFinite) 'value': d.value,
+      if (d.mom != null && d.mom!.isFinite) 'mom': d.mom,
+    };
+    final asOf = _lastSyncedAt ?? _nowCST();
+    final base = <String, dynamic>{
+      'metric': metric,
+      'isRate': isRate,
+      'value': value,
+      if (delta != null && delta.pct.isFinite)
+        'delta': {'pct': delta.pct, 'up': delta.isUp},
+      'vs': _heroCompareLabel,
+      'offset': _periodOffset,
+      'asOfMinute': asOf.hour * 60 + asOf.minute,
+    };
+    if (_intradayHeroEligible(totalsOverride: totalsOverride, mastheadKey: metric)) {
+      final days = _intradayDays(
+        metric,
+        committedValue: value,
+        committedDelta: delta,
+        isRate: isRate,
+      );
+      // 详情页 / 筛了分类：分时快照是全公司口径，不带（同 _buildIntradayHero 的 estimateOnly）。
+      final estimateOnly = _detailKey != null || _heroFilterActive;
+      final date = _intradayDateKey(_periodOffset);
+      final data = estimateOnly ? null : _intradayByDate[date];
+      return {
+        ...base,
+        'monthly': false,
+        'view': _intradayView,
+        'date': date,
+        'days': [for (final d in days) dayJson(d)],
+        if (data != null && !data.restricted && !data.failed)
+          'intraday': data.toShareJson(metric),
+      };
+    }
+    if (_monthlyHeroEligible(metric)) {
+      final months = _monthlyHeroBuckets(metric, value, delta: delta, isRate: isRate);
+      return {
+        ...base,
+        'monthly': true,
+        'view': 'week',
+        if (_lastSyncedAt != null) 'monthAsOf': _lastSyncedAt!.toIso8601String(),
+        'days': [for (final d in months) dayJson(d)],
+      };
+    }
+    return null;
+  }
+
+  /// 转发卡接收端：按 [_heroShareSnapshot] 的快照画新版大数卡。只看不切：点日期不跳，
+  /// 「分时 | 近7天」可以切。快照不完整返回 null，由调用方退回老样子。
+  Widget? _buildSharedSnapshotHero(Map<String, dynamic> s) {
+    final days = <LhIntradayDay>[
+      for (final d in (s['days'] as List? ?? const []))
+        if (d is Map &&
+            d['offset'] is num &&
+            DateTime.tryParse('${d['date']}') != null)
+          LhIntradayDay(
+            date: DateTime.parse('${d['date']}'),
+            offset: (d['offset'] as num).toInt(),
+            value: (d['value'] as num?)?.toDouble(),
+            mom: (d['mom'] as num?)?.toDouble(),
+          ),
+    ];
+    if (days.isEmpty) return null;
+    final metric = s['metric']?.toString() ?? 'profit';
+    final monthly = s['monthly'] == true;
+    var offset = (s['offset'] as num?)?.toInt() ?? days.last.offset;
+    if (!days.any((d) => d.offset == offset)) offset = days.last.offset;
+    final rawDelta = s['delta'];
+    final delta = rawDelta is Map && rawDelta['pct'] is num
+        ? (pct: (rawDelta['pct'] as num).toDouble(), isUp: rawDelta['up'] == true)
+        : null;
+    final asOf = (s['asOfMinute'] as num?)?.toInt();
+    final rawIntraday = s['intraday'];
+    final LhIntradayData? data = monthly
+        ? null
+        : (rawIntraday is Map
+              ? LhIntradayData.fromJson(Map<String, dynamic>.from(rawIntraday))
+              // 没带分时（详情页 / 筛了分类 / 当时没拉到）：收起分时，只看近7天。
+              : LhIntradayData.fromJson({
+                  'restricted': true,
+                  'date': s['date']?.toString() ?? '',
+                }));
+    return LighthouseIntradayHero(
+      monthly: monthly,
+      monthAsOf: DateTime.tryParse(s['monthAsOf']?.toString() ?? ''),
+      metricKey: metric,
+      metricLabel: lighthouseHeroMetricLabel(metric),
+      isRate: s['isRate'] == true,
+      days: days,
+      selectedOffset: offset,
+      committedOffset: offset,
+      value: (s['value'] as num?)?.toDouble() ?? 0,
+      data: data,
+      view: monthly ? 'week' : _sharedHeroView,
+      onViewChanged: (v) {
+        if (v != _sharedHeroView) setState(() => _sharedHeroView = v);
+      },
+      onDayTap: (_) {},
+      onDayCommit: (_) {},
+      fallbackDelta: delta,
+      fallbackVs: s['vs']?.toString() ?? '',
+      asOfMinute: asOf,
+      clockMinute: asOf,
     );
   }
 
@@ -19048,6 +19239,9 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
   void _applySharedCard(LighthouseSharedCardData card) {
     _tab = card.tab;
     _period = card.period;
+    final heroSnap = card.toJson()['hero'];
+    _sharedHero = heroSnap is Map ? Map<String, dynamic>.from(heroSnap) : null;
+    _sharedHeroView = _sharedHero?['view']?.toString() == 'min' ? 'min' : 'week';
     _groupFilter = card.row['group']?.toString().trim() ?? '全部';
     if (_groupFilter.isEmpty) _groupFilter = '全部';
     final json = card.toJson();
@@ -19170,6 +19364,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     int index = 0,
     String? tab,
     bool panelWhite = false,
+    Map<String, dynamic>? hero,
   }) {
     final effectiveTab = tab ?? _tab;
     final values =
@@ -19245,6 +19440,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       'section': section,
       'panelWhite': panelWhite,
       'pointIndex': _heroPointIndex,
+      if (hero != null) 'hero': hero,
       if (kind == 'hero') ...{
         'focusKey': _expandedTrendKey,
         'traceKey': _heroTraceKey,
@@ -33444,7 +33640,18 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       session: widget.session,
       title: title,
       rangeLabel: rangeLabel,
-      data: () => _sharedCardData(kind: 'hero', title: title, totals: totals),
+      data: () => _sharedCardData(
+        kind: 'hero',
+        title: title,
+        totals: totals,
+        hero: _heroShareSnapshot(
+          metric: mastheadKey,
+          value: heroMastheadValue,
+          isRate: mastheadIsRate,
+          delta: profitDelta,
+          totalsOverride: totalsOverride,
+        ),
+      ),
       previewBuilder: _sharedCardPreview,
       builder: (shareIcon) => Column(
         mainAxisSize: MainAxisSize.min,
@@ -33636,6 +33843,13 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
                 final heroW = box.maxWidth;
                 // 2026-11-23 · 日（近 7 天内）· 利润页 · 全部：大数卡 + 走势换成上下排的分时 / 近7天卡，
                 //   底下七格点哪个指标就跟着换哪个。
+                // 2026-12-15 · 转发卡：发的时候带了新版大数卡的快照，照着画；
+                //   老卡片没带快照，照旧退回大数 + 走势。
+                final sharedHero = _sharedHero;
+                if (widget.sharedCard != null && sharedHero != null) {
+                  final snapshot = _buildSharedSnapshotHero(sharedHero);
+                  if (snapshot != null) return snapshot;
+                }
                 if (_intradayHeroEligible(
                   totalsOverride: totalsOverride,
                   mastheadKey: mastheadKey,
@@ -34304,7 +34518,14 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
             )
           else
             _buildHeroStatRail(heroTotals),
-          if (showMonthlyPnl)
+          // 2026-12-15 · 月度大数上已经并排「含资管损益 · 损益 ±x万 ›」时，底下这张资管损益卡不再出
+          //   （上下重复）；点上面的「损益 ›」直接开全部账单弹层。大数上没出时（看别的指标 / 点住某天）照旧留卡。
+          if (showMonthlyPnl &&
+              !(_monthlyHeroEligible(mastheadKey) &&
+                  mastheadKey == 'profit' &&
+                  _detailKey == null &&
+                  !heroPointActive &&
+                  heroPnlAfter != null))
             _buildHeroPnlStrip(
               applied: heroPnlApplied,
               before: heroPnlBefore ?? 0,
@@ -37482,7 +37703,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
         tile(cell('rate', v('rate'), isRate: true, large: true), warm: false),
       ),
     ].whereType<Widget>().toList();
-    final profit = section('profit', _heroShowsBeforePnl ? '利润 · 账面' : '利润', Icons.trending_up_rounded, [
+    final profit = section('profit', '利润', Icons.trending_up_rounded, [
       Padding(
         padding: const EdgeInsets.fromLTRB(6, 0, 6, 2),
         child: Column(
@@ -59464,7 +59685,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     final weekKey = trendKey ?? '$tab::$name::$group';
     final weekOpen = weekDays != null && _ledgerWeekOpenKey == weekKey;
     final showWeekStrip = weekDays != null && !weekOpen && !isChild;
-    void toggleWeek([int? tipAt]) {
+    void toggleWeek([int? tipAt, bool minute = false]) {
       LighthouseFeedback.instance.play(
         weekOpen
             ? LighthouseFeedbackKind.collapse
@@ -59477,6 +59698,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
         } else {
           _ledgerWeekOpenKey = weekKey;
           _ledgerWeekTip = tipAt;
+          _ledgerWeekMinute = minute;
           _ledgerWeekReveal = true;
           // 原来点利润格展开的行内走势让给大图，不两处一起开。
           _expandedLedgerSolo.remove(weekKey);
@@ -59486,6 +59708,39 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     }
 
     if (weekOpen || showWeekStrip) spark = const <double>[];
+    // 2026-12-15 · 「详情」那格左边的分时小图：日 · 一级产品 / 供给卡（同数字条的条件）。
+    //   供给按「名字|分类」取，分类空 = 全省合计（列表没筛分类时那一行）。
+    Widget? intradayMini;
+    final intradaySeries = weekDays != null &&
+            _period == 'day' &&
+            !isChild &&
+            widget.sharedCard == null &&
+            (tab == 'product' || tab == 'supply')
+        ? _rowIntradayFor(tab, name, group)
+        : null;
+    if (weekDays != null &&
+        _period == 'day' &&
+        !isChild &&
+        widget.sharedCard == null &&
+        (tab == 'product' || tab == 'supply')) {
+      final series = intradaySeries;
+      if (series == null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) unawaited(_ensureRowIntraday(tab, _periodOffset));
+        });
+      } else if (series.today.isNotEmpty) {
+        intradayMini = LighthouseMiniIntraday(
+          today: series.today,
+          prev: series.prev,
+          isToday: _periodOffset == 0,
+          dayLabel: weekDays.isEmpty
+              ? ''
+              : '${weekDays.last.date.month}/${weekDays.last.date.day}',
+          // 点小图：大图打开先看分时；大图已经开着就收起。
+          onTap: () => toggleWeek(null, true),
+        );
+      }
+    }
     final weekReveal = weekOpen && _ledgerWeekReveal;
     if (weekReveal) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -59631,6 +59886,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
         active: lighthouseLedgerMetricKeysMatch(activeMetricKey, 'grossMargin'),
       ),
       cells: cells,
+      intraday: intradayMini,
       weekStrip: !showWeekStrip || weekDays == null
           ? null
           : LighthouseWeekStrip(
@@ -59643,6 +59899,11 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
           : LighthouseWeekTrendChart(
               days: weekDays,
               monthly: _period == 'month',
+              // 2026-12-15 · 列表卡分时：「分时 | 近7天」切换；从分时小图点开时先看分时。
+              minuteToday: intradaySeries?.today,
+              minutePrev: intradaySeries?.prev ?? const [],
+              minuteIsToday: _periodOffset == 0,
+              initialMinute: _ledgerWeekMinute,
               // 14 天只在大图开着时才组（数字条只要 7 天）；月没有 14 个月的走势。
               longDays: _period == 'month'
                   ? null

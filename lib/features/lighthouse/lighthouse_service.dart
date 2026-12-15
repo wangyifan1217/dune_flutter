@@ -370,6 +370,16 @@ class LighthouseService {
   }
 
   /// 今日异动（今天此刻 vs 前 7 天同一时刻；整体 + 产品）。后端算好，见 lighthouse-go intraday_movers.go。
+  /// 2026-12-15 · 产品 / 供给列表卡上的分时小图：每一行当天和前一天的利润累计
+  /// （[分钟, 元]，半小时抽稀）。见 lighthouse-go intraday_rows.go。
+  Future<Map<String, dynamic>> fetchIntradayRows({required String tab, String? date}) {
+    return _getData(
+      '/lighthouse/intraday/rows',
+      {'tab': tab, if (date != null) 'date': date},
+      '列表分时加载失败',
+    );
+  }
+
   Future<Map<String, dynamic>> fetchIntradayMovers() {
     return _getData('/lighthouse/intraday/movers', const {}, '今日异动加载失败');
   }

@@ -62,6 +62,7 @@ import 'lighthouse_visibility_sheet.dart';
 import 'lighthouse_bill_outstanding.dart';
 import 'lighthouse_biz.dart';
 import 'lighthouse_ops.dart';
+import 'lighthouse_perm_page.dart';
 import 'lighthouse_zg.dart';
 import 'lighthouse_pixel_mark.dart';
 import 'lighthouse_topic.dart';
@@ -15144,6 +15145,11 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
   /// 运营页内部返回（收起卡片 / 清筛选 / 月结回日报），退到底才离开运营页。
   final LighthouseOpsBackController _opsBack = LighthouseOpsBackController();
 
+  /// 2026-12-15 · 灯塔 › 权限（授权管理人才有这一格，见 lighthouse_perm_page.dart）。
+  bool _permOpen = false;
+  bool _permCanManage = false;
+  final LighthousePermBackController _permBack = LighthousePermBackController();
+
   /// 供给方卡片「阶梯」折叠条展开的卡片 key（tier::prefix::name::group）。
   final Set<String> _expandedSupplyTier = <String>{};
 
@@ -15316,6 +15322,11 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
   /// 2026-12-08 · 产品卡近7天大图：整页同一时间只开一张（key 同行走势 trendKey）。
   /// 没开的卡是紧凑数字条（细分子卡连数字条也不给）。
   String? _ledgerWeekOpenKey;
+
+  /// 2026-12-15 · 一级产品 / 供给 / 渠道卡的大图：每个列表默认只展开第一张（14 天），
+  /// 其余是数字条。这里记用户手动开 / 收过的（true = 开，false = 收），优先于默认。
+  /// 细分子卡还是点了才开（[_ledgerWeekOpenKey]）。
+  final Map<String, bool> _ledgerWeekUserOpen = <String, bool>{};
 
   /// 点数字条某一格打开大图时，大图一出来就弹那一天的浮层（数字条里的下标）。
   int? _ledgerWeekTip;
@@ -15889,6 +15900,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     required double committedValue,
     ({double pct, bool isUp})? committedDelta,
     bool isRate = false,
+    int count = 7,
   }) {
     final now = _nowCST();
     final today = DateTime(now.year, now.month, now.day);
@@ -15928,7 +15940,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     // 一级 / 各个详情页各记各的，免得往前某天的数串到别的页面。
     final scope = _intradayScope;
     final out = <LhIntradayDay>[];
-    for (var k = -6; k <= 0; k++) {
+    for (var k = 1 - count; k <= 0; k++) {
       final key = _intradayDateKey(k);
       final memoKey = '$scope|$metric|$key';
       var v = k == _periodOffset ? committedValue : byDate[key];
@@ -15938,18 +15950,16 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
         v = _intradayDayMemo[memoKey];
       }
       final date = today.add(Duration(days: k));
+      final prevKey = dayKey(lighthouseSameDayPrevMonth(date));
+      final p = byDate[prevKey] ?? _intradayDayMemo['$scope|$metric|$prevKey'];
       double? mom;
       if (k == _periodOffset && committedDelta != null) {
         mom = committedDelta.isUp ? committedDelta.pct.abs() : -committedDelta.pct.abs();
-      } else if (v != null && k != 0) {
-        final prevKey = dayKey(lighthouseSameDayPrevMonth(date));
-        final p = byDate[prevKey] ?? _intradayDayMemo['$scope|$metric|$prevKey'];
-        if (p != null && p.isFinite && v.isFinite) {
-          if (isRate) {
-            mom = v - p;
-          } else if (p.abs() > 1e-9) {
-            mom = (v - p) / p.abs() * 100;
-          }
+      } else if (v != null && k != 0 && p != null && p.isFinite && v.isFinite) {
+        if (isRate) {
+          mom = v - p;
+        } else if (p.abs() > 1e-9) {
+          mom = (v - p) / p.abs() * 100;
         }
       }
       out.add(
@@ -16308,11 +16318,13 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     // 2026-12-01 · 每天的环比要找上月同日，summary 只给最近 7 天：
     // 原来的历史预取挂在旧走势图上，换成这张卡后就没人拉了，这里补上（一页 90 天够用）。
     _scheduleHeroHistoryPreload();
+    // 2026-12-15 · 大数卡近期走势默认 14 天（和列表卡一致），卡里可切 7 天。
     final days = _intradayDays(
       mastheadKey,
       committedValue: value,
       committedDelta: fallbackDelta,
       isRate: mastheadIsRate,
+      count: 14,
     );
     final committed = _periodOffset;
     var selected = _intradayPreview ?? committed;
@@ -16353,6 +16365,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       metricLabel: lighthouseHeroMetricLabel(mastheadKey),
       isRate: mastheadIsRate,
       days: days,
+      longDays: days,
       selectedOffset: selected,
       committedOffset: committed,
       value: shown,
@@ -19151,6 +19164,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       if (widget.financeOnly) _bf!.access.addListener(_onBfAccessForFinancePage);
       if (!widget.financeOnly) {
         unawaited(_probeZgBillsAccess());
+        unawaited(_probePermAccess());
         // 标题里的「资管」「业务」随权限探测结果出现 / 消失。
         _bf!.access.addListener(_onZgAccessChanged);
         _zgBillsAccess.addListener(_onZgAccessChanged);
@@ -19747,7 +19761,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
   }
 
   bool _hasInternalBackStack() =>
-      _zgOpen || _bizOpen || _opsOpen || _detailKey != null || _metricPageKey != null || _biViewOpen;
+      _zgOpen || _bizOpen || _opsOpen || _permOpen || _detailKey != null || _metricPageKey != null || _biViewOpen;
 
   String _detailRouteKey() {
     final detail = '${_detailType ?? ''}:${_detailKey ?? ''}';
@@ -19786,6 +19800,11 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
   }
 
   bool _handleInternalBack() {
+    if (_permOpen) {
+      if (_permBack.handleBack()) return true;
+      _closePermPage();
+      return true;
+    }
     if (_opsOpen) {
       if (_opsBack.handleBack()) return true;
       _closeOpsPage();
@@ -23491,9 +23510,9 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
                         fit: StackFit.expand,
                         children: [
                           Offstage(
-                            offstage: _zgOpen || _bizOpen || _opsOpen,
+                            offstage: _zgOpen || _bizOpen || _opsOpen || _permOpen,
                             child: TickerMode(
-                              enabled: !_zgOpen && !_bizOpen && !_opsOpen,
+                              enabled: !_zgOpen && !_bizOpen && !_opsOpen && !_permOpen,
                               child: !_hasAccess
                                   ? _buildNoAccessView()
                                   : Stack(
@@ -23664,6 +23683,27 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
                                 ),
                               ),
                             ),
+                          if (_permOpen)
+                            Positioned.fill(
+                              child: TweenAnimationBuilder<double>(
+                                tween: Tween(begin: 0, end: 1),
+                                duration: const Duration(milliseconds: 240),
+                                curve: Curves.easeOutCubic,
+                                builder: (context, t, child) => Opacity(
+                                  opacity: t,
+                                  child: Transform.translate(
+                                    offset: Offset(16 * (1 - t), 0),
+                                    child: child,
+                                  ),
+                                ),
+                                child: LighthousePermPage(
+                                  key: ObjectKey(widget.session),
+                                  service: _service,
+                                  session: widget.session,
+                                  backController: _permBack,
+                                ),
+                              ),
+                            ),
                         ],
                       ),
                     ),
@@ -23750,7 +23790,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       builder: (context, c) {
         // 2026-10-26 · 方案 E：顶栏只剩一行 —— 左品牌，右「周期浮岛 + ⋯」。
         // 日周月季年收进浮岛，点开再选；缩放 / 刷新 / 声音收进 ⋯。
-        if (onDark && ((_zgOpen && !_zgSubpage) || (_bizOpen && !_bizSubpage) || _opsOpen)) {
+        if (onDark && ((_zgOpen && !_zgSubpage) || (_bizOpen && !_bizSubpage) || _opsOpen || _permOpen)) {
           return _lhBand(
             shadow: true,
             padding: const EdgeInsets.fromLTRB(
@@ -24784,6 +24824,14 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
         LighthouseFeedback.instance.play(LighthouseFeedbackKind.navigate);
         _openOpsPage();
       },
+      permSelected: _permOpen,
+      onPerm: _permCanManage
+          ? () {
+              if (_permOpen) return;
+              LighthouseFeedback.instance.play(LighthouseFeedbackKind.navigate);
+              _openPermPage();
+            }
+          : null,
       onBiz: () {
               LighthouseFeedback.instance.play(LighthouseFeedbackKind.navigate);
               if (_bizOpen && _bizSubpage) {
@@ -24794,11 +24842,12 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
               _openBizPage();
             },
       onLighthouse: () {
-        if (!_zgOpen && !_bizOpen && !_opsOpen) return;
+        if (!_zgOpen && !_bizOpen && !_opsOpen && !_permOpen) return;
         LighthouseFeedback.instance.play(LighthouseFeedbackKind.navigate);
         _closeZgPage();
         _closeBizPage();
         _closeOpsPage();
+        _closePermPage();
       },
       onAsset: () {
         LighthouseFeedback.instance.play(LighthouseFeedbackKind.navigate);
@@ -24843,6 +24892,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       _bizOpen = false;
       _bizSubpage = false;
       _opsOpen = false;
+      _permOpen = false;
       _zgOpen = true;
     });
   }
@@ -24856,6 +24906,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       _zgOpen = false;
       _zgSubpage = false;
       _opsOpen = false;
+      _permOpen = false;
       _bizOpen = true;
     });
   }
@@ -24870,6 +24921,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       _zgSubpage = false;
       _bizOpen = false;
       _bizSubpage = false;
+      _permOpen = false;
       _opsOpen = true;
     });
   }
@@ -24877,6 +24929,31 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
   void _closeOpsPage() {
     if (!_opsOpen) return;
     setState(() => _opsOpen = false);
+  }
+
+  // ───── 灯塔 › 权限（2026-12-15）· 授权管理人 ────────────────────────────
+
+  Future<void> _probePermAccess() async {
+    final ok = await _service.fetchPermCanManage();
+    if (!mounted || ok == _permCanManage) return;
+    setState(() => _permCanManage = ok);
+  }
+
+  void _openPermPage() {
+    _closeDropdown();
+    setState(() {
+      _zgOpen = false;
+      _zgSubpage = false;
+      _bizOpen = false;
+      _bizSubpage = false;
+      _opsOpen = false;
+      _permOpen = true;
+    });
+  }
+
+  void _closePermPage() {
+    if (!_permOpen) return;
+    setState(() => _permOpen = false);
   }
 
   /// 灯塔 → 业务：打开业务页并直接推到这条规则的阶梯详情（/tier）。
@@ -57790,9 +57867,9 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
           const SizedBox(width: 5),
           Expanded(
             child: Text(
-              '每张卡的近7天：日期 / 当天利润（万）/ 环比 vs 上月同日；'
+              '每张卡的近14天：当天利润（万）/ 环比 vs 上月同日；'
               '上月同日不足 ${kLhWeekMomMinBase.toStringAsFixed(0)} 元不算环比（—）。'
-              '今天仍在累计，点利润看走势。',
+              '今天仍在累计。',
               style: LhTypography.sans(context: context, size: 11, color: mute),
             ),
           ),
@@ -59683,7 +59760,10 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       committedProfit: profit,
     );
     final weekKey = trendKey ?? '$tab::$name::$group';
-    final weekOpen = weekDays != null && _ledgerWeekOpenKey == weekKey;
+    final weekOpen = weekDays != null &&
+        (isChild
+            ? _ledgerWeekOpenKey == weekKey
+            : (_ledgerWeekUserOpen[weekKey] ?? idx == 0));
     final showWeekStrip = weekDays != null && !weekOpen && !isChild;
     void toggleWeek([int? tipAt, bool minute = false]) {
       LighthouseFeedback.instance.play(
@@ -59693,10 +59773,18 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       );
       setState(() {
         if (weekOpen) {
-          _ledgerWeekOpenKey = null;
+          if (isChild) {
+            _ledgerWeekOpenKey = null;
+          } else {
+            _ledgerWeekUserOpen[weekKey] = false;
+          }
           _ledgerWeekTip = null;
         } else {
-          _ledgerWeekOpenKey = weekKey;
+          if (isChild) {
+            _ledgerWeekOpenKey = weekKey;
+          } else {
+            _ledgerWeekUserOpen[weekKey] = true;
+          }
           _ledgerWeekTip = tipAt;
           _ledgerWeekMinute = minute;
           _ledgerWeekReveal = true;
@@ -60283,6 +60371,8 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
         _expandedTrends.remove(trendKey);
         if (_ledgerWeekOpenKey == trendKey) _ledgerWeekOpenKey = null;
         if (!isExpanded) {
+          // 行内走势和卡里的大图不两处一起开（大图默认开着，开行内走势时收起它）。
+          _ledgerWeekUserOpen[trendKey] = false;
           _expandedProductL3.remove(l3Key);
           _expandedTrends.add(trendKey);
           _expandedFundPools.remove(fundPoolKey);
@@ -60307,6 +60397,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
           _expandedTrends.remove(trendKey);
           // 行内走势和卡里的近7天大图不两处一起开。
           if (_ledgerWeekOpenKey == trendKey) _ledgerWeekOpenKey = null;
+          _ledgerWeekUserOpen[trendKey] = false;
           final next = lighthouseLedgerSoloTrendAfterTap(soloMetricKey, key);
           if (next == null) {
             _expandedLedgerSolo.remove(trendKey);

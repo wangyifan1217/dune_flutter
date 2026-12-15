@@ -413,6 +413,7 @@ class LhIntradayDay {
     required this.offset,
     this.value,
     this.mom,
+    this.momTag,
   });
 
   final DateTime date;
@@ -425,7 +426,53 @@ class LhIntradayDay {
   /// 比率指标是 pp，其余是 %。没有对照（历史没拉到 / 对照是 0）就是 null，不拿前一天顶。
   final double? mom;
 
+  /// 2026-12-15 · 百分比没意义时（对照 ≤0、正负翻转）写成字：转盈 / 转亏 / 少亏 / 多亏 / 持平。
+  /// 和 [mom] 不会同时有。见 [lhDayMom]。
+  final String? momTag;
+
   bool get isToday => offset == 0;
+
+  bool get hasMom => mom != null || momTag != null;
+
+  /// 涨（红）/ 跌（绿）/ null（没有或持平，灰）。
+  bool? get momUp {
+    final m = mom;
+    if (m != null) return m >= 0;
+    return switch (momTag) {
+      '转盈' || '少亏' => true,
+      '转亏' || '多亏' => false,
+      _ => null,
+    };
+  }
+
+  /// 图上 / 数字条 / 浮层里写的那几个字；没有返回 null。
+  String? momText({bool pp = false, int? digits}) {
+    final m = mom;
+    if (m != null) return lhMomText(m, pp: pp, digits: digits);
+    return momTag;
+  }
+}
+
+/// 2026-12-15 · 一天对它的对照（上月同日 / 前一天）的环比。
+/// 对照 ≤0 或正负翻转时百分比没意义（−0.77 万 → −3.42 万 会写成 ▼323%），改写成字：
+///   对照 > 0：今天 ≥ 0 → 百分比；今天 < 0 → 「转亏」
+///   对照 < 0：今天 > 0 → 「转盈」；都亏 → 「少亏 / 多亏 / 持平」
+/// 对照绝对值不足 [minBase] 两个都给 null。比率指标直接给 pp。
+({double? pct, String? tag}) lhDayMom(
+  double v,
+  double base, {
+  bool isRate = false,
+  double minBase = 0,
+}) {
+  if (!v.isFinite || !base.isFinite) return (pct: null, tag: null);
+  if (isRate) return (pct: v - base, tag: null);
+  if (base.abs() < math.max(minBase, 1e-9)) return (pct: null, tag: null);
+  if (base > 0) {
+    return v >= 0 ? (pct: (v - base) / base * 100, tag: null) : (pct: null, tag: '转亏');
+  }
+  if (v > 0) return (pct: null, tag: '转盈');
+  if ((v - base).abs() < 0.5) return (pct: null, tag: '持平');
+  return (pct: null, tag: v > base ? '少亏' : '多亏');
 }
 
 /// 环比短写：▲12% / ▼5.3% / ▲1.2pp。≥10 不留小数（和走势图例同规则），≥1000% 写 >999%。
@@ -686,7 +733,13 @@ class LighthouseIntradayHero extends StatefulWidget {
     this.forecastValue,
     this.onOpenForecast,
     this.fetchBreakdown,
+    this.longDays,
   });
+
+  /// 2026-12-15 · 近 14 天（旧 → 新，最后一个是今天）。给了就在「近N天」小标题旁画「7天 | 14天」，
+  /// 默认看 7 天（取最后 7 个），点「14天」看全部。只给按日。
+  /// 页面同时把 [days] 也给成这 14 天，双击 14 天里较早的一天切过去时能对上。
+  final List<LhIntradayDay>? longDays;
 
   /// 当前指标（利润 / 核销额 / 成本合计…，跟着底下七格走）。
   final String metricKey;
@@ -776,8 +829,11 @@ class LighthouseIntradayHero extends StatefulWidget {
 }
 
 class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
-  /// 近7天里点开浮层的那一天（days 下标）。
+  /// 近期走势里点开浮层的那一天（走势里那份天的下标）。
   int? _tipIndex;
+
+  /// 近期走势看 14 天（有 [LighthouseIntradayHero.longDays] 时）。默认 7 天，点「14天」切。
+  bool _long = false;
 
   /// 分时里点开解读的那一根增量柱（全天按当前柱宽分桶的下标）。
   int? _bucketTip;
@@ -814,6 +870,8 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
         old.committedOffset != widget.committedOffset) {
       _tipIndex = null;
       _bucketTip = null;
+      // 2026-12-15 · 换了指标 / 切回近期走势 / 换了天：一律回到默认 7 天。
+      _long = false;
     }
     if (old.selectedOffset != widget.selectedOffset ||
         old.data?.date != widget.data?.date) {
@@ -1003,17 +1061,24 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
               : (asOf != null ? '截至 ${_hhmm(asOf)} · 进行中' : '进行中'))
         : '${_md(day.date)} 周${_weekday(day.date)} · 全天';
 
-    // ── 近7天的统计（今天不计入日均）──
+    // ── 近期走势的统计（今天不计入日均）── 2026-12-15 · 可切 7 / 14 天，统计跟着走。
+    final longList = widget.longDays;
+    final hasLong = !widget.monthly && longList != null && longList.length > 7;
+    final wDays = !hasLong ? days : (_long ? longList : longList.sublist(longList.length - 7));
+    final wSelRaw = wDays.indexWhere((d) => d.offset == widget.selectedOffset);
+    final wSel = wSelRaw < 0 ? wDays.length - 1 : wSelRaw;
     final done = [
-      for (var i = 0; i < days.length; i++)
-        if (!days[i].isToday && days[i].value != null) i,
+      for (var i = 0; i < wDays.length; i++)
+        if (!wDays[i].isToday && wDays[i].value != null) i,
     ];
-    final avg = done.isEmpty ? null : done.fold<double>(0, (a, i) => a + days[i].value!) / done.length;
+    final avg = done.isEmpty ? null : done.fold<double>(0, (a, i) => a + wDays[i].value!) / done.length;
     int? maxI, minI;
     for (final i in done) {
-      if (maxI == null || days[i].value! > days[maxI].value!) maxI = i;
-      if (minI == null || days[i].value! < days[minI].value!) minI = i;
+      if (maxI == null || wDays[i].value! > wDays[maxI].value!) maxI = i;
+      if (minI == null || wDays[i].value! < wDays[minI].value!) minI = i;
     }
+    // 走势小标题里的叫法：利润统一叫「利润」（和列表卡「每日利润」一致）。
+    final chartWord = widget.metricKey == 'profit' ? '利润' : _word;
 
     final week = widget.monthly || restricted || widget.view == 'week';
 
@@ -1257,13 +1322,17 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
                   widget.monthly
                       ? '近7个月 · 每月$_word${widget.beforePnl ? '（账面）' : ''}'
                       : week
-                      ? '近7天 · 每日$_word'
+                      ? '近${wDays.length}天 · 每日$chartWord'
                       : '${isToday ? '今日' : '${_md(day.date)} '}${widget.isRate ? widget.metricLabel : '累计$_word'}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: LhTypography.sans(context: context, size: 13, weight: FontWeight.w700, color: ink),
                 ),
               ),
+              if (week && hasLong) ...[
+                const SizedBox(width: 6),
+                _heroRangeToggle(purple, mute),
+              ],
               const SizedBox(width: 8),
               Text(
                 '单位：$_unit',
@@ -1277,7 +1346,7 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
             Text(
               widget.monthly
                   ? '每个点是当月${widget.beforePnl ? '账面利润，不含资管损益' : _word}${!widget.isRate && days.last.isToday ? ' · 本月仍在累计' : ''}'
-                  : '每个点是当天$_word${widget.isRate ? '' : '（非累计）'} · 今天仍在累计',
+                  : '每个点是当天$chartWord${widget.isRate ? '' : '（非累计）'} · 今天仍在累计',
               style: LhTypography.sans(context: context, size: 11, color: mute),
             ),
           ],
@@ -1289,7 +1358,7 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
             child: week
                 ? KeyedSubtree(
                     key: const ValueKey('week'),
-                    child: _weekSection(days, sel, avg, maxI, minI, done.length),
+                    child: _weekSection(wDays, wSel, avg, maxI, minI, done.length),
                   )
                 : KeyedSubtree(
                     key: const ValueKey('min'),
@@ -1606,7 +1675,7 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
             ),
           ),
           ),
-          Positioned.fill(child: Row(children: [tab('分时', 'min'), tab('近7天', 'week')])),
+          Positioned.fill(child: Row(children: [tab('分时', 'min'), tab(widget.longDays != null && _long ? '近14天' : '近7天', 'week')])),
         ],
       ),
     );
@@ -2468,6 +2537,52 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
   );
 
   // ── 近7天 ──
+  /// 2026-12-15 · 大数卡近期走势「7天 | 14天」（样子同列表卡）。
+  Widget _heroRangeToggle(Color purple, Color mute) {
+    Widget seg(String text, bool on, bool toLong) => Semantics(
+      button: true,
+      selected: on,
+      label: '看$text走势',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: on
+            ? null
+            : () => setState(() {
+                _long = toLong;
+                _tipIndex = null;
+              }),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          decoration: BoxDecoration(
+            color: on ? _c(Colors.white, role: DunesColorRole.surface) : Colors.transparent,
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Text(
+            text,
+            style: LhTypography.sans(
+              context: context,
+              size: 10.5,
+              weight: on ? FontWeight.w700 : FontWeight.w500,
+              color: on ? purple : mute,
+            ),
+          ),
+        ),
+      ),
+    );
+    return Container(
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: _c(const Color(0xFFF1EDF8), role: DunesColorRole.surface),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [seg('7天', !_long, false), seg('14天', _long, true)],
+      ),
+    );
+  }
+
   Widget _weekSection(List<LhIntradayDay> days, int sel, double? avg, int? maxI, int? minI, int doneCount) {
     final red = _c(_kIntradayRed);
     final ink2 = _c(LhColors.ink2);
@@ -2494,7 +2609,7 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
     ];
 
     // 2026-12-01 · 趋势图每一天都要环比：横轴日期下面一行「▲12% / ▼5.3%」。
-    final momRow = days.any((d) => d.mom != null);
+    final momRow = days.any((d) => d.hasMom);
     final chartH = momRow ? 220.0 : 206.0;
     final chart = SizedBox(
       height: chartH,
@@ -2561,6 +2676,7 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
                         grid: _c(const Color(0xFFF0EDF6), role: DunesColorRole.border),
                         halo: _c(Colors.white, role: DunesColorRole.surface),
                         textScale: MediaQuery.textScalerOf(context),
+                        dense: days.length > 7,
                       ),
                     ),
                   ),
@@ -2697,16 +2813,16 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
     if (day.isToday && avg != null && avg.abs() >= 1e-9 && !widget.isRate) {
       lines.add(Text('已达${widget.monthly ? '月均' : '日均'} ${(v / avg * 100).toStringAsFixed(0)}%', style: s(11, ink2)));
     }
-    final mom = day.mom;
-    if (mom != null || days.any((d) => d.mom != null)) {
+    final momUp = day.momUp;
+    if (day.hasMom || days.any((d) => d.hasMom)) {
       lines.add(
         Text.rich(
           TextSpan(
             children: [
               TextSpan(text: '环比 ${widget.monthly ? '上月' : '上月同日'} ', style: s(11, ink2)),
               TextSpan(
-                text: mom == null ? '暂无' : lhMomText(mom, pp: widget.isRate, digits: 1),
-                style: s(11, mom == null ? ink2 : (mom >= 0 ? red : green), w: FontWeight.w600),
+                text: day.momText(pp: widget.isRate, digits: 1) ?? (day.isToday ? '还在累计，不比' : '暂无'),
+                style: s(11, momUp == null ? ink2 : (momUp ? red : green), w: FontWeight.w600),
               ),
             ],
           ),
@@ -3547,17 +3663,24 @@ class _MinutePainter extends CustomPainter {
 class _WeekGeom {
   _WeekGeom(this.size, this.values, {required this.avg, required this.prevSame, this.momRow = false})
       : b = momRow ? _bMom : _b {
-    var lo = 0.0, hi = 0.0;
+    // 2026-12-15 · 纵轴按数据的上下限取，不再强制从 0 起：
+    //   原来全是正数的卡（4 万上下）线被压成一条平线，底下一大块紫；现在起伏撑满全图，每个点都写着数。
     final a = avg, ps = prevSame;
-    for (final v in [...values.whereType<double>(), if (a != null) a, if (ps != null) ps]) {
-      lo = math.min(lo, v);
-      hi = math.max(hi, v);
+    final pool = [...values.whereType<double>(), if (a != null) a, if (ps != null) ps];
+    var lo = pool.isEmpty ? 0.0 : pool.reduce(math.min);
+    var hi = pool.isEmpty ? 0.0 : pool.reduce(math.max);
+    if (hi - lo < 1e-9) {
+      final pad = math.max(hi.abs() * 0.1, 1.0);
+      lo -= pad;
+      hi += pad;
     }
-    step = _nice((hi - lo) / 4);
-    top = math.max(step, (hi / step).ceil() * step);
-    // 最高点上面要放「最高」标签：离顶太近就再抬一格。
-    if (hi > 0 && (top - hi) / (top - math.min(0.0, lo)) < 0.08) top += step;
+    // 5 格：4 格时 2.85 万会进成 5 万一格，线又被压扁。
+    step = _nice((hi - lo) / 5);
+    top = (hi / step).ceil() * step;
     bottom = (lo / step).floor() * step;
+    if (top - bottom < step) top = bottom + step;
+    // 最高点上面要放「最高」标签：离顶太近就再抬一格。
+    if ((top - hi) / (top - bottom) < 0.08) top += step;
   }
 
   final Size size;
@@ -3731,12 +3854,14 @@ class _WeekPainter extends CustomPainter {
       tp.paint(canvas, Offset(g.x(i) - tp.width / 2, geom.momRow ? dateY : size.height - tp.height - 2));
       // 日期下面：这一天的环比（涨红跌绿；没有对照写「—」）
       if (geom.momRow) {
-        final m = days[i].mom;
+        // 今天还在累计，不比（顶上已写「进行中」）。
+        if (today && !days[i].hasMom) continue;
+        final up = days[i].momUp;
         final mp = _tp(
           textScale,
-          m == null ? '—' : lhMomText(m, pp: isRate, digits: dense ? 0 : null),
+          days[i].momText(pp: isRate, digits: dense ? 0 : null) ?? '—',
           dense ? 8.5 : 9.5,
-          m == null ? mute : (m >= 0 ? red : green),
+          up == null ? mute : (up ? red : green),
           weight: FontWeight.w600,
         );
         final left = g.x(i) - mp.width / 2;
@@ -3788,30 +3913,11 @@ class _WeekPainter extends CustomPainter {
       cur.add(i);
     }
     if (cur.isNotEmpty) runs.add(cur);
-    final zeroY = g.y(math.max(0.0, g.bottom));
-    final fade = ((progress - 0.1) / 0.9).clamp(0.0, 1.0);
+    // 2026-12-15 · 不再画线下面的紫色面积（全是正数时一大块紫，太重），只留线和点。
     for (final run in runs) {
       final pts = [for (final i in run) Offset(g.x(i), g.y(values[i]!))];
       if (pts.length >= 2) {
         final line = _smooth(pts);
-        final area = Path.from(line)
-          ..lineTo(pts.last.dx, zeroY)
-          ..lineTo(pts.first.dx, zeroY)
-          ..close();
-        canvas.drawPath(
-          area,
-          Paint()
-            ..shader = LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              stops: const [0, 0.7, 1],
-              colors: [
-                purple.withAlpha((72 * fade).round()),
-                purple.withAlpha((13 * fade).round()),
-                purple.withAlpha(0),
-              ],
-            ).createShader(Rect.fromLTRB(0, _WeekGeom.t, w, zeroY)),
-        );
         canvas.drawPath(
           _partial(line, progress),
           Paint()
@@ -3856,7 +3962,8 @@ class _WeekPainter extends CustomPainter {
         canvas.drawCircle(c, 5, Paint()..color = purpleDeep.withAlpha(a(255)));
         final tp = _tp(textScale, '最高 ${_short(v)}', 10.5, Colors.white.withAlpha(a(255)), weight: FontWeight.w600);
         final pw = tp.width + 14;
-        final px = math.min(w - pw, math.max(0.0, c.dx - pw / 2));
+        // 左边纵轴那条是「均」签和刻度：最高签不往左越过纵轴，免得两个签贴在一起。
+        final px = math.min(w - pw, math.max(_WeekGeom.l + 2, c.dx - pw / 2));
         canvas.drawRRect(
           RRect.fromRectAndRadius(Rect.fromLTWH(px, c.dy - 27, pw, 18), const Radius.circular(9)),
           Paint()..color = purpleDeep.withAlpha(a(255)),
@@ -4006,7 +4113,7 @@ class LighthouseWeekTrendChart extends StatefulWidget {
 class _LighthouseWeekTrendChartState extends State<LighthouseWeekTrendChart> {
   int? _tipIndex;
 
-  /// 正在看 14 天。
+  /// 正在看 14 天。2026-12-15 · 有 14 天就默认看 14 天。
   bool _long = false;
 
   /// 正在看分时（列表卡点分时小图进来时为 true）。
@@ -4018,8 +4125,13 @@ class _LighthouseWeekTrendChartState extends State<LighthouseWeekTrendChart> {
   void initState() {
     super.initState();
     _minute = widget.initialMinute && _hasMinute;
-    final i = widget.initialTipIndex;
-    if (i != null && i >= 0 && i < widget.days.length && widget.days[i].value != null) {
+    final long = widget.longDays;
+    _long = long != null && long.length > widget.days.length;
+    // 点数字条某一格进来：数字条是 7 天，图默认 14 天，下标往后挪。
+    final shown = _long ? long! : widget.days;
+    final i0 = widget.initialTipIndex;
+    final i = i0 == null ? null : i0 + (shown.length - widget.days.length);
+    if (i != null && i >= 0 && i < shown.length && shown[i].value != null) {
       _tipIndex = i;
     }
     // 打开时保证整张图露出来：上面那张卡收起会把这张顶走，图也可能伸到屏幕下面。
@@ -4085,7 +4197,7 @@ class _LighthouseWeekTrendChartState extends State<LighthouseWeekTrendChart> {
       if (minI == null || values[i]! < values[minI]!) minI = i;
     }
 
-    final momRow = days.any((d) => d.mom != null);
+    final momRow = days.any((d) => d.hasMom);
     final chartH = momRow ? 210.0 : 196.0;
     final chart = SizedBox(
       height: chartH,
@@ -4444,13 +4556,13 @@ class _LighthouseWeekTrendChartState extends State<LighthouseWeekTrendChart> {
     }
 
     // 月：环比就是比上月，上面「较上月」已经写了，不重复。
-    final mom = day.mom;
+    final momUp = day.momUp;
     if (!widget.monthly) {
       lines.add(Text.rich(TextSpan(children: [
         TextSpan(text: '环比 上月同日 ', style: s(11, ink2)),
         TextSpan(
-          text: mom == null ? '暂无' : lhMomText(mom, pp: widget.isRate, digits: 1),
-          style: s(11, mom == null ? ink2 : tone(mom), w: FontWeight.w600),
+          text: day.momText(pp: widget.isRate, digits: 1) ?? (day.isToday ? '还在累计，不比' : '暂无'),
+          style: s(11, momUp == null ? ink2 : (momUp ? red : green), w: FontWeight.w600),
         ),
       ])));
     }
@@ -4489,7 +4601,7 @@ class _LighthouseWeekTrendChartState extends State<LighthouseWeekTrendChart> {
 
 
 /// 列表卡带近7天（数字条 + 点利润开大图）的一级维度（日 · 一级列表）。
-const Set<String> lighthouseLedgerWeekTabs = {'product', 'supply'};
+const Set<String> lighthouseLedgerWeekTabs = {'product', 'supply', 'channel'};
 
 /// 产品卡近7天：对照（上月同日 / 前一天）不足这么多元就不算环比，写「—」。
 const double kLhWeekMomMinBase = 1000;
@@ -4537,7 +4649,7 @@ class LighthouseWeekStrip extends StatelessWidget {
               builder: (context) {
                 final day = days[i];
                 final v = day.value;
-                final m = day.mom;
+                final up = day.momUp;
                 final label = monthly
                     ? (day.isToday ? '本月' : '${day.date.month}月')
                     : (day.isToday ? '今天' : _md(day.date));
@@ -4582,13 +4694,13 @@ class LighthouseWeekStrip extends StatelessWidget {
                       FittedBox(
                         fit: BoxFit.scaleDown,
                         child: Text(
-                          m == null ? '—' : lhMomText(m, pp: isRate),
+                          day.momText(pp: isRate) ?? (day.isToday ? '累计中' : '—'),
                           maxLines: 1,
                           style: LhTypography.sans(
                             context: context,
                             size: 9.5,
                             weight: FontWeight.w600,
-                            color: m == null ? mute : (m >= 0 ? red : green),
+                            color: up == null ? mute : (up ? red : green),
                           ),
                         ),
                       ),

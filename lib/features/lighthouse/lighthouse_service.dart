@@ -384,6 +384,31 @@ class LighthouseService {
     return _getData('/lighthouse/intraday/movers', const {}, '今日异动加载失败');
   }
 
+  /// 2026-12-15 · 灯塔 › 权限：当前账号是不是授权管理人（决定顶栏出不出「权限」）。
+  Future<bool> fetchPermCanManage() async {
+    try {
+      final data = await _getData('/lighthouse/perm/me', const {}, '权限入口检查失败');
+      return data['canManage'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 权限 01：板块总览 + 按人员名单 + 待过期（只给授权管理人）。
+  Future<Map<String, dynamic>> fetchPermOverview() {
+    return _getData('/lighthouse/perm/overview', {
+      '_t': DateTime.now().millisecondsSinceEpoch.toString(),
+    }, '权限总览加载失败');
+  }
+
+  /// 权限 02：一个人的 1 入口 → 2 板块 → 3 规则 → 4 例外。
+  Future<Map<String, dynamic>> fetchPermUser(int userId) {
+    return _getData('/lighthouse/perm/user', {
+      'userId': '$userId',
+      '_t': DateTime.now().millisecondsSinceEpoch.toString(),
+    }, '人员权限加载失败');
+  }
+
   /// 今日油价（各省 92/95/98/0、较上次、近几次调价、调价窗口、预计涨跌）。见 lighthouse-go oil_price.go。
   Future<Map<String, dynamic>> fetchOilPrice() {
     return _getData('/lighthouse/oil-price', const {}, '油价加载失败');

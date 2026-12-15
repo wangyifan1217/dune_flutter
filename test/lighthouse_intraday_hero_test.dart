@@ -254,6 +254,15 @@ void main() {
     expect(lhMomText(1234), '▲>999%');
     expect(lhMomText(-1.26, pp: true), '▼1.3pp');
     expect(lhMomText(-18.8, digits: 1), '▼18.8%');
+
+    // 2026-12-15 · 对照 ≤0 / 正负翻转不写百分比。
+    expect(lhDayMom(12000, 10000).pct, closeTo(20, 1e-9));
+    expect(lhDayMom(-12500, 16400).tag, '转亏');
+    expect(lhDayMom(5000, -3000).tag, '转盈');
+    expect(lhDayMom(-34200, -7700).tag, '多亏');
+    expect(lhDayMom(-5000, -29100).tag, '少亏');
+    expect(lhDayMom(5000, 500, minBase: 1000), (pct: null, tag: null));
+    expect(lhDayMom(5.2, 3.0, isRate: true).pct, closeTo(2.2, 1e-9));
   });
   test('最低点靠近横轴时数值放到点上方', () {
     expect(lhWeekValueLabelTop(pointY: 196, labelHeight: 12, plotBottom: 200, isMin: true), 175);

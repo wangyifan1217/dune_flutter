@@ -612,6 +612,8 @@ class LhBrandSwitch extends StatelessWidget {
     this.onBiz,
     this.opsSelected = false,
     this.onOps,
+    this.permSelected = false,
+    this.onPerm,
   });
 
   final bool assetSelected;
@@ -629,6 +631,10 @@ class LhBrandSwitch extends StatelessWidget {
   final bool opsSelected;
   final VoidCallback? onOps;
 
+  /// 2026-12-15 · 第五格「权限」（授权管理人才有）。宿主不给 [onPerm] 就不出现。
+  final bool permSelected;
+  final VoidCallback? onPerm;
+
   @override
   Widget build(BuildContext context) {
     final segments = <(String, VoidCallback)>[
@@ -636,8 +642,11 @@ class LhBrandSwitch extends StatelessWidget {
       if (showAsset) ('资管', onAsset),
       if (onBiz != null) ('业务', onBiz!),
       if (onOps != null) ('运营', onOps!),
+      if (onPerm != null) ('权限', onPerm!),
     ];
-    final selectedLabel = opsSelected && onOps != null
+    final selectedLabel = permSelected && onPerm != null
+        ? '权限'
+        : opsSelected && onOps != null
         ? '运营'
         : bizSelected && onBiz != null
         ? '业务'
@@ -646,7 +655,7 @@ class LhBrandSwitch extends StatelessWidget {
     final selectedIndex = hit < 0 ? 0 : hit;
     return SizedBox(
       // 四格（含「运营」）时每格收窄一点，手机顶栏放得下。
-      width: (segments.length > 3 ? 64.0 : 74.0) * segments.length,
+      width: (segments.length > 4 ? 56.0 : (segments.length > 3 ? 64.0 : 74.0)) * segments.length,
       height: 34,
       child: DecoratedBox(
         decoration: BoxDecoration(

@@ -1048,6 +1048,12 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
       momText = '${fdMom.isUp ? '▲' : '▼'} ${fdMom.pct.abs().toStringAsFixed(1)}$suffix';
     }
 
+    // 2026-12-15 · 预计全天：今天现在 × 昨日全天 ÷ 昨日同时（只认真快照，太早 / 亏损时不出）。
+    //   单独一行小药丸，放在比较那一列最下面，不跟「昨日全天 | 昨日同时」挤一行，也不会被今日异动换掉。
+    final projected = isToday && !widget.monthly && !widget.isRate && nowPt != null
+        ? lhProjectFullDay(value: nowPt.v, asOfMinute: nowPt.minute, data: d, metric: metric)
+        : null;
+
     final monthAsOf = widget.monthAsOf;
     final stamp = widget.monthly
         ? (isToday
@@ -1110,6 +1116,36 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
         ),
       ),
     );
+    final projectedPill = projected == null
+        ? null
+        : Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: _c(LhColors.purpleSoft, role: DunesColorRole.surface),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(
+                    text: '预计全天 ',
+                    style: LhTypography.sans(context: context, size: 11, color: purple),
+                  ),
+                  TextSpan(
+                    text: '≈${_withUnit(projected.full)}',
+                    style: LhTypography.sans(
+                      context: context, size: 11.5, weight: FontWeight.w700, color: purple,
+                    ),
+                  ),
+                  TextSpan(
+                    text: ' · 按昨日节奏',
+                    style: LhTypography.sans(context: context, size: 10.5, color: mute),
+                  ),
+                ],
+              ),
+              maxLines: 1,
+            ),
+          );
     final comparison = cmpMain == null
         ? null
         : Column(
@@ -1159,6 +1195,10 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
                     ),
                   ),
                 ),
+              ],
+              if (projectedPill != null) ...[
+                const SizedBox(height: 6),
+                FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: projectedPill),
               ],
             ],
           );
@@ -4284,13 +4324,10 @@ class _LighthouseWeekTrendChartState extends State<LighthouseWeekTrendChart> {
                   style: LhTypography.sans(context: context, size: 12, weight: FontWeight.w700, color: ink),
                 ),
               ),
-              if (_hasMinute) ...[
+              // 2026-12-15 · 「分时 | 近7天」和「7天 | 14天」合成一条（原来两条并排，「近7天」重复）。
+              if (_hasMinute || (long != null && long.isNotEmpty)) ...[
                 const SizedBox(width: 6),
-                _viewToggle(purple, mute),
-              ],
-              if (!minute && long != null && long.isNotEmpty) ...[
-                const SizedBox(width: 6),
-                _rangeToggle(purple, mute),
+                _modeToggle(purple, mute, hasLong: long != null && long.isNotEmpty),
               ],
               const Spacer(),
               if (widget.onCollapse != null)
@@ -4332,8 +4369,10 @@ class _LighthouseWeekTrendChartState extends State<LighthouseWeekTrendChart> {
   }
 
   /// 「分时 | 近7天」小切换（样子同「7天 | 14天」）。
-  Widget _viewToggle(Color purple, Color mute) {
-    Widget seg(String text, bool on, bool toMinute) => Semantics(
+  /// 「分时 | 7天 | 14天」一条切换：没有分时就只剩「7天 | 14天」，没有 14 天就是「分时 | 近7天」。
+  Widget _modeToggle(Color purple, Color mute, {required bool hasLong}) {
+    final minute = _minute && _hasMinute;
+    Widget seg(String text, bool on, VoidCallback pick) => Semantics(
       button: true,
       selected: on,
       label: '看$text',
@@ -4342,7 +4381,7 @@ class _LighthouseWeekTrendChartState extends State<LighthouseWeekTrendChart> {
         onTap: on
             ? null
             : () => setState(() {
-                _minute = toMinute;
+                pick();
                 _tipIndex = null;
               }),
         child: AnimatedContainer(
@@ -4372,7 +4411,20 @@ class _LighthouseWeekTrendChartState extends State<LighthouseWeekTrendChart> {
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
-        children: [seg('分时', _minute, true), seg('近7天', !_minute, false)],
+        children: [
+          if (_hasMinute) seg('分时', minute, () => _minute = true),
+          if (hasLong) ...[
+            seg('7天', !minute && !_long, () {
+              _minute = false;
+              _long = false;
+            }),
+            seg('14天', !minute && _long, () {
+              _minute = false;
+              _long = true;
+            }),
+          ] else
+            seg(widget.monthly ? '近7个月' : '近7天', !minute, () => _minute = false),
+        ],
       ),
     );
   }
@@ -4445,52 +4497,6 @@ class _LighthouseWeekTrendChartState extends State<LighthouseWeekTrendChart> {
           style: LhTypography.sans(context: context, size: 10.5, color: _c(LhColors.mute2)),
         ),
       ],
-    );
-  }
-
-  /// 「7天 | 14天」小切换。
-  Widget _rangeToggle(Color purple, Color mute) {
-    Widget seg(String text, bool on, bool toLong) => Semantics(
-      button: true,
-      selected: on,
-      label: '看$text走势',
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: on
-            ? null
-            : () => setState(() {
-                _long = toLong;
-                _tipIndex = null;
-              }),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-          decoration: BoxDecoration(
-            color: on ? _c(Colors.white, role: DunesColorRole.surface) : Colors.transparent,
-            borderRadius: BorderRadius.circular(6),
-          ),
-          child: Text(
-            text,
-            style: LhTypography.sans(
-              context: context,
-              size: 10.5,
-              weight: on ? FontWeight.w700 : FontWeight.w500,
-              color: on ? purple : mute,
-            ),
-          ),
-        ),
-      ),
-    );
-    return Container(
-      padding: const EdgeInsets.all(2),
-      decoration: BoxDecoration(
-        color: _c(const Color(0xFFF1EDF8), role: DunesColorRole.surface),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [seg('7天', !_long, false), seg('14天', _long, true)],
-      ),
     );
   }
 

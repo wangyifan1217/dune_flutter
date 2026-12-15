@@ -16404,7 +16404,8 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
               open: _moversOpen,
               onTap: _toggleMovers,
               loadFailed: _moversFailed,
-              fallback: _moversFallback(shown, asOf),
+              // 2026-12-15 · 预计全天挪到大数旁边常驻，异动卡不再放它。
+              fallback: null,
             )
           : null,
       // 点开不再在大数下面就地展开：由 [_profitSplitHost] 画圆盖满主 Hero（同利润分布）。
@@ -16533,21 +16534,6 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       fallbackVs: s['vs']?.toString() ?? '',
       asOfMinute: asOf,
       clockMinute: asOf,
-    );
-  }
-
-  /// 今日异动没出来时小卡先放「预计全天」：只按昨天真快照的节奏放大，没有就不显示。
-  LhMoversFallback? _moversFallback(double value, DateTime asOf) {
-    final p = lhProjectFullDay(
-      value: value,
-      asOfMinute: asOf.hour * 60 + asOf.minute,
-      data: _intraday,
-    );
-    if (p == null) return null;
-    return LhMoversFallback(
-      title: '预计全天',
-      value: '≈${_fmtAmountWithUnit(p.full)}',
-      note: '按昨日节奏推算',
     );
   }
 

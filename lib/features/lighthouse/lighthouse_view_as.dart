@@ -14,10 +14,11 @@ import 'lighthouse_visibility_sheet.dart';
 // ═════════════════════════════════════════════════════════════════════════════
 
 class LhViewAs {
-  const LhViewAs({required this.userId, required this.name});
+  const LhViewAs({required this.userId, required this.name, this.avatarUrl = ''});
 
   final int userId;
   final String name;
+  final String avatarUrl;
 }
 
 /// 现在以谁的视角看灯塔；null = 自己。
@@ -32,17 +33,23 @@ final List<LhViewAs> lighthouseRecentViewAs = <LhViewAs>[];
 /// 请求头：lighthouse-go 见 cmd/lighthouse-svc/view_as.go。
 const String kLighthouseViewAsHeader = 'X-Lighthouse-View-As';
 
-void lighthouseEnterViewAs(int userId, String name) {
+void lighthouseEnterViewAs(int userId, String name, {String avatarUrl = ''}) {
   if (userId <= 0) return;
   final trimmed = name.trim().isEmpty ? '用户$userId' : name.trim();
+  final av = avatarUrl.trim();
   lighthouseRecentViewAs.removeWhere((e) => e.userId == userId);
-  lighthouseRecentViewAs.insert(0, LhViewAs(userId: userId, name: trimmed));
+  lighthouseRecentViewAs.insert(0, LhViewAs(userId: userId, name: trimmed, avatarUrl: av));
   if (lighthouseRecentViewAs.length > 6) {
     lighthouseRecentViewAs.removeRange(6, lighthouseRecentViewAs.length);
   }
-  if (lighthouseViewAs.value?.userId == userId) return;
+  if (lighthouseViewAs.value?.userId == userId) {
+    if (av.isNotEmpty && lighthouseViewAs.value?.avatarUrl != av) {
+      lighthouseViewAs.value = LhViewAs(userId: userId, name: trimmed, avatarUrl: av);
+    }
+    return;
+  }
   _clearSharedCaches();
-  lighthouseViewAs.value = LhViewAs(userId: userId, name: trimmed);
+  lighthouseViewAs.value = LhViewAs(userId: userId, name: trimmed, avatarUrl: av);
 }
 
 void lighthouseExitViewAs() {

@@ -62,6 +62,7 @@ import 'lighthouse_visibility_sheet.dart';
 import 'lighthouse_bill_outstanding.dart';
 import 'lighthouse_biz.dart';
 import 'lighthouse_ops.dart';
+import '../chat/user_avatar_widget.dart';
 import 'lighthouse_perm_page.dart';
 import 'lighthouse_supply_name.dart';
 import 'lighthouse_view_as.dart';
@@ -25043,21 +25044,28 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
   }
 
   /// 从权限页「看他的灯塔」进视角模式：外壳换 key 重建灯塔页。
-  void _enterViewAs(int userId, String name) {
+  void _enterViewAs(int userId, String name, {String avatarUrl = ''}) {
     _closePermPage();
-    lighthouseEnterViewAs(userId, name);
+    lighthouseEnterViewAs(userId, name, avatarUrl: avatarUrl);
   }
 
-  /// 视角模式顶部那条：正在看谁 · 只读 · 换人 · 退出。
+  /// 视角模式顶部那条：头像 · 正在看谁 · 只读 · 换人 · 退出。
   Widget _buildViewAsBanner() {
     final v = lighthouseViewAs.value;
     if (v == null) return const SizedBox.shrink();
     return Container(
       color: DunesColors.resolve(context, const Color(0xFF5A458F)),
-      padding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
+      padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
       child: Row(
         children: [
-          const Icon(Icons.visibility_outlined, size: 16, color: Colors.white),
+          ImUserAvatar(
+            initial: v.name.trim().isEmpty ? '?' : v.name.trim().characters.first,
+            seed: v.userId,
+            size: 22,
+            avatarUrl: v.avatarUrl.isEmpty ? null : v.avatarUrl,
+            fallbackBackground: Colors.white.withAlpha(46),
+            fallbackForeground: Colors.white,
+          ),
           const SizedBox(width: 8),
           Expanded(
             child: Text(

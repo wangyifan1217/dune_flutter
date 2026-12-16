@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/dunes_theme.dart';
+import '../chat/user_avatar_widget.dart';
 import 'lighthouse_feedback.dart';
 import 'lighthouse_service.dart';
 import 'lighthouse_theme.dart';
@@ -119,14 +120,39 @@ class _LighthouseViewAsSheetState extends State<_LighthouseViewAsSheet> {
     }
   }
 
-  void _pick(int userId, String name) {
+  void _pick(int userId, String name, {String avatarUrl = ''}) {
     LighthouseFeedback.instance.play(LighthouseFeedbackKind.navigate);
     Navigator.of(context).pop();
     if (userId <= 0 || userId == widget.selfUserId) {
       lighthouseExitViewAs();
     } else {
-      lighthouseEnterViewAs(userId, name);
+      lighthouseEnterViewAs(userId, name, avatarUrl: avatarUrl);
     }
+  }
+
+  String _avatarFor(int userId, [String fallback = '']) {
+    if (fallback.trim().isNotEmpty) return fallback.trim();
+    for (final u in _users) {
+      if (_int(u['userId']) == userId) {
+        return (u['avatarUrl'] ?? '').toString().trim();
+      }
+    }
+    return '';
+  }
+
+  Widget _avatarWidget(int userId, String name, {String avatarUrl = '', double size = 34, bool dim = false}) {
+    final initial = name.trim().isEmpty ? '?' : name.trim().characters.first;
+    return Opacity(
+      opacity: dim ? 0.55 : 1,
+      child: ImUserAvatar(
+        initial: initial,
+        seed: userId,
+        size: size,
+        avatarUrl: avatarUrl.isEmpty ? null : avatarUrl,
+        fallbackBackground: _c(dim ? const Color(0xFFF4F2F7) : const Color(0xFFEEE8FB), role: DunesColorRole.surface),
+        fallbackForeground: _c(dim ? LhColors.mute2 : _kPickerDeep),
+      ),
+    );
   }
 
   @override
@@ -246,41 +272,49 @@ class _LighthouseViewAsSheetState extends State<_LighthouseViewAsSheet> {
                 ),
                 if (recent.isNotEmpty && _query.trim().isEmpty) ...[
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-                    child: Text('最近查看', style: _s(11.5, LhColors.mute2, w: FontWeight.w600)),
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    child: Text('最近看过', style: _s(11.5, LhColors.mute2, w: FontWeight.w600)),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final r in recent)
-                          GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () => _pick(r.userId, r.name),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-                              decoration: BoxDecoration(
-                                color: current?.userId == r.userId
-                                    ? _c(_kPickerDeep, role: DunesColorRole.surface)
-                                    : _c(_kPickerSoft, role: DunesColorRole.surface),
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Text(
-                                r.name,
-                                style: LhTypography.sans(
-                                  context: context,
-                                  size: 12.5,
-                                  weight: FontWeight.w600,
-                                  color: current?.userId == r.userId
-                                      ? Colors.white
-                                      : _c(_kPickerDeep),
+                  SizedBox(
+                    height: 70,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                      itemCount: recent.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 14),
+                      itemBuilder: (context, index) {
+                        final r = recent[index];
+                        final av = _avatarFor(r.userId, r.avatarUrl);
+                        final active = current?.userId == r.userId;
+                        return GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => _pick(r.userId, r.name, avatarUrl: av),
+                          child: SizedBox(
+                            width: 54,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.all(1.5),
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    border: active ? Border.all(color: _c(_kPickerAccent), width: 2) : null,
+                                  ),
+                                  child: _avatarWidget(r.userId, r.name, avatarUrl: av, size: 40),
                                 ),
-                              ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  r.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.center,
+                                  style: _s(11.5, active ? _kPickerDeep : LhColors.ink, w: FontWeight.w600),
+                                ),
+                              ],
                             ),
                           ),
-                      ],
+                        );
+                      },
                     ),
                   ),
                 ],
@@ -335,6 +369,7 @@ class _LighthouseViewAsSheetState extends State<_LighthouseViewAsSheet> {
     final id = _int(u['userId']);
     final name = (u['userName'] ?? '').toString().trim();
     final dept = (u['department'] ?? '').toString().trim();
+    final avatarUrl = (u['avatarUrl'] ?? '').toString().trim();
     final modules = _int(u['modules']);
     final rules = _int(u['rules']);
     final overrides = _int(u['overrides']);
@@ -350,7 +385,7 @@ class _LighthouseViewAsSheetState extends State<_LighthouseViewAsSheet> {
 
     return InkWell(
       borderRadius: BorderRadius.circular(12),
-      onTap: () => _pick(id, name),
+      onTap: () => _pick(id, name, avatarUrl: avatarUrl),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
         decoration: active
@@ -361,22 +396,7 @@ class _LighthouseViewAsSheetState extends State<_LighthouseViewAsSheet> {
             : null,
         child: Row(
           children: [
-            Container(
-              width: 34,
-              height: 34,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: _c(
-                  modules == 0 ? const Color(0xFFF4F2F7) : const Color(0xFFEEE8FB),
-                  role: DunesColorRole.surface,
-                ),
-                shape: BoxShape.circle,
-              ),
-              child: Text(
-                name.isEmpty ? '?' : name.characters.first,
-                style: _s(14, modules == 0 ? LhColors.mute2 : _kPickerDeep, w: FontWeight.w700),
-              ),
-            ),
+            _avatarWidget(id, name, avatarUrl: avatarUrl, size: 34, dim: modules == 0),
             const SizedBox(width: 12),
             Expanded(
               child: Column(

@@ -1171,8 +1171,105 @@ class _LhVisibilityDialogState extends State<_LhVisibilityDialog> {
     );
   }
 
+  /// 2026-12-16 · 产品级行三态判断：on（正常看）/ hide（只藏：计入合计不露名）/ off（完全排除）。
+  String _productTriState(Map<String, dynamic> user) {
+    final ov = _map(user['override']);
+    final acc = _map(ov?['access']);
+    if (ov != null && ov['enabled'] == false && acc?['hide'] == true) {
+      return 'hide';
+    }
+    return user['visible'] == true ? 'on' : 'off';
+  }
+
+  /// 2026-12-16 · 具体产品行三态直切（开 / 只藏 / 关），与权限板块原型一致。
+  Future<void> _setProductTriState(Map<String, dynamic> user, String target) async {
+    final id = _id(user);
+    if (id <= 0 || _saving.contains(id)) return;
+    if (_productTriState(user) == target) return;
+    if (target == 'on' && user['noEntry'] == true) {
+      await _grantRowWithModule(user);
+      return;
+    }
+    if (target == 'off') {
+      final kpi = _kpiTasks(user);
+      if (kpi.isNotEmpty) {
+        if (!await _confirmKpiOff(user, kpi) || !mounted) return;
+      }
+    }
+    final base = user['baseSource']?.toString() ?? '';
+    final ov = _map(user['override']);
+    final Map<String, dynamic> item;
+    if (target == 'on') {
+      if (ov != null && base.isNotEmpty) {
+        item = _item(id, enabled: true, reset: true);
+      } else {
+        item = _item(id, enabled: true);
+      }
+    } else if (target == 'hide') {
+      item = _item(id, enabled: false, access: {'hide': true});
+    } else {
+      if (ov != null && base.isEmpty) {
+        item = _item(id, enabled: true, reset: true);
+      } else {
+        item = _item(id, enabled: false);
+      }
+    }
+    await _submit([item], busy: {id});
+  }
+
+  Widget _triSwitch(BuildContext context, String current, bool saving, ValueChanged<String> onPick) {
+    if (saving) {
+      return const SizedBox(
+        width: 96,
+        height: 28,
+        child: Center(child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))),
+      );
+    }
+    Widget btn(String key, String label, Color activeBg) {
+      final active = current == key;
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: active ? null : () => onPick(key),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+          decoration: BoxDecoration(
+            color: active ? activeBg : Colors.transparent,
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Text(
+            label,
+            style: LhTypography.sans(
+              size: 11,
+              weight: FontWeight.w600,
+              color: active ? Colors.white : DunesColors.resolve(context, LhColors.mute),
+              context: context,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: DunesColors.resolve(context, const Color(0xFFF1EEF6), role: DunesColorRole.surface),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          btn('on', '开', const Color(0xFF1E7E52)),
+          const SizedBox(width: 2),
+          btn('hide', '只藏', const Color(0xFFD9822B)),
+          const SizedBox(width: 2),
+          btn('off', '关', const Color(0xFFC2492A)),
+        ],
+      ),
+    );
+  }
+
   /// 2026-12-16 · 「谁能看到」弹窗快捷看他：有视角权限时顺手一键切到对方视角核对。
-  Widget _viewAsQuickButton(BuildContext context, int id, String name) {
+  Widget _viewAsQuickButton(BuildContext context, int id, String name, {String avatarUrl = ''}) {
     if (!lighthouseSelfCanViewAs.value || id <= 0 || id == widget.session.userId) {
       return const SizedBox.shrink();
     }
@@ -1184,7 +1281,7 @@ class _LhVisibilityDialogState extends State<_LhVisibilityDialog> {
           borderRadius: BorderRadius.circular(8),
           onTap: () {
             Navigator.of(context).pop();
-            lighthouseEnterViewAs(id, name);
+            lighthouseEnterViewAs(id, name, avatarUrl: avatarUrl);
           },
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
@@ -1241,14 +1338,14 @@ class _LhVisibilityDialogState extends State<_LhVisibilityDialog> {
   Widget _rowPerson(BuildContext context, Map<String, dynamic> user) {
     final id = _id(user);
     final name = user['userName']?.toString() ?? '未命名用户';
+    final avatarUrl = (user['avatarUrl'] ?? '').toString().trim();
     final on = _canManage ? user['visible'] == true : true;
     final saving = _saving.contains(id);
-    final noEntry = user['noEntry'] == true;
     final status = _rowStatus(user);
     final dept = user['department']?.toString() ?? '';
     final ov = _map(user['override']);
     final released = user['source']?.toString() == 'override_on' && ov != null;
-    final term = released ? _lhTermText((ov?['validTo'] ?? '').toString(), _today, _todayDate) : null;
+    final term = released ? _lhTermText((ov['validTo'] ?? '').toString(), _today, _todayDate) : null;
 
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 8, 10, 8),
@@ -1298,13 +1395,15 @@ class _LhVisibilityDialogState extends State<_LhVisibilityDialog> {
               ],
             ),
           ),
-          _viewAsQuickButton(context, id, name),
+          _viewAsQuickButton(context, id, name, avatarUrl: avatarUrl),
           if (_canManage)
-            _switch(
-              on,
-              saving,
-              (v) => unawaited(_toggleRow(user, v)),
-            ),
+            _productOnlyRow
+                ? _triSwitch(context, _productTriState(user), saving, (t) => unawaited(_setProductTriState(user, t)))
+                : _switch(
+                    on,
+                    saving,
+                    (v) => unawaited(_toggleRow(user, v)),
+                  ),
         ],
       ),
     );
@@ -1360,7 +1459,7 @@ class _LhVisibilityDialogState extends State<_LhVisibilityDialog> {
               ),
             ),
           ),
-          _viewAsQuickButton(context, id, name),
+          _viewAsQuickButton(context, id, name, avatarUrl: (user['avatarUrl'] ?? '').toString().trim()),
           if (_canManage) _switch(on, saving, (v) => unawaited(_toggleModule(user, v))),
         ],
       ),

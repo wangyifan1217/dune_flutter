@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/dunes_theme.dart';
 import '../auth/auth_session.dart';
+import '../chat/user_avatar_widget.dart';
 import 'lighthouse_feedback.dart';
 import 'lighthouse_service.dart';
 import 'lighthouse_theme.dart';
@@ -61,7 +62,7 @@ class LighthousePermPage extends StatefulWidget {
   final bool canManage;
 
   /// 2026-12-16 · 「看他的灯塔」：进视角模式（null = 不能切）。
-  final void Function(int userId, String name)? onViewAs;
+  final void Function(int userId, String name, {String avatarUrl})? onViewAs;
 
   @override
   State<LighthousePermPage> createState() => _LighthousePermPageState();
@@ -75,6 +76,9 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
   String? _error;
   Map<String, dynamic> _overview = const {};
   String _query = '';
+  String _prodGroup = '全部';
+  String _prodQuery = '';
+  bool _showAllProvinces = false;
 
   int? _userId;
   bool _userLoading = false;
@@ -82,6 +86,8 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
   Map<String, dynamic>? _user;
   bool _showOffModules = false;
   bool _showDisabledRules = false;
+  bool _showAllProdsOnPerson = false;
+  bool _showAllProvsOnPerson = false;
   bool _saving = false;
   // 管理人看到的规则（带 id，能改）；拉不到时退回只读列表。
   List<Map<String, dynamic>>? _adminRules;
@@ -160,6 +166,8 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
       _adminRules = null;
       _showOffModules = false;
       _showDisabledRules = false;
+      _showAllProdsOnPerson = false;
+      _showAllProvsOnPerson = false;
     });
     await _loadUser();
   }
@@ -220,6 +228,45 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
       module: key,
     );
     if (mounted) unawaited(_loadOverview(quiet: true));
+  }
+
+  Future<void> _openProduct(String product, {String? productL3}) async {
+    if (product.trim().isEmpty) return;
+    final l3 = (productL3 ?? '').trim();
+    await showLighthouseVisibilitySheet(
+      context,
+      service: widget.service,
+      session: widget.session,
+      title: l3.isEmpty ? product : '$product › $l3',
+      module: 'product',
+      product: product,
+      productL3: l3.isEmpty ? null : l3,
+    );
+    if (mounted) unawaited(_loadOverview(quiet: true));
+  }
+
+  Future<void> _openProvince(String province) async {
+    if (province.trim().isEmpty) return;
+    await showLighthouseVisibilitySheet(
+      context,
+      service: widget.service,
+      session: widget.session,
+      title: '供给 › ${_shortProvince(province)}',
+      module: 'supply',
+      province: province,
+    );
+    if (mounted) unawaited(_loadOverview(quiet: true));
+  }
+
+  String _shortProvince(String raw) {
+    var s = raw.trim();
+    for (final suf in const ['壮族自治区', '回族自治区', '维吾尔自治区', '自治区', '省', '市']) {
+      if (s.endsWith(suf) && s.length > suf.length) {
+        s = s.substring(0, s.length - suf.length);
+        break;
+      }
+    }
+    return s;
   }
 
   // ───────────────────────────── 外框 ─────────────────────────────
@@ -381,9 +428,31 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
       ),
     );
     final modules = _list(_overview['modules']);
+    Map<String, dynamic>? modByKey(String key) {
+      for (final m in modules) {
+        if ((m['key'] ?? '').toString() == key) return m;
+      }
+      return null;
+    }
+
+    final productMod = modByKey('product');
+    final supplyMod = modByKey('supply');
+    final products = _list(_overview['products']);
+    final provinces = _list(_overview['provinces']);
+    final hasInlineProduct = productMod != null && products.isNotEmpty;
+    final hasInlineSupply = supplyMod != null && provinces.isNotEmpty;
+
     final groups = <String, List<Map<String, dynamic>>>{};
     for (final m in modules) {
-      groups.putIfAbsent((m['group'] ?? '').toString(), () => []).add(m);
+      final k = (m['key'] ?? '').toString();
+      if ((hasInlineProduct && k == 'product') || (hasInlineSupply && k == 'supply')) {
+        continue;
+      }
+      var grp = (m['group'] ?? '').toString();
+      if ((hasInlineProduct || hasInlineSupply) && grp == '账本板块') {
+        grp = '其他账本板块';
+      }
+      groups.putIfAbsent(grp, () => []).add(m);
     }
     final changes = _list(_overview['changes']);
     return [
@@ -400,6 +469,8 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
         ],
       ),
       const SizedBox(height: 10),
+      if (hasInlineProduct) _inlineProductCard(productMod, products),
+      if (hasInlineSupply) _inlineSupplyCard(supplyMod, provinces),
       for (final g in groups.entries)
         _card(
           children: [
@@ -412,9 +483,267 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
         ),
       Padding(
         padding: const EdgeInsets.only(top: 2, left: 4, right: 4),
-        child: Text('点一个板块：看谁能进、直接开关；按人员页可改规则或按负责人表导入。', style: _s(11, LhColors.mute2)),
+        child: Text('产品和省份直接在上面点开改开关；按人员页可改规则或按负责人表导入。', style: _s(11, LhColors.mute2)),
       ),
     ];
+  }
+
+  /// 2026-12-16 · 「产品」板块外置卡片：顶部管板块入口/细项，下方直接平铺每个具体产品与三级胶囊。
+  Widget _inlineProductCard(Map<String, dynamic> mod, List<Map<String, dynamic>> allProducts) {
+    final q = _prodQuery.trim();
+    final filtered = allProducts.where((p) {
+      final grp = (p['group'] ?? '').toString();
+      if (_prodGroup != '全部' && grp != _prodGroup) return false;
+      if (q.isEmpty) return true;
+      final name = (p['product'] ?? '').toString();
+      if (name.contains(q)) return true;
+      for (final l3 in _list(p['l3s'])) {
+        if ((l3['name'] ?? '').toString().contains(q)) return true;
+      }
+      return false;
+    }).toList();
+    final count = _int(mod['count']);
+    final drill = _int(mod['drill']);
+    final cash = _int(mod['cash']);
+
+    return _card(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+      children: [
+        Row(
+          children: [
+            Text('产品', style: _s(14.5, LhColors.ink, w: FontWeight.w800)),
+            const SizedBox(width: 6),
+            _chip('$count人'),
+            const SizedBox(width: 6),
+            Flexible(
+              child: _chip('下钻$drill · 现金流$cash', fg: LhColors.mute, bg: const Color(0xFFF2F0F6)),
+            ),
+            const SizedBox(width: 6),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => _openModule(mod),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: _c(_kPermChip, role: DunesColorRole.surface),
+                  borderRadius: BorderRadius.circular(7),
+                ),
+                child: Text('板块入口 ›', style: _s(11.5, _kPermDeep, w: FontWeight.w600)),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            for (final cat in const ['全部', '能源', '运营商']) ...[
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => setState(() => _prodGroup = cat),
+                child: Container(
+                  margin: const EdgeInsets.only(right: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: _prodGroup == cat ? _c(LhColors.purple) : _c(const Color(0xFFF4F1F9), role: DunesColorRole.surface),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    cat,
+                    style: _s(11.5, _prodGroup == cat ? Colors.white : LhColors.mute, w: FontWeight.w600),
+                  ),
+                ),
+              ),
+            ],
+            Expanded(
+              child: SizedBox(
+                height: 28,
+                child: TextField(
+                  onChanged: (v) => setState(() => _prodQuery = v),
+                  style: _s(11.5, LhColors.ink),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    hintText: '搜产品...',
+                    hintStyle: _s(11.5, LhColors.mute2),
+                    filled: true,
+                    fillColor: _c(const Color(0xFFFAF9FC), role: DunesColorRole.surface),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(999),
+                      borderSide: BorderSide(color: _c(const Color(0xFFECE8F4), role: DunesColorRole.border)),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(999),
+                      borderSide: BorderSide(color: _c(const Color(0xFFECE8F4), role: DunesColorRole.border)),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        if (filtered.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            child: Center(child: Text('没有匹配的产品', style: _s(12.5, LhColors.mute2))),
+          ),
+        for (final p in filtered) ...[
+          _divider(),
+          _inlineProductRow(p),
+        ],
+      ],
+    );
+  }
+
+  Widget _inlineProductRow(Map<String, dynamic> p) {
+    final prod = (p['product'] ?? '').toString();
+    final count = _int(p['count']);
+    final hideCount = _int(p['hideCount']);
+    final avatars = _list(p['avatars']);
+    final l3s = _list(p['l3s']);
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _openProduct(prod),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(prod,
+                            maxLines: 1, overflow: TextOverflow.ellipsis, style: _s(13.5, LhColors.ink, w: FontWeight.w600)),
+                      ),
+                      if (hideCount > 0) ...[
+                        const SizedBox(width: 6),
+                        _chip('$hideCount人只藏', fg: const Color(0xFF9C5A12), bg: const Color(0xFFFDF3E6)),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 5),
+                  Row(
+                    children: [
+                      if (avatars.isNotEmpty) ...[_avatarStack(avatars), const SizedBox(width: 6)],
+                      Text('$count人可看', style: _s(11.5, LhColors.mute2)),
+                    ],
+                  ),
+                  if (l3s.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 5,
+                      runSpacing: 5,
+                      children: [
+                        for (final l3 in l3s)
+                          GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => _openProduct(prod, productL3: (l3['name'] ?? '').toString()),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: _c(const Color(0xFFFAF8FE), role: DunesColorRole.surface),
+                                border: Border.all(color: _c(const Color(0xFFE3DCF4), role: DunesColorRole.border)),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                '${l3['name'] ?? ''} ${_int(l3['count'])}人 ›',
+                                style: _s(11, _kPermDeep, w: FontWeight.w600),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 4),
+            _chevron(),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 2026-12-16 · 「供给」板块外置卡片：省份胶囊直接摊在外面，点省直接开关人。
+  Widget _inlineSupplyCard(Map<String, dynamic> mod, List<Map<String, dynamic>> provinces) {
+    final count = _int(mod['count']);
+    final drill = _int(mod['drill']);
+    final cash = _int(mod['cash']);
+    final visible = _showAllProvinces ? provinces : provinces.take(10).toList();
+    return _card(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+      children: [
+        Row(
+          children: [
+            Text('供给', style: _s(14.5, LhColors.ink, w: FontWeight.w800)),
+            const SizedBox(width: 6),
+            _chip('$count人'),
+            const SizedBox(width: 6),
+            Flexible(
+              child: _chip('下钻$drill · 现金流$cash', fg: LhColors.mute, bg: const Color(0xFFF2F0F6)),
+            ),
+            const SizedBox(width: 6),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => _openModule(mod),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: _c(_kPermChip, role: DunesColorRole.surface),
+                  borderRadius: BorderRadius.circular(7),
+                ),
+                child: Text('板块入口 ›', style: _s(11.5, _kPermDeep, w: FontWeight.w600)),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final pr in visible)
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => _openProvince((pr['province'] ?? '').toString()),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: _c(const Color(0xFFFAF8FE), role: DunesColorRole.surface),
+                    border: Border.all(color: _c(const Color(0xFFE3DCF4), role: DunesColorRole.border)),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    '${_shortProvince((pr['province'] ?? '').toString())} ${_int(pr['count'])}人',
+                    style: _s(11.5, _kPermDeep, w: FontWeight.w600),
+                  ),
+                ),
+              ),
+            if (provinces.length > 10)
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => setState(() => _showAllProvinces = !_showAllProvinces),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: _c(const Color(0xFFF4F2F7), role: DunesColorRole.surface),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    _showAllProvinces ? '收起 ▴' : '全部 ${provinces.length} 省 ▾',
+                    style: _s(11.5, LhColors.mute, w: FontWeight.w600),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
   }
 
   /// 2026-12-16 · 新规则「一个开关管一件事」后多看到资金板块的人（以前开着却被账本规则挡住）。
@@ -546,21 +875,63 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
     ];
   }
 
-  Widget _avatar(String name, {bool dim = false}) => Container(
-    width: 34,
-    height: 34,
-    alignment: Alignment.center,
-    decoration: BoxDecoration(
-      color: _c(dim ? const Color(0xFFF4F2F7) : const Color(0xFFEEE8FB), role: DunesColorRole.surface),
-      shape: BoxShape.circle,
-    ),
-    child: Text(name.isEmpty ? '?' : name.characters.first,
-        style: _s(14, dim ? LhColors.mute2 : _kPermDeep, w: FontWeight.w700)),
-  );
+  Widget _avatar(String name, {int seed = 0, String? avatarUrl, double size = 34, bool dim = false}) {
+    final trimmed = name.trim();
+    final url = (avatarUrl ?? '').trim();
+    return Opacity(
+      opacity: dim ? 0.55 : 1,
+      child: ImUserAvatar(
+        initial: trimmed.isEmpty ? '?' : trimmed.characters.first,
+        seed: seed,
+        size: size,
+        avatarUrl: url.isEmpty ? null : url,
+        fallbackBackground: _c(dim ? const Color(0xFFF4F2F7) : const Color(0xFFEEE8FB), role: DunesColorRole.surface),
+        fallbackForeground: _c(dim ? LhColors.mute2 : _kPermDeep),
+      ),
+    );
+  }
+
+  Widget _avatarStack(List<Map<String, dynamic>> avatars) {
+    final shown = avatars.take(4).toList();
+    if (shown.isEmpty) return const SizedBox.shrink();
+    const double sz = 20;
+    const double step = 14;
+    final width = sz + (shown.length - 1) * step;
+    return SizedBox(
+      width: width,
+      height: sz,
+      child: Stack(
+        children: [
+          for (var i = 0; i < shown.length; i++)
+            Positioned(
+              left: i * step,
+              child: Container(
+                width: sz,
+                height: sz,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: _c(Colors.white, role: DunesColorRole.surface), width: 1.4),
+                ),
+                child: ClipOval(
+                  child: _avatar(
+                    (shown[i]['userName'] ?? '').toString(),
+                    seed: _int(shown[i]['userId']),
+                    avatarUrl: (shown[i]['avatarUrl'] ?? '').toString(),
+                    size: sz - 2.8,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 
   Widget _personRow(Map<String, dynamic> u) {
+    final uid = _int(u['userId']);
     final name = (u['userName'] ?? '').toString();
     final dept = (u['department'] ?? '').toString();
+    final avatarUrl = (u['avatarUrl'] ?? '').toString();
     final modules = _int(u['modules']);
     final meta = [
       '$modules 板块',
@@ -569,12 +940,12 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
     ].join(' · ');
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () => _openUser(_int(u['userId'])),
+      onTap: () => _openUser(uid),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 10),
         child: Row(
           children: [
-            _avatar(name, dim: modules == 0),
+            _avatar(name, seed: uid, avatarUrl: avatarUrl, dim: modules == 0),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -595,6 +966,29 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
                 ],
               ),
             ),
+            if (widget.onViewAs != null && uid > 0 && uid != widget.session.userId) ...[
+              const SizedBox(width: 6),
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => widget.onViewAs!(uid, name, avatarUrl: avatarUrl),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: _c(_kPermChip, role: DunesColorRole.surface),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.visibility_outlined, size: 13, color: _c(_kPermDeep)),
+                      const SizedBox(width: 3),
+                      Text('看他', style: _s(11, _kPermDeep, w: FontWeight.w700)),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(width: 2),
             _chevron(),
           ],
         ),
@@ -725,7 +1119,11 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
                 )
               else if (widget.onViewAs != null && u != null)
                 TextButton(
-                  onPressed: () => widget.onViewAs!(_int(u['userId']), (u['userName'] ?? '').toString()),
+                  onPressed: () => widget.onViewAs!(
+                    _int(u['userId']),
+                    (u['userName'] ?? '').toString(),
+                    avatarUrl: (u['avatarUrl'] ?? '').toString(),
+                  ),
                   style: TextButton.styleFrom(foregroundColor: _c(LhColors.purple), minimumSize: const Size(48, 40)),
                   child: const Text('看他的灯塔'),
                 )
@@ -762,7 +1160,9 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
   }
 
   Widget _userHead(Map<String, dynamic> u) {
+    final uid = _int(u['userId']);
     final name = (u['userName'] ?? '').toString();
+    final avatarUrl = (u['avatarUrl'] ?? '').toString();
     final on = _list(u['modules']).where((m) => m['on'] == true).length;
     final meta = '$on 板块 · ${_list(u['rules']).length} 规则 · ${_list(u['overrides']).length} 例外';
     return _card(
@@ -770,7 +1170,7 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
       children: [
         Row(
           children: [
-            _avatar(name),
+            _avatar(name, seed: uid, avatarUrl: avatarUrl, size: 42),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -987,64 +1387,264 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
       details.add(('主体明细', items.contains('assets_entity'), 'assets_entity'));
     }
     final muted = _c(const Color(0xFFA9A3B8));
+    final userProducts = key == 'product' && on ? _list(u['products']) : const <Map<String, dynamic>>[];
+    final userProvinces = key == 'supply' && on ? _list(u['provinces']) : const <Map<String, dynamic>>[];
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 9),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text((m['label'] ?? key).toString(), style: _s(14, on ? LhColors.ink : LhColors.mute2)),
-                    if (hasOv) ...[const SizedBox(width: 6), _chip('单独设置')],
-                  ],
-                ),
-                if (on && details.isNotEmpty) ...[
-                  const SizedBox(height: 5),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 4,
-                    children: [
-                      for (final d in details)
-                        Semantics(
-                          button: !_locked,
-                          toggled: d.$2,
-                          label: d.$1,
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: _locked ? null : () => _toggleDetail(u, m, d.$3!, !d.$2),
-                            child: Container(
-                              constraints: const BoxConstraints(minHeight: 28),
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: _c(d.$2 ? _kPermChip : const Color(0xFFF4F2F7), role: DunesColorRole.surface),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                '${d.$2 ? '✓' : '✕'} ${d.$1}',
-                                style: d.$2
-                                    ? _s(12, _kPermDeep, w: FontWeight.w600)
-                                    : _s(12, muted).copyWith(decoration: TextDecoration.lineThrough, decorationColor: muted),
+                    Row(
+                      children: [
+                        Text((m['label'] ?? key).toString(), style: _s(14, on ? LhColors.ink : LhColors.mute2, w: on ? FontWeight.w600 : FontWeight.w400)),
+                        if (hasOv) ...[const SizedBox(width: 6), _chip('单独设置')],
+                      ],
+                    ),
+                    if (on && details.isNotEmpty) ...[
+                      const SizedBox(height: 5),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          for (final d in details)
+                            Semantics(
+                              button: !_locked,
+                              toggled: d.$2,
+                              label: d.$1,
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: _locked ? null : () => _toggleDetail(u, m, d.$3!, !d.$2),
+                                child: Container(
+                                  constraints: const BoxConstraints(minHeight: 28),
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: _c(d.$2 ? _kPermChip : const Color(0xFFF4F2F7), role: DunesColorRole.surface),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    '${d.$2 ? '✓' : '✕'} ${d.$1}',
+                                    style: d.$2
+                                        ? _s(12, _kPermDeep, w: FontWeight.w600)
+                                        : _s(12, muted).copyWith(decoration: TextDecoration.lineThrough, decorationColor: muted),
+                                  ),
+                                ),
                               ),
                             ),
-                          ),
-                        ),
+                        ],
+                      ),
                     ],
-                  ),
-                ],
-              ],
-            ),
+                  ],
+                ),
+              ),
+              Switch.adaptive(
+                value: on,
+                activeTrackColor: _c(LhColors.purple),
+                onChanged: _locked ? null : (v) => _toggleModule(u, m, v),
+              ),
+            ],
           ),
-          Switch.adaptive(
-            value: on,
-            activeTrackColor: _c(LhColors.purple),
-            onChanged: _locked ? null : (v) => _toggleModule(u, m, v),
-          ),
+          if (userProducts.isNotEmpty) _userInlineProducts(u, userProducts),
+          if (userProvinces.isNotEmpty) _userInlineProvinces(u, userProvinces),
         ],
       ),
     );
+  }
+
+  /// 2026-12-16 · 人员页「产品板块」内直接展示具体产品三态开关（开 / 只藏 / 关）。
+  Widget _userInlineProducts(Map<String, dynamic> u, List<Map<String, dynamic>> allProds) {
+    final activeProds = allProds.where((p) => (p['state'] ?? 'off') != 'off').toList();
+    final shown = _showAllProdsOnPerson || activeProds.isEmpty ? allProds : activeProds;
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.fromLTRB(10, 4, 10, 4),
+      decoration: BoxDecoration(
+        color: _c(const Color(0xFFFAF9FC), role: DunesColorRole.surface),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: _c(const Color(0xFFECE8F4), role: DunesColorRole.border)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < shown.length; i++) ...[
+            if (i > 0) _divider(),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 7),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text((shown[i]['product'] ?? '').toString(),
+                            maxLines: 1, overflow: TextOverflow.ellipsis, style: _s(12.5, LhColors.ink, w: FontWeight.w600)),
+                        const SizedBox(height: 1),
+                        Text((shown[i]['tag'] ?? '').toString(),
+                            maxLines: 1, overflow: TextOverflow.ellipsis, style: _s(10.5, LhColors.mute2)),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  _triSwitch(
+                    (shown[i]['state'] ?? 'off').toString(),
+                    _locked ? null : (next) => _setUserProductState(u, shown[i], next),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          if (allProds.length > activeProds.length && activeProds.isNotEmpty) ...[
+            _divider(),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => setState(() => _showAllProdsOnPerson = !_showAllProdsOnPerson),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text(
+                  _showAllProdsOnPerson ? '收起未开放产品 ▴' : '展开全部 ${allProds.length} 个产品开关 ▾',
+                  textAlign: TextAlign.center,
+                  style: _s(11.5, _kPermDeep, w: FontWeight.w600),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _triSwitch(String current, ValueChanged<String>? onPick) {
+    Widget btn(String key, String label, Color activeBg) {
+      final active = current == key;
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onPick == null || active ? null : () => onPick(key),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+          decoration: BoxDecoration(
+            color: active ? activeBg : Colors.transparent,
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Text(
+            label,
+            style: _s(11, active ? Colors.white : LhColors.mute, w: FontWeight.w600),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: _c(const Color(0xFFF1EEF6), role: DunesColorRole.surface),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          btn('on', '开', const Color(0xFF1E7E52)),
+          const SizedBox(width: 2),
+          btn('hide', '只藏', const Color(0xFFD9822B)),
+          const SizedBox(width: 2),
+          btn('off', '关', const Color(0xFFC2492A)),
+        ],
+      ),
+    );
+  }
+
+  void _setUserProductState(Map<String, dynamic> u, Map<String, dynamic> prod, String target) {
+    final uid = _int(u['userId']);
+    final product = (prod['product'] ?? '').toString();
+    final baseOn = prod['baseOn'] == true;
+    final Map<String, dynamic> item;
+    if (target == 'on') {
+      item = baseOn
+          ? {'userId': uid, 'module': 'product', 'product': product, 'enabled': true, 'reset': true}
+          : {'userId': uid, 'module': 'product', 'product': product, 'enabled': true, 'validTo': '', 'reset': false};
+    } else if (target == 'hide') {
+      item = {
+        'userId': uid,
+        'module': 'product',
+        'product': product,
+        'enabled': false,
+        'validTo': '',
+        'reset': false,
+        'access': {'hide': true},
+      };
+    } else {
+      item = !baseOn
+          ? {'userId': uid, 'module': 'product', 'product': product, 'enabled': false, 'reset': true}
+          : {'userId': uid, 'module': 'product', 'product': product, 'enabled': false, 'validTo': '', 'reset': false};
+    }
+    unawaited(_save([item]));
+  }
+
+  /// 2026-12-16 · 人员页「供给板块」内直接展示省份胶囊开关。
+  Widget _userInlineProvinces(Map<String, dynamic> u, List<Map<String, dynamic>> allProvs) {
+    final onProvs = allProvs.where((p) => p['on'] == true).toList();
+    final shown = _showAllProvsOnPerson || onProvs.isEmpty ? allProvs : onProvs;
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Wrap(
+        spacing: 5,
+        runSpacing: 5,
+        children: [
+          for (final pr in shown)
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: _locked ? null : () => _toggleUserProvince(u, pr),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                decoration: BoxDecoration(
+                  color: _c(pr['on'] == true ? const Color(0xFFFAF8FE) : const Color(0xFFF4F2F7), role: DunesColorRole.surface),
+                  border: Border.all(
+                    color: pr['on'] == true
+                        ? _c(const Color(0xFFE3DCF4), role: DunesColorRole.border)
+                        : Colors.transparent,
+                  ),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  '${pr['on'] == true ? '✓ ' : '+ '}${_shortProvince((pr['province'] ?? '').toString())}',
+                  style: _s(11, pr['on'] == true ? _kPermDeep : LhColors.mute, w: pr['on'] == true ? FontWeight.w600 : FontWeight.w400),
+                ),
+              ),
+            ),
+          if (allProvs.length > onProvs.length && onProvs.isNotEmpty)
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => setState(() => _showAllProvsOnPerson = !_showAllProvsOnPerson),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                decoration: BoxDecoration(
+                  color: _c(const Color(0xFFF4F2F7), role: DunesColorRole.surface),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  _showAllProvsOnPerson ? '收起 ▴' : '+ 省份 ▾',
+                  style: _s(11, LhColors.mute, w: FontWeight.w600),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  void _toggleUserProvince(Map<String, dynamic> u, Map<String, dynamic> pr) {
+    final uid = _int(u['userId']);
+    final province = (pr['province'] ?? '').toString();
+    final nextOn = pr['on'] != true;
+    final baseOn = pr['baseOn'] == true;
+    final item = nextOn == baseOn
+        ? {'userId': uid, 'module': 'supply', 'province': province, 'enabled': nextOn, 'reset': true}
+        : {'userId': uid, 'module': 'supply', 'province': province, 'enabled': nextOn, 'validTo': '', 'reset': false};
+    unawaited(_save([item]));
   }
 
   void _toggleModule(Map<String, dynamic> u, Map<String, dynamic> m, bool on) {
@@ -1519,24 +2119,37 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
 
   Widget _viewLogRow(Map<String, dynamic> e) {
     final viewer = (e['viewerName'] ?? '').toString();
+    final viewerId = _int(e['viewerId']);
+    final viewerAv = (e['viewerAvatarUrl'] ?? '').toString();
     final target = (e['targetName'] ?? '').toString();
     final targetId = _int(e['targetId']);
+    final targetAv = (e['targetAvatarUrl'] ?? '').toString();
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: targetId > 0 ? () => _openUser(targetId) : null,
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 11),
+        padding: const EdgeInsets.symmetric(vertical: 10),
         child: Row(
           children: [
+            _avatar(viewer, seed: viewerId, avatarUrl: viewerAv, size: 30),
+            const SizedBox(width: 10),
             Expanded(
-              child: Text(
-                '${viewer.isEmpty ? '#${e['viewerId']}' : viewer} 看了 ${target.isEmpty ? '#$targetId' : target}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: _s(14, LhColors.ink),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${viewer.isEmpty ? '#$viewerId' : viewer} 看了 ${target.isEmpty ? '#$targetId' : target}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: _s(13.5, LhColors.ink, w: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 1),
+                  Text((e['at'] ?? '').toString(), style: _s(11.5, LhColors.mute2)),
+                ],
               ),
             ),
-            Text((e['at'] ?? '').toString(), style: _s(12, LhColors.mute2)),
+            const SizedBox(width: 8),
+            _avatar(target, seed: targetId, avatarUrl: targetAv, size: 24),
           ],
         ),
       ),
@@ -1878,8 +2491,17 @@ class _CopyPickerState extends State<_CopyPicker> {
                   itemCount: list.length,
                   itemBuilder: (ctx, i) {
                     final p = list[i];
+                    final name = '${p['userName'] ?? ''}';
+                    final uid = (p['userId'] as num?)?.toInt() ?? 0;
+                    final av = (p['avatarUrl'] ?? '').toString().trim();
                     return ListTile(
-                      title: Text('${p['userName'] ?? ''}'),
+                      leading: ImUserAvatar(
+                        initial: name.trim().isEmpty ? '?' : name.trim().characters.first,
+                        seed: uid,
+                        size: 32,
+                        avatarUrl: av.isEmpty ? null : av,
+                      ),
+                      title: Text(name),
                       subtitle: '${p['department'] ?? ''}'.isEmpty ? null : Text('${p['department']}'),
                       onTap: () => Navigator.of(ctx).pop(p),
                     );

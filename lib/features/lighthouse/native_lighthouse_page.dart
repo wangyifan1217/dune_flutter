@@ -65,6 +65,7 @@ import 'lighthouse_ops.dart';
 import 'lighthouse_perm_page.dart';
 import 'lighthouse_supply_name.dart';
 import 'lighthouse_view_as.dart';
+import 'lighthouse_view_as_sheet.dart';
 import 'lighthouse_zg.dart';
 import 'lighthouse_pixel_mark.dart';
 import 'lighthouse_topic.dart';
@@ -15152,7 +15153,8 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
   bool _permCanManage = false;
 
   /// 2026-12-16 · 能不能切换视角（授权管理人，或权限页里开了「可切换视角」）。
-  bool _permCanViewAs = false;
+  /// 初始取自 [lighthouseSelfCanViewAs]，切视角重建页面时不闪灭。
+  bool _permCanViewAs = lighthouseSelfCanViewAs.value;
   final LighthousePermBackController _permBack = LighthousePermBackController();
 
   /// 供给方卡片「阶梯」折叠条展开的卡片 key（tier::prefix::name::group）。
@@ -23786,6 +23788,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
         // 2026-10-26 · 方案 E：顶栏只剩一行 —— 左品牌，右「周期浮岛 + ⋯」。
         // 日周月季年收进浮岛，点开再选；缩放 / 刷新 / 声音收进 ⋯。
         if (onDark && ((_zgOpen && !_zgSubpage) || (_bizOpen && !_bizSubpage) || _opsOpen || _permOpen)) {
+          final showEyeOnSub = _permCanViewAs && !_permOpen && !_opsOpen;
           return _lhBand(
             shadow: true,
             padding: const EdgeInsets.fromLTRB(
@@ -23794,9 +23797,19 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
               8,
               10,
             ),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: _buildTitleSwitch(onDark: true),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: _buildTitleSwitch(onDark: true),
+                  ),
+                ),
+                if (showEyeOnSub) ...[
+                  const SizedBox(width: 8),
+                  _buildViewAsIsland(),
+                ],
+              ],
             ),
           );
         }
@@ -23838,7 +23851,11 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
                         constraints: BoxConstraints(
                           maxWidth: math.max(
                             0.0,
-                            c.maxWidth - lighthouseAppBarPaddingH - 8 - 10 - 108,
+                            c.maxWidth -
+                                lighthouseAppBarPaddingH -
+                                8 -
+                                10 -
+                                (_permCanViewAs && !_foldViewAsIntoMore(context) ? 152 : 108),
                           ),
                         ),
                         child: brand(showEn: c.maxWidth >= 640),
@@ -24368,7 +24385,8 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     // 顶栏把本组放在最右侧、宽度不限时，按内容宽度排，避免把空白顶到组后面。
     // 2026-10-30 · 财务也按日 / 周 / 月 / 季 / 年：和业务共用同一颗周期岛。
     final period = _hasAccess ? _buildGlowingPeriodIsland() : null;
-    // 2026-11-02 · 资管入口挪到标题（「灯塔  资管」同级切换），右上只留周期和更多。
+    final showViewAsEye = _permCanViewAs && !_foldViewAsIntoMore(context);
+    // 2026-11-02 · 资管入口挪到标题（「灯塔  资管」同级切换），右上留周期、视角浮岛和更多。
     return LayoutBuilder(
       builder: (context, constraints) {
         final bounded = constraints.maxWidth.isFinite;
@@ -24387,7 +24405,12 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
             else ...[
               if (period != null) period,
             ],
-            if (_hasAccess) const SizedBox(width: 8),
+            if (showViewAsEye) ...[
+              if (_hasAccess) const SizedBox(width: 8),
+              _buildViewAsIsland(),
+              const SizedBox(width: 8),
+            ] else if (_hasAccess)
+              const SizedBox(width: 8),
             _buildMoreIsland(),
           ],
         );
@@ -24932,14 +24955,76 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
   // ───── 灯塔 › 权限（2026-12-15）· 授权管理人 ────────────────────────────
 
   Future<void> _probePermAccess() async {
-    // 视角模式下不出「权限」（看的是别人的灯塔，只读）。
-    if (lighthouseViewAs.value != null) return;
-    final me = await _service.fetchPermMe();
-    if (!mounted || (me.canManage == _permCanManage && me.canViewAs == _permCanViewAs)) return;
+    // 2026-12-16 · 强制 asSelf 查本人权限：视角模式下仍保留顶部「眼睛 / 换人」入口，
+    // 但视角模式下把 canManage 置 false，隐藏「权限」页签（只读）。
+    final me = await _service.fetchPermMe(asSelf: true);
+    lighthouseSelfCanViewAs.value = me.canViewAs;
+    final inViewAs = lighthouseViewAs.value != null;
+    final nextCanManage = inViewAs ? false : me.canManage;
+    final nextCanViewAs = me.canViewAs;
+    if (!mounted || (nextCanManage == _permCanManage && nextCanViewAs == _permCanViewAs)) return;
     setState(() {
-      _permCanManage = me.canManage;
-      _permCanViewAs = me.canViewAs;
+      _permCanManage = nextCanManage;
+      _permCanViewAs = nextCanViewAs;
     });
+  }
+
+  /// 窄屏（< 430px）自动把顶栏「眼睛」浮岛折进右上角「···」菜单第一项，避免挤爆导航栏。
+  bool _foldViewAsIntoMore(BuildContext context) => MediaQuery.sizeOf(context).width < 430;
+
+  Future<void> _openViewAsPicker() async {
+    LighthouseFeedback.instance.play(LighthouseFeedbackKind.select);
+    await showLighthouseViewAsPicker(
+      context,
+      service: _service,
+      selfUserId: widget.session.userId,
+    );
+  }
+
+  /// 顶栏独立「眼睛」浮岛：与「···」同尺寸同玻璃材质，一键唤起切换视角抽屉。
+  Widget _buildViewAsIsland() {
+    final active = lighthouseViewAs.value != null;
+    return Semantics(
+      button: true,
+      label: active ? '切换视角（正在查看${lighthouseViewAs.value!.name}）' : '切换视角',
+      excludeSemantics: true,
+      child: Tooltip(
+        message: active ? '换人 / 退出视角' : '切换视角',
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => unawaited(_openViewAsPicker()),
+          child: Container(
+            width: _kIslandH,
+            height: _kIslandH,
+            decoration: dunesIslandDecoration(context, radius: _kIslandH / 2),
+            child: Stack(
+              clipBehavior: Clip.none,
+              alignment: Alignment.center,
+              children: [
+                Icon(
+                  Icons.visibility_outlined,
+                  size: 19,
+                  color: active ? const Color(0xFF5B3FB8) : _kIslandIcon,
+                ),
+                if (active)
+                  Positioned(
+                    top: 7,
+                    right: 7,
+                    child: Container(
+                      width: 6,
+                      height: 6,
+                      decoration: const BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: kDunesIslandPillGradient,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   /// 从权限页「看他的灯塔」进视角模式：外壳换 key 重建灯塔页。
@@ -24948,13 +25033,13 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     lighthouseEnterViewAs(userId, name);
   }
 
-  /// 视角模式顶部那条：正在看谁 · 只读 · 退出。
+  /// 视角模式顶部那条：正在看谁 · 只读 · 换人 · 退出。
   Widget _buildViewAsBanner() {
     final v = lighthouseViewAs.value;
     if (v == null) return const SizedBox.shrink();
     return Container(
       color: DunesColors.resolve(context, const Color(0xFF5A458F)),
-      padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
+      padding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
       child: Row(
         children: [
           const Icon(Icons.visibility_outlined, size: 16, color: Colors.white),
@@ -24967,12 +25052,26 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
               style: LhTypography.sans(context: context, size: 13, weight: FontWeight.w600, color: Colors.white),
             ),
           ),
+          if (_permCanViewAs) ...[
+            TextButton(
+              onPressed: () => unawaited(_openViewAsPicker()),
+              style: TextButton.styleFrom(
+                foregroundColor: Colors.white,
+                backgroundColor: Colors.white.withAlpha(38),
+                minimumSize: const Size(52, 32),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              ),
+              child: const Text('换人'),
+            ),
+            const SizedBox(width: 4),
+          ],
           TextButton(
             onPressed: () {
               LighthouseFeedback.instance.play(LighthouseFeedbackKind.navigate);
               lighthouseExitViewAs();
             },
-            style: TextButton.styleFrom(foregroundColor: Colors.white, minimumSize: const Size(56, 36)),
+            style: TextButton.styleFrom(foregroundColor: Colors.white, minimumSize: const Size(52, 32)),
             child: const Text('退出'),
           ),
         ],
@@ -26181,6 +26280,27 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (_permCanViewAs && _foldViewAsIntoMore(context)) ...[
+                row(
+                  icon: Icons.visibility_outlined,
+                  text: lighthouseViewAs.value != null
+                      ? '切换视角（${lighthouseViewAs.value!.name}）'
+                      : '切换视角',
+                  trailing: const Icon(
+                    Icons.chevron_right_rounded,
+                    size: 18,
+                    color: Color(0xFFB0A8CC),
+                  ),
+                  onTap: () {
+                    _closeIslandPopover(ctx);
+                    unawaited(_openViewAsPicker());
+                  },
+                ),
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                  child: Divider(height: 1, thickness: 0.5, color: Color(0x1F7B5CD8)),
+                ),
+              ],
               SizedBox(
                 height: 50,
                 child: Padding(
@@ -37596,6 +37716,9 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
   /// 「指标设置」里关掉的经营概览指标（这次打开灯塔有效；利润不能关）。
   final Set<String> _railHidden = {};
 
+  /// 2026-12-16 · 经营概览默认收起，点标题展开（这次打开灯塔有效）。
+  bool _railOpen = false;
+
   static const _kRailLabels = <String, String>{
     'sales': '销售额',
     'verifiedSales': '核销额',
@@ -37863,9 +37986,17 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     }
 
     final header = Padding(
-      padding: const EdgeInsets.only(bottom: 10),
+      padding: EdgeInsets.only(bottom: _railOpen ? 10 : 0),
       child: Row(
         children: [
+          Expanded(
+            child: _LhScrollSafeTap(
+              onTap: () {
+                LighthouseFeedback.instance.play(LighthouseFeedbackKind.select, sound: false);
+                setState(() => _railOpen = !_railOpen);
+              },
+              child: Row(
+                children: [
           // 四宫格小图标（右上那格实心紫）。
           Column(
             mainAxisSize: MainAxisSize.min,
@@ -37915,7 +38046,17 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
               style: LhTypography.sans(size: 11, color: mute, context: context),
             ),
           ),
+          Icon(
+            _railOpen ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+            size: 18,
+            color: mute,
+          ),
+                ],
+              ),
+            ),
+          ),
           const SizedBox(width: 8),
+          if (_railOpen)
           _LhScrollSafeTap(
             onTap: _openRailSettings,
             child: Container(
@@ -37966,6 +38107,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       mainAxisSize: MainAxisSize.min,
       children: [
         header,
+        if (_railOpen) ...[
         // 2026-11-23 · 手机上也三栏一行（用户定）。窄屏利润栏给宽一点（9:9:18），
         //   毛利率 / ROI 那两块的「↑0.7pp」才放得下。
         LayoutBuilder(
@@ -38011,6 +38153,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
           ),
         if (showOpCost && _opCostOpen) _buildOpCostPanel(),
         if (showOpInflow && _opInflowOpen) _buildOpCostPanel(inflow: true),
+        ],
       ],
     );
   }

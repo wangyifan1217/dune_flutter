@@ -90,11 +90,14 @@ class LighthouseService {
     );
   }
 
-  Map<String, String> get _headers => <String, String>{
+  Map<String, String> get _headers => _headersFor();
+
+  Map<String, String> _headersFor({bool asSelf = false}) => <String, String>{
     'Authorization': 'Bearer ${_session.token}',
     'Content-Type': 'application/json',
     // 2026-12-16 · 视角切换：按那个人的权限看灯塔（只读，lighthouse-go 校验谁能切）。
-    if (lighthouseViewAs.value != null)
+    // asSelf=true 用于查本人能不能切视角 / 视角模式里点「换人」拉人员名单。
+    if (!asSelf && lighthouseViewAs.value != null)
       kLighthouseViewAsHeader: '${lighthouseViewAs.value!.userId}',
   };
 
@@ -389,20 +392,21 @@ class LighthouseService {
   }
 
   /// {canManage, canViewAs}：能不能改权限、能不能切换视角。失败按都不能。
-  Future<({bool canManage, bool canViewAs})> fetchPermMe() async {
+  /// [asSelf] 为 true 时跳过 X-Lighthouse-View-As，查本人自己的权限（用于视角模式里保留「换人」入口）。
+  Future<({bool canManage, bool canViewAs})> fetchPermMe({bool asSelf = false}) async {
     try {
-      final data = await _getData('/lighthouse/perm/me', const {}, '权限入口检查失败');
+      final data = await _getData('/lighthouse/perm/me', const {}, '权限入口检查失败', asSelf: asSelf);
       return (canManage: data['canManage'] == true, canViewAs: data['canViewAs'] == true);
     } catch (_) {
       return (canManage: false, canViewAs: false);
     }
   }
 
-  /// 权限 01：板块总览 + 按人员名单 + 待过期（只给授权管理人）。
-  Future<Map<String, dynamic>> fetchPermOverview() {
+  /// 权限 01：板块总览 + 按人员名单 + 待过期（只给授权管理人 / 可切换视角的人）。
+  Future<Map<String, dynamic>> fetchPermOverview({bool asSelf = false}) {
     return _getData('/lighthouse/perm/overview', {
       '_t': DateTime.now().millisecondsSinceEpoch.toString(),
-    }, '权限总览加载失败');
+    }, '权限总览加载失败', asSelf: asSelf);
   }
 
   /// 权限 02：一个人的 1 入口 → 2 板块 → 3 规则 → 4 例外。
@@ -1135,9 +1139,13 @@ class LighthouseService {
   Future<Map<String, dynamic>> _getData(
     String path,
     Map<String, String> query,
-    String errorPrefix,
-  ) {
+    String errorPrefix, {
+    bool asSelf = false,
+  }) {
     final uri = _uri(path, query);
+    if (asSelf) {
+      return _fetchData(uri, errorPrefix, asSelf: true);
+    }
     final cacheBiz = _bizCachedPaths.contains(path);
     if (cacheBiz) {
       if (_bizCacheToken != _session.token) {
@@ -1173,10 +1181,14 @@ class LighthouseService {
     return future;
   }
 
-  Future<Map<String, dynamic>> _fetchData(Uri uri, String errorPrefix) async {
+  Future<Map<String, dynamic>> _fetchData(
+    Uri uri,
+    String errorPrefix, {
+    bool asSelf = false,
+  }) async {
     late final http.Response resp;
     try {
-      resp = await _client.get(uri, headers: _headers).timeout(requestTimeout);
+      resp = await _client.get(uri, headers: _headersFor(asSelf: asSelf)).timeout(requestTimeout);
     } on TimeoutException {
       throw Exception('$errorPrefix: 请求超时，请重试');
     }

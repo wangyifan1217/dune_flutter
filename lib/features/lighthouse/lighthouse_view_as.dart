@@ -23,13 +23,26 @@ class LhViewAs {
 /// 现在以谁的视角看灯塔；null = 自己。
 final ValueNotifier<LhViewAs?> lighthouseViewAs = ValueNotifier<LhViewAs?>(null);
 
+/// 本人是否有切换视角权限（视角模式下灯塔会按目标人重建，靠它保留顶部「眼睛 / 换人」与弹窗快捷眼）。
+final ValueNotifier<bool> lighthouseSelfCanViewAs = ValueNotifier<bool>(false);
+
+/// 本次会话最近查看过的人（最多保留 6 个，供灯塔「切换视角」抽屉快捷点击）。
+final List<LhViewAs> lighthouseRecentViewAs = <LhViewAs>[];
+
 /// 请求头：lighthouse-go 见 cmd/lighthouse-svc/view_as.go。
 const String kLighthouseViewAsHeader = 'X-Lighthouse-View-As';
 
 void lighthouseEnterViewAs(int userId, String name) {
   if (userId <= 0) return;
+  final trimmed = name.trim().isEmpty ? '用户$userId' : name.trim();
+  lighthouseRecentViewAs.removeWhere((e) => e.userId == userId);
+  lighthouseRecentViewAs.insert(0, LhViewAs(userId: userId, name: trimmed));
+  if (lighthouseRecentViewAs.length > 6) {
+    lighthouseRecentViewAs.removeRange(6, lighthouseRecentViewAs.length);
+  }
+  if (lighthouseViewAs.value?.userId == userId) return;
   _clearSharedCaches();
-  lighthouseViewAs.value = LhViewAs(userId: userId, name: name);
+  lighthouseViewAs.value = LhViewAs(userId: userId, name: trimmed);
 }
 
 void lighthouseExitViewAs() {

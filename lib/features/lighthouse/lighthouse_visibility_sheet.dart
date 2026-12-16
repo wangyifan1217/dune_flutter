@@ -9,6 +9,7 @@ import '../contacts/contact_member_picker_page.dart';
 import '../conversation/conversation_service.dart';
 import 'lighthouse_service.dart';
 import 'lighthouse_theme.dart';
+import 'lighthouse_view_as.dart';
 
 // ═════════════════════════════════════════════════════════════════════════════
 // 灯塔 · 谁能看到（2026-11-02 v3 · 按原型简化）
@@ -1170,6 +1171,49 @@ class _LhVisibilityDialogState extends State<_LhVisibilityDialog> {
     );
   }
 
+  /// 2026-12-16 · 「谁能看到」弹窗快捷看他：有视角权限时顺手一键切到对方视角核对。
+  Widget _viewAsQuickButton(BuildContext context, int id, String name) {
+    if (!lighthouseSelfCanViewAs.value || id <= 0 || id == widget.session.userId) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.only(right: 4),
+      child: Tooltip(
+        message: '以「$name」的视角查看',
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () {
+            Navigator.of(context).pop();
+            lighthouseEnterViewAs(id, name);
+          },
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+            decoration: BoxDecoration(
+              color: DunesColors.resolve(context, const Color(0xFFF3EEFF), role: DunesColorRole.surface),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.visibility_outlined, size: 14, color: DunesColors.resolve(context, _kVisDeep)),
+                const SizedBox(width: 3),
+                Text(
+                  '看他',
+                  style: LhTypography.sans(
+                    size: 11,
+                    weight: FontWeight.w600,
+                    color: DunesColors.resolve(context, _kVisDeep),
+                    context: context,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _nameText(BuildContext context, String name, bool on) => Text(
     name,
     maxLines: 1,
@@ -1254,6 +1298,7 @@ class _LhVisibilityDialogState extends State<_LhVisibilityDialog> {
               ],
             ),
           ),
+          _viewAsQuickButton(context, id, name),
           if (_canManage)
             _switch(
               on,
@@ -1315,6 +1360,7 @@ class _LhVisibilityDialogState extends State<_LhVisibilityDialog> {
               ),
             ),
           ),
+          _viewAsQuickButton(context, id, name),
           if (_canManage) _switch(on, saving, (v) => unawaited(_toggleModule(user, v))),
         ],
       ),

@@ -5502,6 +5502,18 @@ _SeriesRange _heroNiceRange(
 
 _SeriesRange _heroPaneRange(Iterable<_HeroTrendLine> pane) {
   final values = <double>[for (final l in pane) ...l.values];
+  // 2026-12-16 · 金额都不到 1 万（大数写出来是 0.00万 这种）时，纵轴至少拉开 1 万：
+  //   原来几十块的起落会被放大成满屏大波浪，看着像出事了（何家伟视角截图）。
+  if (values.isNotEmpty) {
+    final mn = values.reduce(math.min), mx = values.reduce(math.max);
+    const floor = 10000.0;
+    if (math.max(mx.abs(), mn.abs()) < floor && mx - mn < floor) {
+      final mid = (mn + mx) / 2;
+      values
+        ..add(mid - floor / 2)
+        ..add(mid + floor / 2);
+    }
+  }
   var r = _heroNiceRange(values, headSteps: 0.2, footSteps: 0.15);
   if (lighthouseHeroPaneSnapsToZero(min: r.min, max: r.max)) {
     r = _SeriesRange(0, r.max);
@@ -15989,8 +16001,9 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       totalsOverride == null &&
       !_inTopic &&
       widget.sharedCard == null &&
-      const {'product', 'supply', 'channel'}.contains(_tab) &&
-      _intraday?.restricted != true;
+      const {'product', 'supply', 'channel'}.contains(_tab);
+  // 2026-12-16 · 受限账号（只看部分数据）也用这张卡：大数、近7天是他自己的数，
+  //   分时快照只有全公司合计，和筛分类一样收起分时、不出异动（见 estimateOnly）。
 
   /// 底下七格点了哪个指标（核销额 / 销售额 / 收入 / GMV / 成本合计 / ROI…），卡就换成哪个；
   /// 人数、分数不是能按天累加的数，退回原来的布局。
@@ -16350,7 +16363,8 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     final movers = lhMoversForDisplay(_movers);
     // 交给外面的 [_profitSplitHost]：它在画这张卡之后执行（卡是它的参数）。
     // 详情页 / 筛了分类：分时快照 / 今日异动都是全公司口径，直接收起分时、不出异动。
-    final estimateOnly = _detailKey != null || _heroFilterActive;
+    final estimateOnly =
+        _detailKey != null || _heroFilterActive || _intraday?.restricted == true;
     if (!estimateOnly && selected == 0 && todayCacheExpired && !_intradayLoading.contains(todayKey)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(_ensureIntraday(0));
@@ -16459,7 +16473,8 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
         isRate: isRate,
       );
       // 详情页 / 筛了分类：分时快照是全公司口径，不带（同 _buildIntradayHero 的 estimateOnly）。
-      final estimateOnly = _detailKey != null || _heroFilterActive;
+      final estimateOnly =
+        _detailKey != null || _heroFilterActive || _intraday?.restricted == true;
       final date = _intradayDateKey(_periodOffset);
       final data = estimateOnly ? null : _intradayByDate[date];
       return {

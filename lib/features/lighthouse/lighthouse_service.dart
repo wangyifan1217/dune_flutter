@@ -547,6 +547,18 @@ class LighthouseService {
     );
   }
 
+  /// 按「绩效产品负责人」表更新数据规则（只动表里的人）。[dryRun] 先预览。
+  /// 返回每人 {userName, found, before, after, error}。
+  Future<List<Map<String, dynamic>>> syncPermSheet(List<int> xlsx, {bool dryRun = true}) async {
+    final data = await _permSend('POST', '/lighthouse/perm/sheet-sync', body: {
+      'file': base64Encode(xlsx),
+      'dryRun': dryRun,
+    });
+    final list = data is Map ? data['users'] : null;
+    if (list is! List) return const [];
+    return [for (final e in list) if (e is Map) Map<String, dynamic>.from(e)];
+  }
+
   /// 视角查看记录（谁看了谁的灯塔）。[targetId] 给了只看「谁看过这个人」。
   Future<List<Map<String, dynamic>>> fetchViewAsLog({int? targetId}) async {
     final data = await _permSend('GET', '/lighthouse/perm/view-as-log', query: {

@@ -81,6 +81,7 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
   String? _userError;
   Map<String, dynamic>? _user;
   bool _showOffModules = false;
+  bool _showDisabledRules = false;
   bool _saving = false;
   // 管理人看到的规则（带 id，能改）；拉不到时退回只读列表。
   List<Map<String, dynamic>>? _adminRules;
@@ -158,6 +159,7 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
       _userError = null;
       _adminRules = null;
       _showOffModules = false;
+      _showDisabledRules = false;
     });
     await _loadUser();
   }
@@ -355,7 +357,7 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
   // ───────────────────────────── 按板块 ─────────────────────────────
 
   List<Widget> _boardList() {
-    final expiring = _list(_overview['expiring']).length;
+    final expiring = _list(_overview['expiring']).length + _list(_overview['rulesEnding']).length;
     Widget stat(String label, int v, {Color? color, VoidCallback? onTap}) => Expanded(
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -410,7 +412,7 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
         ),
       Padding(
         padding: const EdgeInsets.only(top: 2, left: 4, right: 4),
-        child: Text('点一个板块：看谁能进、直接开关。数据规则在管理后台改。', style: _s(11, LhColors.mute2)),
+        child: Text('点一个板块：看谁能进、直接开关；按人员页可改规则或按负责人表导入。', style: _s(11, LhColors.mute2)),
       ),
     ];
   }
@@ -1373,45 +1375,91 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
     }
     if (!mounted) return;
     setState(() => _saving = false);
-    final ok = preview.where((u) => u['found'] == true && (u['error'] ?? '').toString().isEmpty).length;
+    final validNames = [
+      for (final u in preview)
+        if (u['found'] == true && (u['error'] ?? '').toString().isEmpty) (u['userName'] ?? '').toString(),
+    ];
+    final selected = Set<String>.from(validNames);
     final go = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('更新 $ok 人的规则？'),
-        content: SizedBox(
-          width: 360,
-          child: ListView(
-            shrinkWrap: true,
-            children: [
-              Text('只换表里这些人的规则，其他人不动。原规则停用保留。', style: _s(12, LhColors.mute2)),
-              const SizedBox(height: 8),
-              for (final u in preview)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Row(
-                    children: [
-                      Expanded(child: Text('${u['userName'] ?? ''}', style: _s(14, LhColors.ink))),
-                      Text(
-                        (u['error'] ?? '').toString().isNotEmpty
-                            ? u['error'].toString()
-                            : '${_int(u['before'])} → ${_int(u['after'])} 条',
-                        style: _s(12, (u['error'] ?? '').toString().isNotEmpty ? _kPermOff : LhColors.mute2),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: Text('更新 ${selected.length} 人的规则？'),
+          content: SizedBox(
+            width: 360,
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                Text('只更新勾选的人，其他人不动；原规则停用保留。', style: _s(12, LhColors.mute2)),
+                const SizedBox(height: 8),
+                for (final u in preview)
+                  Builder(builder: (_) {
+                    final name = (u['userName'] ?? '').toString();
+                    final err = (u['error'] ?? '').toString();
+                    final okRow = u['found'] == true && err.isEmpty;
+                    final checked = okRow && selected.contains(name);
+                    return InkWell(
+                      onTap: !okRow
+                          ? null
+                          : () => setLocal(() {
+                                if (checked) {
+                                  selected.remove(name);
+                                } else {
+                                  selected.add(name);
+                                }
+                              }),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          children: [
+                            SizedBox(
+                              width: 28,
+                              height: 28,
+                              child: Checkbox(
+                                value: checked,
+                                onChanged: !okRow
+                                    ? null
+                                    : (v) => setLocal(() {
+                                          if (v == true) {
+                                            selected.add(name);
+                                          } else {
+                                            selected.remove(name);
+                                          }
+                                        }),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Expanded(
+                              child: Text(
+                                name,
+                                style: _s(14, checked ? LhColors.ink : LhColors.mute2),
+                              ),
+                            ),
+                            Text(
+                              err.isNotEmpty ? err : '${_int(u['before'])} → ${_int(u['after'])} 条',
+                              style: _s(12, err.isNotEmpty ? _kPermOff : LhColors.mute2),
+                            ),
+                          ],
+                        ),
                       ),
-                    ],
-                  ),
-                ),
-            ],
+                    );
+                  }),
+              ],
+            ),
           ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
+            TextButton(
+              onPressed: selected.isEmpty ? null : () => Navigator.of(ctx).pop(true),
+              child: Text('更新 (${selected.length})'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
-          TextButton(onPressed: ok == 0 ? null : () => Navigator.of(ctx).pop(true), child: const Text('更新')),
-        ],
       ),
     );
-    if (go != true || !mounted) return;
+    if (go != true || selected.isEmpty || !mounted) return;
     await _ruleAction(() async {
-      final res = await widget.service.syncPermSheet(bytes, dryRun: false);
+      final res = await widget.service.syncPermSheet(bytes, dryRun: false, onlyUsers: selected.toList());
       final done = res.where((u) => (u['error'] ?? '').toString().isEmpty).length;
       if (mounted) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('已更新 $done 人的规则')));
@@ -1498,6 +1546,7 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
   // ───────────────────────────── 3 规则（可改） ─────────────────────────────
 
   static const _ruleFields = <(String, String)>[
+    ('productGroup', '板块/类型'),
     ('productName', '产品'),
     ('productL3', '三级'),
     ('province', '省份'),
@@ -1513,50 +1562,51 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
     return parts.isEmpty ? '全部' : parts.join(' · ');
   }
 
+  Widget _adminRuleRow(Map<String, dynamic> u, Map<String, dynamic> r, String today) => GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    onTap: _locked ? null : () => _editRule(u, r),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(_ruleLabel(r),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: _s(14, _ruleActive(r, today) ? LhColors.ink : LhColors.mute2)),
+          ),
+          if (r['kpiTask'] == true) ...[const SizedBox(width: 6), _chip('绩效任务', fg: _kPermKpi, bg: _kPermKpiSoft)],
+          const SizedBox(width: 8),
+          Text(
+            r['enabled'] != true
+                ? '已停用'
+                : !_ruleActive(r, today)
+                    ? '未生效'
+                    : ((r['validTo'] ?? '').toString().isEmpty ? '永久' : '至 ${_md(r['validTo'].toString())}'),
+            style: _s(12, LhColors.mute2),
+          ),
+          _chevron(),
+        ],
+      ),
+    ),
+  );
+
   Widget _layerRulesEdit(Map<String, dynamic> u, List<Map<String, dynamic>> rules) {
     final today = DateTime.now().toIso8601String().substring(0, 10);
+    final activeRules = rules.where((r) => r['enabled'] == true).toList();
+    final disabledRules = rules.where((r) => r['enabled'] != true).toList();
     return _card(
       padding: const EdgeInsets.fromLTRB(14, 0, 14, 4),
       children: [
         _layerHead(3, '规则', '板块里能看哪些数据'),
-        if (rules.isEmpty) ...[
+        if (activeRules.isEmpty) ...[
           _divider(),
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Text(u['viewAll'] == true ? '看全部数据，不需要规则' : '没有规则：有板块入口的话按全量看', style: _s(13, LhColors.mute2)),
+            child: Text(u['viewAll'] == true ? '看全部数据，不需要规则' : '没有启用中的规则：有板块入口的话按全量看', style: _s(13, LhColors.mute2)),
           ),
         ],
-        for (final r in rules) ...[
-          _divider(),
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: _locked ? null : () => _editRule(u, r),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 10),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(_ruleLabel(r),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: _s(14, _ruleActive(r, today) ? LhColors.ink : LhColors.mute2)),
-                  ),
-                  if (r['kpiTask'] == true) ...[const SizedBox(width: 6), _chip('绩效任务', fg: _kPermKpi, bg: _kPermKpiSoft)],
-                  const SizedBox(width: 8),
-                  Text(
-                    r['enabled'] != true
-                        ? '已停用'
-                        : !_ruleActive(r, today)
-                            ? '未生效'
-                            : ((r['validTo'] ?? '').toString().isEmpty ? '永久' : '至 ${_md(r['validTo'].toString())}'),
-                    style: _s(12, LhColors.mute2),
-                  ),
-                  _chevron(),
-                ],
-              ),
-            ),
-          ),
-        ],
+        for (final r in activeRules) ...[_divider(), _adminRuleRow(u, r, today)],
         // 2026-12-16 · 他的绩效任务也算数据规则（绩效那边维护，这里只读）。
         for (final r in _list(u['rules']).where((r) => r['source'] == 'kpi')) ...[
           _divider(),
@@ -1575,6 +1625,23 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
               ],
             ),
           ),
+        ],
+        if (disabledRules.isNotEmpty) ...[
+          _divider(),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => setState(() => _showDisabledRules = !_showDisabledRules),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Text(
+                _showDisabledRules ? '收起已停用的规则 ▴' : '还有 ${disabledRules.length} 条已停用规则 ▾',
+                textAlign: TextAlign.center,
+                style: _s(12, LhColors.mute2),
+              ),
+            ),
+          ),
+          if (_showDisabledRules)
+            for (final r in disabledRules) ...[_divider(), _adminRuleRow(u, r, today)],
         ],
         _divider(),
         TextButton.icon(
@@ -1599,6 +1666,7 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
   Future<void> _editRule(Map<String, dynamic> u, Map<String, dynamic>? r) async {
     final ctrls = {
       for (final f in _ruleFields) f.$1: TextEditingController(text: (r?[f.$1] ?? '').toString()),
+      'validFrom': TextEditingController(text: (r?['validFrom'] ?? '').toString()),
       'validTo': TextEditingController(text: (r?['validTo'] ?? '').toString()),
     };
     var kpi = r?['kpiTask'] == true;
@@ -1617,6 +1685,11 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
                     controller: ctrls[f.$1],
                     decoration: InputDecoration(labelText: f.$2, hintText: '不填 = 不限', isDense: true),
                   ),
+                TextField(
+                  controller: ctrls['validFrom'],
+                  keyboardType: TextInputType.datetime,
+                  decoration: const InputDecoration(labelText: '开始日期', hintText: 'YYYY-MM-DD，不填 = 不限', isDense: true),
+                ),
                 TextField(
                   controller: ctrls['validTo'],
                   keyboardType: TextInputType.datetime,
@@ -1675,12 +1748,11 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
     }
     final body = <String, dynamic>{
       'userId': _int(u['userId']),
-      // 没在表单里的坐标（产品组 / 供给组）原样带回去，免得改一下就丢了。
-      'productGroup': (r?['productGroup'] ?? '').toString(),
+      // 没在表单里的坐标（供给组 / 备注）原样带回去，免得改一下就丢了。
       'supplyGroup': (r?['supplyGroup'] ?? '').toString(),
-      'validFrom': (r?['validFrom'] ?? '').toString(),
       'note': (r?['note'] ?? '').toString(),
       for (final f in _ruleFields) f.$1: values[f.$1] ?? '',
+      'validFrom': values['validFrom'] ?? '',
       'validTo': values['validTo'] ?? '',
       'kpiTask': kpi,
       'enabled': enabled,

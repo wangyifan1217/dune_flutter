@@ -547,12 +547,17 @@ class LighthouseService {
     );
   }
 
-  /// 按「绩效产品负责人」表更新数据规则（只动表里的人）。[dryRun] 先预览。
+  /// 按「绩效产品负责人」表更新数据规则（只动表里的人）。[dryRun] 先预览；[onlyUsers] 指定只更新勾选的姓名。
   /// 返回每人 {userName, found, before, after, error}。
-  Future<List<Map<String, dynamic>>> syncPermSheet(List<int> xlsx, {bool dryRun = true}) async {
+  Future<List<Map<String, dynamic>>> syncPermSheet(
+    List<int> xlsx, {
+    bool dryRun = true,
+    List<String>? onlyUsers,
+  }) async {
     final data = await _permSend('POST', '/lighthouse/perm/sheet-sync', body: {
       'file': base64Encode(xlsx),
       'dryRun': dryRun,
+      if (onlyUsers != null && onlyUsers.isNotEmpty) 'onlyUsers': onlyUsers,
     });
     final list = data is Map ? data['users'] : null;
     if (list is! List) return const [];

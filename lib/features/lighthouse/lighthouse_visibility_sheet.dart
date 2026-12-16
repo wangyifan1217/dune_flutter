@@ -1384,12 +1384,12 @@ class _LhVisibilityDialogState extends State<_LhVisibilityDialog> {
             label,
             style: LhTypography.sans(
               size: 12,
-              color: DunesColors.resolve(context, viewAll ? LhColors.mute2 : LhColors.ink),
+              color: DunesColors.resolve(context, LhColors.ink),
               context: context,
             ),
           ),
         ),
-        _switch(value, false, viewAll || saving ? null : onChanged, scale: 0.85),
+        _switch(value, false, saving ? null : onChanged, scale: 0.85),
       ],
     );
     final subs = <Widget>[
@@ -1435,7 +1435,7 @@ class _LhVisibilityDialogState extends State<_LhVisibilityDialog> {
                 if (viewAll)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 4),
-                    child: _smallText(context, '此人有全部数据权限，细项不受限制；可以整块关掉。'),
+                    child: _smallText(context, '此人有全部数据权限，可单独关闭上方细项或整块关掉。'),
                   ),
                 Container(
                   height: 0.6,

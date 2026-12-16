@@ -29143,7 +29143,9 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
 
   String get _heroHistoryRequestKeyNow {
     final keys = _heroBaseSeriesKeys;
-    return '$_period|$_periodOffset|$_tab|$_groupFilter|${keys.isEmpty ? '' : keys.first}';
+    final effectiveUid = lighthouseViewAs.value?.userId ?? widget.session.userId;
+    final topic = _service.topic.trim();
+    return 'u=$effectiveUid|g=$lighthouseViewAsGeneration|t=$topic|$_period|$_periodOffset|$_tab|$_groupFilter|${keys.isEmpty ? '' : keys.first}';
   }
 
   LighthouseHeroHistory? get _activeHeroHistory {
@@ -29170,6 +29172,8 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
 
   static final Map<String, LighthouseHeroHistory> _heroHistoryMemo =
       <String, LighthouseHeroHistory>{};
+  static bool _heroHistoryMemoClearerRegistered = false;
+  static void _clearHeroHistoryMemo() => _heroHistoryMemo.clear();
   static const int _kHeroHistoryMemoMax = 6;
   bool _heroWarmScheduled = false;
 
@@ -29211,6 +29215,10 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
 
   void _rememberHeroHistory(LighthouseHeroHistory h) {
     if (h.length == 0) return;
+    if (!_heroHistoryMemoClearerRegistered) {
+      _heroHistoryMemoClearerRegistered = true;
+      lighthouseRegisterViewAsCacheClearer(_clearHeroHistoryMemo);
+    }
     _heroHistoryMemo.remove(h.requestKey);
     _heroHistoryMemo[h.requestKey] = h.copyWith(loading: false);
     while (_heroHistoryMemo.length > _kHeroHistoryMemoMax) {

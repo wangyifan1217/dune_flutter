@@ -58,8 +58,21 @@ void lighthouseExitViewAs() {
   lighthouseViewAs.value = null;
 }
 
+/// 每次切换 / 退出视角递增，避免跨人或改完权限再切回时命中旧的静态曲线缓存。
+int lighthouseViewAsGeneration = 0;
+
+final Set<VoidCallback> _viewAsCacheClearers = <VoidCallback>{};
+
+void lighthouseRegisterViewAsCacheClearer(VoidCallback clearer) {
+  _viewAsCacheClearers.add(clearer);
+}
+
 void _clearSharedCaches() {
+  lighthouseViewAsGeneration++;
   LighthouseAssetTrendLoader.clearCache();
   lighthouseBizClearCache();
   LhVisibilityCounts.instance.invalidateAll();
+  for (final clearer in _viewAsCacheClearers) {
+    clearer();
+  }
 }

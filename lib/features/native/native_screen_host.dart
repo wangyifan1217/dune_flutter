@@ -159,6 +159,7 @@ import '../workbench/native_avatar_sheet.dart';
 import '../workbench/native_my_workbench_pages.dart';
 import '../workbench/workbench_badge_notifier.dart';
 import '../lighthouse/native_lighthouse_page.dart';
+import '../lighthouse/lighthouse_view_as.dart';
 import '../lighthouse/platform_tree.dart';
 import '../meeting/meeting_list_cache.dart';
 import '../meeting/meeting_abandoned_recovery.dart';
@@ -6296,13 +6297,17 @@ class _NativeScreenHostState extends State<NativeScreenHost>
                 offstage: true,
                 child: TickerMode(
                   enabled: false,
-                  child: NativeLighthousePage(
-                    key: const ValueKey<String>('lighthouse-keep-alive'),
-                    session: widget.session,
-                    navigation: widget.navigation,
-                    commUnread: _commUnread,
-                    workbenchBadge: _workbenchBadge,
-                    active: false,
+                  // 2026-12-16 · 视角切换：换人就换 key，灯塔页整页重建（缓存不串人）。
+                  child: ValueListenableBuilder<LhViewAs?>(
+                    valueListenable: lighthouseViewAs,
+                    builder: (context, viewAs, _) => NativeLighthousePage(
+                      key: ValueKey<String>('lighthouse-keep-alive|${viewAs?.userId ?? 0}'),
+                      session: widget.session,
+                      navigation: widget.navigation,
+                      commUnread: _commUnread,
+                      workbenchBadge: _workbenchBadge,
+                      active: false,
+                    ),
                   ),
                 ),
               ),
@@ -6500,13 +6505,16 @@ class _NativeScreenHostState extends State<NativeScreenHost>
               offstage: !isLighthouse,
               child: TickerMode(
                 enabled: isLighthouse,
-                child: NativeLighthousePage(
-                  key: const ValueKey<String>('lighthouse-keep-alive'),
-                  session: widget.session,
-                  navigation: widget.navigation,
-                  commUnread: _commUnread,
-                  workbenchBadge: _workbenchBadge,
-                  active: isLighthouse,
+                child: ValueListenableBuilder<LhViewAs?>(
+                  valueListenable: lighthouseViewAs,
+                  builder: (context, viewAs, _) => NativeLighthousePage(
+                    key: ValueKey<String>('lighthouse-keep-alive|${viewAs?.userId ?? 0}'),
+                    session: widget.session,
+                    navigation: widget.navigation,
+                    commUnread: _commUnread,
+                    workbenchBadge: _workbenchBadge,
+                    active: isLighthouse,
+                  ),
                 ),
               ),
             ),

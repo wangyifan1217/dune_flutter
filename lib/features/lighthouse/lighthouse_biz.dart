@@ -3218,6 +3218,9 @@ const _kRingKeys = ['', 'connected', 'usable', _kChainThrough];
 
 /// 上一次拿到的业务总览：切走再回来时先用它画，同时后台刷新。
 Map<String, dynamic>? _bizOverviewCache;
+
+/// 2026-12-16 · 切换 / 退出视角时清掉（不分人）。
+void lighthouseBizClearCache() => _bizOverviewCache = null;
 String _chainLabel(String key) => switch (key) {
   '' => '全部',
   'connected' => '已连接供给产品',

@@ -749,6 +749,12 @@ class LighthouseAssetTrendLoader extends StatefulWidget {
   static final Map<String, Future<LighthouseAssetTrend>> _pending =
       <String, Future<LighthouseAssetTrend>>{};
 
+  /// 2026-12-16 · 切换 / 退出视角时清掉（缓存不分人）。
+  static void clearCache() {
+    _cache.clear();
+    _pending.clear();
+  }
+
   static String _cacheKey(String scope, String period, [int? count]) =>
       count == null ? '$scope|$period' : '$scope|$period|$count';
 

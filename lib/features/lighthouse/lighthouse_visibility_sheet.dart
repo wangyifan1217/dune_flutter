@@ -15,7 +15,7 @@ import 'lighthouse_theme.dart';
 //
 //   哪里点开就只管哪里：
 //   · 行（或资管主体）上的「👥 N」：只管这一行。一人一个开关，名字旁一个词说明状态：
-//       规则内 / 单独放行 / 已关闭 / 规则外 / 板块未开（开关置灰）。
+//       规则内 / 单独放行 / 已关闭 / 规则外 / 板块未开（打开这一行会顺带开板块，2026-12-16）。
 //       关掉规则内的人 = 单独关闭；再打开 = 回到规则内。打开规则外的人 = 单独放行（可设期限）。
 //   · 汇总卡上的「👥 N」：只管整个板块。开关 = 能进入板块；点人名展开板块细项和期限。
 //   · 数据范围（按规则 / 只看放行行 / 全部数据）不在这里，留在管理后台和数据规则一起配。
@@ -232,6 +232,14 @@ class LhVisibilityCounts extends ChangeNotifier {
   }
 
   /// 权限改过后：这个板块的人数全部重算。
+  /// 2026-12-16 · 切换 / 退出视角时整批清掉（人数按看的人算）。
+  void invalidateAll() {
+    _counts.clear();
+    _pending.clear();
+    _failed.clear();
+    notifyListeners();
+  }
+
   void invalidate(String module) {
     bool hit(String k) => k.startsWith('$module|');
     _counts.removeWhere((k, _) => hit(k));
@@ -588,6 +596,11 @@ class _LhVisibilityDialogState extends State<_LhVisibilityDialog> {
   Future<void> _toggleRow(Map<String, dynamic> user, bool on) async {
     final id = _id(user);
     if (id <= 0 || _saving.contains(id)) return;
+    // 2026-12-16 · 板块还没开的人也能直接放行这一行：顺带打开板块（见 _grantRowWithModule）。
+    if (on && user['noEntry'] == true) {
+      await _grantRowWithModule(user);
+      return;
+    }
     final kpi = _kpiTasks(user);
     if (!on && kpi.isNotEmpty) {
       if (!await _confirmKpiOff(user, kpi) || !mounted) return;
@@ -597,10 +610,79 @@ class _LhVisibilityDialogState extends State<_LhVisibilityDialog> {
     final Map<String, dynamic> item;
     if (ov != null && ((on && base.isNotEmpty) || (!on && base.isEmpty))) {
       item = _item(id, enabled: true, reset: true);
+    } else if (!on && _productOnlyRow) {
+      // 2026-12-16 · 关一个产品：二选一「只藏」（数照算，名字合成「其他（未开放）」）/「完全排除」。
+      final hide = await _askHideOrExclude(user);
+      if (hide == null || !mounted) return;
+      item = _item(id, enabled: false, access: hide ? {'hide': true} : null);
     } else {
       item = _item(id, enabled: on);
     }
     await _submit([item], busy: {id});
+  }
+
+  /// 只写了产品（没写三级 / 省份 / 主体）的账本行：能选「只藏」。
+  bool get _productOnlyRow =>
+      widget.ledger &&
+      (widget.product ?? '').trim().isNotEmpty &&
+      (widget.productL3 ?? '').trim().isEmpty &&
+      (widget.province ?? '').trim().isEmpty &&
+      (widget.entity ?? '').trim().isEmpty &&
+      (widget.channelGroup ?? '').trim().isEmpty &&
+      (widget.channelName ?? '').trim().isEmpty;
+
+  /// true = 只藏，false = 完全排除，null = 取消。
+  Future<bool?> _askHideOrExclude(Map<String, dynamic> user) {
+    final name = (user['userName'] ?? '他').toString();
+    final product = (widget.product ?? '').trim();
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('不给$name看「$product」'),
+        content: const Text('只藏：合计照算，这个产品显示成「其他（未开放）」，点不进去。\n完全排除：这个产品的数从他看到的合计里扣掉。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('取消')),
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('完全排除')),
+          TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('只藏')),
+        ],
+      ),
+    );
+  }
+
+  /// 放行一行 + 打开板块。账本板块：他没有数据规则、别的账本板块也看不到时，顺带设成「只看放行的行」，
+  /// 免得因为开了板块就把整块都看到；有规则就按规则 + 这一行；别处能看全量的，提醒他这块也会看全部。
+  Future<void> _grantRowWithModule(Map<String, dynamic> user) async {
+    final id = _id(user);
+    final name = (user['userName'] ?? '他').toString();
+    final moduleName = _moduleLabel(widget.module);
+    final hasRules = user['hasRules'] == true;
+    final elsewhere = user['ledgerElsewhere'] == true;
+    final rowsOnly = widget.ledger && !hasRules && !elsewhere && user['dataScopeOverride'] == null;
+    final message = !widget.ledger
+        ? '$name还没开「$moduleName」。放行$_rowName会同时打开「$moduleName」。'
+        : rowsOnly
+        ? '$name还没开「$moduleName」板块。会同时打开板块，并设成「只看放行的行」，他只看得到这一行。'
+        : hasRules
+        ? '$name还没开「$moduleName」板块。会同时打开板块；除了这一行，他还能按自己的数据规则看到板块里的其他行。'
+        : '$name还没开「$moduleName」板块。他在别的板块能看全部，打开后「$moduleName」他也能看全部，不只这一行。';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('放行并打开「$moduleName」？'),
+        content: Text(message),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
+          TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('放行')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await _submit([
+      _item(id, enabled: true),
+      _item(id, rowLevel: false, enabled: true,
+          access: _accessOf(user, drill: true, cash: true, total: true, entity: true)),
+      if (rowsOnly) _item(id, module: '*', rowLevel: false, enabled: true, access: {'dataScope': 'rows'}),
+    ], busy: {id}, grantEntry: true);
   }
 
   Future<void> _setRowTerm(Map<String, dynamic> user) async {
@@ -635,7 +717,8 @@ class _LhVisibilityDialogState extends State<_LhVisibilityDialog> {
     final base = user['baseSource']?.toString() ?? '';
     final ov = _moduleOv(user);
     final Map<String, dynamic> item;
-    if (on && base.isNotEmpty && ov != null && ov['enabled'] != true) {
+    // 2026-12-16 · 单独调过细项的，重新打开时保留细项（不再 reset 回原授予）。
+    if (on && base.isNotEmpty && ov != null && ov['enabled'] != true && ov['access'] == null) {
       item = _item(id, rowLevel: false, enabled: true, reset: true);
     } else {
       item = _item(
@@ -651,7 +734,7 @@ class _LhVisibilityDialogState extends State<_LhVisibilityDialog> {
       );
     }
     if (!on && _expanded == id) _expanded = null;
-    await _submit([item], busy: {id});
+    await _submit([item], busy: {id}, grantEntry: on);  // 开板块顺带开灯塔入口
   }
 
   Future<void> _setModuleAccess(Map<String, dynamic> user, Map<String, dynamic> access) async {
@@ -769,13 +852,13 @@ class _LhVisibilityDialogState extends State<_LhVisibilityDialog> {
       return '开关即时生效。「绩效任务」= 这一行是他的考核任务；「仅看数」= 规则只开了看数。'
           '关掉为单独关闭（只停看数，绩效照常考核），再打开恢复。'
           '没权限的人收在最下面「未开通」里，点开可以再打开。'
-          '「板块未开」的人需先在汇总的「👥」里开通板块。';
+          '「板块未开」的人直接打开这一行，会顺带打开板块。';
     }
     return switch (widget.module) {
-      'bills' => '开关即时生效。未结往来是全公司数据，只能看部分省份的账号即使打开也看不到。',
-      'fund_plan' => '开关即时生效。资金计划是全公司数据，只能看部分省份的账号即使打开也看不到。',
-      'fund_flow' => '开关即时生效。资金流水是全公司数据，只能看部分省份的账号即使打开也看不到。',
-      'fund_transfer' => '开关即时生效。资金调动是全公司数据，跟资金流水分开授权；只能看部分省份的账号即使打开也看不到。',
+      'bills' => '开关即时生效。未结往来是全公司数据，开了就能看全部（不受账本数据规则影响）。',
+      'fund_plan' => '开关即时生效。资金计划是全公司数据，开了就能看全部（不受账本数据规则影响）。',
+      'fund_flow' => '开关即时生效。资金流水是全公司数据，开了就能看全部（不受账本数据规则影响）。',
+      'fund_transfer' => '开关即时生效。资金调动是全公司数据，跟资金流水分开授权；开了就能看全部（不受账本数据规则影响）。',
       'business_finance' => '开关即时生效。单个主体去主体卡上的「👥」里调整。',
       _ => '开关即时生效。能看哪些行由管理后台的数据规则决定；单独某一行去那一行的「👥」里调整。',
     };
@@ -1175,7 +1258,7 @@ class _LhVisibilityDialogState extends State<_LhVisibilityDialog> {
             _switch(
               on,
               saving,
-              noEntry && !on ? null : (v) => unawaited(_toggleRow(user, v)),
+              (v) => unawaited(_toggleRow(user, v)),
             ),
         ],
       ),

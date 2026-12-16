@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:dunes_app/core/theme/dunes_theme.dart';
+import 'lighthouse_supply_name.dart';
 
 // 灯塔 · 产品三级分类（category_l3_name）
 //
@@ -87,6 +88,12 @@ bool lighthouseLedgerRowMatchesSearch(Map<String, dynamic> row, String query) {
   final name = (row['name']?.toString() ?? '').toLowerCase();
   final group = (row['group']?.toString() ?? '').toLowerCase();
   if (name.contains(q) || group.contains(q)) return true;
+  // 2026-12-16 · 供给显示成「广东中石油」：搜这个名字也要找得到。
+  final shown = lighthouseSupplyDisplayName(
+    row['name']?.toString() ?? '',
+    row['group']?.toString() ?? '',
+  ).toLowerCase();
+  if (shown.contains(q)) return true;
   return lighthouseProductL3ChildMatchesSearch(row, q);
 }
 

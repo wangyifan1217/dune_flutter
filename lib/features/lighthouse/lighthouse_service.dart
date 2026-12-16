@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import '../auth/auth_session.dart';
 import 'lighthouse_data.dart';
 import 'lighthouse_people.dart';
+import 'lighthouse_view_as.dart';
 
 const _lighthouseApiBaseOverride = String.fromEnvironment(
   'LIGHTHOUSE_API_BASE',
@@ -92,6 +93,9 @@ class LighthouseService {
   Map<String, String> get _headers => <String, String>{
     'Authorization': 'Bearer ${_session.token}',
     'Content-Type': 'application/json',
+    // 2026-12-16 · 视角切换：按那个人的权限看灯塔（只读，lighthouse-go 校验谁能切）。
+    if (lighthouseViewAs.value != null)
+      kLighthouseViewAsHeader: '${lighthouseViewAs.value!.userId}',
   };
 
   static String _fmtDate(DateTime d) {
@@ -384,13 +388,13 @@ class LighthouseService {
     return _getData('/lighthouse/intraday/movers', const {}, '今日异动加载失败');
   }
 
-  /// 2026-12-15 · 灯塔 › 权限：当前账号是不是授权管理人（决定顶栏出不出「权限」）。
-  Future<bool> fetchPermCanManage() async {
+  /// {canManage, canViewAs}：能不能改权限、能不能切换视角。失败按都不能。
+  Future<({bool canManage, bool canViewAs})> fetchPermMe() async {
     try {
       final data = await _getData('/lighthouse/perm/me', const {}, '权限入口检查失败');
-      return data['canManage'] == true;
+      return (canManage: data['canManage'] == true, canViewAs: data['canViewAs'] == true);
     } catch (_) {
-      return false;
+      return (canManage: false, canViewAs: false);
     }
   }
 
@@ -471,6 +475,83 @@ class LighthouseService {
       throw Exception((body?['message'] ?? body?['error'] ?? '权限保存失败（HTTP ${resp.statusCode}）').toString());
     }
     _inFlight.clear();
+  }
+
+  // ── 2026-12-16 · 权限页：数据规则在 App 里改、复制权限、视角查看记录 ──
+
+  /// 发一个权限管理请求，返回 data（可能是 Map 也可能是 List）。
+  Future<dynamic> _permSend(String method, String path, {Object? body, Map<String, String>? query}) async {
+    final uri = _uri(path, query);
+    late final http.Response resp;
+    try {
+      final req = http.Request(method, uri)..headers.addAll(_headers);
+      if (body != null) req.body = jsonEncode(body);
+      resp = await http.Response.fromStream(await _client.send(req)).timeout(requestTimeout);
+    } on TimeoutException {
+      throw Exception('请求超时，请重试');
+    }
+    Map<String, dynamic>? decoded;
+    try {
+      final d = jsonDecode(resp.body);
+      if (d is Map) decoded = Map<String, dynamic>.from(d);
+    } catch (_) {}
+    if (resp.statusCode < 200 || resp.statusCode >= 300 || decoded?['success'] == false) {
+      throw Exception((decoded?['message'] ?? decoded?['error'] ?? '操作失败（HTTP ${resp.statusCode}）').toString());
+    }
+    _inFlight.clear();
+    return decoded?['data'];
+  }
+
+  /// 一个人的数据规则（含停用），每条带 id。
+  Future<List<Map<String, dynamic>>> fetchPermRules(int userId) async {
+    final data = await _permSend('GET', '/lighthouse/perm/rules', query: {
+      'userId': '$userId',
+      '_t': DateTime.now().millisecondsSinceEpoch.toString(),
+    });
+    if (data is! List) return const [];
+    return [for (final r in data) if (r is Map) Map<String, dynamic>.from(r)];
+  }
+
+  /// 新增 / 修改一条数据规则。[id] 为空 = 新增。
+  Future<void> savePermRule(Map<String, dynamic> rule, {int? id}) async {
+    if (id == null) {
+      await _permSend('POST', '/lighthouse/perm/rules', body: rule);
+    } else {
+      await _permSend('PATCH', '/lighthouse/perm/rules/$id', body: rule);
+    }
+  }
+
+  Future<void> deletePermRule(int id) async {
+    await _permSend('DELETE', '/lighthouse/perm/rules/$id');
+  }
+
+  /// 把 [fromUserId] 的权限照抄给 [toUserId]；[rules] 连数据规则一起抄。
+  Future<({int overrides, int rules})> copyPerm({
+    required int fromUserId,
+    required int toUserId,
+    bool rules = true,
+  }) async {
+    final data = await _permSend('POST', '/lighthouse/perm/copy', body: {
+      'fromUserId': fromUserId,
+      'toUserId': toUserId,
+      'rules': rules,
+    });
+    final m = data is Map ? data : const {};
+    return (
+      overrides: (m['overrides'] as num?)?.toInt() ?? 0,
+      rules: (m['rules'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  /// 视角查看记录（谁看了谁的灯塔）。[targetId] 给了只看「谁看过这个人」。
+  Future<List<Map<String, dynamic>>> fetchViewAsLog({int? targetId}) async {
+    final data = await _permSend('GET', '/lighthouse/perm/view-as-log', query: {
+      if (targetId != null) 'targetId': '$targetId',
+      '_t': DateTime.now().millisecondsSinceEpoch.toString(),
+    });
+    final list = data is Map ? data['entries'] : null;
+    if (list is! List) return const [];
+    return [for (final e in list) if (e is Map) Map<String, dynamic>.from(e)];
   }
 
   /// 「👥 N」：一次取一批行的可见人数（与 /visibility 同口径）。

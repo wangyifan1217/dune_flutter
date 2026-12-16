@@ -63,6 +63,8 @@ import 'lighthouse_bill_outstanding.dart';
 import 'lighthouse_biz.dart';
 import 'lighthouse_ops.dart';
 import 'lighthouse_perm_page.dart';
+import 'lighthouse_supply_name.dart';
+import 'lighthouse_view_as.dart';
 import 'lighthouse_zg.dart';
 import 'lighthouse_pixel_mark.dart';
 import 'lighthouse_topic.dart';
@@ -15148,6 +15150,9 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
   /// 2026-12-15 · 灯塔 › 权限（授权管理人才有这一格，见 lighthouse_perm_page.dart）。
   bool _permOpen = false;
   bool _permCanManage = false;
+
+  /// 2026-12-16 · 能不能切换视角（授权管理人，或权限页里开了「可切换视角」）。
+  bool _permCanViewAs = false;
   final LighthousePermBackController _permBack = LighthousePermBackController();
 
   /// 供给方卡片「阶梯」折叠条展开的卡片 key（tier::prefix::name::group）。
@@ -21013,7 +21018,8 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
   /// 资金池缓存按账号 + 环境分开（受限账号看到的范围不同，不能串）。
   String get _fundPoolCacheKey => LighthouseFundPoolCache.keyFor(
     apiBase: widget.session.apiBase,
-    userId: widget.session.userId,
+    // 视角模式按被看的人分开（他看到的范围不同）。
+    userId: lighthouseViewAs.value?.userId ?? widget.session.userId,
   );
 
   /// 把一份资金池数据装进页面状态（调用方负责 setState）。
@@ -23489,6 +23495,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
                   children: [
                     // L2/L3 详情自带 sticky header（返回·灯塔·缩放/更新），
                     // 若再挂一级 AppBar 会叠出双份标题与右侧按钮。
+                    if (lighthouseViewAs.value != null) _buildViewAsBanner(),
                     if (_detailKey == null && !_biViewOpen && !(_zgOpen && _zgSubpage) && !(_bizOpen && _bizSubpage))
                       _buildAppBar(),
                     Expanded(
@@ -23687,6 +23694,8 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
                                   service: _service,
                                   session: widget.session,
                                   backController: _permBack,
+                                  canManage: _permCanManage,
+                                  onViewAs: _permCanViewAs ? _enterViewAs : null,
                                 ),
                               ),
                             ),
@@ -24805,13 +24814,16 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       showAsset: true,
       bizSelected: _bizOpen,
       opsSelected: _opsOpen,
-      onOps: () {
-        if (_opsOpen) return;
-        LighthouseFeedback.instance.play(LighthouseFeedbackKind.navigate);
-        _openOpsPage();
-      },
+      // 视角模式：运营（日清月结）走的是自己的账号，不跟视角走，先收起来。
+      onOps: lighthouseViewAs.value != null
+          ? null
+          : () {
+              if (_opsOpen) return;
+              LighthouseFeedback.instance.play(LighthouseFeedbackKind.navigate);
+              _openOpsPage();
+            },
       permSelected: _permOpen,
-      onPerm: _permCanManage
+      onPerm: (_permCanManage || _permCanViewAs) && lighthouseViewAs.value == null
           ? () {
               if (_permOpen) return;
               LighthouseFeedback.instance.play(LighthouseFeedbackKind.navigate);
@@ -24920,9 +24932,52 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
   // ───── 灯塔 › 权限（2026-12-15）· 授权管理人 ────────────────────────────
 
   Future<void> _probePermAccess() async {
-    final ok = await _service.fetchPermCanManage();
-    if (!mounted || ok == _permCanManage) return;
-    setState(() => _permCanManage = ok);
+    // 视角模式下不出「权限」（看的是别人的灯塔，只读）。
+    if (lighthouseViewAs.value != null) return;
+    final me = await _service.fetchPermMe();
+    if (!mounted || (me.canManage == _permCanManage && me.canViewAs == _permCanViewAs)) return;
+    setState(() {
+      _permCanManage = me.canManage;
+      _permCanViewAs = me.canViewAs;
+    });
+  }
+
+  /// 从权限页「看他的灯塔」进视角模式：外壳换 key 重建灯塔页。
+  void _enterViewAs(int userId, String name) {
+    _closePermPage();
+    lighthouseEnterViewAs(userId, name);
+  }
+
+  /// 视角模式顶部那条：正在看谁 · 只读 · 退出。
+  Widget _buildViewAsBanner() {
+    final v = lighthouseViewAs.value;
+    if (v == null) return const SizedBox.shrink();
+    return Container(
+      color: DunesColors.resolve(context, const Color(0xFF5A458F)),
+      padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
+      child: Row(
+        children: [
+          const Icon(Icons.visibility_outlined, size: 16, color: Colors.white),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              '正在以「${v.name}」的视角查看 · 只读',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: LhTypography.sans(context: context, size: 13, weight: FontWeight.w600, color: Colors.white),
+            ),
+          ),
+          TextButton(
+            onPressed: () {
+              LighthouseFeedback.instance.play(LighthouseFeedbackKind.navigate);
+              lighthouseExitViewAs();
+            },
+            style: TextButton.styleFrom(foregroundColor: Colors.white, minimumSize: const Size(56, 36)),
+            child: const Text('退出'),
+          ),
+        ],
+      ),
+    );
   }
 
   void _openPermPage() {
@@ -27638,9 +27693,12 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
               ),
             ),
           const Spacer(),
-          vote(1, Icons.thumb_up_alt_outlined),
-          const SizedBox(width: 14),
-          vote(-1, Icons.thumb_down_alt_outlined),
+          // 2026-12-16 · 视角模式只读：不显示点赞 / 点踩（会算到别人头上）。
+          if (lighthouseViewAs.value == null) ...[
+            vote(1, Icons.thumb_up_alt_outlined),
+            const SizedBox(width: 14),
+            vote(-1, Icons.thumb_down_alt_outlined),
+          ],
         ],
       ),
     );
@@ -59689,13 +59747,17 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       title = km.group(1)!.trim();
       kind = km.group(2);
     }
+    // 2026-12-16 · 供给：中石油 / 中石化下的省份写成「广东中石油」，下面不再重复写分类。
+    final supplyMerged = tab == 'supply' && lighthouseSupplyBrand(group).isNotEmpty &&
+        lighthouseSupplyDisplayName(title, group) != title.trim();
+    if (supplyMerged) title = lighthouseSupplyDisplayName(title, group);
     final brand = title.contains('中石油')
         ? '中石油'
         : (title.contains('中石化') ? '中石化' : '');
     final supplyGroups = r['supplyGroups'];
     final meta = {
-      if (group.isNotEmpty) group,
-      if (brand.isNotEmpty) brand,
+      if (group.isNotEmpty && !supplyMerged) group,
+      if (brand.isNotEmpty && !supplyMerged) brand,
       if (tab == 'supply' && supplyGroups is List) ...[
         if (supplyGroups.any((g) => '$g'.contains('中石油'))) '中石油',
         if (supplyGroups.any((g) => '$g'.contains('中石化'))) '中石化',
@@ -63898,6 +63960,26 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
   }
 
   /// L2/L3 顶部层级轨迹：逐级写清业务对象，前级可直接返回。
+  /// 2026-12-16 · 详情页里「点的那一行」怎么写：供给在中石油 / 中石化下写「广东中石油」，
+  /// 其余照旧「名字 · 分类」。只用于显示，查数仍用原名。
+  String _detailRootShownName(String type, String name, String group) {
+    if (type == 'supply') {
+      final shown = lighthouseSupplyDisplayName(name, group);
+      if (shown != name.trim()) return shown;
+    }
+    return '$name${group.isNotEmpty ? ' · $group' : ''}';
+  }
+
+  /// 下钻那一层的显示名（同上：下钻到供给时合成「广东中石油」）。
+  String _drillShownName() {
+    final name = '$_drillDisplayName';
+    if (_drillDim == 'supply') {
+      final shown = lighthouseSupplyDisplayName(name, _drillGroup);
+      if (shown != name.trim()) return shown;
+    }
+    return '$name${_drillGroup.isNotEmpty ? ' · $_drillGroup' : ''}';
+  }
+
   Widget _buildDetailBreadcrumb({
     required String type,
     required String rootDisplayName,
@@ -63917,12 +63999,13 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       if (rootGroupLabel.isNotEmpty) rootGroupLabel,
     ];
     final level1Label = level1Parts.join(' · ');
-    final level2Label = isDrill
-        ? '$rootDisplayName · ${_detailDimLabel(_drillDim!)}'
+    final rootShown = type == 'supply'
+        ? lighthouseSupplyDisplayName(rootDisplayName, rootGroupLabel)
         : rootDisplayName;
-    final level3Label = isDrill
-        ? '$_drillDisplayName${_drillGroup.isNotEmpty ? ' · $_drillGroup' : ''}'
-        : '';
+    final level2Label = isDrill
+        ? '$rootShown · ${_detailDimLabel(_drillDim!)}'
+        : rootShown;
+    final level3Label = isDrill ? _drillShownName() : '';
 
     Widget step({
       required String level,
@@ -64430,10 +64513,10 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     // 维度放在开头，保证产品/供给/渠道能命中对应图标。
     // 2026-12-15 · 标题只写当前是谁：「从哪来」面包屑已经写了，原来标题又把整条路径重复一遍。
     final heroTitle = isDrill
-        ? '$_drillDisplayName${_drillGroup.isNotEmpty ? ' · $_drillGroup' : ''}'
+        ? _drillShownName()
         : productL3Key != null
         ? productL3Key.l3
-        : '$rootDisplayName${rootGroupLabel.isNotEmpty ? ' · $rootGroupLabel' : ''}';
+        : _detailRootShownName(type, rootDisplayName, rootGroupLabel);
 
     return Column(
       children: [
@@ -65048,13 +65131,8 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     required bool isDrill,
   }) {
     final l1 = _detailRootLabel(type);
-    final l2 =
-        '$rootDisplayName'
-        '${rootGroupLabel.isNotEmpty ? ' · $rootGroupLabel' : ''}';
-    final l3 = isDrill
-        ? '$_drillDisplayName'
-              '${_drillGroup.isNotEmpty ? ' · $_drillGroup' : ''}'
-        : null;
+    final l2 = _detailRootShownName(type, rootDisplayName, rootGroupLabel);
+    final l3 = isDrill ? _drillShownName() : null;
 
     return Container(
       margin: const EdgeInsets.fromLTRB(

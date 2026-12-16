@@ -30,7 +30,7 @@ class HiddenFrameLimiter {
   }
 }
 
-/// Installed only on the Windows main engine. Never change lifecycle state
+/// Installed on Windows and macOS main engines. Never change lifecycle state
 /// or intercept forced frames, timers, platform messages or background work.
 class WindowsFrameBinding extends WidgetsFlutterBinding {
   HiddenFrameLimiter? _limiter;

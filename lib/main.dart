@@ -165,7 +165,8 @@ Future<void> _initializeDesktopRuntime() async {
 
 Future<void> main(List<String> args) async {
   if (!kIsWeb &&
-      defaultTargetPlatform == TargetPlatform.windows &&
+      (defaultTargetPlatform == TargetPlatform.windows ||
+          defaultTargetPlatform == TargetPlatform.macOS) &&
       (args.isEmpty || args.first != 'multi_window')) {
     WindowsFrameBinding();
   } else {

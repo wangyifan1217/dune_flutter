@@ -1096,7 +1096,17 @@ class _AiOrbGeneratingRingState extends State<_AiOrbGeneratingRing>
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1800),
-    )..repeat();
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      if (_controller.isAnimating) _controller.stop();
+    } else if (!_controller.isAnimating) {
+      _controller.repeat();
+    }
   }
 
   @override
@@ -1107,17 +1117,19 @@ class _AiOrbGeneratingRingState extends State<_AiOrbGeneratingRing>
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, _) {
-        return CustomPaint(
-          painter: DunesGlowRingPainter(
-            angle: _controller.value * math.pi * 2,
-            isDark: widget.isDark,
-            strokeWidth: 2.2,
-          ),
-        );
-      },
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (context, _) {
+          return CustomPaint(
+            painter: DunesGlowRingPainter(
+              angle: _controller.value * math.pi * 2,
+              isDark: widget.isDark,
+              strokeWidth: 2.2,
+            ),
+          );
+        },
+      ),
     );
   }
 }

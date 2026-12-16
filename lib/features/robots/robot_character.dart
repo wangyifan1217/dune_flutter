@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -34,7 +35,14 @@ class RobotFaceAvatar extends StatefulWidget {
 
 class _RobotFaceAvatarState extends State<RobotFaceAvatar>
     with SingleTickerProviderStateMixin {
+  static const Duration _busyPeriod = Duration(milliseconds: 2800);
+  static const Duration _blinkDuration = Duration(milliseconds: 260);
+  static const Duration _blinkInterval = Duration(milliseconds: 4500);
+
   late final AnimationController _ctrl;
+  Timer? _blinkTimer;
+  bool _reduceMotion = false;
+  bool _tickerEnabled = true;
 
   @override
   void initState() {
@@ -42,30 +50,70 @@ class _RobotFaceAvatarState extends State<RobotFaceAvatar>
     // 单向循环，避免 reverse 造成的来回顿挫。
     _ctrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 2800),
+      duration: widget.busy ? _busyPeriod : _blinkDuration,
     );
-    if (widget.animate) _ctrl.repeat();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    _tickerEnabled = TickerMode.valuesOf(context).enabled;
+    _syncAnimationMode();
   }
 
   @override
   void didUpdateWidget(covariant RobotFaceAvatar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.animate && !_ctrl.isAnimating) {
-      _ctrl.repeat();
-    } else if (!widget.animate && _ctrl.isAnimating) {
-      _ctrl.stop();
-      _ctrl.value = 0;
+    if (oldWidget.animate != widget.animate || oldWidget.busy != widget.busy) {
+      _syncAnimationMode();
     }
+  }
+
+  void _syncAnimationMode() {
+    _blinkTimer?.cancel();
+    _blinkTimer = null;
+
+    if (!widget.animate || _reduceMotion || !_tickerEnabled) {
+      if (_ctrl.isAnimating) _ctrl.stop();
+      if (_ctrl.value != 0) _ctrl.value = 0;
+      return;
+    }
+
+    if (widget.busy) {
+      // 执行中：连续循环浮动/轻倾/呼吸。
+      _ctrl.duration = _busyPeriod;
+      if (!_ctrl.isAnimating) _ctrl.repeat();
+      return;
+    }
+
+    // 空闲态：不再 60/120fps 持续空转，仅定时触发单次眨眼后立刻停帧。
+    if (_ctrl.isAnimating) _ctrl.stop();
+    if (_ctrl.value != 0) _ctrl.value = 0;
+    _ctrl.duration = _blinkDuration;
+    _blinkTimer = Timer.periodic(_blinkInterval, (_) {
+      if (!mounted || !widget.animate || widget.busy || _reduceMotion || !_tickerEnabled) {
+        return;
+      }
+      if (!_ctrl.isAnimating) {
+        unawaited(_ctrl.forward(from: 0));
+      }
+    });
   }
 
   @override
   void dispose() {
+    _blinkTimer?.cancel();
     _ctrl.dispose();
     super.dispose();
   }
 
   /// 0=睁眼 … 1=闭眼，短促三角波形。
   double _eyeClose(double t) {
+    if (!widget.busy) {
+      if (t <= 0 || t >= 1) return 0;
+      return (1 - (t - 0.5).abs() * 2).clamp(0.0, 1.0);
+    }
     double blinkAt(double center) {
       const half = 0.045;
       final d = (t - center).abs();
@@ -78,50 +126,54 @@ class _RobotFaceAvatarState extends State<RobotFaceAvatar>
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.animate) {
-      return CustomPaint(
-        size: Size.square(widget.size),
-        painter: _FacePainter(role: widget.role, eyeClose: 0, breath: 0.5),
+    if (!widget.animate || _reduceMotion) {
+      return RepaintBoundary(
+        child: CustomPaint(
+          size: Size.square(widget.size),
+          painter: _FacePainter(role: widget.role, eyeClose: 0, breath: 0.5),
+        ),
       );
     }
 
-    return AnimatedBuilder(
-      animation: _ctrl,
-      builder: (context, _) {
-        final t = _ctrl.value;
-        final wave = t * math.pi * 2;
-        final eyeClose = _eyeClose(t);
-        final busy = widget.busy;
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: _ctrl,
+        builder: (context, _) {
+          final t = _ctrl.value;
+          final wave = t * math.pi * 2;
+          final eyeClose = _eyeClose(t);
+          final busy = widget.busy;
 
-        // 空闲：只眨眼；执行中：浮动 + 轻倾 + 轻微缩放
-        final bob = busy
-            ? math.sin(wave) * math.max(1.6, widget.size * 0.055)
-            : 0.0;
-        final tilt = busy ? math.sin(wave * 0.85 + 0.4) * 0.07 : 0.0;
-        final scale = busy ? 1.0 + math.sin(wave) * 0.035 : 1.0;
-        final breath = busy ? 0.5 + 0.5 * math.sin(wave) : 0.5;
+          // 空闲：只眨眼；执行中：浮动 + 轻倾 + 轻微缩放
+          final bob = busy
+              ? math.sin(wave) * math.max(1.6, widget.size * 0.055)
+              : 0.0;
+          final tilt = busy ? math.sin(wave * 0.85 + 0.4) * 0.07 : 0.0;
+          final scale = busy ? 1.0 + math.sin(wave) * 0.035 : 1.0;
+          final breath = busy ? 0.5 + 0.5 * math.sin(wave) : 0.5;
 
-        Widget face = CustomPaint(
-          size: Size.square(widget.size),
-          painter: _FacePainter(
-            role: widget.role,
-            eyeClose: eyeClose,
-            breath: breath,
-          ),
-        );
-
-        if (busy) {
-          face = Transform.translate(
-            offset: Offset(0, bob),
-            child: Transform.rotate(
-              angle: tilt,
-              child: Transform.scale(scale: scale, child: face),
+          Widget face = CustomPaint(
+            size: Size.square(widget.size),
+            painter: _FacePainter(
+              role: widget.role,
+              eyeClose: eyeClose,
+              breath: breath,
             ),
           );
-        }
 
-        return face;
-      },
+          if (busy) {
+            face = Transform.translate(
+              offset: Offset(0, bob),
+              child: Transform.rotate(
+                angle: tilt,
+                child: Transform.scale(scale: scale, child: face),
+              ),
+            );
+          }
+
+          return face;
+        },
+      ),
     );
   }
 }

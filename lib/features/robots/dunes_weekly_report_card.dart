@@ -572,28 +572,47 @@ class DunesWeeklyReportCard extends StatelessWidget {
   }) {
     final purple = DunesColors.resolve(context, _purple);
     final row = Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        Icon(icon, size: 17, color: purple),
-        const SizedBox(width: 8),
-        Text(title, style: _style(context, 13, weight: FontWeight.w800)),
-        if (onHelpTap != null)
-          Tooltip(
-            message: '查看「$title」数据依据与计算口径',
-            child: InkWell(
-              borderRadius: BorderRadius.circular(10),
-              onTap: onHelpTap,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                child: Icon(
-                  Icons.help_outline_rounded,
-                  size: 13.5,
-                  color: purple.withValues(alpha: 0.55),
+        Expanded(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Icon(icon, size: 17, color: purple),
+              const SizedBox(width: 7),
+              Flexible(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: _style(context, 13, weight: FontWeight.w800),
                 ),
               ),
-            ),
+              if (onHelpTap != null)
+                Tooltip(
+                  message: '查看「$title」数据依据与计算口径',
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: onHelpTap,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 2,
+                      ),
+                      child: Icon(
+                        Icons.help_outline_rounded,
+                        size: 13.5,
+                        color: purple.withValues(alpha: 0.55),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
           ),
-        const Spacer(),
+        ),
         if (badge != null && badge.isNotEmpty) ...[
+          const SizedBox(width: 6),
           DecoratedBox(
             decoration: BoxDecoration(
               color: _surface(context, _purpleFill),
@@ -613,15 +632,18 @@ class DunesWeeklyReportCard extends StatelessWidget {
           const SizedBox(width: 6),
           Row(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Text(
                 trailingHint,
+                maxLines: 1,
+                softWrap: false,
                 style: _style(
                   context,
                   10,
                   color: _purple,
                   weight: FontWeight.w700,
-                ),
+                ).copyWith(height: 1.1),
               ),
               Icon(Icons.chevron_right_rounded, size: 14, color: purple),
             ],

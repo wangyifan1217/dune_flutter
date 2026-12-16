@@ -35,7 +35,18 @@ class _DunesShimmerBoxState extends State<DunesShimmerBox>
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1350),
-    )..repeat();
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    if (reduceMotion) {
+      if (_controller.isAnimating) _controller.stop();
+    } else if (!_controller.isAnimating) {
+      _controller.repeat();
+    }
   }
 
   @override
@@ -66,25 +77,27 @@ class _DunesShimmerBoxState extends State<DunesShimmerBox>
       );
     }
 
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, _) {
-        final t = _controller.value;
-        final slide = -1.2 + t * 2.4;
-        return Container(
-          width: widget.width,
-          height: widget.height,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(widget.borderRadius),
-            gradient: LinearGradient(
-              begin: Alignment(slide - 0.8, -0.2),
-              end: Alignment(slide + 0.8, 0.2),
-              colors: [baseColor, highlightColor, baseColor],
-              stops: const [0.15, 0.5, 0.85],
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (context, _) {
+          final t = _controller.value;
+          final slide = -1.2 + t * 2.4;
+          return Container(
+            width: widget.width,
+            height: widget.height,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(widget.borderRadius),
+              gradient: LinearGradient(
+                begin: Alignment(slide - 0.8, -0.2),
+                end: Alignment(slide + 0.8, 0.2),
+                colors: [baseColor, highlightColor, baseColor],
+                stops: const [0.15, 0.5, 0.85],
+              ),
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 }
@@ -186,7 +199,18 @@ class _DunesShimmerTextState extends State<DunesShimmerText>
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1600),
-    )..repeat();
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    if (reduceMotion) {
+      if (_controller.isAnimating) _controller.stop();
+    } else if (!_controller.isAnimating) {
+      _controller.repeat();
+    }
   }
 
   @override
@@ -213,24 +237,26 @@ class _DunesShimmerTextState extends State<DunesShimmerText>
         widget.highlightColor ??
         (isDark ? const Color(0xFFE6DCFF) : DunesColors.brandPurple);
 
-    return AnimatedBuilder(
-      animation: _controller,
-      child: baseText,
-      builder: (context, child) {
-        final slide = -1.1 + _controller.value * 2.2;
-        return ShaderMask(
-          blendMode: BlendMode.srcIn,
-          shaderCallback: (bounds) {
-            return LinearGradient(
-              begin: Alignment(slide - 0.55, 0),
-              end: Alignment(slide + 0.55, 0),
-              colors: [baseColor, sheen, baseColor],
-              stops: const [0.1, 0.5, 0.9],
-            ).createShader(bounds);
-          },
-          child: child,
-        );
-      },
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: _controller,
+        child: baseText,
+        builder: (context, child) {
+          final slide = -1.1 + _controller.value * 2.2;
+          return ShaderMask(
+            blendMode: BlendMode.srcIn,
+            shaderCallback: (bounds) {
+              return LinearGradient(
+                begin: Alignment(slide - 0.55, 0),
+                end: Alignment(slide + 0.55, 0),
+                colors: [baseColor, sheen, baseColor],
+                stops: const [0.1, 0.5, 0.9],
+              ).createShader(bounds);
+            },
+            child: child,
+          );
+        },
+      ),
     );
   }
 }

@@ -2140,7 +2140,8 @@ class _NativeConversationPageState extends State<NativeConversationPage>
                 robotKey.isEmpty ? 'r_lighthouse' : robotKey,
               ),
               size: 45,
-              animate: true,
+              // 会话列表常驻桌面侧栏，空闲态保持静态零帧率，仅在分析中启动动态。
+              animate: analyzingRobot,
               busy: analyzingRobot,
             )
           : null,

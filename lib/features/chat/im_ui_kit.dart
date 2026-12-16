@@ -678,7 +678,17 @@ class _ImShimmerRowState extends State<ImShimmerRow>
   late final AnimationController _controller = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 1100),
-  )..repeat(reverse: true);
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      if (_controller.isAnimating) _controller.stop();
+    } else if (!_controller.isAnimating) {
+      _controller.repeat(reverse: true);
+    }
+  }
 
   @override
   void dispose() {
@@ -695,10 +705,11 @@ class _ImShimmerRowState extends State<ImShimmerRow>
     final hiColor = dark
         ? Colors.white.withValues(alpha: 0.12)
         : const Color(0xFFF6F3FC);
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, _) {
-        final fill = Color.lerp(baseColor, hiColor, _controller.value)!;
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (context, _) {
+          final fill = Color.lerp(baseColor, hiColor, _controller.value)!;
         return Column(
           mainAxisSize: MainAxisSize.min,
           children: List.generate(widget.count, (index) {
@@ -745,6 +756,7 @@ class _ImShimmerRowState extends State<ImShimmerRow>
           }),
         );
       },
+      ),
     );
   }
 }

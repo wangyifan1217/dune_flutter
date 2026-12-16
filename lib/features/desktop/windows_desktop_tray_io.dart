@@ -155,6 +155,12 @@ void _watchWindowsFrames(ValueListenable<bool> obscured) {
   }
 }
 
+void _watchMacFrames(ValueListenable<bool> obscured) {
+  final binding = WidgetsBinding.instance;
+  if (binding is! WindowsFrameBinding) return;
+  binding.watchWindow(() => obscured.value, obscured);
+}
+
 /// 关闭进托盘；最小化/收起到托盘且有未读时托盘图标闪烁。
 /// 注意：仅「失焦」不闪烁——Windows 上切窗/弹层会频繁 blur，闪烁会像图标自己狂抖。
 class WindowsDesktopTray with WindowListener, TrayListener {
@@ -232,7 +238,11 @@ class WindowsDesktopTray with WindowListener, TrayListener {
 
     await windowManager.ensureInitialized();
     windowManager.addListener(this);
-    if (Platform.isWindows) _watchWindowsFrames(_windowObscured);
+    if (Platform.isWindows) {
+      _watchWindowsFrames(_windowObscured);
+    } else if (Platform.isMacOS) {
+      _watchMacFrames(_windowObscured);
+    }
 
     // 默认普通窗口（非最大化），可拖拽缩放；最小尺寸高于双栏断点，避免缩成 APP 布局。
     const windowOptions = WindowOptions(

@@ -461,6 +461,7 @@ void main() {
           'periodLabel': '2026.12.07 – 12.13',
           'viewScope': 'executive',
           'scopeBadge': '老板全局视角 · 6 大核心板块',
+          'overviewTableTitle': '核心板块一览（6 大板块 × 11 位负责人）',
           'sections': {
             '实际经营': {
               'title': '实际经营',

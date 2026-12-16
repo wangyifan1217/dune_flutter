@@ -42,6 +42,7 @@ import 'nova_file_utils.dart';
 import 'nova_generating_storage.dart';
 import 'nova_history_utils.dart';
 import 'nova_image_utils.dart';
+import '../compute_monitor/compute_monitor_page.dart';
 import 'nova_mcp_services_view.dart';
 import 'nova_media.dart';
 import 'nova_meeting_prd.dart';
@@ -4962,6 +4963,17 @@ class _NativeNovaPageState extends State<NativeNovaPage>
                                   _scaffoldKey.currentState?.openDrawer();
                                 }
                               },
+                              onOpenComputeMonitor:
+                                  widget.session.effectiveComputeMonitorAccess
+                                      ? () {
+                                          Navigator.of(context).push(
+                                            MaterialPageRoute<void>(
+                                              builder: (_) =>
+                                                  const ComputeMonitorPage(),
+                                            ),
+                                          );
+                                        }
+                                      : null,
                               actionsEnabled: true,
                               voiceCallBlocked: meetingLive,
                             );

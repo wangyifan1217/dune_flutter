@@ -35,10 +35,14 @@ class ChatInboxHeader extends StatelessWidget {
     this.novaUnread = false,
     this.showNovaLeading = true,
     this.onQuickMeeting,
+    this.onOpenComputeMonitor,
   });
 
   /// 左上角「快速开会」：点一下直接开始录音；已在会议中则回到会议页。
   final VoidCallback? onQuickMeeting;
+
+  /// APP 端右上角「···」左侧纯图标入口：算力监控（由 computeMonitorAccess 权限控制）。
+  final VoidCallback? onOpenComputeMonitor;
 
   final VoidCallback onOpenContacts;
   final VoidCallback? onNewChat;
@@ -177,14 +181,57 @@ class ChatInboxHeader extends StatelessWidget {
               ),
             Align(
               alignment: Alignment.centerRight,
-              child: _InboxHeaderActions(
-                onOpenContacts: onOpenContacts,
-                onNewChat: onNewChat,
-                onOpenAiSummary: onOpenAiSummary,
-                onOpenDailyReport: onOpenDailyReport,
-                onOpenFavorites: onOpenFavorites,
-                onSelectImStatus: onSelectImStatus,
-                selfImStatus: selfImStatus,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (onOpenComputeMonitor != null) ...[
+                    Tooltip(
+                      message: '算力监控',
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(18),
+                        onTap: onOpenComputeMonitor,
+                        child: SizedBox(
+                          width: 34,
+                          height: 34,
+                          child: Center(
+                            child: Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                const Icon(
+                                  Icons.bolt_rounded,
+                                  size: 21,
+                                  color: Color(0xFFEA580C),
+                                ),
+                                Positioned(
+                                  right: -1,
+                                  top: 0,
+                                  child: Container(
+                                    width: 5.5,
+                                    height: 5.5,
+                                    decoration: const BoxDecoration(
+                                      color: Color(0xFF10B981),
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                  ],
+                  _InboxHeaderActions(
+                    onOpenContacts: onOpenContacts,
+                    onNewChat: onNewChat,
+                    onOpenAiSummary: onOpenAiSummary,
+                    onOpenDailyReport: onOpenDailyReport,
+                    onOpenFavorites: onOpenFavorites,
+                    onSelectImStatus: onSelectImStatus,
+                    selfImStatus: selfImStatus,
+                  ),
+                ],
               ),
             ),
           ],

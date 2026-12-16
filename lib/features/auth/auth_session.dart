@@ -23,6 +23,7 @@ class AuthSession {
     this.hideSensitiveFinance = false,
     this.qianjiAccess = false,
     this.turtleAccess = false,
+    this.computeMonitorAccess = false,
     this.novaVoiceCallAccess = false,
     this.novaVoiceCallLang = 'zh',
     this.novaVoiceCallVoice = 'female',
@@ -85,6 +86,7 @@ class AuthSession {
   final bool hideSensitiveFinance;
   final bool qianjiAccess;
   final bool turtleAccess;
+  final bool computeMonitorAccess;
   final bool novaVoiceCallAccess;
   final String novaVoiceCallLang;
   final String novaVoiceCallVoice;
@@ -211,6 +213,9 @@ class AuthSession {
 
   bool get effectiveTurtleAccess =>
       turtleAccess || DunesDefaults.localLighthouseAccessBypass;
+
+  bool get effectiveComputeMonitorAccess =>
+      computeMonitorAccess || DunesDefaults.localLighthouseAccessBypass;
 
   bool get effectiveNovaVoiceCallAccess =>
       novaVoiceCallAccess || DunesDefaults.localLighthouseAccessBypass;
@@ -374,6 +379,7 @@ class AuthSession {
     bool? hideSensitiveFinance,
     bool? qianjiAccess,
     bool? turtleAccess,
+    bool? computeMonitorAccess,
     bool? novaVoiceCallAccess,
     String? novaVoiceCallLang,
     String? novaVoiceCallVoice,
@@ -434,6 +440,7 @@ class AuthSession {
       hideSensitiveFinance: hideSensitiveFinance ?? this.hideSensitiveFinance,
       qianjiAccess: qianjiAccess ?? this.qianjiAccess,
       turtleAccess: turtleAccess ?? this.turtleAccess,
+      computeMonitorAccess: computeMonitorAccess ?? this.computeMonitorAccess,
       novaVoiceCallAccess: novaVoiceCallAccess ?? this.novaVoiceCallAccess,
       novaVoiceCallLang: novaVoiceCallLang ?? this.novaVoiceCallLang,
       novaVoiceCallVoice: novaVoiceCallVoice ?? this.novaVoiceCallVoice,
@@ -545,6 +552,7 @@ class AuthSession {
       hideSensitiveFinance: data['hideSensitiveFinance'] == true,
       qianjiAccess: data['qianjiAccess'] == true,
       turtleAccess: data['turtleAccess'] == true,
+      computeMonitorAccess: data['computeMonitorAccess'] == true,
       novaVoiceCallAccess: data['novaVoiceCallAccess'] == true,
       novaVoiceCallLang: (data['novaVoiceCallLang'] ?? 'zh').toString(),
       novaVoiceCallVoice: (data['novaVoiceCallVoice'] ?? 'female').toString(),
@@ -621,6 +629,7 @@ class AuthSession {
       hideSensitiveFinance: claims['hideSensitiveFinance'] == true,
       qianjiAccess: claims['qianjiAccess'] == true,
       turtleAccess: claims['turtleAccess'] == true,
+      computeMonitorAccess: claims['computeMonitorAccess'] == true,
       novaVoiceCallAccess: claims['novaVoiceCallAccess'] == true,
       novaVoiceCallLang: (claims['novaVoiceCallLang'] ?? 'zh').toString(),
       novaVoiceCallVoice: (claims['novaVoiceCallVoice'] ?? 'female').toString(),
@@ -700,6 +709,7 @@ class AuthSession {
       'hideSensitiveFinance': hideSensitiveFinance,
       'qianjiAccess': qianjiAccess,
       'turtleAccess': turtleAccess,
+      'computeMonitorAccess': computeMonitorAccess,
       'novaVoiceCallAccess': novaVoiceCallAccess,
       'novaVoiceCallLang': novaVoiceCallLang,
       'novaVoiceCallVoice': novaVoiceCallVoice,
@@ -766,6 +776,7 @@ class AuthSession {
       hideSensitiveFinance: json['hideSensitiveFinance'] == true,
       qianjiAccess: json['qianjiAccess'] == true,
       turtleAccess: json['turtleAccess'] == true,
+      computeMonitorAccess: json['computeMonitorAccess'] == true,
       novaVoiceCallAccess: json['novaVoiceCallAccess'] == true,
       novaVoiceCallLang: (json['novaVoiceCallLang'] ?? 'zh').toString(),
       novaVoiceCallVoice: (json['novaVoiceCallVoice'] ?? 'female').toString(),

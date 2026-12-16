@@ -1,5 +1,7 @@
 import 'dart:math' as math;
+import 'dart:ui' show PointerDeviceKind;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/dunes_theme.dart';
@@ -299,55 +301,45 @@ class DunesWeeklyReportCard extends StatelessWidget {
                     ),
                   ],
                 ),
-                if (executive != null) _topAlertStrip(context, executive),
-                for (final section in nonDeptSections) ...[
-                  const SizedBox(height: 5),
-                  Divider(height: 1, color: line),
-                  const SizedBox(height: 4),
-                  _buildMarkdownSectionBlock(context, section, executive),
-                ],
-                if (executive?.planComparison case final comparison?) ...[
-                  const SizedBox(height: 5),
-                  Divider(height: 1, color: line),
-                  const SizedBox(height: 4),
-                  _planComparisonSection(context, comparison),
-                ],
-                if (executive?.departmentAnalysis case final analysis?) ...[
-                  const SizedBox(height: 5),
-                  Divider(height: 1, color: line),
-                  const SizedBox(height: 4),
-                  _departmentAnalysisSection(context, analysis),
-                ],
                 if (executive != null &&
-                    executive.departmentRows.isNotEmpty) ...[
-                  const SizedBox(height: 5),
-                  Divider(height: 1, color: line),
-                  const SizedBox(height: 4),
-                  _sectionHeader(
+                    executive.viewScope != 'leader' &&
+                    executive.departmentRows.length > 1)
+                  _BossDepartmentFilterHost(
+                    filterBarBuilder: (ctx, selected, onSelect, scrollCtrl) =>
+                        _bossDepartmentFilterBar(
+                          ctx,
+                          executive,
+                          selected,
+                          onSelect,
+                          scrollCtrl,
+                        ),
+                    contentBuilder: (ctx, selected) {
+                      if (selected == null) {
+                        return _buildFullReportBody(
+                          ctx,
+                          line: line,
+                          executive: executive,
+                          nonDeptSections: nonDeptSections,
+                          deptOverviewMarkdownSection:
+                              deptOverviewMarkdownSection,
+                        );
+                      }
+                      return _buildDepartmentFocusedBody(
+                        ctx,
+                        line: line,
+                        executive: executive,
+                        department: selected,
+                      );
+                    },
+                  )
+                else
+                  _buildFullReportBody(
                     context,
-                    icon: Icons.groups_outlined,
-                    title: executive.overviewTableTitle,
-                    trailingHint: executive.viewScope == 'leader'
-                        ? '点行看详情'
-                        : '点部门看档案',
-                    onHelpTap: () => _openMethodology(
-                      context,
-                      title: '部门一览',
-                      periodLabel: executive.periodLabel,
-                    ),
+                    line: line,
+                    executive: executive,
+                    nonDeptSections: nonDeptSections,
+                    deptOverviewMarkdownSection: deptOverviewMarkdownSection,
                   ),
-                  const SizedBox(height: 4),
-                  _interactiveDepartmentTable(context, executive),
-                ] else if (deptOverviewMarkdownSection != null) ...[
-                  const SizedBox(height: 5),
-                  Divider(height: 1, color: line),
-                  const SizedBox(height: 4),
-                  _buildMarkdownSectionBlock(
-                    context,
-                    deptOverviewMarkdownSection,
-                    executive,
-                  ),
-                ],
                 if (onForward != null) ...[
                   const SizedBox(height: 10),
                   Divider(height: 1, color: line),
@@ -2437,6 +2429,651 @@ class DunesWeeklyReportCard extends StatelessWidget {
       ],
     );
   }
+
+  Widget _buildFullReportBody(
+    BuildContext context, {
+    required Color line,
+    required DunesExecutiveWeeklyReport? executive,
+    required List<String> nonDeptSections,
+    required String? deptOverviewMarkdownSection,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (executive != null) _topAlertStrip(context, executive),
+        for (final section in nonDeptSections) ...[
+          const SizedBox(height: 5),
+          Divider(height: 1, color: line),
+          const SizedBox(height: 4),
+          _buildMarkdownSectionBlock(context, section, executive),
+        ],
+        if (executive?.planComparison case final comparison?) ...[
+          const SizedBox(height: 5),
+          Divider(height: 1, color: line),
+          const SizedBox(height: 4),
+          _planComparisonSection(context, comparison),
+        ],
+        if (executive?.departmentAnalysis case final analysis?) ...[
+          const SizedBox(height: 5),
+          Divider(height: 1, color: line),
+          const SizedBox(height: 4),
+          _departmentAnalysisSection(context, analysis),
+        ],
+        if (executive != null && executive.departmentRows.isNotEmpty) ...[
+          const SizedBox(height: 5),
+          Divider(height: 1, color: line),
+          const SizedBox(height: 4),
+          _sectionHeader(
+            context,
+            icon: Icons.groups_outlined,
+            title: executive.overviewTableTitle,
+            trailingHint: executive.viewScope == 'leader' ? '点行看详情' : '点部门看档案',
+            onHelpTap: () => _openMethodology(
+              context,
+              title: '部门一览',
+              periodLabel: executive.periodLabel,
+            ),
+          ),
+          const SizedBox(height: 4),
+          _interactiveDepartmentTable(context, executive),
+        ] else if (deptOverviewMarkdownSection != null) ...[
+          const SizedBox(height: 5),
+          Divider(height: 1, color: line),
+          const SizedBox(height: 4),
+          _buildMarkdownSectionBlock(
+            context,
+            deptOverviewMarkdownSection,
+            executive,
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// 老板全局版顶部部门切换胶囊栏（全公司 + 各核心板块/中心，统一轨道 + 渐变选中态 + 边缘渐隐悬浮箭头）。
+  Widget _bossDepartmentFilterBar(
+    BuildContext context,
+    DunesExecutiveWeeklyReport executive,
+    String? selected,
+    ValueChanged<String?> onSelect,
+    ScrollController scrollCtrl,
+  ) {
+    final purple = DunesColors.resolve(context, _purple);
+    final trackBg = _surface(context, const Color(0xFFF0ECFA));
+    final arrowBg = _surface(context, Colors.white);
+    final line = _line(context);
+    final options = <({String? value, String label})>[
+      (value: null, label: '全公司'),
+      for (final row in executive.departmentRows)
+        (value: row.department, label: row.department),
+    ];
+
+    void nudge(double delta) {
+      if (!scrollCtrl.hasClients) return;
+      final target = (scrollCtrl.offset + delta).clamp(
+        0.0,
+        scrollCtrl.position.maxScrollExtent,
+      );
+      scrollCtrl.animateTo(
+        target,
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+      );
+    }
+
+    Widget edgeArrow({
+      required bool isLeft,
+      required VoidCallback onTap,
+    }) {
+      return Positioned(
+        left: isLeft ? 0 : null,
+        right: isLeft ? null : 0,
+        top: 0,
+        bottom: 0,
+        child: IgnorePointer(
+          ignoring: false,
+          child: Container(
+            width: 34,
+            alignment: isLeft ? Alignment.centerLeft : Alignment.centerRight,
+            padding: EdgeInsets.only(left: isLeft ? 3 : 0, right: isLeft ? 0 : 3),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.horizontal(
+                left: isLeft ? const Radius.circular(11) : Radius.zero,
+                right: isLeft ? Radius.zero : const Radius.circular(11),
+              ),
+              gradient: LinearGradient(
+                begin: isLeft ? Alignment.centerLeft : Alignment.centerRight,
+                end: isLeft ? Alignment.centerRight : Alignment.centerLeft,
+                colors: [
+                  trackBg,
+                  trackBg.withValues(alpha: 0.92),
+                  trackBg.withValues(alpha: 0.0),
+                ],
+                stops: const [0.0, 0.55, 1.0],
+              ),
+            ),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: onTap,
+              child: Container(
+                width: 22,
+                height: 22,
+                decoration: BoxDecoration(
+                  color: arrowBg,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: line.withValues(alpha: 0.9), width: 0.8),
+                  boxShadow: [
+                    BoxShadow(
+                      color: purple.withValues(alpha: 0.12),
+                      blurRadius: 6,
+                      offset: const Offset(0, 1.5),
+                    ),
+                  ],
+                ),
+                child: Icon(
+                  isLeft
+                      ? Icons.chevron_left_rounded
+                      : Icons.chevron_right_rounded,
+                  size: 15,
+                  color: purple,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 7, bottom: 3),
+      child: AnimatedBuilder(
+        animation: scrollCtrl,
+        builder: (ctx, _) {
+          final hasClients = scrollCtrl.hasClients;
+          final maxExtent = hasClients ? scrollCtrl.position.maxScrollExtent : 0.0;
+          final offset = hasClients ? scrollCtrl.offset : 0.0;
+          final canLeft = maxExtent > 2 && offset > 4;
+          final canRight = maxExtent > 2 && offset < maxExtent - 4;
+
+          return Container(
+            height: 32,
+            decoration: BoxDecoration(
+              color: trackBg,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: line.withValues(alpha: 0.75), width: 0.8),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Stack(
+              alignment: Alignment.centerLeft,
+              children: [
+                Listener(
+                  onPointerSignal: (event) {
+                    if (event is PointerScrollEvent && scrollCtrl.hasClients) {
+                      final delta = event.scrollDelta.dx != 0
+                          ? event.scrollDelta.dx
+                          : event.scrollDelta.dy;
+                      if (delta != 0 && scrollCtrl.position.maxScrollExtent > 0) {
+                        scrollCtrl.jumpTo(
+                          (scrollCtrl.offset + delta).clamp(
+                            0.0,
+                            scrollCtrl.position.maxScrollExtent,
+                          ),
+                        );
+                      }
+                    }
+                  },
+                  child: ScrollConfiguration(
+                    behavior: ScrollConfiguration.of(ctx).copyWith(
+                      scrollbars: false,
+                      dragDevices: const {
+                        PointerDeviceKind.touch,
+                        PointerDeviceKind.mouse,
+                        PointerDeviceKind.trackpad,
+                        PointerDeviceKind.stylus,
+                      },
+                    ),
+                    child: SingleChildScrollView(
+                      controller: scrollCtrl,
+                      scrollDirection: Axis.horizontal,
+                      physics: const BouncingScrollPhysics(),
+                      padding: const EdgeInsets.symmetric(horizontal: 3),
+                      child: Row(
+                        children: [
+                          for (var i = 0; i < options.length; i++) ...[
+                            if (i > 0) const SizedBox(width: 2),
+                            Builder(
+                              builder: (_) {
+                                final opt = options[i];
+                                final active = selected == opt.value;
+                                return InkWell(
+                                  borderRadius: BorderRadius.circular(9),
+                                  onTap: () => onSelect(opt.value),
+                                  child: AnimatedContainer(
+                                    duration: const Duration(milliseconds: 200),
+                                    curve: Curves.easeOutCubic,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      gradient: active
+                                          ? const LinearGradient(
+                                              begin: Alignment.topLeft,
+                                              end: Alignment.bottomRight,
+                                              colors: [
+                                                Color(0xFF5628E0),
+                                                Color(0xFF3B10B9),
+                                              ],
+                                            )
+                                          : null,
+                                      borderRadius: BorderRadius.circular(9),
+                                      boxShadow: active
+                                          ? [
+                                              BoxShadow(
+                                                color: purple.withValues(
+                                                  alpha: 0.28,
+                                                ),
+                                                blurRadius: 7,
+                                                offset: const Offset(0, 2),
+                                              ),
+                                            ]
+                                          : null,
+                                    ),
+                                    child: Text(
+                                      opt.label,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        height: 1.1,
+                                        fontWeight: active
+                                            ? FontWeight.w700
+                                            : FontWeight.w600,
+                                        color: active
+                                            ? Colors.white
+                                            : DunesColors.resolve(ctx, _ink)
+                                                .withValues(alpha: 0.78),
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                if (canLeft) edgeArrow(isLeft: true, onTap: () => nudge(-130)),
+                if (canRight) edgeArrow(isLeft: false, onTap: () => nudge(130)),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// 老板选中单个核心部门后的聚焦视图（基于同一份 executiveReport 真实数据实时过滤）。
+  Widget _buildDepartmentFocusedBody(
+    BuildContext context, {
+    required Color line,
+    required DunesExecutiveWeeklyReport executive,
+    required String department,
+  }) {
+    final row = executive.departmentRows.firstWhere(
+      (r) => r.department == department,
+      orElse: () => DunesDepartmentOverviewRow(department: department),
+    );
+    final matchNames = <String>{
+      row.department,
+      ...row.subDepartments,
+    }.map((e) => e.trim()).where((e) => e.isNotEmpty).toSet();
+
+    bool matchesDept(String rawDept) {
+      final d = rawDept.trim();
+      if (d.isEmpty) return false;
+      if (matchNames.contains(d)) return true;
+      for (final name in matchNames) {
+        if (d.contains(name) || name.contains(d)) return true;
+      }
+      return false;
+    }
+
+    // 1. 过滤该部门的板块经营数据（如有，如 能源板块 / 通信板块）
+    final opsSection = executive.sectionFor('实际经营');
+    final matchedOpsItems = <DunesDrilldownItem>[];
+    if (opsSection != null) {
+      for (final g in opsSection.groups) {
+        for (final item in g.items) {
+          if (matchesDept(item.title) || matchesDept(g.label)) {
+            matchedOpsItems.add(item);
+          }
+        }
+      }
+    }
+
+    // 2. 过滤该部门的双周计划对比
+    DunesPlanComparison? filteredPlan;
+    if (executive.planComparison case final plan?) {
+      final items = plan.items
+          .where((e) => matchesDept(e.department))
+          .toList(growable: false);
+      if (items.isNotEmpty) {
+        final achieved = items
+            .where((e) => e.status == DunesPlanCompareStatus.achieved)
+            .length;
+        final inProgress = items
+            .where((e) => e.status == DunesPlanCompareStatus.inProgress)
+            .length;
+        final delayed = items
+            .where((e) => e.status == DunesPlanCompareStatus.delayed)
+            .length;
+        final unmentioned = items
+            .where((e) => e.status == DunesPlanCompareStatus.unmentioned)
+            .length;
+        filteredPlan = DunesPlanComparison(
+          sourceLabel: plan.sourceLabel,
+          previousPeriodLabel: plan.previousPeriodLabel,
+          currentPeriodLabel: plan.currentPeriodLabel,
+          totalCount: items.length,
+          achievedCount: achieved,
+          inProgressCount: inProgress,
+          delayedCount: delayed,
+          unmentionedCount: unmentioned,
+          items: items,
+        );
+      }
+    }
+
+    // 3. 过滤该部门的周报提炼与原文
+    DunesDepartmentAnalysis? filteredAnalysis;
+    if (executive.departmentAnalysis case final analysis?) {
+      final highlights = analysis.highlights
+          .where((e) => matchesDept(e.department))
+          .toList(growable: false);
+      final risks = analysis.risks
+          .where((e) => matchesDept(e.department))
+          .toList(growable: false);
+      final coordinations = analysis.coordinations
+          .where((e) => matchesDept(e.department))
+          .toList(growable: false);
+      final rawReports = analysis.rawReports
+          .where((e) => matchesDept(e.department))
+          .toList(growable: false);
+      if (highlights.isNotEmpty ||
+          risks.isNotEmpty ||
+          coordinations.isNotEmpty ||
+          rawReports.isNotEmpty) {
+        filteredAnalysis = DunesDepartmentAnalysis(
+          sourceLabel: analysis.sourceLabel,
+          submittedCount: rawReports.length,
+          expectedCount: rawReports.length,
+          submittedDepartments: [row.department],
+          highlights: highlights,
+          risks: risks,
+          coordinations: coordinations,
+          rawReports: rawReports,
+        );
+      }
+    }
+
+    final purple = DunesColors.resolve(context, _purple);
+    final cardFill = _surface(context, const Color(0xFFF3F0FC));
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 5),
+        Divider(height: 1, color: line),
+        const SizedBox(height: 6),
+        Container(
+          padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+          decoration: BoxDecoration(
+            color: cardFill,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: line),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          row.department,
+                          style: _style(
+                            context,
+                            13.5,
+                            color: purple,
+                            weight: FontWeight.w800,
+                          ),
+                        ),
+                        if (row.leaderNames.isNotEmpty)
+                          Text(
+                            '负责人：${row.leaderNames}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: _style(
+                              context,
+                              10,
+                              color: _ink.withValues(alpha: 0.72),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(6),
+                    onTap: () => showDepartmentCompositeModal(
+                      context,
+                      department: row.department,
+                      row: row,
+                      analysis: executive.departmentAnalysis,
+                      comparison: executive.planComparison,
+                      onOpenDetail: onOpenDetail,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 3,
+                      ),
+                      child: Text(
+                        '完整档案 >',
+                        style: _style(
+                          context,
+                          10.5,
+                          color: purple,
+                          weight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  _focusedKpiBox(
+                    context,
+                    row.isBusiness ? '提案完成' : '主任务',
+                    row.primaryWorkLabel,
+                    _blueInk,
+                    _blueFill,
+                  ),
+                  const SizedBox(width: 5),
+                  _focusedKpiBox(
+                    context,
+                    '成本获批',
+                    row.costApproved,
+                    _goldInk,
+                    _goldFill,
+                  ),
+                  const SizedBox(width: 5),
+                  _focusedKpiBox(
+                    context,
+                    '周报状态',
+                    row.resolvedWeeklyReportLabel,
+                    row.weeklyReportSubmitted ? _tealInk : _redInk,
+                    row.weeklyReportSubmitted ? _tealFill : _redFill,
+                  ),
+                  const SizedBox(width: 5),
+                  _focusedKpiBox(
+                    context,
+                    '计划达成',
+                    row.planRateLabel.isEmpty ? '-' : row.planRateLabel,
+                    _purple,
+                    _purpleFill,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        if (matchedOpsItems.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Divider(height: 1, color: line),
+          const SizedBox(height: 5),
+          _sectionHeader(
+            context,
+            icon: Icons.bar_chart_rounded,
+            title: '${row.department} · 实际经营',
+            trailingHint: '点看明细',
+            onTap: opsSection != null
+                ? () => showWeeklySectionDrilldownModal(
+                    context,
+                    section: opsSection,
+                    onOpenDetail: onOpenDetail,
+                  )
+                : null,
+          ),
+          const SizedBox(height: 4),
+          for (final item in matchedOpsItems)
+            Container(
+              margin: const EdgeInsets.only(bottom: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+              decoration: BoxDecoration(
+                color: _surface(context, _tealFill.withValues(alpha: 0.6)),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: line),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          item.title,
+                          style: _style(context, 11.5, weight: FontWeight.w800),
+                        ),
+                        if (item.subtitle.isNotEmpty)
+                          Text(
+                            item.subtitle,
+                            style: _style(
+                              context,
+                              10,
+                              color: _ink.withValues(alpha: 0.72),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (item.value.isNotEmpty)
+                    Text(
+                      item.value,
+                      style: _style(
+                        context,
+                        12,
+                        color: _tealInk,
+                        weight: FontWeight.w800,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+        ],
+        if (filteredPlan != null) ...[
+          const SizedBox(height: 5),
+          Divider(height: 1, color: line),
+          const SizedBox(height: 4),
+          _planComparisonSection(context, filteredPlan),
+        ],
+        if (filteredAnalysis != null) ...[
+          const SizedBox(height: 5),
+          Divider(height: 1, color: line),
+          const SizedBox(height: 4),
+          _departmentAnalysisSection(context, filteredAnalysis),
+        ],
+        if (filteredPlan == null &&
+            filteredAnalysis == null &&
+            matchedOpsItems.isEmpty) ...[
+          const SizedBox(height: 8),
+          Center(
+            child: Text(
+              '该部门本期暂无周报提炼与计划对比，可点右上角「完整档案」查看详情',
+              textAlign: TextAlign.center,
+              style: _style(
+                context,
+                10.5,
+                color: _ink.withValues(alpha: 0.6),
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+        ],
+      ],
+    );
+  }
+
+  Widget _focusedKpiBox(
+    BuildContext context,
+    String label,
+    String value,
+    Color ink,
+    Color fill,
+  ) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 5),
+        decoration: BoxDecoration(
+          color: _surface(context, fill),
+          borderRadius: BorderRadius.circular(7),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                label,
+                maxLines: 1,
+                style: _style(context, 9, color: ink),
+              ),
+            ),
+            const SizedBox(height: 2),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                value,
+                maxLines: 1,
+                style: _style(
+                  context,
+                  11,
+                  color: ink,
+                  weight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 bool isForwardedDunesWeeklyReport(Map<String, dynamic>? payload) =>
@@ -2525,6 +3162,70 @@ class DunesWeeklyReportShareTile extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _BossDepartmentFilterHost extends StatefulWidget {
+  const _BossDepartmentFilterHost({
+    required this.filterBarBuilder,
+    required this.contentBuilder,
+  });
+
+  final Widget Function(
+    BuildContext context,
+    String? selected,
+    ValueChanged<String?> onSelect,
+    ScrollController scrollController,
+  )
+  filterBarBuilder;
+  final Widget Function(BuildContext context, String? selected) contentBuilder;
+
+  @override
+  State<_BossDepartmentFilterHost> createState() =>
+      _BossDepartmentFilterHostState();
+}
+
+class _BossDepartmentFilterHostState extends State<_BossDepartmentFilterHost> {
+  String? _selected;
+  final ScrollController _scrollController = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    // 首次布局完成后触发一次重建，让右侧渐隐悬浮箭头立即感知 maxScrollExtent。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        widget.filterBarBuilder(
+          context,
+          _selected,
+          (next) => setState(() => _selected = next),
+          _scrollController,
+        ),
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 220),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          child: KeyedSubtree(
+            key: ValueKey(_selected ?? '__all__'),
+            child: widget.contentBuilder(context, _selected),
+          ),
+        ),
+      ],
     );
   }
 }

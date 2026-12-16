@@ -16,6 +16,7 @@ import '../../core/util/friendly_error.dart';
 import '../ai_summary/ai_summary_models.dart';
 import '../ai_summary/ai_summary_service.dart';
 import '../auth/auth_session.dart';
+import '../compute_monitor/compute_monitor_page.dart';
 import '../contacts/contact_models.dart';
 import '../contacts/contact_service.dart';
 import '../shell/dunes_main_tab_bar.dart';
@@ -2591,6 +2592,18 @@ class _NativeConversationPageState extends State<NativeConversationPage>
                       isDesktopCommOnly || widget.session.isExternalUser
                       ? null
                       : widget.onQuickMeeting,
+                  onOpenComputeMonitor:
+                      !isDesktopCommOnly &&
+                          !widget.session.isExternalUser &&
+                          widget.session.effectiveComputeMonitorAccess
+                      ? () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => const ComputeMonitorPage(),
+                            ),
+                          );
+                        }
+                      : null,
                   onOpenNova: widget.session.isExternalUser
                       ? null
                       : _openNovaConversation,

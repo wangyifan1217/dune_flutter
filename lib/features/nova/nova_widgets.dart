@@ -130,6 +130,7 @@ class NovaPageHeader extends StatelessWidget {
     this.onOpenKb,
     this.onVoiceCall,
     this.onOpenDrawer,
+    this.onOpenComputeMonitor,
     this.actionsEnabled = true,
     this.voiceCallBlocked = false,
   });
@@ -141,6 +142,7 @@ class NovaPageHeader extends StatelessWidget {
   final VoidCallback? onOpenKb;
   final VoidCallback? onVoiceCall;
   final VoidCallback? onOpenDrawer;
+  final VoidCallback? onOpenComputeMonitor;
   final bool actionsEnabled;
   final bool voiceCallBlocked;
 
@@ -182,11 +184,39 @@ class NovaPageHeader extends StatelessWidget {
                   onTap: actionsEnabled ? onOpenDrawer : null,
                 ),
               ),
+              if (onOpenComputeMonitor != null) const SizedBox(width: 42),
               Expanded(
                 child: Center(
                   child: _NovaSegmentedTabs(controller: tabController),
                 ),
               ),
+              if (onOpenComputeMonitor != null) ...[
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    _HeaderCircleButton(
+                      icon: Icons.bolt_rounded,
+                      iconSize: 20,
+                      tooltip: '实时算力监控',
+                      onTap: onOpenComputeMonitor,
+                    ),
+                    Positioned(
+                      right: 4,
+                      top: 4,
+                      child: Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF10B981),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 1.2),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(width: 8),
+              ],
               _HeaderCircleButton(
                 icon: Icons.close_rounded,
                 iconSize: 20,

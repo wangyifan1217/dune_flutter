@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/dunes_theme.dart';
+import '../compute_monitor/compute_monitor_page.dart';
 import '../auth/auth_session.dart';
 import '../qianji/qianji_chat_panel.dart' show QianjiChatScopeGroup;
 import '../shell/dunes_main_tab_bar.dart';
@@ -323,6 +324,79 @@ class _TurtleQuickHubPanelState extends State<TurtleQuickHubPanel> {
                     ),
                   ),
                   const SizedBox(width: 8),
+                  if (widget.session.effectiveComputeMonitorAccess) ...[
+                    Tooltip(
+                      message: '实时算力监控',
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(9),
+                        onTap: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => const ComputeMonitorPage(),
+                            ),
+                          );
+                        },
+                        child: Container(
+                          height: 30,
+                          padding: EdgeInsets.symmetric(
+                            horizontal: isCompact ? 8 : 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isDark
+                                ? const Color(0xFFFF8A00)
+                                    .withValues(alpha: 0.16)
+                                : const Color(0xFFFFF7ED),
+                            borderRadius: BorderRadius.circular(9),
+                            border: Border.all(
+                              color: const Color(0xFFFF8A00).withValues(
+                                alpha: isDark ? 0.35 : 0.28,
+                              ),
+                              width: 0.8,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Stack(
+                                clipBehavior: Clip.none,
+                                children: [
+                                  const Icon(
+                                    Icons.bolt_rounded,
+                                    size: 15,
+                                    color: Color(0xFFEA580C),
+                                  ),
+                                  Positioned(
+                                    right: -2,
+                                    top: -1,
+                                    child: Container(
+                                      width: 5.5,
+                                      height: 5.5,
+                                      decoration: const BoxDecoration(
+                                        color: Color(0xFF10B981),
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (!isCompact) ...[
+                                const SizedBox(width: 4),
+                                const Text(
+                                  '算力监控',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFFEA580C),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
                   if (_inInlineChat)
                     InkWell(
                       borderRadius: BorderRadius.circular(9),

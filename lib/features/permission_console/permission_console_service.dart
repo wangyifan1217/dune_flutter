@@ -356,6 +356,12 @@ const List<PermissionDef> kPermissionDefs = [
     description: '启用 Turtle 智能工作助手入口',
   ),
   PermissionDef(
+    key: 'computeMonitorAccess',
+    domainId: 'ai',
+    label: '算力监控',
+    description: '查看集群实时算力、四机节点、模型用量、成本核算与排程',
+  ),
+  PermissionDef(
     key: 'novaVoiceCallAccess',
     domainId: 'ai',
     label: '语音通话助手',

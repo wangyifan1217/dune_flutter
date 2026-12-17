@@ -10,11 +10,19 @@
 
 namespace {
 
+#ifdef _DEBUG
+constexpr wchar_t kSingleInstanceMutex[] =
+    L"Local\\DunesDesktop.Dev.B5A14F5D-32E5-484D-BCB1-0156D5F7F5E5";
+constexpr wchar_t kFlutterWindowClass[] = L"FLUTTER_RUNNER_WIN32_WINDOW";
+constexpr wchar_t kMainWindowProperty[] =
+    L"DunesDesktop.Dev.MainWindow.B5A14F5D-32E5-484D-BCB1-0156D5F7F5E5";
+#else
 constexpr wchar_t kSingleInstanceMutex[] =
     L"Local\\DunesDesktop.B5A14F5D-32E5-484D-BCB1-0156D5F7F5E5";
 constexpr wchar_t kFlutterWindowClass[] = L"FLUTTER_RUNNER_WIN32_WINDOW";
 constexpr wchar_t kMainWindowProperty[] =
     L"DunesDesktop.MainWindow.B5A14F5D-32E5-484D-BCB1-0156D5F7F5E5";
+#endif
 constexpr wchar_t kMainWindowTitle[] = L"dunes_app";
 
 struct ExistingWindowSearch {

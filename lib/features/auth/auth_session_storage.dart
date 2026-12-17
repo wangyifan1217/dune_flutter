@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kDebugMode, kIsWeb;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -25,11 +26,61 @@ class AuthSessionStorage {
   final Future<Directory?> Function() _sessionDirectory;
   Future<void> _tail = Future<void>.value();
 
+  static Directory? _cachedWindowsDevDir;
+
   static Future<Directory?> _defaultSessionDirectory() async {
+    Directory? primary;
     try {
-      return await getApplicationSupportDirectory();
+      primary = await getApplicationSupportDirectory();
     } catch (_) {
-      return null;
+      primary = null;
+    }
+    if (!kIsWeb && kDebugMode && Platform.isWindows) {
+      if (_cachedWindowsDevDir != null) return _cachedWindowsDevDir;
+      if (primary != null && await _canWriteDirectory(primary)) {
+        _cachedWindowsDevDir = primary;
+        return primary;
+      }
+      final fallbackBase =
+          (Platform.environment['TEMP'] ??
+                  Platform.environment['TMP'] ??
+                  Directory.systemTemp.path)
+              .trim();
+      final resolvedBase = fallbackBase.isNotEmpty
+          ? fallbackBase
+          : Directory.systemTemp.path;
+      final fallbackPath =
+          '$resolvedBase${Platform.pathSeparator}dunes_app_dev';
+      try {
+        final fallback = Directory(fallbackPath);
+        if (!await fallback.exists()) {
+          await fallback.create(recursive: true);
+        }
+        if (await _canWriteDirectory(fallback)) {
+          _cachedWindowsDevDir = fallback;
+          return fallback;
+        }
+      } catch (_) {}
+    }
+    return primary;
+  }
+
+  static Future<bool> _canWriteDirectory(Directory dir) async {
+    final probe = File(
+      '${dir.path}${Platform.pathSeparator}.dunes_write_probe.tmp',
+    );
+    try {
+      if (!await dir.exists()) {
+        await dir.create(recursive: true);
+      }
+      await probe.writeAsString('ok', flush: true);
+      await probe.delete();
+      return true;
+    } catch (_) {
+      try {
+        if (await probe.exists()) await probe.delete();
+      } catch (_) {}
+      return false;
     }
   }
 
@@ -66,7 +117,7 @@ class AuthSessionStorage {
     final prefsToken = _tokenOf(prefs?.getString(key));
     if ((fileToken ?? prefsToken) != token) return;
     await _deleteMirror(dir);
-    if (prefs != null && !await prefs.remove(key)) {
+    if (prefs != null && prefs.containsKey(key) && !await prefs.remove(key)) {
       throw StateError('清除登录状态失败');
     }
   });
@@ -133,7 +184,9 @@ class AuthSessionStorage {
 
   Future<void> _writeMirror(String raw) async {
     final dir = await _sessionDirectory();
-    if (dir == null) return;
+    if (dir == null) {
+      throw StateError('会话目录不可用');
+    }
     final file = File('${dir.path}${Platform.pathSeparator}$_fileName');
     final backup = File('${file.path}.bak');
     final current = _usable(await _readNamed(dir, _fileName));

@@ -60239,7 +60239,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     ];
 
     final detailDim = _detailKey == null ? tab : _detailSubTab;
-    // 2026-12-17 · AI 体检：名字旁的「要处理 N / 没问题」，大图那块多一个「近14天 | AI 体检」。
+    // 2026-12-17 · AI 体检：产品列表不再挂标题角标，只在展开大图后的「分时 | 7天 | 14天 | 🩺 体检」里切换。
     final checkupP = tab == 'product' && !isChild && showHeader ? _checkupFor(name) : null;
     // 2026-12-08 · 一级产品卡右上角「八边形」：点了弹底部面板（同分类均值对照）。
     final radarButton =
@@ -60303,14 +60303,6 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       ),
       cells: cells,
       intraday: intradayMini,
-      titleBadge: checkupP == null
-          ? null
-          : GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              // 没展开大图时点角标直接打开（有问题的默认停在 AI 体检）。
-              onTap: weekOpen || weekDays == null ? null : () => toggleWeek(),
-              child: LhCheckupBadge(product: checkupP),
-            ),
       weekStrip: !showWeekStrip || weekDays == null
           ? null
           : LighthouseWeekStrip(
@@ -60346,7 +60338,6 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
               animationKey: '$tab|$name|$group|$_periodOffset',
               checkupPanel: _buildCheckupPanel(checkupP, weekKey, profit),
               checkupBadge: _buildCheckupTabBadge(checkupP),
-              initialCheckup: checkupP?.needsFix ?? false,
             ),
     );
   }

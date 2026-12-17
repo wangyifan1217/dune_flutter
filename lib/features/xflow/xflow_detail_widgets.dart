@@ -2912,7 +2912,7 @@ class _XfDetApproveCardState extends State<XfDetApproveCard> {
 
   @override
   Widget build(BuildContext context) {
-    final showExpanded = _expanded || widget.compact;
+    final showExpanded = _expanded || _focusNode.hasFocus;
     if (!showExpanded) {
       final hasDraft = _comment.text.trim().isNotEmpty;
       return Row(

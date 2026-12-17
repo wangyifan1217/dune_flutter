@@ -576,13 +576,14 @@ class _NativeB10PageState extends State<NativeB10Page> {
   Widget build(BuildContext context) {
     final detail = _bundle?.detail;
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
-    return ColoredBox(
-      color: DunesColors.resolve(
+    return Scaffold(
+      resizeToAvoidBottomInset: true,
+      backgroundColor: DunesColors.resolve(
         context,
         DunesColors.bgApp,
         role: DunesColorRole.surface,
       ),
-      child: SafeArea(
+      body: SafeArea(
         bottom: false,
         child: Column(
           children: [

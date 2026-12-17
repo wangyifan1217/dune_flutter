@@ -139,6 +139,7 @@ class LighthouseLedgerCardV2 extends StatelessWidget {
     this.weekChart,
     this.weekStrip,
     this.intraday,
+    this.titleBadge,
   });
 
   /// 01 / 02…；细分子卡为 null。
@@ -183,6 +184,9 @@ class LighthouseLedgerCardV2 extends StatelessWidget {
   /// 只在那格至少占两列时放，详情入口缩成「详情 →」。
   final Widget? intraday;
 
+  /// 2026-12-17 · 名字右边的小角标（AI 体检「要处理 N / 没问题」）。
+  final Widget? titleBadge;
+
   @override
   Widget build(BuildContext context) {
     Color c(Color x, {DunesColorRole role = DunesColorRole.foreground}) =>
@@ -192,7 +196,7 @@ class LighthouseLedgerCardV2 extends StatelessWidget {
     final mute = c(LhColors.mute2);
     final gColor = groupColor ?? c(LhColors.mute2);
 
-    final title = Text(
+    final titleText = Text(
       name,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
@@ -204,6 +208,15 @@ class LighthouseLedgerCardV2 extends StatelessWidget {
         height: 1.25,
       ),
     );
+    final Widget title = titleBadge == null
+        ? titleText
+        : Row(
+            children: [
+              Flexible(child: titleText),
+              const SizedBox(width: 6),
+              titleBadge!,
+            ],
+          );
 
     final header = Padding(
       padding: EdgeInsets.fromLTRB(13, isChild ? 11 : 13, 8, 11),

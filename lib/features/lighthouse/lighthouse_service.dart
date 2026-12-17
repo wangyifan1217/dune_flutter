@@ -484,13 +484,13 @@ class LighthouseService {
   // ── 2026-12-16 · 权限页：数据规则在 App 里改、复制权限、视角查看记录 ──
 
   /// 发一个权限管理请求，返回 data（可能是 Map 也可能是 List）。
-  Future<dynamic> _permSend(String method, String path, {Object? body, Map<String, String>? query}) async {
+  Future<dynamic> _permSend(String method, String path, {Object? body, Map<String, String>? query, Duration? timeout}) async {
     final uri = _uri(path, query);
     late final http.Response resp;
     try {
       final req = http.Request(method, uri)..headers.addAll(_headers);
       if (body != null) req.body = jsonEncode(body);
-      resp = await http.Response.fromStream(await _client.send(req)).timeout(requestTimeout);
+      resp = await http.Response.fromStream(await _client.send(req)).timeout(timeout ?? requestTimeout);
     } on TimeoutException {
       throw Exception('请求超时，请重试');
     }
@@ -545,6 +545,40 @@ class LighthouseService {
       overrides: (m['overrides'] as num?)?.toInt() ?? 0,
       rules: (m['rules'] as num?)?.toInt() ?? 0,
     );
+  }
+
+  // ── 2026-12-17 · AI 体检（见 lighthouse_checkup.dart / lighthouse-go checkup*.go） ──
+
+  /// 某天每个产品最新一版体检（中午自动 + 之后重跑）。
+  Future<Map<String, dynamic>> fetchCheckup(String date) async {
+    final data = await _permSend('GET', '/lighthouse/checkup', query: {
+      'date': date,
+      '_t': DateTime.now().millisecondsSinceEpoch.toString(),
+    });
+    return data is Map ? Map<String, dynamic>.from(data) : const {};
+  }
+
+  /// 某一版里的某个产品（切换 12:05 / 15:32）。
+  Future<Map<String, dynamic>> fetchCheckupVersion(int id, String product) async {
+    final data = await _permSend('GET', '/lighthouse/checkup/version', query: {
+      'id': '$id',
+      'product': product,
+    });
+    return data is Map ? Map<String, dynamic>.from(data) : const {};
+  }
+
+  /// 重跑此刻：单个产品（同步，约 10 秒）。返回这个产品的新结果。
+  Future<Map<String, dynamic>> runCheckup(String product) async {
+    final data = await _permSend('POST', '/lighthouse/checkup/run',
+        body: {'product': product}, timeout: const Duration(seconds: 100));
+    final p = data is Map ? data['product'] : null;
+    if (p is! Map) throw Exception('体检没有返回结果');
+    return Map<String, dynamic>.from(p);
+  }
+
+  /// 全部重跑（授权管理人，后台跑，过一会儿再拉）。
+  Future<void> runCheckupAll() async {
+    await _permSend('POST', '/lighthouse/checkup/run', body: const {'product': ''});
   }
 
   /// 按「绩效产品负责人」表更新数据规则（只动表里的人）。[dryRun] 先预览；[onlyUsers] 指定只更新勾选的姓名。

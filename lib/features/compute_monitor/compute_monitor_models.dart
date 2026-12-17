@@ -1131,3 +1131,156 @@ class ComputeReservationsData {
     );
   }
 }
+
+/// 产品维度算力消耗汇总项（对应 `GET /ops/v1/usage/applications`）。
+class ComputeApplicationUsageItem {
+  const ComputeApplicationUsageItem({
+    required this.application,
+    this.department = '',
+    this.records = 0,
+    this.inputTokens = 0,
+    this.outputTokens = 0,
+    this.explicitTotalTokens,
+    this.referenceCny,
+    this.aliasEstimateCny,
+    this.ttftP95Ms,
+    this.activeUsers,
+  });
+
+  final String application;
+  final String department;
+  final int records;
+  final int inputTokens;
+  final int outputTokens;
+  final int? explicitTotalTokens;
+  final double? referenceCny;
+  final double? aliasEstimateCny;
+  final double? ttftP95Ms;
+  final int? activeUsers;
+
+  int get totalTokens {
+    final sum = inputTokens + outputTokens;
+    if (sum > 0) return sum;
+    return explicitTotalTokens ?? 0;
+  }
+
+  double get estimatedCny => (referenceCny ?? 0) + (aliasEstimateCny ?? 0);
+
+  String get displayName {
+    final name = application.trim();
+    if (name.isEmpty || name.toLowerCase() == 'unassigned' || name == 'unknown') {
+      return '未归属应用';
+    }
+    return name;
+  }
+
+  bool get isUnassigned {
+    final lower = application.trim().toLowerCase();
+    return lower.isEmpty || lower == 'unassigned' || lower == 'unknown';
+  }
+
+  factory ComputeApplicationUsageItem.fromJson(Map<String, dynamic> json) {
+    final rawName =
+        json['application'] ??
+        json['group_id'] ??
+        json['name'] ??
+        json['key'] ??
+        json['dimension_value'] ??
+        json['app_name'] ??
+        json['product_name'] ??
+        '';
+    final inTok = _numToInt(json['input_tokens']);
+    final outTok = _numToInt(json['output_tokens']);
+    final totTok = _numToNullableInt(json['total_tokens'] ?? json['tokens']);
+    return ComputeApplicationUsageItem(
+      application: '$rawName'.trim(),
+      department: '${json['department'] ?? json['department_name'] ?? ''}'.trim(),
+      records: _numToInt(json['records'] ?? json['requests'] ?? json['calls']),
+      inputTokens: inTok,
+      outputTokens: outTok,
+      explicitTotalTokens: totTok,
+      referenceCny: _numToNullableDouble(json['reference_cny']),
+      aliasEstimateCny: _numToNullableDouble(
+        json['alias_estimate_cny'] ?? json['estimated_cny'],
+      ),
+      ttftP95Ms: _numToNullableDouble(json['ttft_p95_ms']),
+      activeUsers: _numToNullableInt(json['active_users'] ?? json['users']),
+    );
+  }
+}
+
+/// 单产品/全局趋势分桶数据点（对应 `GET /ops/v1/trends`）。
+class ComputeTrendPoint {
+  const ComputeTrendPoint({
+    required this.label,
+    this.records = 0,
+    this.inputTokens = 0,
+    this.outputTokens = 0,
+    this.explicitTotalTokens,
+    this.referenceCny,
+    this.aliasEstimateCny,
+  });
+
+  final String label;
+  final int records;
+  final int inputTokens;
+  final int outputTokens;
+  final int? explicitTotalTokens;
+  final double? referenceCny;
+  final double? aliasEstimateCny;
+
+  int get totalTokens {
+    final sum = inputTokens + outputTokens;
+    if (sum > 0) return sum;
+    return explicitTotalTokens ?? 0;
+  }
+
+  double get estimatedCny => (referenceCny ?? 0) + (aliasEstimateCny ?? 0);
+
+  String get shortLabel {
+    final s = label.trim();
+    if (s.isEmpty) return '-';
+    // 2026-12-17T14:00:00+08:00 -> 14:00
+    final tIdx = s.indexOf('T');
+    if (tIdx >= 0 && s.length >= tIdx + 6) {
+      return s.substring(tIdx + 1, tIdx + 6);
+    }
+    // 2026-12-17 14:00 -> 14:00
+    if (s.length >= 16 && s[10] == ' ') {
+      return s.substring(11, 16);
+    }
+    // 2026-12-17 -> 12-17
+    if (s.length == 10 && s[4] == '-' && s[7] == '-') {
+      return s.substring(5);
+    }
+    return s;
+  }
+
+  factory ComputeTrendPoint.fromJson(Map<String, dynamic> json) {
+    final rawLabel =
+        json['bucket'] ??
+        json['day'] ??
+        json['date'] ??
+        json['hour'] ??
+        json['label'] ??
+        json['ts'] ??
+        json['time'] ??
+        '';
+    final labelStr = rawLabel is num
+        ? '${rawLabel.toInt().toString().padLeft(2, '0')}:00'
+        : '$rawLabel'.trim();
+    return ComputeTrendPoint(
+      label: labelStr,
+      records: _numToInt(json['records'] ?? json['requests']),
+      inputTokens: _numToInt(json['input_tokens']),
+      outputTokens: _numToInt(json['output_tokens']),
+      explicitTotalTokens: _numToNullableInt(
+        json['total_tokens'] ?? json['tokens'],
+      ),
+      referenceCny: _numToNullableDouble(json['reference_cny']),
+      aliasEstimateCny: _numToNullableDouble(
+        json['alias_estimate_cny'] ?? json['estimated_cny'],
+      ),
+    );
+  }
+}

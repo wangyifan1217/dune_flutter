@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/cupertino.dart' show CupertinoPageRoute;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -4967,9 +4968,10 @@ class _NativeNovaPageState extends State<NativeNovaPage>
                                   widget.session.effectiveComputeMonitorAccess
                                       ? () {
                                           Navigator.of(context).push(
-                                            MaterialPageRoute<void>(
-                                              builder: (_) =>
-                                                  const ComputeMonitorPage(),
+                                            CupertinoPageRoute<void>(
+                                              builder: (_) => ComputeMonitorPage(
+                                                session: widget.session,
+                                              ),
                                             ),
                                           );
                                         }

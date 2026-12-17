@@ -583,7 +583,6 @@ class _NativeScreenHostState extends State<NativeScreenHost>
     TurtleBridge.instance.registerHost(
       onOpenTurtle: ({bool preferDrawer = false}) =>
           _openAiWorkspace(preferDrawer: preferDrawer),
-      onOpenDunesUri: _handleTurtleDunesUri,
     );
     WidgetsBinding.instance.addObserver(this);
     // 首次从服务端拿到完整未读快照时，服务端结果可以校正上一次设备
@@ -2288,47 +2287,6 @@ class _NativeScreenHostState extends State<NativeScreenHost>
       _turtleLaunchToken++;
     });
     _syncActiveViewReport();
-  }
-
-  void _handleTurtleDunesUri(Uri uri) {
-    if (!mounted) return;
-    final host = uri.host.toLowerCase();
-    final segs = uri.pathSegments
-        .map((s) => s.trim())
-        .where((s) => s.isNotEmpty)
-        .toList();
-    final sub = segs.isNotEmpty ? segs.first.toLowerCase() : '';
-
-    if (host == 'screen' && segs.isNotEmpty) {
-      widget.navigation.go(segs.first.toUpperCase());
-    } else if (host == 'approval' ||
-        host == 'todo' ||
-        host == 'todos' ||
-        (host == 'workbench' &&
-            (sub == 'approval' || sub == 'approvals' || sub == 'todos'))) {
-      widget.navigation.go('B1');
-    } else if (host == 'drive' || (host == 'workbench' && sub == 'drive')) {
-      widget.navigation.go('FD1');
-    } else if (host == 'kb' || (host == 'workbench' && sub == 'kb')) {
-      widget.navigation.go('K1');
-    } else if (host == 'meeting' ||
-        host == 'meetings' ||
-        (host == 'workbench' && (sub == 'meeting' || sub == 'meetings'))) {
-      widget.navigation.go('MM-L');
-    } else if (host == 'proposal' ||
-        host == 'proposals' ||
-        (host == 'workbench' && (sub == 'proposal' || sub == 'proposals'))) {
-      widget.navigation.go('P1');
-    } else if (host == 'im') {
-      widget.navigation.go('C1');
-    } else if (host == 'workbench' || host == 'tasks' || host == 'task') {
-      widget.navigation.go('W1');
-    } else {
-      widget.navigation.go('W1');
-    }
-    if (_turtleVisible && !_turtleDrawerMode) {
-      _closeAiWorkspace(showQuickReturn: true);
-    }
   }
 
   void _closeAiWorkspace({bool showQuickReturn = false}) {

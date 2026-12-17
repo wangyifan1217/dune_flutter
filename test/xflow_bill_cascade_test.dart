@@ -219,6 +219,46 @@ void main() {
     );
   });
 
+  test('负账单和超付余额参与应付及应收汇总，单笔余额仍显示零', () {
+    final rows = [
+      {'billAmount': 150, 'paidAmount': 10, 'remainingPayable': 140},
+      {'billAmount': -25, 'paidAmount': 0, 'remainingPayable': 0},
+      {'billAmount': 20, 'paidAmount': 25, 'remainingPayable': 0},
+    ];
+    expect(xflowBillPrimaryRemaining(rows[1], 'payable'), 0);
+    expect(xflowBillPrimaryRemaining(rows[2], 'payable'), 0);
+    expect(xflowBillSelectedRemainingSum(rows, 'payable'), 110);
+    final snap = xflowBillSnapshot(rows[1], remainingKind: 'payable');
+    expect(xflowBillSelectedRemainingSum([snap], 'payable'), -25);
+    expect(
+      xflowBillSelectedRemainingSum([
+        {'remainingPayable': -3},
+      ], 'payable'),
+      -3,
+    );
+  });
+
+  test('付款总额预填保留负数，开票剩余口径保持不变', () {
+    final fields = [
+      XflowField.fromJson({'key': 'paymentAmount', 'type': 'money'}),
+    ];
+    final values = <String, dynamic>{
+      'linkedApBills': [
+        {'billAmount': 100, 'paidAmount': 0, 'remainingPayable': 100},
+        {'billAmount': -20, 'paidAmount': 0, 'remainingPayable': 0},
+      ],
+    };
+    XflowLinkage.recompute(fields, const {}, values);
+    expect(values['paymentAmount'], '80.00');
+    expect(
+      xflowBillSelectedRemainingSum([
+        {'billAmount': -20, 'remainingInvoiceable': 0},
+        {'billAmount': 100, 'remainingInvoiceable': 90},
+      ], 'invoice'),
+      90,
+    );
+  });
+
   test('invoice remaining computed field follows selected AR bills', () {
     final fields = [
       XflowField.fromJson({

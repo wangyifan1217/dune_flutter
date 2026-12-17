@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'turtle_data_scope.dart';
+
 import 'package:Kelivo/embedded/host_inmemory_mcp.dart' show InMemoryMcpEngine;
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -90,9 +92,16 @@ class DunesMeetingMcpEngine implements InMemoryMcpEngine {
       return _error('沙丘登录状态已失效，请重新登录后再访问会议纪要。');
     }
     try {
+      final scope = turtleDataScope(args);
       final http.Response response;
       String filterFrom = '', filterTo = '';
       switch (name) {
+        case 'dunes_meetings_access':
+          response = await dunesHttpGet(
+            session!,
+            '/ai/meeting-minutes/access-scope',
+            client: _client,
+          );
         case 'dunes_meetings_list':
           filterFrom = (args['from_date'] ?? '').toString().trim();
           filterTo = (args['to_date'] ?? '').toString().trim();
@@ -105,7 +114,7 @@ class DunesMeetingMcpEngine implements InMemoryMcpEngine {
           }
           final q = <String, String>{
             'scope': 'supervise',
-            if (args['scope'] == 'mine') 'mineOnly': 'true',
+            if (scope == 'mine') 'mineOnly': 'true',
             'q': (args['keyword'] ?? '').toString().trim(),
             'page': '${_number(args['page'], 0, 0, 10000)}',
             'size': '${_number(args['size'], 20, 1, 50)}',
@@ -128,6 +137,7 @@ class DunesMeetingMcpEngine implements InMemoryMcpEngine {
             return _error('terms 需要包含 1 至 8 个非空关键词，每个不超过 80 字。');
           }
           response = await _evidence(session!, {
+            'mineOnly': scope == 'mine',
             'terms': raw.map((e) => (e as String).trim()).toList(),
             'offset': _number(args['offset'], 0, 0, 100000),
             'limit': _number(args['limit'], 12, 1, 50),
@@ -138,6 +148,7 @@ class DunesMeetingMcpEngine implements InMemoryMcpEngine {
           final segment = int.tryParse('${args['segment_id'] ?? ''}') ?? 0;
           if (segment < 0) return _error('segment_id 不能为负数。');
           response = await _evidence(session!, {
+            'mineOnly': scope == 'mine',
             'meetingId': id,
             if (segment > 0 && args['include_transcript'] == true)
               'segmentId': segment,
@@ -163,6 +174,13 @@ class DunesMeetingMcpEngine implements InMemoryMcpEngine {
       final data = decoded is Map && decoded.containsKey('data')
           ? decoded['data']
           : decoded;
+      if (name == 'dunes_meetings_access') {
+        if (data is! Map || data['canViewOthers'] is! bool)
+          return _error('暂时无法核实会议权限。');
+        return _json(
+          _select(data, const ['superviseAll', 'canViewOthers', 'selfUserId']),
+        );
+      }
       if (name == 'dunes_meetings_list') {
         if (data is! Map || data['content'] is! List) {
           return _error('会议列表响应格式无效。');
@@ -172,6 +190,7 @@ class DunesMeetingMcpEngine implements InMemoryMcpEngine {
           return _error('会议服务尚不支持日期筛选，请更新服务后重试。');
         }
         return _json({
+          'scope': scope,
           'meetings': [
             for (final item in data['content'] as List)
               if (item is Map)
@@ -181,7 +200,7 @@ class DunesMeetingMcpEngine implements InMemoryMcpEngine {
                   'title',
                   'meetingDate',
                   'status',
-                  if (args['scope'] == 'mine') 'summary',
+                  if (scope == 'mine') 'summary',
                   'organizerUserId',
                   'organizerDisplayName',
                   'organizerUsername',
@@ -195,7 +214,7 @@ class DunesMeetingMcpEngine implements InMemoryMcpEngine {
       }
       if (name == 'dunes_meetings_search') {
         if (data is! List) return _error('会议证据响应格式无效。');
-        return _json({'results': data});
+        return _json({'scope': scope, 'results': data});
       }
       if (data is! Map || data['allowed'] == false) {
         return _error('会议不存在或当前用户无权访问。');
@@ -216,7 +235,7 @@ class DunesMeetingMcpEngine implements InMemoryMcpEngine {
       if (args['include_transcript'] == true && data['transcript'] is List) {
         result['transcript'] = data['transcript'];
       }
-      return _json(result);
+      return _json({'scope': scope, ...result});
     } catch (error) {
       debugPrint('Meeting MCP request failed: $error');
       return _error('会议纪要查询失败，请检查网络或稍后重试。');
@@ -274,11 +293,17 @@ class DunesMeetingMcpEngine implements InMemoryMcpEngine {
 
   static const _tools = <Map<String, dynamic>>[
     {
+      'name': 'dunes_meetings_access',
+      'description': '查询当前账号的会议纪要查看权限。$turtleAccessDescription',
+      'inputSchema': {'type': 'object', 'properties': <String, dynamic>{}},
+    },
+    {
       'name': 'dunes_meetings_list',
       'description': '按标题、组织者和会议日期列出当前沙丘用户有权查看的会议纪要。',
       'inputSchema': {
         'type': 'object',
         'properties': {
+          'scope': turtleScopeSchema,
           'keyword': {'type': 'string'},
           'from_date': {'type': 'string', 'description': '开始日期（包含，YYYY-MM-DD）'},
           'to_date': {'type': 'string', 'description': '结束日期（包含，YYYY-MM-DD）'},
@@ -293,6 +318,7 @@ class DunesMeetingMcpEngine implements InMemoryMcpEngine {
       'inputSchema': {
         'type': 'object',
         'properties': {
+          'scope': turtleScopeSchema,
           'terms': {
             'type': 'array',
             'items': {'type': 'string'},
@@ -310,6 +336,7 @@ class DunesMeetingMcpEngine implements InMemoryMcpEngine {
       'inputSchema': {
         'type': 'object',
         'properties': {
+          'scope': turtleScopeSchema,
           'meeting_id': {'type': 'integer'},
           'include_transcript': {'type': 'boolean'},
           'segment_id': {'type': 'integer'},

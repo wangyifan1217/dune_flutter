@@ -166,14 +166,12 @@ class DunesWorkbenchMcpEngine implements InMemoryMcpEngine {
         'status': item['status'] ?? '',
         'applicantName': item['applicantName'] ?? item['initiatorName'] ?? '',
         'createdAt': item['createdAt'] ?? '',
-        'deepLink': 'dunes://screen/B1',
       };
     }).toList(growable: false);
 
     return _okJson({
       'total': rawList.length,
       'items': items,
-      'hint': '可在回复中附带 [打开待办审批](dunes://screen/B1) 让用户一键跳回沙丘审批列表。',
     });
   }
 
@@ -214,14 +212,12 @@ class DunesWorkbenchMcpEngine implements InMemoryMcpEngine {
         'dueDate': item['dueDate'] ?? item['dueAt'] ?? '',
         'startAt': item['startAt'],
         'completedAt': item['completedAt'],
-        'deepLink': 'dunes://workbench/tasks',
       };
     }).toList(growable: false);
 
     return _okJson({
       'total': data is Map ? (data['total'] ?? rawList.length) : rawList.length,
       'items': items,
-      'hint': '可在回复中附带 [打开千机任务](dunes://workbench/tasks) 方便用户直达任务页。',
     });
   }
 
@@ -241,7 +237,6 @@ class DunesWorkbenchMcpEngine implements InMemoryMcpEngine {
     final data = _unwrapData(resp);
     return _okJson({
       'task': data,
-      'deepLink': 'dunes://workbench/tasks',
     });
   }
 
@@ -284,7 +279,7 @@ class DunesWorkbenchMcpEngine implements InMemoryMcpEngine {
     return _okJson({
       'total': data is Map ? (data['total'] ?? rawList.length) : rawList.length,
       'items': items,
-      'hint': '如需查看完整成本毛利与 SLA 超时情况，请调用 dunes_proposal_detail。可附带 [打开工作台](dunes://screen/W1)。',
+      'hint': '如需查看完整成本毛利与 SLA 超时情况，请调用 dunes_proposal_detail。',
     });
   }
 
@@ -405,7 +400,6 @@ class DunesWorkbenchMcpEngine implements InMemoryMcpEngine {
       'conversationId': convId,
       'count': items.length,
       'messages': items,
-      'hint': '可在回复中附带 [返回消息列表](dunes://screen/C1)。',
     });
   }
 
@@ -452,7 +446,6 @@ class DunesWorkbenchMcpEngine implements InMemoryMcpEngine {
     return _okJson({
       'spacesCount': spaces.length,
       'items': matchedItems.take(25).toList(growable: false),
-      'hint': '可在回复中附带 [打开企业微盘](dunes://workbench/drive) 让用户直达微盘。',
     });
   }
 

@@ -25,8 +25,19 @@ void main() {
     roles: [],
     token: 'test',
     apiBase: 'https://test.invalid',
-    turtleAccess: true,
   );
+  test('Turtle 对内部用户开放，画图需要单独授权', () {
+    expect(user.effectiveTurtleAccess, isTrue);
+    expect(user.canDrawWithTurtle, isFalse);
+    final legacy = AuthSession.fromJson({...user.toJson(), 'turtleAccess': true});
+    expect(legacy.canDrawWithTurtle, isFalse);
+    final granted = user.copyWith(turtleDrawingAccess: true);
+    expect(AuthSession.fromJson(granted.toJson()).canDrawWithTurtle, isTrue);
+    expect(granted.canDrawWithTurtle, isTrue);
+    final external = granted.copyWith(userType: 'EXTERNAL');
+    expect(external.effectiveTurtleAccess, isFalse);
+    expect(external.canDrawWithTurtle, isFalse);
+  });
   testWidgets('关闭面板后服务端结果落回原会话，未发送取消', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final jobs = TurtleJobs.instance;

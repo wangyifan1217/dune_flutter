@@ -122,6 +122,23 @@ double xflowBillPrimaryRemaining(Map row, String remainingKind) {
       .toDouble();
 }
 
+/// 汇总时保留负余额；单笔展示仍使用接口给出的非负剩余金额。
+double xflowBillCalculationRemaining(Map row, String remainingKind) {
+  if (remainingKind.trim() == 'invoice') {
+    return xflowBillPrimaryRemaining(row, remainingKind);
+  }
+  final billAmount = xflowBillNum(row['billAmount']);
+  if (billAmount != null) {
+    final rawRemaining = billAmount - (xflowBillNum(row['paidAmount']) ?? 0);
+    if (rawRemaining < 0) return rawRemaining.toDouble();
+  }
+  return (xflowBillNum(row['remainingPayable']) ??
+          (billAmount == null
+              ? 0
+              : billAmount - (xflowBillNum(row['paidAmount']) ?? 0)))
+      .toDouble();
+}
+
 List<String> xflowBillAmountLabels(
   String remainingKind, {
   String billDirection = '',
@@ -300,7 +317,7 @@ double xflowBillSelectedRemainingSum(
 ) {
   var sum = 0.0;
   for (final row in rows) {
-    sum += xflowBillPrimaryRemaining(row, remainingKind);
+    sum += xflowBillCalculationRemaining(row, remainingKind);
   }
   return sum;
 }

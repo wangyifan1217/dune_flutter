@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show kDebugMode;
 
 import 'dart:async';
+import 'package:Kelivo/embedded/turtle_reply_text.dart';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -40,7 +41,6 @@ class TurtleInlineChatView extends StatefulWidget {
     this.onFillBack,
     this.onAfterFillBack,
     this.onOpenWorkspace,
-    this.onCloseForNavigation,
   });
 
   final AuthSession session;
@@ -57,7 +57,6 @@ class TurtleInlineChatView extends StatefulWidget {
   final ValueChanged<String>? onFillBack;
   final VoidCallback? onAfterFillBack;
   final ValueChanged<TurtlePersistedSession>? onOpenWorkspace;
-  final VoidCallback? onCloseForNavigation;
 
   @override
   State<TurtleInlineChatView> createState() => TurtleInlineChatViewState();
@@ -1652,7 +1651,10 @@ class TurtleInlineChatViewState extends State<TurtleInlineChatView> {
                                 separatorBuilder: (_, _) =>
                                     const SizedBox(height: 12),
                                 itemBuilder: (context, index) {
-                                  final msg = _messages[index];
+                                  final original = _messages[index];
+                                  final msg = original.role == 'assistant'
+                                      ? original.copyWith(content: turtleReplyText(original.content))
+                                      : original;
                                   if (msg.role == 'user') {
                                     return Align(
                                       alignment: Alignment.centerRight,
@@ -1698,11 +1700,6 @@ class TurtleInlineChatViewState extends State<TurtleInlineChatView> {
                                           msg.content.contains('密码') ||
                                           msg.content.contains('需协调') ||
                                           msg.content.contains('逾期'));
-
-                                  final dunesLinks =
-                                      (!msg.isStreaming && !msg.isError)
-                                      ? _extractDunesLinks(msg.content)
-                                      : const <({String label, Uri uri})>[];
 
                                   return Align(
                                     alignment: Alignment.centerLeft,
@@ -1904,8 +1901,6 @@ class TurtleInlineChatViewState extends State<TurtleInlineChatView> {
                                                     ink: ink,
                                                     muted: muted,
                                                     border: border,
-                                                    onCloseForNavigation: widget
-                                                        .onCloseForNavigation,
                                                   ),
                                           if (hasRiskHint) ...[
                                             const SizedBox(height: 8),
@@ -1946,31 +1941,6 @@ class TurtleInlineChatViewState extends State<TurtleInlineChatView> {
                                                   ),
                                                 ],
                                               ),
-                                            ),
-                                          ],
-                                          if (dunesLinks.isNotEmpty) ...[
-                                            const SizedBox(height: 10),
-                                            Wrap(
-                                              spacing: 6,
-                                              runSpacing: 6,
-                                              children: [
-                                                for (final link in dunesLinks)
-                                                  _InlineActionPill(
-                                                    icon: Icons
-                                                        .north_east_rounded,
-                                                    label: link.label,
-                                                    primary: true,
-                                                    onTap: () {
-                                                      widget
-                                                          .onCloseForNavigation
-                                                          ?.call();
-                                                      TurtleBridge.instance
-                                                          .openDunesUri(
-                                                            link.uri,
-                                                          );
-                                                    },
-                                                  ),
-                                              ],
                                             ),
                                           ],
                                           if (!msg.isStreaming &&
@@ -2565,25 +2535,6 @@ class _QuickPromptCardState extends State<_QuickPromptCard> {
   }
 }
 
-List<({String label, Uri uri})> _extractDunesLinks(String markdown) {
-  final matches = RegExp(r'\[([^\]]+)\]\((dunes://[^)\s]+)\)').allMatches(
-    markdown,
-  );
-  final seen = <String>{};
-  final out = <({String label, Uri uri})>[];
-  for (final m in matches) {
-    final label = (m.group(1) ?? '').trim();
-    final raw = (m.group(2) ?? '').trim();
-    if (label.isEmpty || raw.isEmpty || !seen.add(raw)) continue;
-    final uri = Uri.tryParse(raw);
-    if (uri != null && uri.scheme.toLowerCase() == 'dunes') {
-      out.add((label: label, uri: uri));
-      if (out.length >= 4) break;
-    }
-  }
-  return out;
-}
-
 class _TurtleBreathingDot extends StatefulWidget {
   const _TurtleBreathingDot({required this.color, this.size = 7});
 
@@ -2641,7 +2592,6 @@ class _TurtleInlineMarkdownBody extends StatelessWidget {
     required this.ink,
     required this.muted,
     required this.border,
-    this.onCloseForNavigation,
   });
 
   final String data;
@@ -2650,7 +2600,6 @@ class _TurtleInlineMarkdownBody extends StatelessWidget {
   final Color ink;
   final Color muted;
   final Color border;
-  final VoidCallback? onCloseForNavigation;
 
   @override
   Widget build(BuildContext context) {
@@ -2763,12 +2712,7 @@ class _TurtleInlineMarkdownBody extends StatelessWidget {
         if (raw.isEmpty) return;
         final uri = Uri.tryParse(raw);
         if (uri == null) return;
-        // dunes:// 协议一律在沙丘 App 内部跳转，不拉起外部浏览器。
-        if (uri.scheme.toLowerCase() == 'dunes') {
-          onCloseForNavigation?.call();
-          TurtleBridge.instance.openDunesUri(uri);
-          return;
-        }
+        if (uri.isScheme('dunes')) return;
         unawaited(launchUrl(uri, mode: LaunchMode.externalApplication));
       },
     );
@@ -3050,11 +2994,6 @@ Future<void> showTurtleInlineSheet({
                 );
               },
               onAfterFillBack: () {
-                if (Navigator.of(sheetCtx).canPop()) {
-                  Navigator.of(sheetCtx).pop();
-                }
-              },
-              onCloseForNavigation: () {
                 if (Navigator.of(sheetCtx).canPop()) {
                   Navigator.of(sheetCtx).pop();
                 }

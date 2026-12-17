@@ -54,6 +54,7 @@ import '../../../icons/reasoning_icons.dart';
 // import '../../../theme/design_tokens.dart';
 import '../../../core/providers/user_provider.dart';
 import '../../../embedded/embedded_navigation_scope.dart';
+import '../../../embedded/turtle_reply_text.dart';
 import '../../../core/services/chat/chat_service.dart';
 import '../../../core/providers/assistant_provider.dart';
 import 'package:intl/intl.dart';
@@ -3091,6 +3092,9 @@ class _ChatMessageWidgetState extends State<ChatMessageWidget> {
         defaultTargetPlatform == TargetPlatform.macOS ||
         defaultTargetPlatform == TargetPlatform.windows ||
         defaultTargetPlatform == TargetPlatform.linux;
+    if (EmbeddedNavigationScope.maybeOf(context) != null) {
+      visualContent = turtleReplyText(visualContent);
+    }
     final double baseAssistant = isDesktop ? 14.0 : 15.7;
     final quoteRanges = quoteSourceHighlights(
       context,
@@ -4290,7 +4294,7 @@ class _ChatMessageWidgetState extends State<ChatMessageWidget> {
                                 context,
                               )?.assistantFooterActionsBuilder?.call(
                                 context,
-                                widget.message.content,
+                                turtleReplyText(widget.message.content),
                               ),
                             SizedBox(
                               width: 28,

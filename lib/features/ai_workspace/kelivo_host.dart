@@ -338,6 +338,7 @@ class _KelivoHostPageState extends State<KelivoHostPage>
           final workspace = (!snapshot.hasData || !_workspaceMountReady)
               ? const SizedBox.shrink()
               : KelivoEmbeddedView(
+                  key: ValueKey(session.canDrawWithTurtle),
                   dataDirectory: snapshot.data!,
                   onReturn:
                       widget.onReturn ?? () => Navigator.of(context).maybePop(),
@@ -347,7 +348,8 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                   onWorkingStateChanged: widget.onWorkingStateChanged,
                   onTaskCompleted: widget.onTaskCompleted,
                   focusConversationRequest: widget.focusConversationRequest,
-                  onHostUriTap: TurtleBridge.instance.openDunesUri,
+                  // 忽略历史回复的内部引用，避免交给系统浏览器。
+                  onHostUriTap: (uri) => uri.isScheme('dunes'),
                   promptRequest: _embeddedPromptNotifier,
                   onPromptConsumed: _handlePromptConsumed,
                   syncedSessions: TurtleBridge.instance.syncedInlineSessions,
@@ -405,11 +407,14 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                       apiKey: session.token,
                       baseUrl: '$base/conversations/turtle/v1',
                       models: const ['turtle-1.0-telos'],
-                      modelOverrides: const {
+                      modelOverrides: {
                         'turtle-1.0-telos': {
                           'type': 'chat',
                           'input': ['text', 'image', 'audio', 'video', 'pdf'],
-                          'output': ['text', 'image'],
+                          'output': [
+                            'text',
+                            if (session.canDrawWithTurtle) 'image',
+                          ],
                           'abilities': [
                             'tool',
                             'reasoning',
@@ -733,7 +738,7 @@ class _TurtleWorkspaceTopBarState extends State<_TurtleWorkspaceTopBar> {
                     ),
                   ),
                   SizedBox(width: isCompactBar ? 7 : 10),
-                  Flexible(
+                  Expanded(
                     child: Text(
                       isCompactBar ? 'Turtle' : 'Turtle Workspace',
                       maxLines: 1,
@@ -746,7 +751,7 @@ class _TurtleWorkspaceTopBarState extends State<_TurtleWorkspaceTopBar> {
                       ),
                     ),
                   ),
-                  const Spacer(),
+                  SizedBox(width: isCompactBar ? 6 : 8),
                   if (widget.onTriggerRadar != null) ...[
                     Tooltip(
                       message: '今日管理雷达（待办审批 · 超时提案 · 逾期任务 · 会议跟进）',

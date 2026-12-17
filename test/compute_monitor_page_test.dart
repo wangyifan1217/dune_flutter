@@ -5,7 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _FakeComputeMonitorService extends ComputeMonitorService {
-  _FakeComputeMonitorService() : super(apiKey: 'test');
+  _FakeComputeMonitorService()
+    : super(baseUrl: 'http://test', wsUrl: 'ws://test/ws', authToken: 'test');
 
   @override
   Future<ComputeRealtimeSnapshot> fetchRealtime() async {
@@ -148,6 +149,7 @@ class _FakeComputeMonitorService extends ComputeMonitorService {
   Future<List<ComputeModelUsageItem>> fetchModelUsage({
     String? period,
     int hours = 24,
+    String? application,
   }) async {
     return const [
       ComputeModelUsageItem(
@@ -166,6 +168,66 @@ class _FakeComputeMonitorService extends ComputeMonitorService {
         outputTokens: 64000,
         ttftP95Ms: 3100,
         referenceCny: 0.85,
+      ),
+    ];
+  }
+
+  @override
+  Future<List<ComputeApplicationUsageItem>> fetchApplicationUsage({
+    String period = 'today',
+  }) async {
+    return const [
+      ComputeApplicationUsageItem(
+        application: 'Turtle',
+        department: '科技研发中心',
+        records: 142,
+        inputTokens: 980000,
+        outputTokens: 140000,
+        referenceCny: 1.85,
+        aliasEstimateCny: 0.25,
+        ttftP95Ms: 2150,
+      ),
+      ComputeApplicationUsageItem(
+        application: 'foliox',
+        records: 56,
+        inputTokens: 320000,
+        outputTokens: 48000,
+        referenceCny: 0.62,
+        ttftP95Ms: 1800,
+      ),
+      ComputeApplicationUsageItem(
+        application: '多渠道平台',
+        records: 24,
+        inputTokens: 110000,
+        outputTokens: 19000,
+        referenceCny: 0.21,
+      ),
+    ];
+  }
+
+  @override
+  Future<List<ComputeTrendPoint>> fetchTrends({
+    String period = 'today',
+    String? application,
+  }) async {
+    return const [
+      ComputeTrendPoint(
+        label: '2026-12-17T09:00:00+08:00',
+        records: 22,
+        inputTokens: 180000,
+        outputTokens: 25000,
+      ),
+      ComputeTrendPoint(
+        label: '2026-12-17T10:00:00+08:00',
+        records: 48,
+        inputTokens: 410000,
+        outputTokens: 56000,
+      ),
+      ComputeTrendPoint(
+        label: '2026-12-17T11:00:00+08:00',
+        records: 72,
+        inputTokens: 390000,
+        outputTokens: 59000,
       ),
     ];
   }
@@ -271,6 +333,7 @@ class _FakeComputeMonitorService extends ComputeMonitorService {
   @override
   Future<List<ComputeRouteAttributionItem>> fetchUsageByRoute({
     String period = 'month',
+    String? application,
   }) async {
     return const [
       ComputeRouteAttributionItem(
@@ -480,8 +543,15 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    // Switch through all 5 benchmark tabs on narrow screen (360px, 1.25x)
-    for (final tabTitle in const ['四机节点', '模型用量', '24h 热力', '算力预约', '综合算力']) {
+    // Switch through all 6 tabs on narrow screen (360px, 1.25x)
+    for (final tabTitle in const [
+      '产品算力',
+      '四机节点',
+      '模型用量',
+      '24h 热力',
+      '算力预约',
+      '综合算力',
+    ]) {
       await tester.ensureVisible(find.text(tabTitle));
       await tester.pump();
       await tester.tap(find.text(tabTitle));
@@ -490,6 +560,32 @@ void main() {
       final err = tester.takeException();
       expect(err, isNull, reason: 'tab=$tabTitle err=$err');
     }
+
+    // Verify 产品算力 tab + product drilldown modal
+    await tester.ensureVisible(find.text('产品算力'));
+    await tester.pump();
+    await tester.tap(find.text('产品算力'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('全部产品算力排行'), findsOneWidget);
+    expect(find.text('Turtle'), findsWidgets);
+    expect(tester.takeException(), isNull);
+    await tester.ensureVisible(find.text('foliox').last);
+    await tester.pump();
+    await tester.tap(find.text('foliox').last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(find.text('实际分流模型占比'), findsOneWidget);
+    expect(find.text('入口模型占比'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byIcon(Icons.close_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.ensureVisible(find.text('综合算力'));
+    await tester.pump();
+    await tester.tap(find.text('综合算力'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
 
     // Open upgraded model detail modal
     await tester.ensureVisible(find.text('小无相智能总入口'));

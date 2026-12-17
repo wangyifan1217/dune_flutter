@@ -10,7 +10,7 @@ import '../auth/auth_session.dart';
 import '../conversation/conversation_picker_sheet.dart';
 import '../conversation/conversation_service.dart';
 import '../shell/dunes_toast.dart';
-import 'turtle_bridge.dart';
+import 'package:Kelivo/embedded/turtle_reply_text.dart';
 
 const String kTurtleImCardType = 'turtle_reply_card';
 
@@ -27,6 +27,7 @@ Map<String, dynamic> buildTurtleImCardPayload({
   String sourceTag = '',
   String title = '',
 }) {
+  content = turtleReplyText(content);
   final cleanTitle = title.trim().isNotEmpty
       ? title.trim()
       : _deriveTitle(content);
@@ -66,7 +67,7 @@ Future<bool> forwardTurtleReplyToIm(
   String sourceTag = '',
   String title = '',
 }) async {
-  final trimmed = content.trim();
+  final trimmed = turtleReplyText(content).trim();
   if (trimmed.isEmpty) return false;
   try {
     final service = ConversationService(session: session);
@@ -95,7 +96,7 @@ Future<bool> forwardTurtleReplyToIm(
   }
 }
 
-/// IM 会话里渲染的 Turtle 样式卡片：支持 Markdown 摘要预览、点击展开详情、一键复制与内部 `dunes://` 跳转。
+/// IM 会话里渲染的 Turtle 样式卡片：支持 Markdown 摘要预览、点击展开详情、一键复制。
 class TurtleImShareCard extends StatelessWidget {
   const TurtleImShareCard({
     super.key,
@@ -123,12 +124,12 @@ class TurtleImShareCard extends StatelessWidget {
 
   String get _content {
     final c = '${_meta['content'] ?? ''}'.trim();
-    return c.isNotEmpty ? c : markdown.trim();
+    return turtleReplyText(c.isNotEmpty ? c : markdown.trim());
   }
 
   String get _title {
     final t = '${_meta['title'] ?? ''}'.trim();
-    return t.isNotEmpty ? t : _deriveTitle(_content);
+    return t.isNotEmpty ? turtleReplyText(t) : _deriveTitle(_content);
   }
 
   void _openDetail(BuildContext context) {
@@ -242,12 +243,7 @@ class TurtleImShareCard extends StatelessWidget {
                       onTapLink: (_, href, _) {
                         final raw = (href ?? '').trim();
                         final uri = Uri.tryParse(raw);
-                        if (uri == null) return;
-                        if (uri.scheme.toLowerCase() == 'dunes') {
-                          Navigator.of(sheetCtx).pop();
-                          TurtleBridge.instance.openDunesUri(uri);
-                          return;
-                        }
+                        if (uri == null || uri.isScheme('dunes')) return;
                         unawaited(
                           launchUrl(uri, mode: LaunchMode.externalApplication),
                         );

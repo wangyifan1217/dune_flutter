@@ -676,13 +676,14 @@ class _NativeXflowSubmissionPageState extends State<NativeXflowSubmissionPage> {
         ? formTitle
         : '$submitter - $formTitle';
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
-    return ColoredBox(
-      color: DunesColors.resolve(
+    return Scaffold(
+      resizeToAvoidBottomInset: true,
+      backgroundColor: DunesColors.resolve(
         context,
         XfProposalUi.bg,
         role: DunesColorRole.surface,
       ),
-      child: SafeArea(
+      body: SafeArea(
         bottom: false,
         child: Column(
           children: [
@@ -731,7 +732,8 @@ class _NativeXflowSubmissionPageState extends State<NativeXflowSubmissionPage> {
                   : () => unawaited(_forwardApproval()),
               forwarding: _forwarding,
             ),
-            if (detail != null &&
+            if (!keyboardOpen &&
+                detail != null &&
                 detail.status.toUpperCase() == 'PENDING' &&
                 widget.session.effectiveTurtleAccess &&
                 !widget.session.isExternalUser)

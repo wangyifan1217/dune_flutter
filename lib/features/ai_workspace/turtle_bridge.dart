@@ -222,19 +222,15 @@ class TurtleBridge extends ChangeNotifier {
   bool get canFillBack => _activeContext?.onFillBack != null;
 
   void Function({bool preferDrawer})? _onOpenTurtle;
-  void Function(Uri uri)? _onOpenDunesUri;
 
   void registerHost({
     required void Function({bool preferDrawer}) onOpenTurtle,
-    required void Function(Uri uri) onOpenDunesUri,
   }) {
     _onOpenTurtle = onOpenTurtle;
-    _onOpenDunesUri = onOpenDunesUri;
   }
 
   void unregisterHost() {
     _onOpenTurtle = null;
-    _onOpenDunesUri = null;
   }
 
   /// 沙丘 → Turtle：默认以原地轻浮层（不跳出当前页、全端秒开）响应业务提问；
@@ -301,14 +297,6 @@ class TurtleBridge extends ChangeNotifier {
     }
     showDunesToast(context, 'Turtle 工作区正在准备中，请稍后再试');
     return false;
-  }
-
-  /// Turtle → 沙丘：响应 `dunes://...` DeepLink，直达沙丘对应页面/单据。
-  bool openDunesUri(Uri uri) {
-    if (uri.scheme.toLowerCase() != 'dunes') return false;
-    if (_onOpenDunesUri == null) return false;
-    _onOpenDunesUri!.call(uri);
-    return true;
   }
 
   /// Turtle MCP 写操作入队等待用户二次确认。
@@ -447,7 +435,7 @@ class TurtleBridge extends ChangeNotifier {
             '2. 调用 dunes_proposals_list 排查与我相关、处于复核/审批中或可能超时的提案；\n'
             '3. 调用 dunes_tasks_list(scope="mine") 排查我本人的逾期或高优先级未完成任务；\n'
             '4. 调用 dunes_meetings_list 查看我参与的最近 2 场会议是否有未建任务落地的行动项。\n'
-            '最后用清晰的分点给出「今天最值得我先处理的 3 件事」，附带可点击的 dunes:// 跳转链接；如需查看团队/他人或催办拆任务，可由我进一步指示。',
+            '最后用清晰的分点给出「今天最值得我先处理的 3 件事」；如需查看团队/他人或催办拆任务，可由我进一步指示。',
       ),
       forceFullWorkspace: forceFullWorkspace,
     );

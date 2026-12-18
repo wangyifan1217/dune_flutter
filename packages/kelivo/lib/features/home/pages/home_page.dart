@@ -213,7 +213,7 @@ class _TurtleWorkspaceEmptyState extends StatelessWidget {
           '2. 调用 dunes_proposals_list 排查与我相关、可能超时的提案；\n'
           '3. 调用 dunes_tasks_list(scope="mine") 排查我本人的逾期或高优先级未完成任务；\n'
           '4. 调用 dunes_meetings_list 查看我参与的最近 2 场会议未落地行动项。\n'
-          '最后给出「今天最值得我先处理的 3 件事」，附可点击的 dunes:// 链接。',
+          '最后给出「今天最值得我先处理的 3 件事」。',
     ),
     (
       icon: Icons.bolt_rounded,
@@ -221,7 +221,7 @@ class _TurtleWorkspaceEmptyState extends StatelessWidget {
       title: '过一遍待办审批',
       subtitle: '按紧急程度排序并标出重点事项',
       prompt:
-          '请调用 dunes_todos_list 帮我梳理当前所有待办审批，按紧急程度排序并标出需要重点关注的金额或事项，附带 [打开待办审批](dunes://screen/B1) 跳转链接。',
+          '请调用 dunes_todos_list 帮我梳理当前所有待办审批，按紧急程度排序并标出需要重点关注的金额或事项。',
     ),
     (
       icon: Icons.article_outlined,
@@ -1497,6 +1497,7 @@ class _HomePageState extends State<HomePage>
   }
 
   void _openCreation({bool closeDrawer = true}) {
+    if (!context.read<SettingsProvider>().canGenerateImages) return;
     if (closeDrawer) unawaited(_drawerController.close());
     if (_surface == HomeSurface.creation) return;
     FocusManager.instance.primaryFocus?.unfocus();
@@ -1639,7 +1640,9 @@ class _HomePageState extends State<HomePage>
       child: HomeMobileScaffold(
         scaffoldKey: _scaffoldKey,
         creationSelected: creation,
-        onOpenCreation: context.read<MediaCreationController?>() == null
+        onOpenCreation:
+            !context.read<SettingsProvider>().canGenerateImages ||
+                context.read<MediaCreationController?>() == null
             ? null
             : _openCreation,
         drawerController: _drawerController,
@@ -1782,6 +1785,7 @@ class _HomePageState extends State<HomePage>
       scaffoldKey: _scaffoldKey,
       onOpenCreation:
           !_controller.isDesktopPlatform &&
+              context.read<SettingsProvider>().canGenerateImages &&
               context.read<MediaCreationController?>() != null
           ? () => _openCreation(closeDrawer: false)
           : null,

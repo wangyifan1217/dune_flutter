@@ -66,7 +66,11 @@ Future<void> showApprovalDetailOverlay({
               ),
               borderRadius: BorderRadius.circular(14),
               clipBehavior: Clip.antiAlias,
-              child: hostFor(close),
+              child: MediaQuery.removeViewInsets(
+                context: ctx,
+                removeBottom: true,
+                child: hostFor(close),
+              ),
             ),
           ),
         );

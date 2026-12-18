@@ -5,6 +5,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../auth/auth_session.dart';
 import 'compute_monitor_models.dart';
 import 'compute_monitor_service.dart';
 
@@ -12,10 +13,15 @@ import 'compute_monitor_service.dart';
 class ComputeMonitorPage extends StatefulWidget {
   const ComputeMonitorPage({
     super.key,
+    this.session,
     this.service,
     this.enableLiveStream = true,
-  });
+  }) : assert(
+         session != null || service != null,
+         'ComputeMonitorPage requires either session or service',
+       );
 
+  final AuthSession? session;
   final ComputeMonitorService? service;
   final bool enableLiveStream;
 
@@ -25,6 +31,7 @@ class ComputeMonitorPage extends StatefulWidget {
 
 enum _MonitorTab {
   overview('综合算力'),
+  products('产品算力'),
   nodes('四机节点'),
   models('模型用量'),
   heatmap('24h 热力'),
@@ -73,6 +80,7 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
       const ComputeReservationsData();
   static List<ComputeRouteAttributionItem> _cachedRouteAttribution = const [];
   static List<ComputeSpecialistDeliveryItem> _cachedSpecialists = const [];
+  static List<ComputeApplicationUsageItem> _cachedAppUsage = const [];
 
   _MonitorTab _tab = _MonitorTab.overview;
   _RangeMode _range = _RangeMode.today;
@@ -87,6 +95,7 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
   bool _routesLoading = false;
   bool _healthLoaded = false;
   bool _reservationsLoaded = false;
+  bool _appUsageLoading = false;
   String? _error;
   bool _wsConnected = false;
 
@@ -108,12 +117,14 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
   ComputeReservationsData _reservations = const ComputeReservationsData();
   List<ComputeRouteAttributionItem> _routeAttribution = const [];
   List<ComputeSpecialistDeliveryItem> _specialists = const [];
+  List<ComputeApplicationUsageItem> _appUsage = const [];
 
   @override
   void initState() {
     super.initState();
     _ownsService = widget.service == null;
-    _service = widget.service ?? ComputeMonitorService();
+    _service =
+        widget.service ?? ComputeMonitorService.fromSession(widget.session!);
     _pulseCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1800),
@@ -137,6 +148,7 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
       _reservations = _cachedReservations;
       _routeAttribution = _cachedRouteAttribution;
       _specialists = _cachedSpecialists;
+      _appUsage = _cachedAppUsage;
       _loading = false;
     }
 
@@ -223,6 +235,8 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
       setState(() => _modelUsage = items);
     }).catchError((_) {}));
 
+    unawaited(_loadApplicationUsage(period: _range.apiPeriod));
+
     unawaited(_service.fetchCosts(period: _range.apiPeriod).then((costs) {
       if (widget.enableLiveStream) _cachedCosts = costs;
       if (!mounted) return;
@@ -246,6 +260,22 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
     }
 
     await realtimeFuture;
+  }
+
+  Future<void> _loadApplicationUsage({required String period}) async {
+    if (mounted) setState(() => _appUsageLoading = true);
+    try {
+      final items = await _service.fetchApplicationUsage(period: period);
+      if (widget.enableLiveStream) _cachedAppUsage = items;
+      if (!mounted) return;
+      setState(() {
+        _appUsage = items;
+        _appUsageLoading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _appUsageLoading = false);
+    }
   }
 
   Future<void> _loadModelTabExtras() async {
@@ -358,6 +388,11 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
       if (mounted) setState(() => _costs = costs);
     }).catchError((_) {}));
 
+    unawaited(_service.fetchApplicationUsage(period: _range.apiPeriod).then((items) {
+      if (widget.enableLiveStream) _cachedAppUsage = items;
+      if (mounted) setState(() => _appUsage = items);
+    }).catchError((_) {}));
+
     if (_tab == _MonitorTab.models || _routesLoaded) {
       unawaited(_loadModelTabExtras());
     }
@@ -388,6 +423,7 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
       if (widget.enableLiveStream) _cachedModelUsage = items;
       if (mounted) setState(() => _modelUsage = items);
     }).catchError((_) {}));
+    unawaited(_loadApplicationUsage(period: period));
     if (_tab == _MonitorTab.models) {
       unawaited(_loadModelTabExtras());
     }
@@ -944,7 +980,9 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                 if (_tab == t) return;
                 HapticFeedback.selectionClick();
                 setState(() => _tab = t);
-                if (t == _MonitorTab.models) {
+                if (t == _MonitorTab.products && _appUsage.isEmpty) {
+                  unawaited(_loadApplicationUsage(period: _range.apiPeriod));
+                } else if (t == _MonitorTab.models) {
                   unawaited(_loadModelTabExtras());
                 } else if (t == _MonitorTab.heatmap && !_healthLoaded) {
                   unawaited(_loadHealthDetails());
@@ -1005,11 +1043,761 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
   Widget _buildTabBody(BuildContext context, bool isDark, bool isWide) {
     return switch (_tab) {
       _MonitorTab.overview => _buildOverviewContent(context, isDark, isWide),
+      _MonitorTab.products => _buildProductsTabContent(context, isDark, isWide),
       _MonitorTab.nodes => _buildNodesTabContent(context, isDark, isWide),
       _MonitorTab.models => _buildModelsTabContent(context, isDark),
       _MonitorTab.heatmap => _buildHeatmapTabContent(context, isDark),
       _MonitorTab.reservations => _buildReservationsTabContent(context, isDark),
     };
+  }
+
+  /// 一·二、产品算力：产品消耗总览 + Top 3 热门产品 + 全量产品排行（点击下钻趋势与模型占比）
+  Widget _buildProductsTabContent(
+    BuildContext context,
+    bool isDark,
+    bool isWide,
+  ) {
+    final cardBg = isDark ? const Color(0xFF1A1A22) : Colors.white;
+    final border = isDark ? const Color(0xFF2B2B35) : const Color(0xFFEBEBF0);
+    final ink = isDark ? const Color(0xFFF5F5F7) : const Color(0xFF18181B);
+    final muted = isDark ? const Color(0xFF9CA3AF) : const Color(0xFF71717A);
+
+    final items = _appUsage;
+    final totalTokens = items.fold<int>(0, (s, e) => s + e.totalTokens);
+    final totalInput = items.fold<int>(0, (s, e) => s + e.inputTokens);
+    final totalCalls = items.fold<int>(0, (s, e) => s + e.records);
+    final totalCny = items.fold<double>(0, (s, e) => s + e.estimatedCny);
+    final maxTok = items.isEmpty
+        ? 1
+        : math.max(1, items.first.totalTokens);
+    final top1Share = items.isNotEmpty && totalTokens > 0
+        ? (items.first.totalTokens * 100 / totalTokens)
+        : 0.0;
+    final inPct = totalTokens > 0 ? (totalInput * 100 / totalTokens).round() : 0;
+    final outPct = totalTokens > 0 ? (100 - inPct) : 0;
+
+    final cnyText = totalCny > 0 && totalCny < 0.1
+        ? '¥${totalCny.toStringAsFixed(4)}'
+        : '¥${totalCny.toStringAsFixed(2)}';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // 顶部产品算力汇总卡
+        AnimatedBuilder(
+          animation: _pulseCtrl,
+          builder: (_, child) {
+            final t = Curves.easeInOut.transform(_pulseCtrl.value);
+            return Container(
+              padding: const EdgeInsets.fromLTRB(16, 15, 16, 16),
+              decoration: BoxDecoration(
+                color: cardBg,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                  color: Color.lerp(
+                    border,
+                    const Color(0xFFFF8A00)
+                        .withValues(alpha: isDark ? 0.34 : 0.26),
+                    0.25 + 0.45 * t,
+                  )!,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: const Color(0xFFFF8A00).withValues(
+                      alpha: (isDark ? 0.06 : 0.04) + 0.04 * t,
+                    ),
+                    blurRadius: 18 + 6 * t,
+                    offset: const Offset(0, 6),
+                  ),
+                ],
+              ),
+              child: child,
+            );
+          },
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  _BreathingDot(
+                    controller: _pulseCtrl,
+                    color: const Color(0xFFFF8A00),
+                  ),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      '产品算力总览 · $_rangeFullLabel',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: ink,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 3.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFF8A00)
+                          .withValues(alpha: isDark ? 0.16 : 0.09),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '${items.length} 个产品',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFFEA580C),
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              if (isWide)
+                Row(
+                  children: [
+                    Expanded(
+                      child: _productKpiCell(
+                        label: '总 Token 消耗',
+                        value: formatComputeTokens(totalTokens),
+                        sub: totalTokens > 0
+                            ? '输入 $inPct% · 输出 $outPct%'
+                            : '暂无消耗',
+                        ink: ink,
+                        muted: muted,
+                        highlight: true,
+                      ),
+                    ),
+                    Expanded(
+                      child: _productKpiCell(
+                        label: '累计调用次数',
+                        value: '$totalCalls',
+                        sub: totalCalls > 0
+                            ? '均耗 ${formatComputeTokens((totalTokens / totalCalls).round())}/次'
+                            : '当前周期 0 次',
+                        ink: ink,
+                        muted: muted,
+                      ),
+                    ),
+                    Expanded(
+                      child: _productKpiCell(
+                        label: '头号主力产品',
+                        value: items.isNotEmpty ? items.first.displayName : '--',
+                        sub: items.isNotEmpty
+                            ? '占全部算力 ${top1Share.toStringAsFixed(1)}%'
+                            : '待产生调用',
+                        ink: ink,
+                        muted: muted,
+                      ),
+                    ),
+                    Expanded(
+                      child: _productKpiCell(
+                        label: '云端参考等值',
+                        value: cnyText,
+                        sub: '按外部 API 单价折算',
+                        ink: ink,
+                        muted: muted,
+                      ),
+                    ),
+                  ],
+                )
+              else ...[
+                Row(
+                  children: [
+                    Expanded(
+                      child: _productKpiCell(
+                        label: '总 Token 消耗',
+                        value: formatComputeTokens(totalTokens),
+                        sub: totalTokens > 0
+                            ? '输入 $inPct% · 输出 $outPct%'
+                            : '暂无消耗',
+                        ink: ink,
+                        muted: muted,
+                        highlight: true,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _productKpiCell(
+                        label: '累计调用次数',
+                        value: '$totalCalls',
+                        sub: totalCalls > 0
+                            ? '均耗 ${formatComputeTokens((totalTokens / totalCalls).round())}/次'
+                            : '当前周期 0 次',
+                        ink: ink,
+                        muted: muted,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _productKpiCell(
+                        label: '头号主力产品',
+                        value: items.isNotEmpty ? items.first.displayName : '--',
+                        sub: items.isNotEmpty
+                            ? '占比 ${top1Share.toStringAsFixed(1)}%'
+                            : '待产生调用',
+                        ink: ink,
+                        muted: muted,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _productKpiCell(
+                        label: '云端参考等值',
+                        value: cnyText,
+                        sub: '按外部单价折算',
+                        ink: ink,
+                        muted: muted,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        if (_appUsageLoading && items.isEmpty)
+          Container(
+            padding: const EdgeInsets.symmetric(vertical: 38),
+            decoration: BoxDecoration(
+              color: cardBg,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: border),
+            ),
+            child: const Center(
+              child: SizedBox(
+                width: 24,
+                height: 24,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.4,
+                  color: Color(0xFFFF8A00),
+                ),
+              ),
+            ),
+          )
+        else if (items.isEmpty)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 34),
+            decoration: BoxDecoration(
+              color: cardBg,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: border),
+            ),
+            child: Column(
+              children: [
+                Icon(
+                  Icons.apps_outage_rounded,
+                  size: 32,
+                  color: muted.withValues(alpha: 0.6),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  '$_rangeFullLabel暂无产品算力消耗记录',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: ink,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '可点击顶部「本月」「本年」或「累计」查看历史各产品算力占比',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12, color: muted),
+                ),
+              ],
+            ),
+          )
+        else ...[
+          // Top 3 热门产品卡片（至少 2 个产品时展示）
+          if (items.length >= 2) ...[
+            _buildTopProductsRow(context, items, totalTokens, isDark),
+            const SizedBox(height: 12),
+          ],
+
+          // 全部产品算力排行列表
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 2, 4, 8),
+            child: Row(
+              children: [
+                Text(
+                  '全部产品算力排行',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: ink,
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  '点击产品下钻趋势与模型分布',
+                  style: TextStyle(fontSize: 11, color: muted),
+                ),
+              ],
+            ),
+          ),
+          ...List.generate(items.length, (idx) {
+            final item = items[idx];
+            final sharePct = totalTokens > 0
+                ? (item.totalTokens * 100 / totalTokens)
+                : 0.0;
+            final ringScore = sharePct.round().clamp(1, 100);
+            final barFrac = (item.totalTokens / maxTok).clamp(0.04, 1.0);
+            final itemCny = item.estimatedCny > 0 && item.estimatedCny < 0.1
+                ? '¥${item.estimatedCny.toStringAsFixed(4)}'
+                : '¥${item.estimatedCny.toStringAsFixed(2)}';
+            final ttftPart = item.ttftP95Ms != null
+                ? ' · P95 ${(item.ttftP95Ms! / 1000).toStringAsFixed(1)}s'
+                : '';
+
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(16),
+                onTap: () {
+                  HapticFeedback.lightImpact();
+                  _openProductDetailModal(context, item, sharePct, isDark);
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 13,
+                    vertical: 11,
+                  ),
+                  decoration: BoxDecoration(
+                    color: cardBg,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: idx == 0
+                          ? const Color(0xFFFF8A00)
+                              .withValues(alpha: isDark ? 0.36 : 0.28)
+                          : border,
+                    ),
+                    boxShadow: isDark
+                        ? null
+                        : const [
+                            BoxShadow(
+                              color: Color(0x07000000),
+                              blurRadius: 10,
+                              offset: Offset(0, 3),
+                            ),
+                          ],
+                  ),
+                  child: Row(
+                    children: [
+                      _MiniRingBadge(score: ringScore, isDark: isDark),
+                      const SizedBox(width: 11),
+                      Expanded(
+                        flex: 6,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    item.displayName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: ink,
+                                    ),
+                                  ),
+                                ),
+                                if (item.department.isNotEmpty) ...[
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 1.5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: isDark
+                                          ? const Color(0xFF262632)
+                                          : const Color(0xFFF3F4F6),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text(
+                                      item.department,
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w600,
+                                        color: muted,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              '调用 ${item.records} · 参考 $itemCny$ttftPart',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: muted,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        flex: 4,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [
+                                Flexible(
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.centerRight,
+                                    child: Text(
+                                      formatComputeTokens(item.totalTokens),
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w800,
+                                        color: ink,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 3),
+                                Icon(
+                                  Icons.chevron_right_rounded,
+                                  size: 16,
+                                  color: muted,
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 5),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(999),
+                              child: Container(
+                                height: 6,
+                                color: isDark
+                                    ? const Color(0xFF252530)
+                                    : const Color(0xFFF1F1F5),
+                                child: Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: FractionallySizedBox(
+                                    widthFactor: barFrac,
+                                    child: Container(
+                                      decoration: const BoxDecoration(
+                                        gradient: LinearGradient(
+                                          colors: [
+                                            Color(0xFFFFC14D),
+                                            Color(0xFFFF7A00),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }),
+        ],
+        const SizedBox(height: 6),
+        Text(
+          '产品归属按令牌绑定统计 · 环形数字为当前周期内该产品 Token 占比(%) · 点击任意产品可查看趋势曲线与模型分布',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 10.5,
+            color: muted.withValues(alpha: 0.85),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _productKpiCell({
+    required String label,
+    required String value,
+    required String sub,
+    required Color ink,
+    required Color muted,
+    bool highlight = false,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            color: muted,
+          ),
+        ),
+        const SizedBox(height: 4),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            value,
+            style: TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w900,
+              letterSpacing: -0.4,
+              color: highlight ? const Color(0xFFEA580C) : ink,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          sub,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 10.5,
+            color: muted,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTopProductsRow(
+    BuildContext context,
+    List<ComputeApplicationUsageItem> items,
+    int totalTokens,
+    bool isDark,
+  ) {
+    final top = items.take(3).toList(growable: false);
+    final cardBg = isDark ? const Color(0xFF1A1A22) : Colors.white;
+    final border = isDark ? const Color(0xFF2B2B35) : const Color(0xFFEBEBF0);
+    final ink = isDark ? const Color(0xFFF5F5F7) : const Color(0xFF18181B);
+    final muted = isDark ? const Color(0xFF9CA3AF) : const Color(0xFF71717A);
+
+    return Row(
+      children: List.generate(top.length, (i) {
+        final item = top[i];
+        final isFirst = i == 0;
+        final sharePct = totalTokens > 0
+            ? (item.totalTokens * 100 / totalTokens)
+            : 0.0;
+        final ringScore = sharePct.round().clamp(1, 100);
+
+        return Expanded(
+          child: Padding(
+            padding: EdgeInsets.only(right: i < top.length - 1 ? 8 : 0),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(18),
+              onTap: () {
+                HapticFeedback.lightImpact();
+                _openProductDetailModal(context, item, sharePct, isDark);
+              },
+              child: AnimatedBuilder(
+                animation: _pulseCtrl,
+                builder: (_, child) {
+                  final t = Curves.easeInOut.transform(_pulseCtrl.value);
+                  return Container(
+                    padding: const EdgeInsets.fromLTRB(10, 10, 10, 12),
+                    decoration: BoxDecoration(
+                      color: isFirst
+                          ? (isDark
+                              ? const Color(0xFF221D18)
+                              : const Color(0xFFFFFBF4))
+                          : cardBg,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
+                        color: isFirst
+                            ? Color.lerp(
+                                const Color(0xFFFFB020)
+                                    .withValues(alpha: isDark ? 0.35 : 0.40),
+                                const Color(0xFFFF7A00)
+                                    .withValues(alpha: isDark ? 0.72 : 0.68),
+                                t,
+                              )!
+                            : border,
+                        width: isFirst ? 1.2 : 1,
+                      ),
+                      boxShadow: isFirst
+                          ? [
+                              BoxShadow(
+                                color: const Color(0xFFFF8A00).withValues(
+                                  alpha: (isDark ? 0.12 : 0.08) + 0.07 * t,
+                                ),
+                                blurRadius: 14 + 6 * t,
+                                offset: const Offset(0, 4),
+                              ),
+                            ]
+                          : (isDark
+                              ? null
+                              : const [
+                                  BoxShadow(
+                                    color: Color(0x07000000),
+                                    blurRadius: 10,
+                                    offset: Offset(0, 3),
+                                  ),
+                                ]),
+                    ),
+                    child: child,
+                  );
+                },
+                child: Column(
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Container(
+                          width: 20,
+                          height: 20,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: isFirst
+                                ? const Color(0xFFFFE4A8)
+                                : (isDark
+                                    ? const Color(0xFF282834)
+                                    : const Color(0xFFF1F1F5)),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            '${i + 1}',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: isFirst
+                                  ? const Color(0xFFB45309)
+                                  : muted,
+                            ),
+                          ),
+                        ),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          size: 16,
+                          color: muted,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    _ThermalRing(
+                      score: ringScore,
+                      size: 56,
+                      strokeWidth: 5.5,
+                      isDark: isDark,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      item.displayName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: ink,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        '${formatComputeTokens(item.totalTokens)} · ${item.records}次',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          color: muted,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      }),
+    );
+  }
+
+  void _openProductDetailModal(
+    BuildContext context,
+    ComputeApplicationUsageItem item,
+    double sharePct,
+    bool isDark,
+  ) {
+    showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: '关闭',
+      barrierColor: Colors.black.withValues(alpha: isDark ? 0.62 : 0.42),
+      transitionDuration: const Duration(milliseconds: 240),
+      pageBuilder: (ctx, _, _) => Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+          child: Material(
+            color: Colors.transparent,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520, maxHeight: 680),
+              child: _ProductDetailModalContent(
+                service: _service,
+                item: item,
+                sharePct: sharePct,
+                period: _range.apiPeriod,
+                periodLabel: _rangeFullLabel,
+                isDark: isDark,
+              ),
+            ),
+          ),
+        ),
+      ),
+      transitionBuilder: (_, animation, _, child) {
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutBack,
+          reverseCurve: Curves.easeInCubic,
+        );
+        return BackdropFilter(
+          filter: ImageFilter.blur(
+            sigmaX: 6 * animation.value,
+            sigmaY: 6 * animation.value,
+          ),
+          child: FadeTransition(
+            opacity: animation,
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.92, end: 1.0).animate(curved),
+              child: child,
+            ),
+          ),
+        );
+      },
+    );
   }
 
   /// 一、综合算力（主看板）：总览 + 算力成本核算（置顶）+ 三池热力环 + 模型明细 + 峰谷电价
@@ -6239,4 +7027,624 @@ class _AreaTrendPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _AreaTrendPainter old) =>
       old.values != values || old.lineColor != lineColor;
+}
+
+/// 单产品算力下钻弹框：展示单产品趋势柱图 + 实际分流模型占比 + 入口模型占比。
+class _ProductDetailModalContent extends StatefulWidget {
+  const _ProductDetailModalContent({
+    required this.service,
+    required this.item,
+    required this.sharePct,
+    required this.period,
+    required this.periodLabel,
+    required this.isDark,
+  });
+
+  final ComputeMonitorService service;
+  final ComputeApplicationUsageItem item;
+  final double sharePct;
+  final String period;
+  final String periodLabel;
+  final bool isDark;
+
+  @override
+  State<_ProductDetailModalContent> createState() =>
+      _ProductDetailModalContentState();
+}
+
+class _ProductDetailModalContentState
+    extends State<_ProductDetailModalContent> {
+  bool _loading = true;
+  List<ComputeTrendPoint> _trends = const [];
+  List<ComputeRouteAttributionItem> _routeItems = const [];
+  List<ComputeModelUsageItem> _entryModels = const [];
+  int? _selectedTrendIdx;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final app = widget.item.application;
+    final period = widget.period;
+    final results = await Future.wait<Object>([
+      widget.service
+          .fetchTrends(period: period, application: app)
+          .catchError((_) => const <ComputeTrendPoint>[]),
+      widget.service
+          .fetchUsageByRoute(period: period, application: app)
+          .catchError((_) => const <ComputeRouteAttributionItem>[]),
+      widget.service
+          .fetchModelUsage(period: period, application: app)
+          .catchError((_) => const <ComputeModelUsageItem>[]),
+    ]);
+    if (!mounted) return;
+    setState(() {
+      _trends = results[0] as List<ComputeTrendPoint>;
+      _routeItems = results[1] as List<ComputeRouteAttributionItem>;
+      _entryModels = results[2] as List<ComputeModelUsageItem>;
+      _loading = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = widget.isDark;
+    final bg = isDark ? const Color(0xFF1A1A22) : Colors.white;
+    final surface = isDark ? const Color(0xFF23232D) : const Color(0xFFF7F7FA);
+    final border = isDark ? const Color(0xFF2F2F3A) : const Color(0xFFEAEAF0);
+    final ink = isDark ? const Color(0xFFF5F5F7) : const Color(0xFF18181B);
+    final muted = isDark ? const Color(0xFF9CA3AF) : const Color(0xFF71717A);
+
+    final item = widget.item;
+    final total = item.totalTokens;
+    final inFrac = total > 0 ? (item.inputTokens / total).clamp(0.0, 1.0) : 0.5;
+    final cnyText = item.estimatedCny > 0 && item.estimatedCny < 0.1
+        ? '¥${item.estimatedCny.toStringAsFixed(4)}'
+        : '¥${item.estimatedCny.toStringAsFixed(2)}';
+
+    final trendBars = List<ComputeSparkBar>.generate(_trends.length, (i) {
+      final p = _trends[i];
+      return ComputeSparkBar(
+        label: p.shortLabel,
+        value: p.totalTokens.toDouble(),
+        peak: p.totalTokens.toDouble(),
+        secondary: '${formatComputeTokens(p.totalTokens)} · ${p.records}次',
+        isCurrent: i == _trends.length - 1,
+      );
+    });
+    final activeTrend =
+        (_selectedTrendIdx != null &&
+            _selectedTrendIdx! >= 0 &&
+            _selectedTrendIdx! < _trends.length)
+        ? _trends[_selectedTrendIdx!]
+        : null;
+
+    final routeTotalTok = _routeItems.fold<int>(0, (s, e) => s + e.totalTokens);
+    final entryTotalTok = _entryModels.fold<int>(0, (s, e) => s + e.totalTokens);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(
+          color: const Color(0xFFFF8A00)
+              .withValues(alpha: isDark ? 0.34 : 0.25),
+          width: 1.2,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFFFF8A00)
+                .withValues(alpha: isDark ? 0.16 : 0.12),
+            blurRadius: 30,
+            spreadRadius: 1,
+          ),
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.20),
+            blurRadius: 24,
+            offset: const Offset(0, 12),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 顶部暖金渐变 Banner
+          Container(
+            padding: const EdgeInsets.fromLTRB(18, 15, 14, 13),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: isDark
+                    ? [const Color(0xFF2D2216), const Color(0xFF1E1A24)]
+                    : [const Color(0xFFFFF7ED), const Color(0xFFFFFBF5)],
+              ),
+              border: Border(bottom: BorderSide(color: border)),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFFFFB020), Color(0xFFFF6B00)],
+                    ),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: const Icon(
+                    Icons.widgets_rounded,
+                    size: 18,
+                    color: Colors.white,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        item.displayName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: ink,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${widget.periodLabel} · 占全部产品 ${widget.sharePct.toStringAsFixed(1)}%',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: const Color(0xFFEA580C),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: Icon(Icons.close_rounded, size: 20, color: muted),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(
+                    minWidth: 32,
+                    minHeight: 32,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          // 弹框主体（可滚动）
+          Flexible(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // 核心 3 指标
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _miniStatBox(
+                          '总 Token',
+                          formatComputeTokens(total),
+                          surface,
+                          border,
+                          ink,
+                          muted,
+                          accent: true,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _miniStatBox(
+                          '调用次数',
+                          '${item.records}',
+                          surface,
+                          border,
+                          ink,
+                          muted,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _miniStatBox(
+                          '参考等值',
+                          cnyText,
+                          surface,
+                          border,
+                          ink,
+                          muted,
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (total > 0) ...[
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '输入 ${formatComputeTokens(item.inputTokens)} (${(inFrac * 100).round()}%)',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 11, color: muted),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            '输出 ${formatComputeTokens(item.outputTokens)} (${((1 - inFrac) * 100).round()}%)',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.right,
+                            style: TextStyle(fontSize: 11, color: muted),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 5),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: SizedBox(
+                        height: 6,
+                        child: Row(
+                          children: [
+                            Expanded(
+                              flex: math.max(1, (inFrac * 100).round()),
+                              child: Container(color: const Color(0xFFFFB020)),
+                            ),
+                            Expanded(
+                              flex: math.max(1, ((1 - inFrac) * 100).round()),
+                              child: Container(color: const Color(0xFFEA580C)),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+
+                  // 1. 单产品消耗趋势
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(12, 11, 12, 12),
+                    decoration: BoxDecoration(
+                      color: surface,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: border),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '消耗趋势（${widget.periodLabel}）',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: ink,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Text(
+                                activeTrend != null
+                                    ? '${activeTrend.shortLabel} · ${formatComputeTokens(activeTrend.totalTokens)} (${activeTrend.records}次)'
+                                    : (_trends.isEmpty
+                                          ? '暂无趋势分桶'
+                                          : '点击柱条查看详情'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.right,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: activeTrend != null
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                  color: activeTrend != null
+                                      ? const Color(0xFFEA580C)
+                                      : muted,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          height: 76,
+                          child: _loading
+                              ? const Center(
+                                  child: SizedBox(
+                                    width: 20,
+                                    height: 20,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Color(0xFFFF8A00),
+                                    ),
+                                  ),
+                                )
+                              : _InteractiveSparkBars(
+                                  bars: trendBars,
+                                  selectedIndex: _selectedTrendIdx,
+                                  isDark: isDark,
+                                  onSelect: (idx) =>
+                                      setState(() => _selectedTrendIdx = idx),
+                                ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  // 2. 实际分流模型占比（优先展示）
+                  if (!_loading && _routeItems.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(12, 11, 12, 10),
+                      decoration: BoxDecoration(
+                        color: surface,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: border),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  '实际分流模型占比',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: ink,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                child: Text(
+                                  '底层真实模型',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.right,
+                                  style: TextStyle(fontSize: 10.5, color: muted),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          for (final r in _routeItems.take(6))
+                            _modelShareRow(
+                              name: computeModelNameCn(
+                                r.actualModel.isNotEmpty
+                                    ? r.actualModel
+                                    : r.modelName,
+                              ),
+                              sub: '调用 ${r.records} 次',
+                              tokens: r.totalTokens,
+                              totalTokens: routeTotalTok,
+                              ink: ink,
+                              muted: muted,
+                              isDark: isDark,
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+
+                  // 3. 入口模型占比
+                  if (!_loading && _entryModels.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(12, 11, 12, 10),
+                      decoration: BoxDecoration(
+                        color: surface,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: border),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  '入口模型占比',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: ink,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                child: Text(
+                                  '请求入口模型',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.right,
+                                  style: TextStyle(fontSize: 10.5, color: muted),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          for (final m in _entryModels.take(6))
+                            _modelShareRow(
+                              name: m.displayName,
+                              sub: '调用 ${m.records} 次',
+                              tokens: m.totalTokens,
+                              totalTokens: entryTotalTok,
+                              ink: ink,
+                              muted: muted,
+                              isDark: isDark,
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+
+                  if (!_loading && _routeItems.isEmpty && _entryModels.isEmpty) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      '当前周期暂无更细粒度的模型分布明细',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 11.5, color: muted),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _miniStatBox(
+    String label,
+    String value,
+    Color bg,
+    Color border,
+    Color ink,
+    Color muted, {
+    bool accent = false,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: TextStyle(fontSize: 10.5, color: muted)),
+          const SizedBox(height: 3),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+                color: accent ? const Color(0xFFEA580C) : ink,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _modelShareRow({
+    required String name,
+    required String sub,
+    required int tokens,
+    required int totalTokens,
+    required Color ink,
+    required Color muted,
+    required bool isDark,
+  }) {
+    final frac = totalTokens > 0
+        ? (tokens / totalTokens).clamp(0.03, 1.0)
+        : 0.03;
+    final pct = totalTokens > 0 ? (tokens * 100 / totalTokens) : 0.0;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 9),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: ink,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '${formatComputeTokens(tokens)} · ${pct.toStringAsFixed(1)}%',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: ink,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: Container(
+                    height: 5.5,
+                    color: isDark
+                        ? const Color(0xFF2D2D38)
+                        : const Color(0xFFEAEAF0),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: FractionallySizedBox(
+                        widthFactor: frac,
+                        child: Container(
+                          decoration: const BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: [Color(0xFFFFC14D), Color(0xFFFF7A00)],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                sub,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  color: muted,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 }

@@ -22,7 +22,7 @@ class AuthSession {
     this.netTaAccess = false,
     this.hideSensitiveFinance = false,
     this.qianjiAccess = false,
-    this.turtleAccess = false,
+    this.turtleDrawingAccess = false,
     this.computeMonitorAccess = false,
     this.novaVoiceCallAccess = false,
     this.novaVoiceCallLang = 'zh',
@@ -85,7 +85,7 @@ class AuthSession {
   /// 灯塔隐藏账款 / 人效 / 净TA / 资金。按手机号在后端拦截，前端用来藏「资金」页签。
   final bool hideSensitiveFinance;
   final bool qianjiAccess;
-  final bool turtleAccess;
+  final bool turtleDrawingAccess;
   final bool computeMonitorAccess;
   final bool novaVoiceCallAccess;
   final String novaVoiceCallLang;
@@ -211,8 +211,9 @@ class AuthSession {
   bool get effectiveQianjiAccess =>
       qianjiAccess || DunesDefaults.localLighthouseAccessBypass;
 
-  bool get effectiveTurtleAccess =>
-      turtleAccess || DunesDefaults.localLighthouseAccessBypass;
+  bool get effectiveTurtleAccess => !isExternalUser;
+
+  bool get canDrawWithTurtle => effectiveTurtleAccess && turtleDrawingAccess;
 
   bool get effectiveComputeMonitorAccess =>
       computeMonitorAccess || DunesDefaults.localLighthouseAccessBypass;
@@ -301,9 +302,6 @@ class AuthSession {
       if (!next.qianjiAccess) {
         next = next.copyWith(qianjiAccess: true);
       }
-      if (!next.turtleAccess) {
-        next = next.copyWith(turtleAccess: true);
-      }
       if (!next.qianjiAdminAccess) {
         next = next.copyWith(qianjiAdminAccess: true);
       }
@@ -378,7 +376,7 @@ class AuthSession {
     bool? netTaAccess,
     bool? hideSensitiveFinance,
     bool? qianjiAccess,
-    bool? turtleAccess,
+    bool? turtleDrawingAccess,
     bool? computeMonitorAccess,
     bool? novaVoiceCallAccess,
     String? novaVoiceCallLang,
@@ -439,7 +437,7 @@ class AuthSession {
       netTaAccess: netTaAccess ?? this.netTaAccess,
       hideSensitiveFinance: hideSensitiveFinance ?? this.hideSensitiveFinance,
       qianjiAccess: qianjiAccess ?? this.qianjiAccess,
-      turtleAccess: turtleAccess ?? this.turtleAccess,
+      turtleDrawingAccess: turtleDrawingAccess ?? this.turtleDrawingAccess,
       computeMonitorAccess: computeMonitorAccess ?? this.computeMonitorAccess,
       novaVoiceCallAccess: novaVoiceCallAccess ?? this.novaVoiceCallAccess,
       novaVoiceCallLang: novaVoiceCallLang ?? this.novaVoiceCallLang,
@@ -551,7 +549,7 @@ class AuthSession {
       netTaAccess: data['netTaAccess'] == true,
       hideSensitiveFinance: data['hideSensitiveFinance'] == true,
       qianjiAccess: data['qianjiAccess'] == true,
-      turtleAccess: data['turtleAccess'] == true,
+      turtleDrawingAccess: data['turtleDrawingAccess'] == true,
       computeMonitorAccess: data['computeMonitorAccess'] == true,
       novaVoiceCallAccess: data['novaVoiceCallAccess'] == true,
       novaVoiceCallLang: (data['novaVoiceCallLang'] ?? 'zh').toString(),
@@ -628,7 +626,7 @@ class AuthSession {
       netTaAccess: claims['netTaAccess'] == true,
       hideSensitiveFinance: claims['hideSensitiveFinance'] == true,
       qianjiAccess: claims['qianjiAccess'] == true,
-      turtleAccess: claims['turtleAccess'] == true,
+      turtleDrawingAccess: claims['turtleDrawingAccess'] == true,
       computeMonitorAccess: claims['computeMonitorAccess'] == true,
       novaVoiceCallAccess: claims['novaVoiceCallAccess'] == true,
       novaVoiceCallLang: (claims['novaVoiceCallLang'] ?? 'zh').toString(),
@@ -708,7 +706,7 @@ class AuthSession {
       'netTaAccess': netTaAccess,
       'hideSensitiveFinance': hideSensitiveFinance,
       'qianjiAccess': qianjiAccess,
-      'turtleAccess': turtleAccess,
+      'turtleDrawingAccess': turtleDrawingAccess,
       'computeMonitorAccess': computeMonitorAccess,
       'novaVoiceCallAccess': novaVoiceCallAccess,
       'novaVoiceCallLang': novaVoiceCallLang,
@@ -775,7 +773,7 @@ class AuthSession {
       netTaAccess: json['netTaAccess'] == true,
       hideSensitiveFinance: json['hideSensitiveFinance'] == true,
       qianjiAccess: json['qianjiAccess'] == true,
-      turtleAccess: json['turtleAccess'] == true,
+      turtleDrawingAccess: json['turtleDrawingAccess'] == true,
       computeMonitorAccess: json['computeMonitorAccess'] == true,
       novaVoiceCallAccess: json['novaVoiceCallAccess'] == true,
       novaVoiceCallLang: (json['novaVoiceCallLang'] ?? 'zh').toString(),

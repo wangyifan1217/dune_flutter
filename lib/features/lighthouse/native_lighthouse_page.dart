@@ -49,6 +49,8 @@ import 'lighthouse_intraday_hero.dart';
 import 'lighthouse_movers.dart';
 import 'lighthouse_oil_price.dart';
 import 'lighthouse_ledger_card_v2.dart';
+import 'lighthouse_checkup.dart';
+import '../ai_workspace/turtle_bridge.dart' show TurtleBridge, TurtleContextRequest;
 import 'lighthouse_product_radar.dart';
 import 'lighthouse_press.dart';
 import 'lighthouse_period_bar.dart';
@@ -15348,6 +15350,102 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
   /// 细分子卡还是点了才开（[_ledgerWeekOpenKey]）。
   final Map<String, bool> _ledgerWeekUserOpen = <String, bool>{};
 
+  // ── 2026-12-17 · AI 体检（产品卡「近14天 | AI 体检」，见 lighthouse_checkup.dart） ──
+  LhCheckupView _checkup = LhCheckupView.empty;
+  String _checkupDate = '';
+  bool _checkupLoading = false;
+  bool _checkupOnlyFix = false;
+  bool _checkupRerunAll = false;
+  bool _checkupStale = false;
+
+  /// 体检只在「日 · 一级产品列表」出（全公司口径，后端按权限给 restricted）。
+  bool get _checkupEligible =>
+      _tab == 'product' &&
+      _period == 'day' &&
+      !_isCustomRange &&
+      _detailKey == null &&
+      widget.sharedCard == null;
+
+  String get _checkupDateKey => _intradayDateKey(_periodOffset);
+
+  /// 这一页那天的体检还没拉：画完这一帧去拉（同一天只拉一次，重跑后再刷新）。
+  void _ensureCheckup({bool force = false}) {
+    if (!_checkupEligible || _checkupLoading) return;
+    final date = _checkupDateKey;
+    if (!force && !_checkupStale && _checkupDate == date) return;
+    _checkupLoading = true;
+    _checkupStale = false;
+    final sameDay = _checkupDate == date;
+    if (!sameDay) _checkup = LhCheckupView.empty;
+    _checkupDate = date;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      try {
+        final raw = await _service.fetchCheckup(date);
+        if (!mounted || _checkupDateKey != date) return;
+        setState(() => _checkup = LhCheckupView.fromJson(raw));
+      } catch (_) {
+        if (mounted) setState(() => _checkup = LhCheckupView.empty);
+      } finally {
+        _checkupLoading = false;
+      }
+    });
+  }
+
+  LhCheckupProduct? _checkupFor(String rawName) {
+    if (!_checkupEligible || _checkup.restricted || _checkupDate != _checkupDateKey) return null;
+    return _checkup.products[rawName.trim()];
+  }
+
+  Future<LhCheckupProduct> _checkupRerun(String product) async {
+    final raw = await _service.runCheckup(product);
+    return LhCheckupProduct.fromJson(raw);
+  }
+
+  Future<LhCheckupProduct> _checkupVersion(int id, String product) async {
+    final raw = await _service.fetchCheckupVersion(id, product);
+    return LhCheckupProduct.fromJson(raw);
+  }
+
+  void _checkupUpdated(LhCheckupProduct p) {
+    if (!mounted) return;
+    setState(() => _checkup = _checkup.replace(p));
+  }
+
+  void _checkupAsk(LhCheckupProduct p) {
+    TurtleBridge.instance.ask(
+      context,
+      TurtleContextRequest(
+        source: 'lighthouse_checkup',
+        title: '灯塔体检 · ${p.product}',
+        prompt: lhCheckupAskPrompt(p),
+      ),
+    );
+  }
+
+  Future<void> _checkupRunAll() async {
+    if (_checkupRerunAll) return;
+    setState(() => _checkupRerunAll = true);
+    try {
+      await _service.runCheckupAll();
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(content: Text('已开始全部重跑，大约 1–2 分钟后刷新')),
+        );
+      }
+      // 后台跑：隔一会儿再拉一次。
+      await Future<void>.delayed(const Duration(seconds: 90));
+      if (mounted) _ensureCheckup(force: true);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _checkupRerunAll = false);
+    }
+  }
+
   /// 点数字条某一格打开大图时，大图一出来就弹那一天的浮层（数字条里的下标）。
   int? _ledgerWeekTip;
 
@@ -15768,6 +15866,8 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     if (!_intradayPeriod || widget.sharedCard != null) return;
     // 今日异动跟着今天的分时一起刷（后端按同一批快照算）。
     unawaited(_loadMovers());
+    // 2026-12-17 · AI 体检跟着一起刷（下次画列表时重拉，旧的先留着不闪）。
+    _checkupStale = true;
     // 今天的每次刷新都重拉；整页停在往前某天时，那天的也备好。
     await Future.wait([
       _ensureIntraday(0, force: true),
@@ -57930,11 +58030,15 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
             indexOffset == 0 &&
             visible.isNotEmpty;
 
+        // 2026-12-17 · AI 体检：静默拉取当天产品体检结果，不再在列表顶额外占一条汇总栏。
+        if (weekNote && tab == 'product' && _checkupEligible) _ensureCheckup();
+        final rowIdx = <int>[for (int i = 0; i < visible.length; i++) i];
+
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (weekNote) _ledgerWeekNote(),
-            for (int i = 0; i < visible.length; i++)
+            for (final i in rowIdx)
               ..._buildLedgerRowGroup(
                 visible[i],
                 i + indexOffset,
@@ -60135,6 +60239,8 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     ];
 
     final detailDim = _detailKey == null ? tab : _detailSubTab;
+    // 2026-12-17 · AI 体检：产品列表不再挂标题角标，只在展开大图后的「分时 | 7天 | 14天 | 🩺 体检」里切换。
+    final checkupP = tab == 'product' && !isChild && showHeader ? _checkupFor(name) : null;
     // 2026-12-08 · 一级产品卡右上角「八边形」：点了弹底部面板（同分类均值对照）。
     final radarButton =
         tab == 'product' && !isChild && showHeader && _detailKey == null
@@ -60209,7 +60315,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
           : LighthouseWeekTrendChart(
               days: weekDays,
               monthly: _period == 'month',
-              // 2026-12-15 · 列表卡分时：「分时 | 近7天」切换；从分时小图点开时先看分时。
+              // 2026-12-15 · 列表卡分时：「分时 | 7天 | 14天 | 🩺 体检」合在同一条切换栏。
               minuteToday: intradaySeries?.today,
               minutePrev: intradaySeries?.prev ?? const [],
               minuteIsToday: _periodOffset == 0,
@@ -60230,7 +60336,48 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
               onCollapse: toggleWeek,
               title: _period == 'month' ? '每月利润' : '每日利润',
               animationKey: '$tab|$name|$group|$_periodOffset',
+              checkupPanel: _buildCheckupPanel(checkupP, weekKey, profit),
+              checkupBadge: _buildCheckupTabBadge(checkupP),
             ),
+    );
+  }
+
+  Widget? _buildCheckupPanel(LhCheckupProduct? p, String key, double? profit) {
+    if (p == null) return null;
+    return LhCheckupPanel(
+      key: ValueKey('checkup|$key'),
+      product: p,
+      date: _checkupDateKey,
+      currentProfit: _periodOffset == 0 ? profit : null,
+      onRerun: _checkupDateKey == _intradayDateKey(0) ? _checkupRerun : null,
+      onVersion: _checkupVersion,
+      onAsk: _checkupAsk,
+      onUpdated: _checkupUpdated,
+    );
+  }
+
+  Widget? _buildCheckupTabBadge(LhCheckupProduct? p) {
+    if (p == null) return null;
+    if (p.needsFix) {
+      return Container(
+        constraints: const BoxConstraints(minWidth: 14),
+        height: 14,
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 3.5),
+        decoration: BoxDecoration(
+          color: p.level == 'bad' ? const Color(0xFFEF4444) : const Color(0xFFF59E0B),
+          borderRadius: BorderRadius.circular(99),
+        ),
+        child: Text(
+          '${p.fixCount}',
+          style: LhTypography.sans(context: context, size: 9.5, weight: FontWeight.w700, color: Colors.white),
+        ),
+      );
+    }
+    return Container(
+      width: 5.5,
+      height: 5.5,
+      decoration: const BoxDecoration(color: Color(0xFF10B981), shape: BoxShape.circle),
     );
   }
 

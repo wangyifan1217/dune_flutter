@@ -38,6 +38,43 @@ void main() {
   tearDown(() => AuthSessionCoordinator.instance.clear());
 
   test(
+    'permission check and accessible meetings do not force mineOnly',
+    () async {
+      final session = _session();
+      AuthSessionCoordinator.instance.bind(session);
+      final client = MockClient((request) async {
+        if (request.url.path.endsWith('/access-scope')) {
+          return http.Response(
+            '{"data":{"canViewOthers":true,"superviseAll":false}}',
+            200,
+          );
+        }
+        expect(request.url.queryParameters['mineOnly'], isNull);
+        return http.Response(
+          '{"data":{"content":[{"organizerUserId":12}]}}',
+          200,
+        );
+      });
+      final engine = DunesMeetingMcpEngine(
+        originalSession: session,
+        client: client,
+      );
+      expect(
+        _data(
+          await _call(engine, 'dunes_meetings_access', {}),
+        )['canViewOthers'],
+        true,
+      );
+      final result = _data(
+        await _call(engine, 'dunes_meetings_list', {'scope': 'accessible'}),
+      );
+      expect(result['meetings'].single['organizerUserId'], 12);
+      engine.close();
+      client.close();
+    },
+  );
+
+  test(
     'list uses the current user token and meeting supervision scope',
     () async {
       final session = _session();
@@ -45,6 +82,7 @@ void main() {
       final client = MockClient((request) async {
         expect(request.url.path, '/api/v1/ai/meeting-minutes');
         expect(request.url.queryParameters['scope'], 'supervise');
+        expect(request.url.queryParameters['mineOnly'], 'true');
         expect(request.headers['Authorization'], 'Bearer token');
         return http.Response(
           jsonEncode({
@@ -84,6 +122,7 @@ void main() {
       final client = MockClient((request) async {
         expect(request.url.path, '/api/v1/ai/meeting-minutes/evidence');
         final body = jsonDecode(request.body) as Map;
+        expect(body['mineOnly'], isTrue);
         if (body.containsKey('terms')) {
           expect(body['terms'], ['项目']);
           return http.Response(

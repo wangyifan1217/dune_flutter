@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/cupertino.dart' show CupertinoPageRoute;
 import 'package:flutter/material.dart';
 
 import '../../core/theme/dunes_theme.dart';
@@ -192,7 +193,7 @@ class _TurtleQuickHubPanelState extends State<TurtleQuickHubPanel> {
             title: '提案时效与风控督导',
             prefetchModules: const ['proposal_sla'],
             prompt:
-                '请调用 dunes_qianji_query(module="proposal_sla") 和 dunes_proposals_list，汇总当前提案时效（SLA）看板数据与可能超时的重点提案，列出最需要优先催办或复核的事项，附带 [打开提案列表](dunes://workbench/proposals) 链接。',
+                '请调用 dunes_qianji_query(module="proposal_sla") 和 dunes_proposals_list，汇总当前提案时效（SLA）看板数据与可能超时的重点提案，列出最需要优先催办或复核的事项。',
           ),
         ),
       ),
@@ -331,8 +332,9 @@ class _TurtleQuickHubPanelState extends State<TurtleQuickHubPanel> {
                         borderRadius: BorderRadius.circular(9),
                         onTap: () {
                           Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => const ComputeMonitorPage(),
+                            CupertinoPageRoute<void>(
+                              builder: (_) =>
+                                  ComputeMonitorPage(session: widget.session),
                             ),
                           );
                         },

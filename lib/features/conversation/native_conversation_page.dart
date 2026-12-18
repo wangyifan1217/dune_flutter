@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/cupertino.dart' show CupertinoPageRoute;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -2598,8 +2599,9 @@ class _NativeConversationPageState extends State<NativeConversationPage>
                           widget.session.effectiveComputeMonitorAccess
                       ? () {
                           Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => const ComputeMonitorPage(),
+                            CupertinoPageRoute<void>(
+                              builder: (_) =>
+                                  ComputeMonitorPage(session: widget.session),
                             ),
                           );
                         }

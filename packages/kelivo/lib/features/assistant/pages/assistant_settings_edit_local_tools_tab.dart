@@ -72,20 +72,22 @@ class _LocalToolsTab extends StatelessWidget {
       children: [
         SectionCard(
           children: [
-            _LocalToolRow(
-              icon: Lucide.Palette,
-              title: l10n.creationLocalToolTitle,
-              subtitle: l10n.creationLocalToolHelp,
-              warning: imageModel == null
-                  ? l10n.creationLocalToolNeedsModel
-                  : null,
-              enabled: imageEnabled && imageModel != null,
-              onOpenSettings: () => configureChatImageModel(context),
-              settingsLabel: l10n.creationSelectDefaultImage,
-              onChanged: (value) =>
-                  toggleTool(LocalToolNames.generateImage, value),
-            ),
-            _iosDivider(context),
+            if (context.watch<SettingsProvider>().canGenerateImages) ...[
+              _LocalToolRow(
+                icon: Lucide.Palette,
+                title: l10n.creationLocalToolTitle,
+                subtitle: l10n.creationLocalToolHelp,
+                warning: imageModel == null
+                    ? l10n.creationLocalToolNeedsModel
+                    : null,
+                enabled: imageEnabled && imageModel != null,
+                onOpenSettings: () => configureChatImageModel(context),
+                settingsLabel: l10n.creationSelectDefaultImage,
+                onChanged: (value) =>
+                    toggleTool(LocalToolNames.generateImage, value),
+              ),
+              _iosDivider(context),
+            ],
             if (LocalToolsService.isAvailableOnThisPlatform(
               LocalToolNames.browser,
             )) ...[

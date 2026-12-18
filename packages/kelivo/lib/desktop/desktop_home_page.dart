@@ -166,6 +166,10 @@ class _DesktopHomePageState extends State<DesktopHomePage> {
   }
 
   void _selectTab(DesktopTab tab, {bool dismissNavigation = true}) {
+    if (tab == DesktopTab.media &&
+        !context.read<SettingsProvider>().canGenerateImages) {
+      return;
+    }
     setState(() {
       _activeTab = tab;
       if (dismissNavigation) _navigationOpen = false;

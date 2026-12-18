@@ -5,29 +5,45 @@ import 'dart:io' show WebSocket;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 
+import '../auth/auth_session.dart';
 import 'compute_monitor_models.dart';
 
-/// 无相灯塔 · Telos 实时算力监控客户端。
+/// 实时算力监控客户端（通过沙丘后端 `/api/v1/compute-monitor/*` 代理转发，客户端不持有上游密钥）。
 ///
 /// 支持 WebSocket 秒级推送（带 `after` 续传与指数退避重连），
 /// 断线或 Web 端自动无缝降级为 5 秒轮询 `/realtime`。
-///
-/// TODO: 后端接入转发代理后，将 [apiKey] 移至服务端并切换 [baseUrl] 为内部代理地址。
 class ComputeMonitorService {
   ComputeMonitorService({
-    this.baseUrl = 'https://openai.heunion.com:18400/ops/v1',
-    this.wsUrl = 'wss://openai.heunion.com:18400/ops/v1/ws',
-    this.apiKey = 'tl_ro_u4NvhlQTYpUIdWZH2XFcfVxwtetEg_ULsloPKn8FV8cfQZqy',
+    required this.baseUrl,
+    required this.wsUrl,
+    required this.authToken,
     http.Client? client,
   }) : _client = client ?? http.Client();
 
+  factory ComputeMonitorService.fromSession(
+    AuthSession session, {
+    http.Client? client,
+  }) {
+    final origin = session.apiBase.trim().replaceFirst(RegExp(r'/+$'), '');
+    final httpBase = '$origin/compute-monitor';
+    final wsBase = httpBase.startsWith('https://')
+        ? httpBase.replaceFirst('https://', 'wss://')
+        : httpBase.replaceFirst('http://', 'ws://');
+    return ComputeMonitorService(
+      baseUrl: httpBase,
+      wsUrl: '$wsBase/ws',
+      authToken: session.token,
+      client: client,
+    );
+  }
+
   final String baseUrl;
   final String wsUrl;
-  final String apiKey;
+  final String authToken;
   final http.Client _client;
 
   Map<String, String> get _headers => {
-    'Authorization': 'Bearer $apiKey',
+    if (authToken.isNotEmpty) 'Authorization': 'Bearer $authToken',
     'Accept': 'application/json',
   };
 
@@ -128,8 +144,7 @@ class ComputeMonitorService {
         .whereType<Map>()
         .take(15)
         .map(
-          (e) =>
-              ComputeAlertHistoryItem.fromJson(Map<String, dynamic>.from(e)),
+          (e) => ComputeAlertHistoryItem.fromJson(Map<String, dynamic>.from(e)),
         )
         .toList(growable: false);
   }
@@ -165,7 +180,8 @@ class ComputeMonitorService {
           label: shortDay,
           value: gpuAvg > 0 ? gpuAvg : (gpuMax * 0.25),
           peak: gpuMax,
-          secondary: '峰值 ${gpuMax.toStringAsFixed(0)}% · ${kwh.toStringAsFixed(2)} kWh',
+          secondary:
+              '峰值 ${gpuMax.toStringAsFixed(0)}% · ${kwh.toStringAsFixed(2)} kWh',
           isCurrent: i == cluster.length - 1,
         ),
       );
@@ -176,13 +192,24 @@ class ComputeMonitorService {
   Future<List<ComputeModelUsageItem>> fetchModelUsage({
     String? period,
     int hours = 24,
+    String? application,
   }) async {
-    final query = period != null && period.isNotEmpty
-        ? '/usage/tokens?period=$period'
-        : '/usage/tokens?hours=$hours';
-    final raw = await _getJson(query);
-    if (raw is! List) return const [];
-    final items = raw
+    final params = <String, String>{};
+    if (period != null && period.isNotEmpty) {
+      params['period'] = period;
+    } else {
+      params['hours'] = '$hours';
+    }
+    if (application != null && application.trim().isNotEmpty) {
+      params['application'] = application.trim();
+    }
+    final qs = Uri(queryParameters: params).query;
+    final raw = await _getJson('/usage/tokens?$qs');
+    final list = raw is List
+        ? raw
+        : (raw is Map ? (raw['items'] ?? raw['models'] ?? raw['data']) : null);
+    if (list is! List) return const [];
+    final items = list
         .whereType<Map>()
         .map(
           (e) => ComputeModelUsageItem.fromJson(Map<String, dynamic>.from(e)),
@@ -191,6 +218,69 @@ class ComputeMonitorService {
         .toList();
     items.sort((a, b) => b.totalTokens.compareTo(a.totalTokens));
     return items;
+  }
+
+  /// 获取各产品维度的算力消耗排行（对应 `GET /ops/v1/usage/applications`）。
+  Future<List<ComputeApplicationUsageItem>> fetchApplicationUsage({
+    String period = 'today',
+  }) async {
+    final qs = Uri(queryParameters: {'period': period}).query;
+    final raw = await _getJson('/usage/applications?$qs');
+    final list = raw is List
+        ? raw
+        : (raw is Map
+              ? (raw['items'] ??
+                    raw['applications'] ??
+                    raw['rows'] ??
+                    raw['data'])
+              : null);
+    if (list is! List) return const [];
+    final items = list
+        .whereType<Map>()
+        .map(
+          (e) => ComputeApplicationUsageItem.fromJson(
+            Map<String, dynamic>.from(e),
+          ),
+        )
+        .where(
+          (e) =>
+              !e.isUnassigned &&
+              (e.totalTokens > 0 || e.records > 0 || e.application.isNotEmpty),
+        )
+        .toList();
+    items.sort((a, b) {
+      final tokCmp = b.totalTokens.compareTo(a.totalTokens);
+      if (tokCmp != 0) return tokCmp;
+      return b.records.compareTo(a.records);
+    });
+    return items;
+  }
+
+  /// 获取产品或全局的 Token/调用趋势曲线（对应 `GET /ops/v1/trends`）。
+  Future<List<ComputeTrendPoint>> fetchTrends({
+    String period = 'today',
+    String? application,
+  }) async {
+    final params = <String, String>{'period': period};
+    if (application != null && application.trim().isNotEmpty) {
+      params['application'] = application.trim();
+    }
+    final qs = Uri(queryParameters: params).query;
+    final raw = await _getJson('/trends?$qs');
+    final list = raw is List
+        ? raw
+        : (raw is Map
+              ? (raw['points'] ??
+                    raw['buckets'] ??
+                    raw['items'] ??
+                    raw['series'] ??
+                    raw['data'])
+              : null);
+    if (list is! List) return const [];
+    return list
+        .whereType<Map>()
+        .map((e) => ComputeTrendPoint.fromJson(Map<String, dynamic>.from(e)))
+        .toList(growable: false);
   }
 
   Future<List<ComputeRouteItem>> fetchRoutes({int minutes = 60}) async {
@@ -212,10 +302,19 @@ class ComputeMonitorService {
 
   Future<List<ComputeRouteAttributionItem>> fetchUsageByRoute({
     String period = 'month',
+    String? application,
   }) async {
-    final raw = await _getJson('/usage-by-route?period=$period');
-    if (raw is! List) return const [];
-    final items = raw
+    final params = <String, String>{'period': period};
+    if (application != null && application.trim().isNotEmpty) {
+      params['application'] = application.trim();
+    }
+    final qs = Uri(queryParameters: params).query;
+    final raw = await _getJson('/usage-by-route?$qs');
+    final list = raw is List
+        ? raw
+        : (raw is Map ? (raw['items'] ?? raw['routes'] ?? raw['data']) : null);
+    if (list is! List) return const [];
+    final items = list
         .whereType<Map>()
         .map(
           (e) => ComputeRouteAttributionItem.fromJson(
@@ -287,7 +386,9 @@ class ComputeMonitorService {
     final raw = await _getJson('/nodes/$nodeId/metrics?minutes=$minutes');
     final list = raw is List
         ? raw
-        : (raw is Map ? (raw['points'] ?? raw['samples'] ?? raw['items']) : null);
+        : (raw is Map
+              ? (raw['points'] ?? raw['samples'] ?? raw['items'])
+              : null);
     if (list is! List) return const [];
     return list
         .whereType<Map>()
@@ -350,7 +451,10 @@ class ComputeRealtimeStreamController {
     try {
       final ws = await WebSocket.connect(
         service.wsUrl,
-        headers: {'Authorization': 'Bearer ${service.apiKey}'},
+        headers: {
+          if (service.authToken.isNotEmpty)
+            'Authorization': 'Bearer ${service.authToken}',
+        },
       ).timeout(const Duration(seconds: 8));
       if (_disposed) {
         await ws.close();

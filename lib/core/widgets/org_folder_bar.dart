@@ -10,11 +10,15 @@ class OrgFolderItem {
     required this.id,
     required this.name,
     this.itemCount = 0,
+    this.ownerUserId = 0,
+    this.ownerName = '',
   });
 
   final int id;
   final String name;
   final int itemCount;
+  final int ownerUserId;
+  final String ownerName;
 
   static int _readCount(dynamic value) {
     if (value is num) return value.toInt();
@@ -26,6 +30,8 @@ class OrgFolderItem {
       id: (json['id'] as num?)?.toInt() ?? 0,
       name: (json['name'] ?? '').toString(),
       itemCount: _readCount(json['documentCount'] ?? json['meetingCount']),
+      ownerUserId: _readCount(json['ownerUserId']),
+      ownerName: (json['ownerName'] ?? '').toString(),
     );
   }
 }

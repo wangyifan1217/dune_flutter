@@ -350,10 +350,10 @@ const List<PermissionDef> kPermissionDefs = [
 
   // 5. AI 与智能助手
   PermissionDef(
-    key: 'turtleAccess',
+    key: 'turtleDrawingAccess',
     domainId: 'ai',
-    label: 'Turtle AI 助手',
-    description: '启用 Turtle 智能工作助手入口',
+    label: 'Turtle 画图',
+    description: '允许在 Turtle 中生成图片。普通对话和识图对内部用户开放。',
   ),
   PermissionDef(
     key: 'computeMonitorAccess',

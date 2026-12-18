@@ -653,6 +653,20 @@ class SettingsProvider extends ChangeNotifier {
   Map<String, ProviderConfig> _providerConfigs = {};
   final ProviderConfig Function()? managedModel;
   bool get hasManagedModel => managedModel != null;
+
+  bool get canGenerateImages {
+    final provider = managedModel?.call();
+    if (provider == null) return true;
+    final model = provider.modelOverrides[currentModelId];
+    final outputs = model is Map ? model['output'] : null;
+    return outputs is List && outputs.contains('image');
+  }
+
+  Map<SidebarEntry, SidebarVisibility> _allowedEntries(
+    Map<SidebarEntry, SidebarVisibility> entries,
+  ) => canGenerateImages
+      ? entries
+      : Map.unmodifiable({...entries}..remove(SidebarEntry.media));
   int _pendingProviderSaves = 0;
   final _failedProviderSaves = <String, ProviderConfig>{};
   Map<String, ProviderConfig> get providerConfigs => managedModel == null
@@ -4390,6 +4404,7 @@ class SettingsProvider extends ChangeNotifier {
   ({String providerKey, String modelId})? creationModel(
     CreationModelSlot slot,
   ) {
+    if (slot == CreationModelSlot.image && !canGenerateImages) return null;
     final key = _creationModelKeys[slot];
     if (key == null) return null;
     final split = key.indexOf('::');
@@ -6840,7 +6855,7 @@ Requirements:
   Map<SidebarEntry, SidebarVisibility> _mobileSidebarEntries =
       defaultMobileSidebarEntries;
   Map<SidebarEntry, SidebarVisibility> get mobileSidebarEntries =>
-      _mobileSidebarEntries;
+      _allowedEntries(_mobileSidebarEntries);
   Future<void> setMobileSidebarEntries(
     Map<SidebarEntry, SidebarVisibility> entries,
   ) async {
@@ -6855,7 +6870,7 @@ Requirements:
   Map<SidebarEntry, SidebarVisibility> _desktopRailEntries =
       defaultDesktopSidebarEntries;
   Map<SidebarEntry, SidebarVisibility> get desktopRailEntries =>
-      _desktopRailEntries;
+      _allowedEntries(_desktopRailEntries);
   Future<void> setDesktopRailEntries(
     Map<SidebarEntry, SidebarVisibility> entries,
   ) async {

@@ -171,7 +171,7 @@ class TurtleQuickPromptStrip extends StatelessWidget {
             source: 'nudge',
             title: '待办审批速览',
             prompt:
-                '请调用 dunes_todos_list 帮我梳理当前所有待办审批，按紧急程度排序并标出需要重点关注的金额或事项，附带 dunes://screen/B1 跳转链接。',
+                '请调用 dunes_todos_list 帮我梳理当前所有待办审批，按紧急程度排序并标出需要重点关注的金额或事项。',
           ),
         ),
       ),

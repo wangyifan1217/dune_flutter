@@ -128,7 +128,19 @@ class NativeKbService {
     return result.items;
   }
 
-  /// 分页列出当前用户知识库文档。keyword 为空时返回全部。
+  /// 核实知识库督导范围或指定文档是否归本人。
+  Future<Map<String, dynamic>> accessScope({int? documentId}) async {
+    final response = await _client.get(
+      _dunesUri('/kb/access-scope${documentId == null ? '' : '?documentId=$documentId'}'),
+      headers: _dunesHeaders,
+    );
+    final body = _decode(response.body);
+    if (response.statusCode != 200 || body['success'] == false || body['data'] is! Map) {
+      throw Exception('暂时无法核实知识库范围，请稍后重试');
+    }
+    return Map<String, dynamic>.from(body['data'] as Map);
+  }
+
   Future<List<OrgFolderItem>> listFolders({String? scope}) async {
     final normalizedScope = scope?.trim() ?? '';
     final path = normalizedScope.isEmpty

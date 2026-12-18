@@ -1,5 +1,9 @@
 import 'dart:convert';
 
+import 'package:http/http.dart' as http;
+
+import 'turtle_data_scope.dart';
+
 import 'package:Kelivo/embedded/host_inmemory_mcp.dart' show InMemoryMcpEngine;
 
 import '../auth/auth_session.dart';
@@ -11,7 +15,8 @@ import 'kelivo_host_export.dart' show turtleSessionMatches;
 /// 每次调用均基于当前登录用户的沙丘 Session 鉴权，由后端严格按用户权限返回
 /// 自己及有权访问的他人的知识库目录、文档与语义片段。
 class DunesKbMcpEngine implements InMemoryMcpEngine {
-  DunesKbMcpEngine({required this.originalSession});
+  DunesKbMcpEngine({required this.originalSession, this.client});
+  final http.Client? client;
 
   final AuthSession originalSession;
   bool _closed = false;
@@ -69,6 +74,8 @@ class DunesKbMcpEngine implements InMemoryMcpEngine {
             const Duration(seconds: 25),
             onTimeout: () => _toolError('请求沙丘知识库服务超时，请稍后重试。'),
           );
+          if (_closed || _activeSession() == null)
+            return _jsonRpcOk(id, _toolError('登录状态已变化，请重试。'));
           return _jsonRpcOk(id, result);
         default:
           if (id == null) return null;
@@ -93,11 +100,13 @@ class DunesKbMcpEngine implements InMemoryMcpEngine {
     if (session == null) {
       return _toolError('当前沙丘登录状态已失效，请返回沙丘重新登录后再访问知识库。');
     }
-    final kb = NativeKbService(session: session);
+    final kb = NativeKbService(session: session, client: client);
     try {
       switch (name) {
         case 'dunes_kb_list_folders':
-          return await _handleListFolders(kb);
+          return await _handleListFolders(kb, args);
+        case 'dunes_kb_access':
+          return _toolJson(await kb.accessScope());
         case 'dunes_kb_search_documents':
           return await _handleSearchDocuments(kb, args);
         case 'dunes_kb_retrieve':
@@ -114,17 +123,25 @@ class DunesKbMcpEngine implements InMemoryMcpEngine {
     }
   }
 
-  static const String _accessibleScope = 'accessible';
-
-  Future<Map<String, dynamic>> _handleListFolders(NativeKbService kb) async {
-    final folders = await kb.listFolders(scope: _accessibleScope);
+  Future<Map<String, dynamic>> _handleListFolders(
+    NativeKbService kb,
+    Map<String, dynamic> args,
+  ) async {
+    final folders = await kb.listFolders(scope: turtleDataScope(args));
     final items = [
-      for (final f in folders) {'folder_id': f.id, 'name': f.name},
+      for (final f in folders)
+        {
+          'folder_id': f.id,
+          'name': f.name,
+          if (f.ownerUserId > 0) 'owner_id': f.ownerUserId,
+          if (f.ownerName.isNotEmpty) 'owner': f.ownerName,
+        },
     ];
     return _toolJson({
+      'scope': turtleDataScope(args),
       'total': items.length,
       'folders': items,
-      'note': '仅包含当前登录账号有权访问的知识库目录。',
+      'note': turtleDataScope(args) == 'mine' ? '仅本人目录' : '全部授权可见目录',
     });
   }
 
@@ -142,7 +159,7 @@ class DunesKbMcpEngine implements InMemoryMcpEngine {
       page: page,
       size: size,
       folderId: folderId.isEmpty ? null : folderId,
-      scope: _accessibleScope,
+      scope: turtleDataScope(args),
     );
     final docs = [
       for (final d in result.items)
@@ -152,12 +169,14 @@ class DunesKbMcpEngine implements InMemoryMcpEngine {
           'file_name': d.fileName,
           'extension': d.fileExtension,
           'folder_id': d.folderId,
+          if (d.ownerUserId > 0) 'owner_id': d.ownerUserId,
           if (d.ownerName.isNotEmpty) 'owner': d.ownerName,
           'status': d.statusLabel,
           'indexed': d.indexed,
         },
     ];
     return _toolJson({
+      'scope': turtleDataScope(args),
       'page': result.page,
       'size': result.size,
       'total': result.total,
@@ -190,92 +209,43 @@ class DunesKbMcpEngine implements InMemoryMcpEngine {
       }
     }
 
-    var localIds = await kb.resolveLocalDocumentIds(
+    final localIds = await kb.resolveLocalDocumentIds(
       documentIds: explicitIds,
       ragflowDocIds: ragIds,
     );
 
-    // 未指定文档范围时，分页收集所有可访问的已索引文档。
+    // 由服务端先按登录人限定范围，再跨数据集检索，避免分页枚举整个组织。
     final keywordMatchedDocs = <Map<String, dynamic>>[];
-    if (localIds.isEmpty && explicitIds.isEmpty && ragIds.isEmpty) {
-      final numericFromList = <int>[];
-      final seenNumeric = <int>{};
-      final ragFromList = <String>[];
-      final seenRag = <String>{};
-
-      void collectDoc(dynamic d) {
-        final id = int.tryParse(d.dunesDocumentId.toString());
-        if (id != null && id > 0) {
-          if (seenNumeric.add(id)) numericFromList.add(id);
-        } else {
-          final rag = d.novaDocumentId.toString().trim();
-          if (rag.isNotEmpty && seenRag.add(rag)) ragFromList.add(rag);
-        }
-      }
-
-      try {
-        final keywordPage = await kb.listDocuments(
-          keyword: query,
-          page: 0,
-          size: 50,
-          scope: _accessibleScope,
-        );
-        for (final d in keywordPage.items) {
-          collectDoc(d);
-          if (keywordMatchedDocs.length < 10) {
-            keywordMatchedDocs.add({
-              'doc_id': d.dunesDocumentId.isNotEmpty ? d.dunesDocumentId : d.id,
-              'title': d.title.isNotEmpty ? d.title : d.fileName,
-              if (d.ownerName.isNotEmpty) 'owner': d.ownerName,
-              'status': d.statusLabel,
-            });
-          }
-        }
-      } catch (_) {}
-
-      const pageSize = 50;
-      for (var page = 0; ; page++) {
-        final docPage = await kb.listDocuments(
-          page: page,
-          size: pageSize,
-          scope: _accessibleScope,
-        );
-        for (final d in docPage.items) {
-          if (d.indexed) collectDoc(d);
-        }
-        if (docPage.items.length < pageSize ||
-            (page + 1) * pageSize >= docPage.total) {
-          break;
-        }
-      }
-
-      localIds = await kb.resolveLocalDocumentIds(
-        documentIds: numericFromList,
-        ragflowDocIds: ragFromList,
-      );
+    if (rawIds is List && rawIds.isNotEmpty && localIds.isEmpty) {
+      return _toolError('指定文档无法解析，请核对文档 ID。');
     }
-
     if (localIds.isEmpty) {
-      return _toolJson({
-        'query': query,
-        'chunks': const <Map<String, dynamic>>[],
-        if (keywordMatchedDocs.isNotEmpty)
-          'keyword_matched_documents': keywordMatchedDocs,
-        'note': explicitIds.isNotEmpty || ragIds.isNotEmpty
-            ? '指定文档不存在或无法解析。'
-            : '当前用户暂无可语义检索的已索引知识库文档。',
-      });
+      final page = await kb.listDocuments(
+        keyword: query,
+        size: 10,
+        scope: turtleDataScope(args),
+      );
+      for (final d in page.items) {
+        keywordMatchedDocs.add({
+          'doc_id': d.dunesDocumentId.isNotEmpty ? d.dunesDocumentId : d.id,
+          'title': d.title.isNotEmpty ? d.title : d.fileName,
+          if (d.ownerUserId > 0) 'owner_id': d.ownerUserId,
+          if (d.ownerName.isNotEmpty) 'owner': d.ownerName,
+          'status': d.statusLabel,
+        });
+      }
     }
 
     final chunks = await kb.retrieveScoped(
       query: query,
       documentIds: localIds,
       topK: topK,
-      scope: _accessibleScope,
+      scope: turtleDataScope(args),
     );
     return _toolJson({
+      'scope': turtleDataScope(args),
       'query': query,
-      'searched_doc_count': localIds.length,
+      if (localIds.isNotEmpty) 'requested_doc_count': localIds.length,
       'chunks': [
         for (final c in chunks)
           {
@@ -310,6 +280,10 @@ class DunesKbMcpEngine implements InMemoryMcpEngine {
     if (resolved.isEmpty) {
       return _toolError('未找到或无权访问文档: $rawId');
     }
+    if (turtleDataScope(args) == 'mine' &&
+        (await kb.accessScope(documentId: resolved.first))['owned'] != true) {
+      return _toolError('该文档不在本人知识库中。请核对文档和用户指定范围。');
+    }
     final chunks = await kb.fetchDocumentInlineChunks(
       documentIds: [resolved.first],
       maxCharsEach: maxChars,
@@ -320,6 +294,7 @@ class DunesKbMcpEngine implements InMemoryMcpEngine {
     }
     final first = chunks.first;
     return _toolJson({
+      'scope': turtleDataScope(args),
       'doc_id': first.docId,
       'title': first.title,
       'content': first.chunk,
@@ -342,9 +317,17 @@ class DunesKbMcpEngine implements InMemoryMcpEngine {
 
   static List<Map<String, dynamic>> _toolDefinitions() => const [
     {
+      'name': 'dunes_kb_access',
+      'description': '查询当前账号的知识库查看权限。$turtleAccessDescription',
+      'inputSchema': {'type': 'object', 'properties': <String, dynamic>{}},
+    },
+    {
       'name': 'dunes_kb_list_folders',
       'description': '列出当前沙丘用户有权访问的知识库目录。',
-      'inputSchema': {'type': 'object', 'properties': <String, dynamic>{}},
+      'inputSchema': {
+        'type': 'object',
+        'properties': {'scope': turtleScopeSchema},
+      },
     },
     {
       'name': 'dunes_kb_search_documents',
@@ -352,7 +335,8 @@ class DunesKbMcpEngine implements InMemoryMcpEngine {
       'inputSchema': {
         'type': 'object',
         'properties': {
-          'keyword': {'type': 'string', 'description': '搜索关键词，留空则返回全部可访问文档'},
+          'scope': turtleScopeSchema,
+          'keyword': {'type': 'string', 'description': '搜索关键词，留空则返回指定范围内的文档'},
           'folder_id': {
             'type': 'string',
             'description': '可选，限定在某个知识库目录 ID 下搜索',
@@ -364,16 +348,16 @@ class DunesKbMcpEngine implements InMemoryMcpEngine {
     },
     {
       'name': 'dunes_kb_retrieve',
-      'description':
-          '在当前沙丘用户有权访问的知识库中进行语义检索，返回与问题最相关的原文片段与文档出处。回答公司制度、项目方案、会议纪要等知识库问题时优先调用。',
+      'description': '在当前沙丘用户有权访问的知识库中进行语义检索，返回与问题最相关的原文片段与文档出处。回答公司制度、项目方案等知识库问题时使用；查会议纪要请用会议工具。',
       'inputSchema': {
         'type': 'object',
         'properties': {
+          'scope': turtleScopeSchema,
           'query': {'type': 'string', 'description': '自然语言查询问题或关键词'},
           'doc_ids': {
             'type': 'array',
             'items': {'type': 'string'},
-            'description': '可选，限定检索的文档 ID 列表；不传则自动在可访问文档中检索',
+            'description': '可选，限定检索的文档 ID 列表；不传则在指定范围中检索',
           },
           'top_k': {'type': 'integer', 'description': '返回片段数量（1-20，默认 8）'},
         },
@@ -382,11 +366,11 @@ class DunesKbMcpEngine implements InMemoryMcpEngine {
     },
     {
       'name': 'dunes_kb_read_document',
-      'description':
-          '读取指定沙丘知识库文档的完整 Markdown 正文内容，需传入 dunes_kb_search_documents 或 dunes_kb_retrieve 返回的 doc_id。',
+      'description': '读取指定沙丘知识库文档的完整 Markdown 正文内容，需传入 dunes_kb_search_documents 或 dunes_kb_retrieve 返回的 doc_id。',
       'inputSchema': {
         'type': 'object',
         'properties': {
+          'scope': turtleScopeSchema,
           'doc_id': {'type': 'string', 'description': '知识库文档 ID'},
           'max_chars': {
             'type': 'integer',

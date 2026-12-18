@@ -4107,7 +4107,15 @@ class LighthouseWeekTrendChart extends StatefulWidget {
     this.longDays,
     this.initialTipIndex,
     this.reveal = false,
+    this.checkupPanel,
+    this.checkupBadge,
+    this.initialCheckup = false,
   });
+
+  /// 2026-12-17 · 并入同一条「分时 | 7天 | 14天 | 🩺 体检」切换的体检内容与角标。
+  final Widget? checkupPanel;
+  final Widget? checkupBadge;
+  final bool initialCheckup;
 
   /// 打开时直接弹浮层的那一天（点数字条某一格进来时）；null = 不弹。
   final int? initialTipIndex;
@@ -4159,12 +4167,17 @@ class _LighthouseWeekTrendChartState extends State<LighthouseWeekTrendChart> {
   /// 正在看分时（列表卡点分时小图进来时为 true）。
   bool _minute = false;
 
+  /// 正在看 AI 体检（并入「分时 | 7天 | 14天 | 🩺 体检」同一条切换）。
+  bool _checkup = false;
+
   bool get _hasMinute => (widget.minuteToday ?? const []).isNotEmpty;
+  bool get _hasCheckup => widget.checkupPanel != null;
 
   @override
   void initState() {
     super.initState();
     _minute = widget.initialMinute && _hasMinute;
+    _checkup = widget.initialCheckup && _hasCheckup && !_minute && widget.initialTipIndex == null;
     final long = widget.longDays;
     _long = long != null && long.length > widget.days.length;
     // 点数字条某一格进来：数字条是 7 天，图默认 14 天，下标往后挪。
@@ -4304,7 +4317,8 @@ class _LighthouseWeekTrendChartState extends State<LighthouseWeekTrendChart> {
       ),
     );
 
-    final minute = _minute && _hasMinute;
+    final checkup = _checkup && _hasCheckup;
+    final minute = !checkup && _minute && _hasMinute;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -4312,20 +4326,24 @@ class _LighthouseWeekTrendChartState extends State<LighthouseWeekTrendChart> {
         if (widget.title != null) ...[
           Row(
             children: [
-              Icon(Icons.bar_chart_rounded, size: 14, color: purple),
-              const SizedBox(width: 4),
+              if (!checkup) ...[
+                Icon(Icons.bar_chart_rounded, size: 14, color: purple),
+                const SizedBox(width: 4),
+              ],
               Flexible(
                 child: Text(
-                  minute
-                      ? '${widget.minuteIsToday ? '今日' : _md(days.last.date)}分时 · 累计利润'
-                      : '近${days.length}${widget.monthly ? '个月' : '天'} · ${widget.title}',
+                  checkup
+                      ? '🩺 AI 体检'
+                      : minute
+                          ? '${widget.minuteIsToday ? '今日' : _md(days.last.date)}分时 · 累计利润'
+                          : '近${days.length}${widget.monthly ? '个月' : '天'} · ${widget.title}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: LhTypography.sans(context: context, size: 12, weight: FontWeight.w700, color: ink),
                 ),
               ),
-              // 2026-12-15 · 「分时 | 近7天」和「7天 | 14天」合成一条（原来两条并排，「近7天」重复）。
-              if (_hasMinute || (long != null && long.isNotEmpty)) ...[
+              // 2026-12-17 · 「分时 | 7天 | 14天 | 🩺 体检」合成一条，不再多占一行。
+              if (_hasMinute || (long != null && long.isNotEmpty) || _hasCheckup) ...[
                 const SizedBox(width: 6),
                 _modeToggle(purple, mute, hasLong: long != null && long.isNotEmpty),
               ],
@@ -4333,7 +4351,7 @@ class _LighthouseWeekTrendChartState extends State<LighthouseWeekTrendChart> {
               if (widget.onCollapse != null)
                 Semantics(
                   button: true,
-                  label: widget.monthly ? '收起近7个月' : '收起近7天',
+                  label: checkup ? '收起 AI 体检' : (widget.monthly ? '收起近7个月' : '收起近7天'),
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: () {
@@ -4354,13 +4372,15 @@ class _LighthouseWeekTrendChartState extends State<LighthouseWeekTrendChart> {
                 ),
             ],
           ),
-          if (widget.subtitle != null) ...[
+          if (!checkup && widget.subtitle != null) ...[
             const SizedBox(height: 2),
             Text(widget.subtitle!, style: LhTypography.sans(context: context, size: 10.5, color: mute)),
           ],
-          const SizedBox(height: 4),
+          const SizedBox(height: 6),
         ],
-        if (minute)
+        if (checkup)
+          widget.checkupPanel!
+        else if (minute)
           LighthouseChartSemantics(label: '分时累计利润图', child: _minuteChart())
         else
           LighthouseChartSemantics(label: '近${days.length}${widget.monthly ? '个月' : '天'}趋势图', child: chart),
@@ -4368,11 +4388,11 @@ class _LighthouseWeekTrendChartState extends State<LighthouseWeekTrendChart> {
     );
   }
 
-  /// 「分时 | 近7天」小切换（样子同「7天 | 14天」）。
-  /// 「分时 | 7天 | 14天」一条切换：没有分时就只剩「7天 | 14天」，没有 14 天就是「分时 | 近7天」。
+  /// 「分时 | 7天 | 14天 | 🩺 体检」一条切换。
   Widget _modeToggle(Color purple, Color mute, {required bool hasLong}) {
-    final minute = _minute && _hasMinute;
-    Widget seg(String text, bool on, VoidCallback pick) => Semantics(
+    final checkup = _checkup && _hasCheckup;
+    final minute = !checkup && _minute && _hasMinute;
+    Widget seg(String text, bool on, VoidCallback pick, {Widget? trailing}) => Semantics(
       button: true,
       selected: on,
       label: '看$text',
@@ -4386,19 +4406,25 @@ class _LighthouseWeekTrendChartState extends State<LighthouseWeekTrendChart> {
               }),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 160),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
           decoration: BoxDecoration(
             color: on ? _c(Colors.white, role: DunesColorRole.surface) : Colors.transparent,
             borderRadius: BorderRadius.circular(6),
           ),
-          child: Text(
-            text,
-            style: LhTypography.sans(
-              context: context,
-              size: 10.5,
-              weight: on ? FontWeight.w700 : FontWeight.w500,
-              color: on ? purple : mute,
-            ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                text,
+                style: LhTypography.sans(
+                  context: context,
+                  size: 10.5,
+                  weight: on ? FontWeight.w700 : FontWeight.w500,
+                  color: on ? purple : mute,
+                ),
+              ),
+              if (trailing != null) ...[const SizedBox(width: 4), trailing],
+            ],
           ),
         ),
       ),
@@ -4412,18 +4438,32 @@ class _LighthouseWeekTrendChartState extends State<LighthouseWeekTrendChart> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (_hasMinute) seg('分时', minute, () => _minute = true),
+          if (_hasMinute)
+            seg('分时', minute, () {
+              _minute = true;
+              _checkup = false;
+            }),
           if (hasLong) ...[
-            seg('7天', !minute && !_long, () {
+            seg('7天', !checkup && !minute && !_long, () {
               _minute = false;
               _long = false;
+              _checkup = false;
             }),
-            seg('14天', !minute && _long, () {
+            seg('14天', !checkup && !minute && _long, () {
               _minute = false;
               _long = true;
+              _checkup = false;
             }),
           ] else
-            seg(widget.monthly ? '近7个月' : '近7天', !minute, () => _minute = false),
+            seg(widget.monthly ? '近7个月' : '近7天', !checkup && !minute, () {
+              _minute = false;
+              _checkup = false;
+            }),
+          if (_hasCheckup)
+            seg('🩺 体检', checkup, () {
+              _checkup = true;
+              _minute = false;
+            }, trailing: widget.checkupBadge),
         ],
       ),
     );

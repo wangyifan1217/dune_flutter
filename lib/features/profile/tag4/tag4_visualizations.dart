@@ -106,6 +106,9 @@ class Tag4RadarChart extends StatefulWidget {
 
 class _Tag4RadarChartState extends State<Tag4RadarChart>
     with SingleTickerProviderStateMixin {
+  static const double _sideLabelWidth = 88;
+  static const double _sideLabelGap = 12;
+
   late final AnimationController _controller;
   late List<double> _fromScores;
   late List<double> _toScores;
@@ -182,7 +185,11 @@ class _Tag4RadarChartState extends State<Tag4RadarChart>
         FittedBox(
           fit: BoxFit.scaleDown,
           child: SizedBox(
-            width: widget.size + 84,
+            width:
+                2 *
+                (widget.size * _RadarPainter.radiusFactor +
+                    _sideLabelGap +
+                    _sideLabelWidth),
             height: widget.size + 46,
             child: AnimatedBuilder(
               animation: _controller,
@@ -312,54 +319,67 @@ class _Tag4RadarChartState extends State<Tag4RadarChart>
     return List<Widget>.generate(math.min(dims.length, 4), (i) {
       final d = dims[i];
       final isSelected = i == _selectedIndex;
-      return Align(
-        alignment: alignments[i],
-        child: GestureDetector(
-          onTap: () {
-            HapticFeedback.selectionClick();
-            setState(() => _selectedIndex = i);
-          },
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: BoxDecoration(
+      final label = GestureDetector(
+        onTap: () {
+          HapticFeedback.selectionClick();
+          setState(() => _selectedIndex = i);
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: isSelected
+                ? d.color.withValues(alpha: 0.14)
+                : Colors.white.withValues(alpha: 0.9),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
               color: isSelected
-                  ? d.color.withValues(alpha: 0.14)
-                  : Colors.white.withValues(alpha: 0.9),
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(
-                color: isSelected
-                    ? d.color.withValues(alpha: 0.45)
-                    : DunesColors.border,
-              ),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Text(
-                  d.name.replaceAll('力', ''),
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-                    color: isSelected ? d.color : _kTag4Ink,
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  d.hasData ? '${d.score}' : '—',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
-                    color: d.color,
-                    fontFeatures: const <FontFeature>[
-                      FontFeature.tabularFigures(),
-                    ],
-                  ),
-                ),
-              ],
+                  ? d.color.withValues(alpha: 0.45)
+                  : DunesColors.border,
             ),
           ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Text(
+                d.name.replaceAll('力', ''),
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                  color: isSelected ? d.color : _kTag4Ink,
+                ),
+              ),
+              const SizedBox(width: 4),
+              Text(
+                d.hasData ? '${d.score}' : '—',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  color: d.color,
+                  fontFeatures: const <FontFeature>[
+                    FontFeature.tabularFigures(),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
+      );
+      final isSideLabel = i == 1 || i == 3;
+      return Align(
+        alignment: alignments[i],
+        child: isSideLabel
+            ? SizedBox(
+                width: _sideLabelWidth,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: i == 1
+                      ? Alignment.centerLeft
+                      : Alignment.centerRight,
+                  child: label,
+                ),
+              )
+            : label,
       );
     });
   }
@@ -372,6 +392,8 @@ class _RadarPainter extends CustomPainter {
     required this.selectedIndex,
   });
 
+  static const double radiusFactor = 0.37;
+
   final List<double> scores;
   final List<Color> colors;
   final int selectedIndex;
@@ -381,7 +403,7 @@ class _RadarPainter extends CustomPainter {
     final count = scores.length;
     if (count < 3) return;
     final center = Offset(size.width / 2, size.height / 2);
-    final radius = math.min(size.width, size.height) * 0.37;
+    final radius = math.min(size.width, size.height) * radiusFactor;
 
     final gridPaint = Paint()
       ..color = const Color(0xFF7B5CD8).withValues(alpha: 0.13)

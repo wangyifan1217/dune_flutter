@@ -101,7 +101,7 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
 
   ComputeRealtimeSnapshot? _realtime;
   ComputeHeatmapData _heatmap = const ComputeHeatmapData();
-  final List<ComputeSparkBar> _live60mBars = <ComputeSparkBar>[];
+  List<ComputeSparkBar> _recent60mBars = const [];
   List<ComputeSparkBar> _dayBars = const [];
   List<ComputeSparkBar> _monthBars = const [];
   List<ComputeSparkBar> _yearBars = const [];
@@ -163,7 +163,6 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
           _cachedRealtime = merged;
           setState(() {
             _realtime = merged;
-            _recordLive60mTick(merged);
             _loading = false;
             _error = null;
           });
@@ -191,63 +190,91 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
 
   Future<void> _loadInitial() async {
     // 各接口并行独立更新，绝不被慢接口（如 /routes）阻塞首屏渲染。
-    final realtimeFuture = _service.fetchRealtime().then((snap) {
-      final merged = (_realtime != null && _realtime!.sequence > snap.sequence)
-          ? _realtime!.mergePreservingProduction(snap)
-          : snap.mergePreservingProduction(_realtime ?? _cachedRealtime);
-      if (widget.enableLiveStream) _cachedRealtime = merged;
-      if (!mounted) return;
-      setState(() {
-        _realtime = merged;
-        _recordLive60mTick(merged);
-        _loading = false;
-        _error = null;
-      });
-    }).catchError((Object e) {
-      if (!mounted) return;
-      if (_realtime == null) {
-        setState(() {
-          _loading = false;
-          _error = e.toString().replaceFirst('Exception: ', '');
+    final realtimeFuture = _service
+        .fetchRealtime()
+        .then((snap) {
+          final merged =
+              (_realtime != null && _realtime!.sequence > snap.sequence)
+              ? _realtime!.mergePreservingProduction(snap)
+              : snap.mergePreservingProduction(_realtime ?? _cachedRealtime);
+          if (widget.enableLiveStream) _cachedRealtime = merged;
+          if (!mounted) return;
+          setState(() {
+            _realtime = merged;
+            _loading = false;
+            _error = null;
+          });
+        })
+        .catchError((Object e) {
+          if (!mounted) return;
+          if (_realtime == null) {
+            setState(() {
+              _loading = false;
+              _error = e.toString().replaceFirst('Exception: ', '');
+            });
+          }
         });
-      }
-    });
 
-    unawaited(_service.fetchHeatmap().then((hm) {
-      if (hm.bars.isEmpty && hm.rows.isEmpty) return;
-      if (widget.enableLiveStream) _cachedHeatmap = hm;
-      if (!mounted) return;
-      setState(() {
-        _heatmap = hm;
-        _dayBars = hm.bars;
-      });
-    }).catchError((_) {}));
+    unawaited(
+      _service
+          .fetchHeatmap()
+          .then((hm) {
+            if (hm.bars.isEmpty && hm.rows.isEmpty) return;
+            if (widget.enableLiveStream) _cachedHeatmap = hm;
+            if (!mounted) return;
+            setState(() {
+              _heatmap = hm;
+              _dayBars = hm.bars;
+            });
+          })
+          .catchError((_) {}),
+    );
 
-    unawaited(_service.fetchCapacity().then((cap) {
-      if (widget.enableLiveStream) _cachedCapacity = cap;
-      if (!mounted) return;
-      setState(() => _capacity = cap);
-    }).catchError((_) {}));
+    unawaited(
+      _service
+          .fetchCapacity()
+          .then((cap) {
+            if (widget.enableLiveStream) _cachedCapacity = cap;
+            if (!mounted) return;
+            setState(() => _capacity = cap);
+          })
+          .catchError((_) {}),
+    );
 
-    unawaited(_service.fetchModelUsage(period: _range.apiPeriod).then((items) {
-      if (widget.enableLiveStream) _cachedModelUsage = items;
-      if (!mounted) return;
-      setState(() => _modelUsage = items);
-    }).catchError((_) {}));
+    unawaited(
+      _service
+          .fetchModelUsage(period: _range.apiPeriod)
+          .then((items) {
+            if (widget.enableLiveStream) _cachedModelUsage = items;
+            if (!mounted) return;
+            setState(() => _modelUsage = items);
+          })
+          .catchError((_) {}),
+    );
 
     unawaited(_loadApplicationUsage(period: _range.apiPeriod));
 
-    unawaited(_service.fetchCosts(period: _range.apiPeriod).then((costs) {
-      if (widget.enableLiveStream) _cachedCosts = costs;
-      if (!mounted) return;
-      setState(() => _costs = costs);
-    }).catchError((_) {}));
+    unawaited(
+      _service
+          .fetchCosts(period: _range.apiPeriod)
+          .then((costs) {
+            if (widget.enableLiveStream) _cachedCosts = costs;
+            if (!mounted) return;
+            setState(() => _costs = costs);
+          })
+          .catchError((_) {}),
+    );
 
-    unawaited(_service.fetchPricing().then((items) {
-      if (widget.enableLiveStream) _cachedPricing = items;
-      if (!mounted) return;
-      setState(() => _pricing = items);
-    }).catchError((_) {}));
+    unawaited(
+      _service
+          .fetchPricing()
+          .then((items) {
+            if (widget.enableLiveStream) _cachedPricing = items;
+            if (!mounted) return;
+            setState(() => _pricing = items);
+          })
+          .catchError((_) {}),
+    );
 
     if (_tab == _MonitorTab.models) {
       unawaited(_loadModelTabExtras());
@@ -280,18 +307,33 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
 
   Future<void> _loadModelTabExtras() async {
     final period = _range.apiPeriod;
-    unawaited(_service.fetchModelProbes().then((items) {
-      if (widget.enableLiveStream) _cachedModelProbes = items;
-      if (mounted) setState(() => _modelProbes = items);
-    }).catchError((_) {}));
-    unawaited(_service.fetchUsageByRoute(period: period).then((items) {
-      if (widget.enableLiveStream) _cachedRouteAttribution = items;
-      if (mounted) setState(() => _routeAttribution = items);
-    }).catchError((_) {}));
-    unawaited(_service.fetchSpecialistUsage(period: period).then((items) {
-      if (widget.enableLiveStream) _cachedSpecialists = items;
-      if (mounted) setState(() => _specialists = items);
-    }).catchError((_) {}));
+    unawaited(
+      _service
+          .fetchModelProbes()
+          .then((items) {
+            if (widget.enableLiveStream) _cachedModelProbes = items;
+            if (mounted) setState(() => _modelProbes = items);
+          })
+          .catchError((_) {}),
+    );
+    unawaited(
+      _service
+          .fetchUsageByRoute(period: period)
+          .then((items) {
+            if (widget.enableLiveStream) _cachedRouteAttribution = items;
+            if (mounted) setState(() => _routeAttribution = items);
+          })
+          .catchError((_) {}),
+    );
+    unawaited(
+      _service
+          .fetchSpecialistUsage(period: period)
+          .then((items) {
+            if (widget.enableLiveStream) _cachedSpecialists = items;
+            if (mounted) setState(() => _specialists = items);
+          })
+          .catchError((_) {}),
+    );
     if (!_routesLoaded) {
       unawaited(_loadRoutes());
     }
@@ -317,23 +359,38 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
   Future<void> _loadReservations() async {
     if (_reservationsLoaded) return;
     _reservationsLoaded = true;
-    unawaited(_service.fetchReservations().then((res) {
-      if (widget.enableLiveStream) _cachedReservations = res;
-      if (mounted) setState(() => _reservations = res);
-    }).catchError((_) {}));
+    unawaited(
+      _service
+          .fetchReservations()
+          .then((res) {
+            if (widget.enableLiveStream) _cachedReservations = res;
+            if (mounted) setState(() => _reservations = res);
+          })
+          .catchError((_) {}),
+    );
   }
 
   Future<void> _loadHealthDetails() async {
     if (_healthLoaded) return;
     _healthLoaded = true;
-    unawaited(_service.fetchAlertHistory().then((items) {
-      if (widget.enableLiveStream) _cachedAlertHistory = items;
-      if (mounted) setState(() => _alertHistory = items);
-    }).catchError((_) {}));
-    unawaited(_service.fetchDataQuality().then((dq) {
-      if (widget.enableLiveStream) _cachedDataQuality = dq;
-      if (mounted) setState(() => _dataQuality = dq);
-    }).catchError((_) {}));
+    unawaited(
+      _service
+          .fetchAlertHistory()
+          .then((items) {
+            if (widget.enableLiveStream) _cachedAlertHistory = items;
+            if (mounted) setState(() => _alertHistory = items);
+          })
+          .catchError((_) {}),
+    );
+    unawaited(
+      _service
+          .fetchDataQuality()
+          .then((dq) {
+            if (widget.enableLiveStream) _cachedDataQuality = dq;
+            if (mounted) setState(() => _dataQuality = dq);
+          })
+          .catchError((_) {}),
+    );
   }
 
   Future<void> _loadRoutes() async {
@@ -358,40 +415,69 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
   }
 
   Future<void> _refreshAuxData() async {
+    if (_range == _RangeMode.recent60m) {
+      unawaited(_loadRecent60mGpu());
+    }
     // WebSocket 帧不含 production.today / production.month，每 30 秒通过 /realtime 同步一次累计口径。
-    unawaited(_service.fetchRealtime().then((snap) {
-      final merged = (_realtime != null && _realtime!.sequence > snap.sequence)
-          ? _realtime!.mergePreservingProduction(snap)
-          : snap.mergePreservingProduction(_realtime ?? _cachedRealtime);
-      if (widget.enableLiveStream) _cachedRealtime = merged;
-      if (mounted) setState(() => _realtime = merged);
-    }).catchError((_) {}));
+    unawaited(
+      _service
+          .fetchRealtime()
+          .then((snap) {
+            final merged =
+                (_realtime != null && _realtime!.sequence > snap.sequence)
+                ? _realtime!.mergePreservingProduction(snap)
+                : snap.mergePreservingProduction(_realtime ?? _cachedRealtime);
+            if (widget.enableLiveStream) _cachedRealtime = merged;
+            if (mounted) setState(() => _realtime = merged);
+          })
+          .catchError((_) {}),
+    );
 
-    unawaited(_service.fetchHeatmap().then((hm) {
-      if (hm.bars.isEmpty && hm.rows.isEmpty) return;
-      if (widget.enableLiveStream) _cachedHeatmap = hm;
-      if (mounted) {
-        setState(() {
-          _heatmap = hm;
-          _dayBars = hm.bars;
-        });
-      }
-    }).catchError((_) {}));
+    unawaited(
+      _service
+          .fetchHeatmap()
+          .then((hm) {
+            if (hm.bars.isEmpty && hm.rows.isEmpty) return;
+            if (widget.enableLiveStream) _cachedHeatmap = hm;
+            if (mounted) {
+              setState(() {
+                _heatmap = hm;
+                _dayBars = hm.bars;
+              });
+            }
+          })
+          .catchError((_) {}),
+    );
 
-    unawaited(_service.fetchModelUsage(period: _range.apiPeriod).then((items) {
-      if (widget.enableLiveStream) _cachedModelUsage = items;
-      if (mounted) setState(() => _modelUsage = items);
-    }).catchError((_) {}));
+    unawaited(
+      _service
+          .fetchModelUsage(period: _range.apiPeriod)
+          .then((items) {
+            if (widget.enableLiveStream) _cachedModelUsage = items;
+            if (mounted) setState(() => _modelUsage = items);
+          })
+          .catchError((_) {}),
+    );
 
-    unawaited(_service.fetchCosts(period: _range.apiPeriod).then((costs) {
-      if (widget.enableLiveStream) _cachedCosts = costs;
-      if (mounted) setState(() => _costs = costs);
-    }).catchError((_) {}));
+    unawaited(
+      _service
+          .fetchCosts(period: _range.apiPeriod)
+          .then((costs) {
+            if (widget.enableLiveStream) _cachedCosts = costs;
+            if (mounted) setState(() => _costs = costs);
+          })
+          .catchError((_) {}),
+    );
 
-    unawaited(_service.fetchApplicationUsage(period: _range.apiPeriod).then((items) {
-      if (widget.enableLiveStream) _cachedAppUsage = items;
-      if (mounted) setState(() => _appUsage = items);
-    }).catchError((_) {}));
+    unawaited(
+      _service
+          .fetchApplicationUsage(period: _range.apiPeriod)
+          .then((items) {
+            if (widget.enableLiveStream) _cachedAppUsage = items;
+            if (mounted) setState(() => _appUsage = items);
+          })
+          .catchError((_) {}),
+    );
 
     if (_tab == _MonitorTab.models || _routesLoaded) {
       unawaited(_loadModelTabExtras());
@@ -413,16 +499,29 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
       _range = next;
       _selectedBarIndex = null;
     });
+    if (next == _RangeMode.recent60m) {
+      unawaited(_loadRecent60mGpu());
+    }
     final period = next.apiPeriod;
     // 切换时间周期时联动刷新成本核算、模型用量及路由/专精维度
-    unawaited(_service.fetchCosts(period: period).then((costs) {
-      if (widget.enableLiveStream) _cachedCosts = costs;
-      if (mounted) setState(() => _costs = costs);
-    }).catchError((_) {}));
-    unawaited(_service.fetchModelUsage(period: period).then((items) {
-      if (widget.enableLiveStream) _cachedModelUsage = items;
-      if (mounted) setState(() => _modelUsage = items);
-    }).catchError((_) {}));
+    unawaited(
+      _service
+          .fetchCosts(period: period)
+          .then((costs) {
+            if (widget.enableLiveStream) _cachedCosts = costs;
+            if (mounted) setState(() => _costs = costs);
+          })
+          .catchError((_) {}),
+    );
+    unawaited(
+      _service
+          .fetchModelUsage(period: period)
+          .then((items) {
+            if (widget.enableLiveStream) _cachedModelUsage = items;
+            if (mounted) setState(() => _modelUsage = items);
+          })
+          .catchError((_) {}),
+    );
     unawaited(_loadApplicationUsage(period: period));
     if (_tab == _MonitorTab.models) {
       unawaited(_loadModelTabExtras());
@@ -448,69 +547,26 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
     }
   }
 
-  void _recordLive60mTick(ComputeRealtimeSnapshot snap) {
-    final now = DateTime.now();
-    final label =
-        '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}:${now.second.toString().padLeft(2, '0')}';
-    // 用综合负载（GPU 均值与内存负载、节点吞吐加权）让实时波动肉眼可见。
-    final gpuAvg = snap.avgGpuPct;
-    final maxNodeGpu = snap.nodes.fold<double>(
-      0,
-      (m, n) => n.stale ? m : math.max(m, n.gpuPct),
-    );
-    final loadMetric = math.max(
-      gpuAvg,
-      math.max(maxNodeGpu * 0.65, snap.avgMemUsedPct * 0.45),
-    );
-    final bar = ComputeSparkBar(
-      label: label,
-      value: loadMetric,
-      peak: maxNodeGpu,
-      secondary:
-          'GPU ${gpuAvg.toStringAsFixed(1)}% · 内存 ${snap.avgMemUsedPct.toStringAsFixed(0)}% · ${snap.totalWatts.toStringAsFixed(0)}W',
-      isCurrent: true,
-    );
-    if (_live60mBars.isNotEmpty) {
-      final prev = _live60mBars.last;
-      _live60mBars[_live60mBars.length - 1] = ComputeSparkBar(
-        label: prev.label,
-        value: prev.value,
-        peak: prev.peak,
-        secondary: prev.secondary,
-        isCurrent: false,
-      );
-    }
-    _live60mBars.add(bar);
-    if (_live60mBars.length > 20) {
-      _live60mBars.removeAt(0);
+  Future<void> _loadRecent60mGpu() async {
+    try {
+      final bars = await _service.fetchHistoryBars(period: '60m');
+      if (mounted && _range == _RangeMode.recent60m) {
+        setState(() => _recent60mBars = bars);
+      }
+    } catch (_) {
+      if (mounted && _range == _RangeMode.recent60m) {
+        setState(() => _recent60mBars = const []);
+      }
     }
   }
 
   List<ComputeSparkBar> get _activeBars {
     return switch (_range) {
-      _RangeMode.recent60m => () {
-        if (_live60mBars.length >= 6) return _live60mBars;
-        // 刚打开页面时：用今日最近 16 小时 + 实时帧补齐，保证近 60 分视图也有丰富起伏。
-        final seed = _dayBars
-            .where((b) => b.value > 0 || b.peak > 0 || b.isCurrent)
-            .toList(growable: false);
-        final tail = seed.length > 14
-            ? seed.sublist(seed.length - 14)
-            : (_dayBars.length > 14
-                ? _dayBars.sublist(_dayBars.length - 14)
-                : _dayBars);
-        return [...tail, ..._live60mBars];
-      }(),
+      _RangeMode.recent60m => _recent60mBars,
       _RangeMode.today => _dayBars,
-      _RangeMode.month => _monthBars.isNotEmpty ? _monthBars : _dayBars,
-      _RangeMode.year => _yearBars.isNotEmpty
-          ? _yearBars
-          : (_monthBars.isNotEmpty ? _monthBars : _dayBars),
-      _RangeMode.all => _allBars.isNotEmpty
-          ? _allBars
-          : (_yearBars.isNotEmpty
-              ? _yearBars
-              : (_monthBars.isNotEmpty ? _monthBars : _dayBars)),
+      _RangeMode.month => _monthBars,
+      _RangeMode.year => _yearBars,
+      _RangeMode.all => _allBars,
     };
   }
 
@@ -519,18 +575,18 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
     if (rt == null) return const ComputeProductionBucket();
     return switch (_range) {
       _RangeMode.recent60m => rt.rolling60m,
-      _RangeMode.today =>
-        rt.hasProductionToday ? rt.today : rt.rolling60m,
-      _RangeMode.month =>
-        rt.hasProductionMonth ? rt.month : rt.rolling60m,
-      _RangeMode.year => rt.hasProductionYear
-          ? rt.year
-          : (rt.hasProductionMonth ? rt.month : rt.rolling60m),
-      _RangeMode.all => rt.hasProductionAll
-          ? rt.all
-          : (rt.hasProductionYear
-              ? rt.year
-              : (rt.hasProductionMonth ? rt.month : rt.rolling60m)),
+      _RangeMode.today => rt.hasProductionToday ? rt.today : rt.rolling60m,
+      _RangeMode.month => rt.hasProductionMonth ? rt.month : rt.rolling60m,
+      _RangeMode.year =>
+        rt.hasProductionYear
+            ? rt.year
+            : (rt.hasProductionMonth ? rt.month : rt.rolling60m),
+      _RangeMode.all =>
+        rt.hasProductionAll
+            ? rt.all
+            : (rt.hasProductionYear
+                  ? rt.year
+                  : (rt.hasProductionMonth ? rt.month : rt.rolling60m)),
     };
   }
 
@@ -707,8 +763,8 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
     final statusColor = rt == null
         ? const Color(0xFF9CA3AF)
         : allUp
-            ? const Color(0xFF10B981)
-            : const Color(0xFFF59E0B);
+        ? const Color(0xFF10B981)
+        : const Color(0xFFF59E0B);
     final ink = isDark ? const Color(0xFFF5F5F7) : const Color(0xFF18181B);
     final muted = isDark ? const Color(0xFF9CA3AF) : const Color(0xFF71717A);
 
@@ -731,11 +787,7 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                     : const Color(0xFFEAEAEF),
               ),
             ),
-            child: Icon(
-              Icons.arrow_back_ios_new_rounded,
-              size: 15,
-              color: ink,
-            ),
+            child: Icon(Icons.arrow_back_ios_new_rounded, size: 15, color: ink),
           ),
         ),
         Expanded(
@@ -756,7 +808,9 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                       borderRadius: BorderRadius.circular(7),
                       boxShadow: [
                         BoxShadow(
-                          color: const Color(0xFFFF8A00).withValues(alpha: 0.30),
+                          color: const Color(
+                            0xFFFF8A00,
+                          ).withValues(alpha: 0.30),
                           blurRadius: 8,
                           offset: const Offset(0, 2),
                         ),
@@ -794,8 +848,9 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                               vertical: 2,
                             ),
                             decoration: BoxDecoration(
-                              color: const Color(0xFFFF8A00)
-                                  .withValues(alpha: isDark ? 0.18 : 0.10),
+                              color: const Color(
+                                0xFFFF8A00,
+                              ).withValues(alpha: isDark ? 0.18 : 0.10),
                               borderRadius: BorderRadius.circular(999),
                             ),
                             child: const Text(
@@ -896,11 +951,7 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                         ),
                       ],
               ),
-              child: Icon(
-                Icons.help_outline_rounded,
-                size: 16,
-                color: muted,
-              ),
+              child: Icon(Icons.help_outline_rounded, size: 16, color: muted),
             ),
           ),
         ),
@@ -970,72 +1021,81 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
       scrollDirection: Axis.horizontal,
       physics: const BouncingScrollPhysics(),
       child: Row(
-        children: _MonitorTab.values.map((t) {
-          final selected = _tab == t;
-          return Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(999),
-              onTap: () {
-                if (_tab == t) return;
-                HapticFeedback.selectionClick();
-                setState(() => _tab = t);
-                if (t == _MonitorTab.products && _appUsage.isEmpty) {
-                  unawaited(_loadApplicationUsage(period: _range.apiPeriod));
-                } else if (t == _MonitorTab.models) {
-                  unawaited(_loadModelTabExtras());
-                } else if (t == _MonitorTab.heatmap && !_healthLoaded) {
-                  unawaited(_loadHealthDetails());
-                } else if (t == _MonitorTab.reservations &&
-                    !_reservationsLoaded) {
-                  unawaited(_loadReservations());
-                }
-              },
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 240),
-                curve: Curves.easeOutCubic,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 7.5,
-                ),
-                decoration: BoxDecoration(
-                  color: selected
-                      ? (isDark
-                          ? const Color(0xFFF5F5F7)
-                          : const Color(0xFF18181B))
-                      : (isDark
-                          ? const Color(0xFF1E1E24)
-                          : const Color(0xFFEBEBF0)),
+        children: _MonitorTab.values
+            .map((t) {
+              final selected = _tab == t;
+              return Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: InkWell(
                   borderRadius: BorderRadius.circular(999),
-                  boxShadow: selected
-                      ? [
-                          BoxShadow(
-                            color: (isDark
-                                    ? const Color(0xFFFFB020)
-                                    : const Color(0xFF18181B))
-                                .withValues(alpha: isDark ? 0.22 : 0.16),
-                            blurRadius: 10,
-                            offset: const Offset(0, 3),
-                          ),
-                        ]
-                      : null,
-                ),
-                child: Text(
-                  t.label,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                    color: selected
-                        ? (isDark ? const Color(0xFF18181B) : Colors.white)
-                        : (isDark
-                            ? const Color(0xFFA1A1AA)
-                            : const Color(0xFF52525B)),
+                  onTap: () {
+                    if (_tab == t) return;
+                    HapticFeedback.selectionClick();
+                    setState(() => _tab = t);
+                    if (t == _MonitorTab.products && _appUsage.isEmpty) {
+                      unawaited(
+                        _loadApplicationUsage(period: _range.apiPeriod),
+                      );
+                    } else if (t == _MonitorTab.models) {
+                      unawaited(_loadModelTabExtras());
+                    } else if (t == _MonitorTab.heatmap && !_healthLoaded) {
+                      unawaited(_loadHealthDetails());
+                    } else if (t == _MonitorTab.reservations &&
+                        !_reservationsLoaded) {
+                      unawaited(_loadReservations());
+                    }
+                  },
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 240),
+                    curve: Curves.easeOutCubic,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 7.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: selected
+                          ? (isDark
+                                ? const Color(0xFFF5F5F7)
+                                : const Color(0xFF18181B))
+                          : (isDark
+                                ? const Color(0xFF1E1E24)
+                                : const Color(0xFFEBEBF0)),
+                      borderRadius: BorderRadius.circular(999),
+                      boxShadow: selected
+                          ? [
+                              BoxShadow(
+                                color:
+                                    (isDark
+                                            ? const Color(0xFFFFB020)
+                                            : const Color(0xFF18181B))
+                                        .withValues(
+                                          alpha: isDark ? 0.22 : 0.16,
+                                        ),
+                                blurRadius: 10,
+                                offset: const Offset(0, 3),
+                              ),
+                            ]
+                          : null,
+                    ),
+                    child: Text(
+                      t.label,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: selected
+                            ? FontWeight.w700
+                            : FontWeight.w600,
+                        color: selected
+                            ? (isDark ? const Color(0xFF18181B) : Colors.white)
+                            : (isDark
+                                  ? const Color(0xFFA1A1AA)
+                                  : const Color(0xFF52525B)),
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            ),
-          );
-        }).toList(growable: false),
+              );
+            })
+            .toList(growable: false),
       ),
     );
   }
@@ -1067,13 +1127,13 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
     final totalInput = items.fold<int>(0, (s, e) => s + e.inputTokens);
     final totalCalls = items.fold<int>(0, (s, e) => s + e.records);
     final totalCny = items.fold<double>(0, (s, e) => s + e.estimatedCny);
-    final maxTok = items.isEmpty
-        ? 1
-        : math.max(1, items.first.totalTokens);
+    final maxTok = items.isEmpty ? 1 : math.max(1, items.first.totalTokens);
     final top1Share = items.isNotEmpty && totalTokens > 0
         ? (items.first.totalTokens * 100 / totalTokens)
         : 0.0;
-    final inPct = totalTokens > 0 ? (totalInput * 100 / totalTokens).round() : 0;
+    final inPct = totalTokens > 0
+        ? (totalInput * 100 / totalTokens).round()
+        : 0;
     final outPct = totalTokens > 0 ? (100 - inPct) : 0;
 
     final cnyText = totalCny > 0 && totalCny < 0.1
@@ -1096,16 +1156,17 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                 border: Border.all(
                   color: Color.lerp(
                     border,
-                    const Color(0xFFFF8A00)
-                        .withValues(alpha: isDark ? 0.34 : 0.26),
+                    const Color(
+                      0xFFFF8A00,
+                    ).withValues(alpha: isDark ? 0.34 : 0.26),
                     0.25 + 0.45 * t,
                   )!,
                 ),
                 boxShadow: [
                   BoxShadow(
-                    color: const Color(0xFFFF8A00).withValues(
-                      alpha: (isDark ? 0.06 : 0.04) + 0.04 * t,
-                    ),
+                    color: const Color(
+                      0xFFFF8A00,
+                    ).withValues(alpha: (isDark ? 0.06 : 0.04) + 0.04 * t),
                     blurRadius: 18 + 6 * t,
                     offset: const Offset(0, 6),
                   ),
@@ -1143,8 +1204,9 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                       vertical: 3.5,
                     ),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFFF8A00)
-                          .withValues(alpha: isDark ? 0.16 : 0.09),
+                      color: const Color(
+                        0xFFFF8A00,
+                      ).withValues(alpha: isDark ? 0.16 : 0.09),
                       borderRadius: BorderRadius.circular(999),
                     ),
                     child: Text(
@@ -1189,7 +1251,9 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                     Expanded(
                       child: _productKpiCell(
                         label: '头号主力产品',
-                        value: items.isNotEmpty ? items.first.displayName : '--',
+                        value: items.isNotEmpty
+                            ? items.first.displayName
+                            : '--',
                         sub: items.isNotEmpty
                             ? '占全部算力 ${top1Share.toStringAsFixed(1)}%'
                             : '待产生调用',
@@ -1243,7 +1307,9 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                     Expanded(
                       child: _productKpiCell(
                         label: '头号主力产品',
-                        value: items.isNotEmpty ? items.first.displayName : '--',
+                        value: items.isNotEmpty
+                            ? items.first.displayName
+                            : '--',
                         sub: items.isNotEmpty
                             ? '占比 ${top1Share.toStringAsFixed(1)}%'
                             : '待产生调用',
@@ -1381,8 +1447,9 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                     borderRadius: BorderRadius.circular(16),
                     border: Border.all(
                       color: idx == 0
-                          ? const Color(0xFFFF8A00)
-                              .withValues(alpha: isDark ? 0.36 : 0.28)
+                          ? const Color(
+                              0xFFFF8A00,
+                            ).withValues(alpha: isDark ? 0.36 : 0.28)
                           : border,
                     ),
                     boxShadow: isDark
@@ -1632,17 +1699,19 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                     decoration: BoxDecoration(
                       color: isFirst
                           ? (isDark
-                              ? const Color(0xFF221D18)
-                              : const Color(0xFFFFFBF4))
+                                ? const Color(0xFF221D18)
+                                : const Color(0xFFFFFBF4))
                           : cardBg,
                       borderRadius: BorderRadius.circular(18),
                       border: Border.all(
                         color: isFirst
                             ? Color.lerp(
-                                const Color(0xFFFFB020)
-                                    .withValues(alpha: isDark ? 0.35 : 0.40),
-                                const Color(0xFFFF7A00)
-                                    .withValues(alpha: isDark ? 0.72 : 0.68),
+                                const Color(
+                                  0xFFFFB020,
+                                ).withValues(alpha: isDark ? 0.35 : 0.40),
+                                const Color(
+                                  0xFFFF7A00,
+                                ).withValues(alpha: isDark ? 0.72 : 0.68),
                                 t,
                               )!
                             : border,
@@ -1659,14 +1728,14 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                               ),
                             ]
                           : (isDark
-                              ? null
-                              : const [
-                                  BoxShadow(
-                                    color: Color(0x07000000),
-                                    blurRadius: 10,
-                                    offset: Offset(0, 3),
-                                  ),
-                                ]),
+                                ? null
+                                : const [
+                                    BoxShadow(
+                                      color: Color(0x07000000),
+                                      blurRadius: 10,
+                                      offset: Offset(0, 3),
+                                    ),
+                                  ]),
                     ),
                     child: child,
                   );
@@ -1684,8 +1753,8 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                             color: isFirst
                                 ? const Color(0xFFFFE4A8)
                                 : (isDark
-                                    ? const Color(0xFF282834)
-                                    : const Color(0xFFF1F1F5)),
+                                      ? const Color(0xFF282834)
+                                      : const Color(0xFFF1F1F5)),
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
@@ -1693,9 +1762,7 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                             style: TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w800,
-                              color: isFirst
-                                  ? const Color(0xFFB45309)
-                                  : muted,
+                              color: isFirst ? const Color(0xFFB45309) : muted,
                             ),
                           ),
                         ),
@@ -1913,10 +1980,11 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                                 vertical: 1.5,
                               ),
                               decoration: BoxDecoration(
-                                color: (n.stale
-                                        ? const Color(0xFFEF4444)
-                                        : const Color(0xFF10B981))
-                                    .withValues(alpha: 0.12),
+                                color:
+                                    (n.stale
+                                            ? const Color(0xFFEF4444)
+                                            : const Color(0xFF10B981))
+                                        .withValues(alpha: 0.12),
                                 borderRadius: BorderRadius.circular(5),
                               ),
                               child: Text(
@@ -2242,43 +2310,45 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
           Wrap(
             spacing: 8,
             runSpacing: 8,
-            children: _specialists.map((s) {
-              return Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 11,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: isDark
-                      ? const Color(0xFF23232C)
-                      : const Color(0xFFF7F7FA),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: border),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      s.displayName,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: ink,
-                      ),
+            children: _specialists
+                .map((s) {
+                  return Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 11,
+                      vertical: 8,
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '${s.requests} 次请求 · ${formatComputeTokens(s.totalTokens)} tok${s.deliveredImages != null && s.deliveredImages! > 0 ? ' · ${s.deliveredImages} 图' : ''}',
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        color: muted,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? const Color(0xFF23232C)
+                          : const Color(0xFFF7F7FA),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: border),
                     ),
-                  ],
-                ),
-              );
-            }).toList(growable: false),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          s.displayName,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: ink,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${s.requests} 次请求 · ${formatComputeTokens(s.totalTokens)} tok${s.deliveredImages != null && s.deliveredImages! > 0 ? ' · ${s.deliveredImages} 图' : ''}',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            color: muted,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                })
+                .toList(growable: false),
           ),
         ],
       ),
@@ -2333,42 +2403,47 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
           Wrap(
             spacing: 7,
             runSpacing: 7,
-            children: _modelProbes.map((p) {
-              return Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                decoration: BoxDecoration(
-                  color: isDark
-                      ? const Color(0xFF23232C)
-                      : const Color(0xFFF7F7FA),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: border),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 6,
-                      height: 6,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: p.online
-                            ? const Color(0xFF10B981)
-                            : const Color(0xFFEF4444),
-                      ),
+            children: _modelProbes
+                .map((p) {
+                  return Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 5,
                     ),
-                    const SizedBox(width: 6),
-                    Text(
-                      p.displayName,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: p.online ? ink : muted,
-                      ),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? const Color(0xFF23232C)
+                          : const Color(0xFFF7F7FA),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: border),
                     ),
-                  ],
-                ),
-              );
-            }).toList(growable: false),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 6,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: p.online
+                                ? const Color(0xFF10B981)
+                                : const Color(0xFFEF4444),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          p.displayName,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: p.online ? ink : muted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                })
+                .toList(growable: false),
           ),
         ],
       ),
@@ -2567,16 +2642,16 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
     final pools = res.pools.isNotEmpty
         ? res.pools
         : rt.pools
-            .map(
-              (p) => ComputeReservationPool(
-                poolId: p.poolId,
-                nodeIds: p.nodeIds,
-                active: p.active,
-                waiting: p.waiting,
-                outputTps: p.outputTps,
-              ),
-            )
-            .toList(growable: false);
+              .map(
+                (p) => ComputeReservationPool(
+                  poolId: p.poolId,
+                  nodeIds: p.nodeIds,
+                  active: p.active,
+                  waiting: p.waiting,
+                  outputTps: p.outputTps,
+                ),
+              )
+              .toList(growable: false);
 
     final now = DateTime.now();
     final currentSlotIndex = now.hour * 4 + (now.minute ~/ 15); // 0..95
@@ -2609,10 +2684,11 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                 width: 36,
                 height: 36,
                 decoration: BoxDecoration(
-                  color: (res.enabled
-                          ? const Color(0xFF10B981)
-                          : const Color(0xFFF59E0B))
-                      .withValues(alpha: 0.14),
+                  color:
+                      (res.enabled
+                              ? const Color(0xFF10B981)
+                              : const Color(0xFFF59E0B))
+                          .withValues(alpha: 0.14),
                   borderRadius: BorderRadius.circular(11),
                 ),
                 child: Icon(
@@ -2682,10 +2758,7 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        for (final half in const [
-                          (0, '上午'),
-                          (1, '下午'),
-                        ])
+                        for (final half in const [(0, '上午'), (1, '下午')])
                           GestureDetector(
                             onTap: () {
                               HapticFeedback.selectionClick();
@@ -2700,8 +2773,8 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                               decoration: BoxDecoration(
                                 color: _reservationHalfDay == half.$1
                                     ? (isDark
-                                        ? const Color(0xFFF5F5F7)
-                                        : const Color(0xFF18181B))
+                                          ? const Color(0xFFF5F5F7)
+                                          : const Color(0xFF18181B))
                                     : Colors.transparent,
                                 borderRadius: BorderRadius.circular(999),
                               ),
@@ -2712,8 +2785,8 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                                   fontWeight: FontWeight.w700,
                                   color: _reservationHalfDay == half.$1
                                       ? (isDark
-                                          ? const Color(0xFF18181B)
-                                          : Colors.white)
+                                            ? const Color(0xFF18181B)
+                                            : Colors.white)
                                       : muted,
                                 ),
                               ),
@@ -2797,11 +2870,12 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                                           : const Color(0xFFE8E8EE);
                                     } else {
                                       col = res.enabled
-                                          ? const Color(0xFF10B981)
-                                              .withValues(alpha: 0.38)
+                                          ? const Color(
+                                              0xFF10B981,
+                                            ).withValues(alpha: 0.38)
                                           : (isDark
-                                              ? const Color(0xFF3A3224)
-                                              : const Color(0xFFFFEDD5));
+                                                ? const Color(0xFF3A3224)
+                                                : const Color(0xFFFFEDD5));
                                     }
                                     return Container(
                                       height: 18,
@@ -2815,8 +2889,9 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                                         boxShadow: isCurrent
                                             ? [
                                                 BoxShadow(
-                                                  color: const Color(0xFFFF6B00)
-                                                      .withValues(alpha: 0.45),
+                                                  color: const Color(
+                                                    0xFFFF6B00,
+                                                  ).withValues(alpha: 0.45),
                                                   blurRadius: 5,
                                                 ),
                                               ]
@@ -2881,8 +2956,8 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                     res.enabled
                         ? const Color(0xFF10B981).withValues(alpha: 0.45)
                         : (isDark
-                            ? const Color(0xFF3A3224)
-                            : const Color(0xFFFFEDD5)),
+                              ? const Color(0xFF3A3224)
+                              : const Color(0xFFFFEDD5)),
                     res.enabled ? '可预约' : '待开放',
                     muted,
                   ),
@@ -2963,10 +3038,7 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                   ),
                 ),
               ),
-              Text(
-                '低',
-                style: TextStyle(fontSize: 10, color: muted),
-              ),
+              Text('低', style: TextStyle(fontSize: 10, color: muted)),
               const SizedBox(width: 4),
               for (final col in const [
                 Color(0xFFFFF3E0),
@@ -2984,10 +3056,7 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                   ),
                 ),
               const SizedBox(width: 2),
-              Text(
-                '高',
-                style: TextStyle(fontSize: 10, color: muted),
-              ),
+              Text('高', style: TextStyle(fontSize: 10, color: muted)),
             ],
           ),
           const SizedBox(height: 10),
@@ -3020,9 +3089,12 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                                     .toList();
                                 final cell = match.isNotEmpty
                                     ? match.first
-                                    : ComputeHeatmapCell(node: row.node, hour: h);
-                                final selected = _selectedHeatCell?.node ==
-                                        cell.node &&
+                                    : ComputeHeatmapCell(
+                                        node: row.node,
+                                        hour: h,
+                                      );
+                                final selected =
+                                    _selectedHeatCell?.node == cell.node &&
                                     _selectedHeatCell?.hour == cell.hour;
                                 return GestureDetector(
                                   onTap: () => setState(() {
@@ -3132,47 +3204,52 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
           Wrap(
             spacing: 8,
             runSpacing: 8,
-            children: _capacity.slots.entries.map((e) {
-              final sampleCount = _capacity.counts[e.key] ?? 0;
-              return Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(
-                  color: isDark
-                      ? const Color(0xFF23232C)
-                      : const Color(0xFFF7F7FA),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: border),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      computeModelNameCn(e.key),
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: muted,
-                      ),
+            children: _capacity.slots.entries
+                .map((e) {
+                  final sampleCount = _capacity.counts[e.key] ?? 0;
+                  return Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '${e.value} 并发槽位',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                        color: ink,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? const Color(0xFF23232C)
+                          : const Color(0xFFF7F7FA),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: border),
                     ),
-                    if (sampleCount > 0)
-                      Text(
-                        '基于 $sampleCount 次短批实测',
-                        style: TextStyle(fontSize: 10, color: muted),
-                      ),
-                  ],
-                ),
-              );
-            }).toList(growable: false),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          computeModelNameCn(e.key),
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: muted,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${e.value} 并发槽位',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                            color: ink,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        if (sampleCount > 0)
+                          Text(
+                            '基于 $sampleCount 次短批实测',
+                            style: TextStyle(fontSize: 10, color: muted),
+                          ),
+                      ],
+                    ),
+                  );
+                })
+                .toList(growable: false),
           ),
         ],
       ),
@@ -3356,16 +3433,8 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
       );
     }
 
-    final tElec = tile(
-      '电费支出',
-      elec >= 0 ? fmtCny(elec) : '待录电价',
-      elec >= 0,
-    );
-    final tDepr = tile(
-      '硬件折旧',
-      depr >= 0 ? fmtCny(depr) : '待录折旧',
-      depr >= 0,
-    );
+    final tElec = tile('电费支出', elec >= 0 ? fmtCny(elec) : '待录电价', elec >= 0);
+    final tDepr = tile('硬件折旧', depr >= 0 ? fmtCny(depr) : '待录折旧', depr >= 0);
     final tTotal = tile(
       '整机成本',
       totalCost != null ? fmtCny(totalCost) : '待核算',
@@ -3422,8 +3491,9 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                         vertical: 1.5,
                       ),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFFF8A00)
-                            .withValues(alpha: isDark ? 0.18 : 0.10),
+                        color: const Color(
+                          0xFFFF8A00,
+                        ).withValues(alpha: isDark ? 0.18 : 0.10),
                         borderRadius: BorderRadius.circular(5),
                       ),
                       child: Text(
@@ -3502,13 +3572,7 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
               ],
             ),
             const SizedBox(height: 6),
-            Row(
-              children: [
-                tRef,
-                const SizedBox(width: 6),
-                tNet,
-              ],
-            ),
+            Row(children: [tRef, const SizedBox(width: 6), tNet]),
           ],
           if (!hasAny) ...[
             const SizedBox(height: 7),
@@ -3859,7 +3923,10 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                 ),
               ),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 9,
+                  vertical: 3.5,
+                ),
                 decoration: BoxDecoration(
                   color: isDark
                       ? const Color(0xFF25252E)
@@ -3893,9 +3960,7 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   TweenAnimationBuilder<double>(
-                    tween: Tween<double>(
-                      end: bucket.totalTokens.toDouble(),
-                    ),
+                    tween: Tween<double>(end: bucket.totalTokens.toDouble()),
                     duration: const Duration(milliseconds: 550),
                     curve: Curves.easeOutCubic,
                     builder: (_, val, _) {
@@ -3933,7 +3998,9 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                           vertical: 2,
                         ),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF10B981).withValues(alpha: 0.12),
+                          color: const Color(
+                            0xFF10B981,
+                          ).withValues(alpha: 0.12),
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
@@ -3971,14 +4038,31 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                 ],
               );
 
-              final rightChart = _InteractiveSparkBars(
-                bars: bars,
-                selectedIndex: _selectedBarIndex,
-                isDark: isDark,
-                onSelect: (idx) => setState(
-                  () => _selectedBarIndex = _selectedBarIndex == idx ? null : idx,
-                ),
-              );
+              final Widget rightChart = _range == _RangeMode.recent60m
+                  ? Align(
+                      alignment: Alignment.centerRight,
+                      child: Text(
+                        bars.isEmpty
+                            ? '等待近 60 分钟数据'
+                            : '近 60 分钟 GPU 均载\n${bars.last.value.toStringAsFixed(1)}%',
+                        textAlign: TextAlign.right,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: ink,
+                        ),
+                      ),
+                    )
+                  : _InteractiveSparkBars(
+                      bars: bars,
+                      selectedIndex: _selectedBarIndex,
+                      isDark: isDark,
+                      onSelect: (idx) => setState(
+                        () => _selectedBarIndex = _selectedBarIndex == idx
+                            ? null
+                            : idx,
+                      ),
+                    );
 
               if (narrow) {
                 return Column(
@@ -4045,7 +4129,8 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                 _HeroMetricItem(
                   value: '${rt.gateway.requestsTotal}',
                   label: '网关请求',
-                  sub: '活跃 ${rt.gateway.totalActive} · 排队 ${rt.gateway.totalWaiting}',
+                  sub:
+                      '活跃 ${rt.gateway.totalActive} · 排队 ${rt.gateway.totalWaiting}',
                   badgeText: rt.gateway.totalErrors == 0
                       ? '0 异常'
                       : '异常 ${rt.gateway.totalErrors}',
@@ -4070,7 +4155,8 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                 _HeroMetricItem(
                   value: '${loadPct.toStringAsFixed(0)}%',
                   label: '内存负载',
-                  sub: 'GPU ${rt.avgGpuPct.toStringAsFixed(0)}% · ${rt.onlineNodes}/${rt.totalNodes} 机',
+                  sub:
+                      'GPU ${rt.avgGpuPct.toStringAsFixed(0)}% · ${rt.onlineNodes}/${rt.totalNodes} 机',
                   progressFraction: loadPct / 100.0,
                 ),
               ];
@@ -4154,10 +4240,11 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
             decoration: BoxDecoration(
-              color: (item.badgePositive
-                      ? const Color(0xFF10B981)
-                      : const Color(0xFFEF4444))
-                  .withValues(alpha: 0.12),
+              color:
+                  (item.badgePositive
+                          ? const Color(0xFF10B981)
+                          : const Color(0xFFEF4444))
+                      .withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(5),
             ),
             child: Text(
@@ -4203,7 +4290,10 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                 const Text('🔥', style: TextStyle(fontSize: 13)),
                 const SizedBox(width: 5),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 5,
+                    vertical: 1.5,
+                  ),
                   decoration: BoxDecoration(
                     color: const Color(0xFFFF8A00).withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(4),
@@ -4247,7 +4337,10 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                 const Text('❄️', style: TextStyle(fontSize: 13)),
                 const SizedBox(width: 5),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 5,
+                    vertical: 1.5,
+                  ),
                   decoration: BoxDecoration(
                     color: const Color(0xFF3B82F6).withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(4),
@@ -4296,8 +4389,9 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
             ComputePoolSnapshot(poolId: 'general', nodeIds: [3]),
             ComputePoolSnapshot(poolId: 'specialist', nodeIds: [4]),
           ];
-    final sorted = List<ComputePoolSnapshot>.from(pools)
-      ..sort((a, b) => rt.poolThermalScore(b).compareTo(rt.poolThermalScore(a)));
+    final sorted = List<ComputePoolSnapshot>.from(
+      pools,
+    )..sort((a, b) => rt.poolThermalScore(b).compareTo(rt.poolThermalScore(a)));
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -4334,8 +4428,8 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
     final avgTemp = poolNodes.isEmpty
         ? 0.0
         : poolNodes.fold(0.0, (s, n) => s + n.tempC) / poolNodes.length;
-    final tps = pool.outputTps ??
-        (poolNodes.isEmpty ? 0.0 : poolNodes.first.outputTps);
+    final tps =
+        pool.outputTps ?? (poolNodes.isEmpty ? 0.0 : poolNodes.first.outputTps);
 
     final bg = isTop
         ? (isDark ? const Color(0xFF231F16) : const Color(0xFFFFFDF5))
@@ -4412,92 +4506,92 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
     required bool isDark,
   }) {
     return Column(
+      children: [
+        Row(
           children: [
-            Row(
-              children: [
-                Container(
-                  width: 20,
-                  height: 20,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: isTop
-                        ? const Color(0xFFFDE68A)
-                        : (isDark
-                            ? const Color(0xFF2A2A34)
-                            : const Color(0xFFF1F1F5)),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    '$rank',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      color: isTop ? const Color(0xFF92400E) : muted,
-                    ),
-                  ),
+            Container(
+              width: 20,
+              height: 20,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: isTop
+                    ? const Color(0xFFFDE68A)
+                    : (isDark
+                          ? const Color(0xFF2A2A34)
+                          : const Color(0xFFF1F1F5)),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                '$rank',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  color: isTop ? const Color(0xFF92400E) : muted,
                 ),
-                const Spacer(),
-                Icon(
-                  Icons.chevron_right_rounded,
-                  size: 15,
-                  color: muted.withValues(alpha: 0.7),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            _ThermalRing(
-              score: score,
-              size: 54,
-              strokeWidth: 5.5,
-              isStale: anyStale,
-              isDark: isDark,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              computePoolNameCn(pool.poolId),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w800,
-                color: ink,
               ),
             ),
-            const SizedBox(height: 2),
-            Text(
-              anyStale
-                  ? '数据待同步'
-                  : '${tps.toStringAsFixed(1)} tps · ${avgTemp.toStringAsFixed(0)}°C',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 10.5,
-                color: muted,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-            const SizedBox(height: 7),
-            // 4-dot health strip (matching reference)
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: List.generate(4, (idx) {
-                final dotColor = anyStale
-                    ? const Color(0xFF9CA3AF)
-                    : (score >= 85 && idx == 3)
-                        ? const Color(0xFFF59E0B)
-                        : const Color(0xFF10B981);
-                return Container(
-                  width: 5,
-                  height: 5,
-                  margin: const EdgeInsets.symmetric(horizontal: 2),
-                  decoration: BoxDecoration(
-                    color: dotColor,
-                    shape: BoxShape.circle,
-                  ),
-                );
-              }),
+            const Spacer(),
+            Icon(
+              Icons.chevron_right_rounded,
+              size: 15,
+              color: muted.withValues(alpha: 0.7),
             ),
           ],
+        ),
+        const SizedBox(height: 6),
+        _ThermalRing(
+          score: score,
+          size: 54,
+          strokeWidth: 5.5,
+          isStale: anyStale,
+          isDark: isDark,
+        ),
+        const SizedBox(height: 8),
+        Text(
+          computePoolNameCn(pool.poolId),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 13.5,
+            fontWeight: FontWeight.w800,
+            color: ink,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          anyStale
+              ? '数据待同步'
+              : '${tps.toStringAsFixed(1)} tps · ${avgTemp.toStringAsFixed(0)}°C',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 10.5,
+            color: muted,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+        const SizedBox(height: 7),
+        // 4-dot health strip (matching reference)
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: List.generate(4, (idx) {
+            final dotColor = anyStale
+                ? const Color(0xFF9CA3AF)
+                : (score >= 85 && idx == 3)
+                ? const Color(0xFFF59E0B)
+                : const Color(0xFF10B981);
+            return Container(
+              width: 5,
+              height: 5,
+              margin: const EdgeInsets.symmetric(horizontal: 2),
+              decoration: BoxDecoration(
+                color: dotColor,
+                shape: BoxShape.circle,
+              ),
+            );
+          }),
+        ),
+      ],
     );
   }
 
@@ -4669,10 +4763,11 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                                 vertical: 1,
                               ),
                               decoration: BoxDecoration(
-                                color: (node.stale
-                                        ? const Color(0xFFEF4444)
-                                        : const Color(0xFF10B981))
-                                    .withValues(alpha: 0.12),
+                                color:
+                                    (node.stale
+                                            ? const Color(0xFFEF4444)
+                                            : const Color(0xFF10B981))
+                                        .withValues(alpha: 0.12),
                                 borderRadius: BorderRadius.circular(4),
                               ),
                               child: Text(
@@ -4766,10 +4861,11 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
               alignment: Alignment.center,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: (hasAlerts
-                        ? const Color(0xFFF59E0B)
-                        : const Color(0xFF10B981))
-                    .withValues(alpha: 0.12),
+                color:
+                    (hasAlerts
+                            ? const Color(0xFFF59E0B)
+                            : const Color(0xFF10B981))
+                        .withValues(alpha: 0.12),
               ),
               child: Icon(
                 hasAlerts
@@ -4787,9 +4883,7 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    hasAlerts
-                        ? '当前系统提醒（${rt.alerts.length} 项）'
-                        : '全部节点状态健康',
+                    hasAlerts ? '当前系统提醒（${rt.alerts.length} 项）' : '全部节点状态健康',
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w700,
@@ -4926,14 +5020,16 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(24),
                     border: Border.all(
-                      color: const Color(0xFFFF8A00)
-                          .withValues(alpha: isDark ? 0.32 : 0.24),
+                      color: const Color(
+                        0xFFFF8A00,
+                      ).withValues(alpha: isDark ? 0.32 : 0.24),
                       width: 1.2,
                     ),
                     boxShadow: [
                       BoxShadow(
-                        color: const Color(0xFFFF8A00)
-                            .withValues(alpha: isDark ? 0.14 : 0.10),
+                        color: const Color(
+                          0xFFFF8A00,
+                        ).withValues(alpha: isDark ? 0.14 : 0.10),
                         blurRadius: 32,
                         spreadRadius: 2,
                       ),
@@ -4989,8 +5085,9 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
             borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
             border: Border(
               top: BorderSide(
-                color: const Color(0xFFFF8A00)
-                    .withValues(alpha: isDark ? 0.35 : 0.25),
+                color: const Color(
+                  0xFFFF8A00,
+                ).withValues(alpha: isDark ? 0.35 : 0.25),
                 width: 1.2,
               ),
             ),
@@ -5065,14 +5162,16 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                   color: bg,
                   borderRadius: BorderRadius.circular(24),
                   border: Border.all(
-                    color: const Color(0xFFFF8A00)
-                        .withValues(alpha: isDark ? 0.34 : 0.25),
+                    color: const Color(
+                      0xFFFF8A00,
+                    ).withValues(alpha: isDark ? 0.34 : 0.25),
                     width: 1.2,
                   ),
                   boxShadow: [
                     BoxShadow(
-                      color: const Color(0xFFFF8A00)
-                          .withValues(alpha: isDark ? 0.16 : 0.12),
+                      color: const Color(
+                        0xFFFF8A00,
+                      ).withValues(alpha: isDark ? 0.16 : 0.12),
                       blurRadius: 30,
                       spreadRadius: 1,
                     ),
@@ -5121,8 +5220,9 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                               borderRadius: BorderRadius.circular(11),
                               boxShadow: [
                                 BoxShadow(
-                                  color: const Color(0xFFFF8A00)
-                                      .withValues(alpha: 0.32),
+                                  color: const Color(
+                                    0xFFFF8A00,
+                                  ).withValues(alpha: 0.32),
                                   blurRadius: 10,
                                   offset: const Offset(0, 3),
                                 ),
@@ -5251,9 +5351,10 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                                     child: Row(
                                       children: [
                                         Flexible(
-                                          flex: (inFrac * 1000)
-                                              .round()
-                                              .clamp(1, 999),
+                                          flex: (inFrac * 1000).round().clamp(
+                                            1,
+                                            999,
+                                          ),
                                           child: Container(
                                             decoration: const BoxDecoration(
                                               gradient: LinearGradient(
@@ -5561,14 +5662,16 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                   color: bg,
                   borderRadius: BorderRadius.circular(24),
                   border: Border.all(
-                    color: const Color(0xFFFF8A00)
-                        .withValues(alpha: isDark ? 0.34 : 0.25),
+                    color: const Color(
+                      0xFFFF8A00,
+                    ).withValues(alpha: isDark ? 0.34 : 0.25),
                     width: 1.2,
                   ),
                   boxShadow: [
                     BoxShadow(
-                      color: const Color(0xFFFF8A00)
-                          .withValues(alpha: isDark ? 0.16 : 0.12),
+                      color: const Color(
+                        0xFFFF8A00,
+                      ).withValues(alpha: isDark ? 0.16 : 0.12),
                       blurRadius: 30,
                       spreadRadius: 1,
                     ),
@@ -5850,14 +5953,16 @@ class _ComputeMonitorPageState extends State<ComputeMonitorPage>
                   color: bg,
                   borderRadius: BorderRadius.circular(24),
                   border: Border.all(
-                    color: const Color(0xFFD97706)
-                        .withValues(alpha: isDark ? 0.34 : 0.25),
+                    color: const Color(
+                      0xFFD97706,
+                    ).withValues(alpha: isDark ? 0.34 : 0.25),
                     width: 1.2,
                   ),
                   boxShadow: [
                     BoxShadow(
-                      color: const Color(0xFFD97706)
-                          .withValues(alpha: isDark ? 0.16 : 0.12),
+                      color: const Color(
+                        0xFFD97706,
+                      ).withValues(alpha: isDark ? 0.16 : 0.12),
                       blurRadius: 30,
                       spreadRadius: 1,
                     ),
@@ -6205,7 +6310,9 @@ class _RangeSegmentedPill extends StatelessWidget {
                   borderRadius: BorderRadius.circular(999),
                   boxShadow: [
                     BoxShadow(
-                      color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.14),
+                      color: Colors.black.withValues(
+                        alpha: isDark ? 0.25 : 0.14,
+                      ),
                       blurRadius: 6,
                       offset: const Offset(0, 2),
                     ),
@@ -6215,32 +6322,36 @@ class _RangeSegmentedPill extends StatelessWidget {
             ),
           ),
           Row(
-            children: modes.map((m) {
-              final active = value == m;
-              return Expanded(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => onChanged(m),
-                  child: Center(
-                    child: AnimatedDefaultTextStyle(
-                      duration: const Duration(milliseconds: 200),
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: active ? FontWeight.w700 : FontWeight.w600,
-                        color: active
-                            ? (isDark
-                                ? const Color(0xFF18181B)
-                                : Colors.white)
-                            : (isDark
-                                ? const Color(0xFF9CA3AF)
-                                : const Color(0xFF71717A)),
+            children: modes
+                .map((m) {
+                  final active = value == m;
+                  return Expanded(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => onChanged(m),
+                      child: Center(
+                        child: AnimatedDefaultTextStyle(
+                          duration: const Duration(milliseconds: 200),
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: active
+                                ? FontWeight.w700
+                                : FontWeight.w600,
+                            color: active
+                                ? (isDark
+                                      ? const Color(0xFF18181B)
+                                      : Colors.white)
+                                : (isDark
+                                      ? const Color(0xFF9CA3AF)
+                                      : const Color(0xFF71717A)),
+                          ),
+                          child: Text(m.label, maxLines: 1),
+                        ),
                       ),
-                      child: Text(m.label, maxLines: 1),
                     ),
-                  ),
-                ),
-              );
-            }).toList(growable: false),
+                  );
+                })
+                .toList(growable: false),
           ),
         ],
       ),
@@ -6262,8 +6373,7 @@ class _InteractiveSparkBars extends StatelessWidget {
   final ValueChanged<int> onSelect;
 
   double _barMetric(ComputeSparkBar b) {
-    // 兼顾小时/日均值与突发峰值，避免大峰值拉高分母导致均值柱子被压成一条直线。
-    return math.max(b.value, b.peak * 0.45);
+    return b.value;
   }
 
   @override
@@ -6299,11 +6409,8 @@ class _InteractiveSparkBars extends StatelessWidget {
               final b = display[i];
               final isSel = selectedIndex == offset + i;
               final isHot = b.isCurrent || isSel;
-              final rawFrac = metrics[i] <= 0.01
-                  ? 0.10
-                  : (0.14 + 0.86 * (metrics[i] / maxVal));
-              final frac = rawFrac.clamp(0.10, 1.0);
-              final h = (c.maxHeight * frac).clamp(6.0, c.maxHeight);
+              final frac = (metrics[i] / maxVal).clamp(0.0, 1.0);
+              final h = c.maxHeight * frac;
               return Align(
                 alignment: Alignment.bottomCenter,
                 child: AnimatedContainer(
@@ -6317,10 +6424,7 @@ class _InteractiveSparkBars extends StatelessWidget {
                         ? const LinearGradient(
                             begin: Alignment.topCenter,
                             end: Alignment.bottomCenter,
-                            colors: [
-                              Color(0xFFFFB020),
-                              Color(0xFFFF5E00),
-                            ],
+                            colors: [Color(0xFFFFB020), Color(0xFFFF5E00)],
                           )
                         : LinearGradient(
                             begin: Alignment.topCenter,
@@ -6332,15 +6436,17 @@ class _InteractiveSparkBars extends StatelessWidget {
                                   ]
                                 : [
                                     const Color(0xFFFED7AA),
-                                    const Color(0xFFFB923C)
-                                        .withValues(alpha: 0.62),
+                                    const Color(
+                                      0xFFFB923C,
+                                    ).withValues(alpha: 0.62),
                                   ],
                           ),
                     boxShadow: isHot
                         ? [
                             BoxShadow(
-                              color: const Color(0xFFFF6B00)
-                                  .withValues(alpha: 0.42),
+                              color: const Color(
+                                0xFFFF6B00,
+                              ).withValues(alpha: 0.42),
                               blurRadius: 8,
                               offset: const Offset(0, 2),
                             ),
@@ -6356,8 +6462,9 @@ class _InteractiveSparkBars extends StatelessWidget {
     }
 
     return Row(
-      mainAxisAlignment:
-          sparse ? MainAxisAlignment.end : MainAxisAlignment.start,
+      mainAxisAlignment: sparse
+          ? MainAxisAlignment.end
+          : MainAxisAlignment.start,
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
         for (var i = 0; i < display.length; i++)
@@ -6506,9 +6613,7 @@ class _AmberProgressBar extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             ColoredBox(
-              color: isDark
-                  ? const Color(0xFF282832)
-                  : const Color(0xFFEFEFF4),
+              color: isDark ? const Color(0xFF282832) : const Color(0xFFEFEFF4),
             ),
             FractionallySizedBox(
               alignment: Alignment.centerLeft,
@@ -6706,24 +6811,24 @@ class _NodeDrilldownSheetState extends State<_NodeDrilldownSheet> {
                                   ),
                                 )
                               : _points.isEmpty
-                                  ? Center(
-                                      child: Text(
-                                        '暂无 15 分钟历史点位',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: muted,
-                                        ),
-                                      ),
-                                    )
-                                  : CustomPaint(
-                                      size: Size.infinite,
-                                      painter: _AreaTrendPainter(
-                                        values: _points
-                                            .map((p) => p.gpuPct)
-                                            .toList(growable: false),
-                                        lineColor: const Color(0xFFFF7A00),
-                                      ),
+                              ? Center(
+                                  child: Text(
+                                    '暂无 15 分钟历史点位',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: muted,
                                     ),
+                                  ),
+                                )
+                              : CustomPaint(
+                                  size: Size.infinite,
+                                  painter: _AreaTrendPainter(
+                                    values: _points
+                                        .map((p) => p.gpuPct)
+                                        .toList(growable: false),
+                                    lineColor: const Color(0xFFFF7A00),
+                                  ),
+                                ),
                         ),
                       ],
                     ),
@@ -6776,25 +6881,25 @@ class _NodeDrilldownSheetState extends State<_NodeDrilldownSheet> {
                                   ),
                                 )
                               : _points.isEmpty
-                                  ? Center(
-                                      child: Text(
-                                        '暂无 15 分钟温度点位',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: muted,
-                                        ),
-                                      ),
-                                    )
-                                  : CustomPaint(
-                                      size: Size.infinite,
-                                      painter: _AreaTrendPainter(
-                                        values: _points
-                                            .map((p) => p.tempC)
-                                            .toList(growable: false),
-                                        lineColor: const Color(0xFFEF4444),
-                                        minScaleFloor: 20,
-                                      ),
+                              ? Center(
+                                  child: Text(
+                                    '暂无 15 分钟温度点位',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: muted,
                                     ),
+                                  ),
+                                )
+                              : CustomPaint(
+                                  size: Size.infinite,
+                                  painter: _AreaTrendPainter(
+                                    values: _points
+                                        .map((p) => p.tempC)
+                                        .toList(growable: false),
+                                    lineColor: const Color(0xFFEF4444),
+                                    minScaleFloor: 20,
+                                  ),
+                                ),
                         ),
                       ],
                     ),
@@ -6805,12 +6910,54 @@ class _NodeDrilldownSheetState extends State<_NodeDrilldownSheet> {
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      _statChip('GPU 利用率', '${n.gpuPct.toStringAsFixed(1)}%', cardBg, border, ink, muted),
-                      _statChip('统一内存', '${n.memUsedPct.toStringAsFixed(1)}%', cardBg, border, ink, muted),
-                      _statChip('CPU 负载', '${n.cpuPct.toStringAsFixed(1)}%', cardBg, border, ink, muted),
-                      _statChip('芯片温度', '${n.tempC.toStringAsFixed(1)}°C', cardBg, border, ink, muted),
-                      _statChip('实时功耗', '${n.watts.toStringAsFixed(1)}W', cardBg, border, ink, muted),
-                      _statChip('KV 缓存', '${n.kvCacheUsagePct.toStringAsFixed(1)}%', cardBg, border, ink, muted),
+                      _statChip(
+                        'GPU 利用率',
+                        '${n.gpuPct.toStringAsFixed(1)}%',
+                        cardBg,
+                        border,
+                        ink,
+                        muted,
+                      ),
+                      _statChip(
+                        '统一内存',
+                        '${n.memUsedPct.toStringAsFixed(1)}%',
+                        cardBg,
+                        border,
+                        ink,
+                        muted,
+                      ),
+                      _statChip(
+                        'CPU 负载',
+                        '${n.cpuPct.toStringAsFixed(1)}%',
+                        cardBg,
+                        border,
+                        ink,
+                        muted,
+                      ),
+                      _statChip(
+                        '芯片温度',
+                        '${n.tempC.toStringAsFixed(1)}°C',
+                        cardBg,
+                        border,
+                        ink,
+                        muted,
+                      ),
+                      _statChip(
+                        '实时功耗',
+                        '${n.watts.toStringAsFixed(1)}W',
+                        cardBg,
+                        border,
+                        ink,
+                        muted,
+                      ),
+                      _statChip(
+                        'KV 缓存',
+                        '${n.kvCacheUsagePct.toStringAsFixed(1)}%',
+                        cardBg,
+                        border,
+                        ink,
+                        muted,
+                      ),
                     ],
                   ),
                   if (n.probes.isNotEmpty) ...[
@@ -6827,39 +6974,44 @@ class _NodeDrilldownSheetState extends State<_NodeDrilldownSheet> {
                     Wrap(
                       spacing: 6,
                       runSpacing: 6,
-                      children: n.probes.entries.map((e) {
-                        return Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 9,
-                            vertical: 5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: cardBg,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: border),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Container(
-                                width: 6,
-                                height: 6,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: e.value
-                                      ? const Color(0xFF10B981)
-                                      : const Color(0xFFEF4444),
-                                ),
+                      children: n.probes.entries
+                          .map((e) {
+                            return Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 5,
                               ),
-                              const SizedBox(width: 6),
-                              Text(
-                                computeModelNameCn(e.key),
-                                style: TextStyle(fontSize: 11.5, color: ink),
+                              decoration: BoxDecoration(
+                                color: cardBg,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: border),
                               ),
-                            ],
-                          ),
-                        );
-                      }).toList(growable: false),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    width: 6,
+                                    height: 6,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: e.value
+                                          ? const Color(0xFF10B981)
+                                          : const Color(0xFFEF4444),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    computeModelNameCn(e.key),
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: ink,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          })
+                          .toList(growable: false),
                     ),
                   ],
                   if (n.links.isNotEmpty) ...[
@@ -7123,21 +7275,26 @@ class _ProductDetailModalContentState
         : null;
 
     final routeTotalTok = _routeItems.fold<int>(0, (s, e) => s + e.totalTokens);
-    final entryTotalTok = _entryModels.fold<int>(0, (s, e) => s + e.totalTokens);
+    final entryTotalTok = _entryModels.fold<int>(
+      0,
+      (s, e) => s + e.totalTokens,
+    );
 
     return Container(
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(24),
         border: Border.all(
-          color: const Color(0xFFFF8A00)
-              .withValues(alpha: isDark ? 0.34 : 0.25),
+          color: const Color(
+            0xFFFF8A00,
+          ).withValues(alpha: isDark ? 0.34 : 0.25),
           width: 1.2,
         ),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFFFF8A00)
-                .withValues(alpha: isDark ? 0.16 : 0.12),
+            color: const Color(
+              0xFFFF8A00,
+            ).withValues(alpha: isDark ? 0.16 : 0.12),
             blurRadius: 30,
             spreadRadius: 1,
           ),
@@ -7343,9 +7500,7 @@ class _ProductDetailModalContentState
                               child: Text(
                                 activeTrend != null
                                     ? '${activeTrend.shortLabel} · ${formatComputeTokens(activeTrend.totalTokens)} (${activeTrend.records}次)'
-                                    : (_trends.isEmpty
-                                          ? '暂无趋势分桶'
-                                          : '点击柱条查看详情'),
+                                    : (_trends.isEmpty ? '暂无趋势分桶' : '点击柱条查看详情'),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 textAlign: TextAlign.right,
@@ -7425,7 +7580,10 @@ class _ProductDetailModalContentState
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   textAlign: TextAlign.right,
-                                  style: TextStyle(fontSize: 10.5, color: muted),
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    color: muted,
+                                  ),
                                 ),
                               ),
                             ],
@@ -7484,7 +7642,10 @@ class _ProductDetailModalContentState
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   textAlign: TextAlign.right,
-                                  style: TextStyle(fontSize: 10.5, color: muted),
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    color: muted,
+                                  ),
                                 ),
                               ),
                             ],
@@ -7505,7 +7666,9 @@ class _ProductDetailModalContentState
                     ),
                   ],
 
-                  if (!_loading && _routeItems.isEmpty && _entryModels.isEmpty) ...[
+                  if (!_loading &&
+                      _routeItems.isEmpty &&
+                      _entryModels.isEmpty) ...[
                     const SizedBox(height: 12),
                     Text(
                       '当前周期暂无更细粒度的模型分布明细',

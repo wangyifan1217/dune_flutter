@@ -172,16 +172,17 @@ class ComputeMonitorService {
       if (item is! Map) continue;
       final day = '${item['day'] ?? ''}'.trim();
       final shortDay = day.length >= 10 ? day.substring(5) : day;
-      final gpuAvg = (item['gpu_avg'] as num?)?.toDouble() ?? 0;
+      final gpuAvg = (item['gpu_avg'] as num?)?.toDouble();
+      if (gpuAvg == null) continue;
       final gpuMax = (item['gpu_max'] as num?)?.toDouble() ?? 0;
-      final kwh = (item['total_gpu_kwh'] as num?)?.toDouble() ?? 0;
+      final kwh = (item['total_gpu_kwh'] as num?)?.toDouble();
       out.add(
         ComputeSparkBar(
-          label: shortDay,
-          value: gpuAvg > 0 ? gpuAvg : (gpuMax * 0.25),
+          label: period == '60m' ? '近60分钟' : shortDay,
+          value: gpuAvg,
           peak: gpuMax,
           secondary:
-              '峰值 ${gpuMax.toStringAsFixed(0)}% · ${kwh.toStringAsFixed(2)} kWh',
+              '峰值 ${gpuMax.toStringAsFixed(0)}%${kwh == null ? '' : ' · ${kwh.toStringAsFixed(2)} kWh'}',
           isCurrent: i == cluster.length - 1,
         ),
       );

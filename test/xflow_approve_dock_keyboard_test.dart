@@ -85,6 +85,66 @@ void main() {
     expect(fieldRect.bottom, lessThanOrEqualTo(visibleBottom));
     expect(dockRect.bottom, lessThanOrEqualTo(visibleBottom));
     expect(tester.takeException(), isNull);
+
+    // 模拟键盘收起（0）：输入文字不得丢失
+    await tester.pumpWidget(buildHost(0));
+    await tester.pump();
+    expect(find.text('这个采购跟和包三期有什么关系？'), findsOneWidget);
+  });
+
+  testWidgets('approve comment persists across keyboard open/close with Offstage nudge strip', (
+    tester,
+  ) async {
+    const screenSize = Size(390, 844);
+    tester.view.physicalSize = screenSize;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    Widget buildWithStrip(double bottomInset) {
+      return MaterialApp(
+        home: MediaQuery(
+          data: MediaQueryData(
+            size: screenSize,
+            viewInsets: EdgeInsets.only(bottom: bottomInset),
+          ),
+          child: Scaffold(
+            resizeToAvoidBottomInset: true,
+            body: Column(
+              children: [
+                Offstage(
+                  offstage: bottomInset > 0,
+                  child: const SizedBox(height: 36, child: Text('辅审提示')),
+                ),
+                const Expanded(child: SizedBox.shrink()),
+                XfDetApproveDock(
+                  key: const ValueKey('xf_det_approve_dock'),
+                  onApprove: (_) async {},
+                  onReject: (_) async {},
+                  compact: bottomInset > 0,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    await tester.pumpWidget(buildWithStrip(0));
+    await tester.tap(find.text('填写审批意见...'));
+    await tester.pumpAndSettle();
+
+    // 键盘弹起
+    await tester.pumpWidget(buildWithStrip(320));
+    await tester.pump();
+    expect(find.byType(TextField), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), '同意，已核对');
+    await tester.pump();
+
+    // 键盘收起后文字依然保留
+    await tester.pumpWidget(buildWithStrip(0));
+    await tester.pump();
+    expect(find.text('同意，已核对'), findsOneWidget);
   });
 
   testWidgets('NativeXflowSubmissionPage owns a keyboard-resizing Scaffold', (

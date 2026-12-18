@@ -650,6 +650,7 @@ class _NativeB10PageState extends State<NativeB10Page> {
             ),
             if (_bundle?.myTodo != null)
               XfDetApproveDock(
+                key: const ValueKey('xf_det_approve_dock'),
                 onApprove: _approve,
                 onReject: _reject,
                 compact: keyboardOpen,

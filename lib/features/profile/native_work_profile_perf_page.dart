@@ -344,7 +344,9 @@ class _NativeWorkProfilePerfPageState extends State<NativeWorkProfilePerfPage> {
     final hrResult = _loading || _error != null ? null : _hrResult;
     final canPrev = !_month.isAtSameMomentAs(_earliestMonth);
     final canNext = _month.isBefore(_currentMonth);
-    final hasScore = person != null && person.categories.isNotEmpty;
+    final hasScore =
+        person != null &&
+        (person.categories.isNotEmpty || !person.omitsScore);
     final empty = !hasScore;
     return ColoredBox(
       key: ValueKey<int>(widget.session.userId),
@@ -472,7 +474,7 @@ class _NativeWorkProfilePerfPageState extends State<NativeWorkProfilePerfPage> {
                     _EmptyCard(publishedOnly: widget.showPublishedHr)
                   else ...[
                     _SummaryCard(person: person),
-                    if (person.isRubric && person.isAcked) ...[
+                    if (person.isAcked) ...[
                       const SizedBox(height: 8),
                       Text(
                         '已确认 ${formatKpiAckedAt(person.ackedAt)}',
@@ -499,7 +501,30 @@ class _NativeWorkProfilePerfPageState extends State<NativeWorkProfilePerfPage> {
                       ),
                     ],
                     const SizedBox(height: 14),
-                    if (hasScore)
+                    if (person.categories.isEmpty && !person.isRubric)
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: DunesColors.resolve(
+                            context,
+                            Colors.white,
+                            role: DunesColorRole.surface,
+                          ),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          '本月暂无灯塔业务绩效数据，绩效按 0 分（不合格，系数 0）计算。',
+                          style: DunesTypography.sans(
+                            fontSize: 13,
+                            color: DunesColors.resolve(
+                              context,
+                              DunesColors.text2,
+                            ),
+                            context: context,
+                          ),
+                        ),
+                      )
+                    else if (hasScore)
                       for (final cat in person.categories) ...[
                         _CategoryBlock(
                           key: ValueKey(
@@ -837,7 +862,7 @@ class _SummaryCard extends StatelessWidget {
                     context: context,
                   ),
                 ),
-              if (!person.isRubric) ...[
+              if (!person.isRubric && person.categories.isNotEmpty) ...[
                 Text(
                   '运营商权重 ${person.telecomWeight.toStringAsFixed(4)}${person.categoryWeightManual ? '（手工）' : ''}',
                   style: DunesTypography.sans(

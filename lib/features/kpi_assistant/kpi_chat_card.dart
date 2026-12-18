@@ -344,6 +344,21 @@ class ChatKpiAssistantCard extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(10, 11, 10, 0),
               child: _KpiScorePanel(data: data),
             ),
+            if (data.items.isEmpty &&
+                data.mainScore == 0 &&
+                data.ackHint.contains('暂无灯塔业务'))
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+                child: Text(
+                  '本月暂无灯塔业务绩效数据，按 0 分计算',
+                  style: DunesTypography.sans(
+                    fontSize: 10.5,
+                    color: DunesColors.resolve(context, DunesColors.text3),
+                    height: 1.3,
+                    context: context,
+                  ),
+                ),
+              ),
             if (data.scoredByName.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
@@ -583,6 +598,8 @@ class _KpiStatusPill extends StatelessWidget {
     case '改':
     case '辅':
       return (DunesColors.coral, DunesColors.coralSoft);
+    case '不合格':
+      return (const Color(0xFFB42318), const Color(0xFFFEE4E2));
   }
   return (DunesColors.text2, DunesColors.bgSoft);
 }
@@ -718,8 +735,13 @@ class _KpiScorePanel extends StatelessWidget {
                 caption('等级'),
                 const SizedBox(height: 5),
                 Container(
-                  width: 30,
-                  height: 30,
+                  constraints: const BoxConstraints(
+                    minWidth: 30,
+                    minHeight: 30,
+                  ),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: grade.length > 1 ? 6 : 0,
+                  ),
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
                     color: DunesColors.resolveNullable(
@@ -733,7 +755,7 @@ class _KpiScorePanel extends StatelessWidget {
                   child: Text(
                     grade,
                     style: DunesTypography.sans(
-                      fontSize: 15,
+                      fontSize: grade.length > 1 ? 11.5 : 15,
                       fontWeight: FontWeight.w700,
                       color: gradeFg,
                       height: 1.0,
@@ -744,7 +766,7 @@ class _KpiScorePanel extends StatelessWidget {
               ],
             ),
           ],
-          if (data.coefficient > 0) ...[
+          if (data.coefficient > 0 || grade == '不合格') ...[
             divider(),
             Column(
               mainAxisSize: MainAxisSize.min,
@@ -755,7 +777,9 @@ class _KpiScorePanel extends StatelessWidget {
                   height: 30,
                   child: Center(
                     child: Text(
-                      data.coefficient.toStringAsFixed(1),
+                      data.coefficient == 0
+                          ? '0'
+                          : data.coefficient.toStringAsFixed(1),
                       style: DunesTypography.mono(
                         fontSize: 17,
                         fontWeight: FontWeight.w700,

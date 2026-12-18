@@ -1184,4 +1184,45 @@ void main() {
     expect(find.text('分省折扣由本人填写，满分 20'), findsNothing);
     expect(find.text('本人填写'), findsOneWidget);
   });
+
+  testWidgets('zero-score market person sees 0 score, note, and ack button', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NativeWorkProfilePerfPage(
+          session: session,
+          onBack: () {},
+          score: const WorkProfileKpiScore(
+            month: '2026-11',
+            prevMonth: '2026-10',
+            people: [
+              WorkProfileKpiPerson(
+                userId: 1,
+                userName: '陈晨',
+                departmentName: '通信板块',
+                mainScore: 0,
+                bonus: 0,
+                telecomWeight: 0,
+                energyWeight: 0,
+                telecomScore: 0,
+                energyScore: 0,
+                scoreStatus: 'scored',
+                grade: '不合格',
+                gradeLabel: '不合格',
+                coefficient: 0,
+                publishedAt: '2026-12-01T10:00:00Z',
+                canAck: true,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(find.byKey(const Key('work-profile-perf-empty')), findsNothing);
+    expect(find.text('主营 0.00'), findsOneWidget);
+    expect(find.textContaining('不合格'), findsWidgets);
+    expect(find.byKey(const Key('work-profile-perf-ack')), findsOneWidget);
+    expect(find.text('本月暂无灯塔业务绩效数据，绩效按 0 分（不合格，系数 0）计算。'), findsOneWidget);
+  });
 }

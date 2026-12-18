@@ -4,6 +4,8 @@ const String tag4CenterScreenId = 'B2TAG4';
 
 enum Tag4Perspective { personal, manager, executive }
 
+enum Tag4DimensionKind { task, collaboration, knowledge, ai }
+
 /// 标签四三视角访问权限（基于沙丘 AuthSession、HR 绩效权限与工作画像团队权限综合判定）。
 class Tag4Access {
   const Tag4Access({
@@ -42,6 +44,9 @@ class Tag4DimensionScore {
     this.hasData = true,
     required this.hint,
     required this.color,
+    this.kind,
+    this.status = 'ready',
+    this.evidence = const [],
   });
 
   final String name;
@@ -49,6 +54,44 @@ class Tag4DimensionScore {
   final bool hasData;
   final String hint;
   final Color color;
+  final Tag4DimensionKind? kind;
+  final String status;
+  final List<Tag4DimensionEvidence> evidence;
+
+  String get statusLabel => switch (status) {
+    'partial' => '部分数据',
+    'no_samples' => '暂无有效样本',
+    'unavailable' => '数据源不可用',
+    _ => '已评分',
+  };
+}
+
+class Tag4DimensionEvidence {
+  const Tag4DimensionEvidence({
+    required this.source,
+    required this.label,
+    required this.numerator,
+    required this.denominator,
+    this.weight,
+  });
+
+  final String source;
+  final String label;
+  final num? numerator;
+  final num? denominator;
+  final num? weight;
+}
+
+class Tag4OrganizationDepartment {
+  const Tag4OrganizationDepartment({
+    required this.id,
+    required this.parentId,
+    required this.name,
+  });
+
+  final int id;
+  final int? parentId;
+  final String name;
 }
 
 class Tag4SalaryItem {
@@ -115,6 +158,12 @@ class Tag4TeamMember {
   const Tag4TeamMember({
     required this.id,
     this.userId = 0,
+    this.departmentId = 0,
+    this.hasPayroll = true,
+    this.scoringProfile = '',
+    this.hasOnTimeData = true,
+    this.rewardTotal = 0,
+    this.penaltyTotal = 0,
     required this.name,
     required this.role,
     this.department = '数字化研发中心',
@@ -135,6 +184,12 @@ class Tag4TeamMember {
 
   final String id;
   final int userId;
+  final int departmentId;
+  final bool hasPayroll;
+  final String scoringProfile;
+  final bool hasOnTimeData;
+  final double rewardTotal;
+  final double penaltyTotal;
   final String name;
   final String role;
   final String department;
@@ -156,6 +211,8 @@ class Tag4TeamMember {
 class Tag4PendingDecision {
   const Tag4PendingDecision({
     required this.id,
+    this.userId = 0,
+    this.hasAmount = true,
     required this.memberName,
     required this.title,
     required this.kind,
@@ -165,6 +222,8 @@ class Tag4PendingDecision {
   });
 
   final String id;
+  final int userId;
+  final bool hasAmount;
   final String memberName;
   final String title;
   final RewardPenaltyKind kind;
@@ -176,6 +235,7 @@ class Tag4PendingDecision {
 class Tag4DepartmentSummary {
   const Tag4DepartmentSummary({
     required this.name,
+    this.id = 0,
     required this.headcount,
     required this.totalPayroll,
     required this.avgCoefficient,
@@ -186,6 +246,7 @@ class Tag4DepartmentSummary {
   });
 
   final String name;
+  final int id;
   final int headcount;
   final double totalPayroll;
   final double avgCoefficient;
@@ -214,6 +275,7 @@ class Tag4GradeBucket {
 class Tag4CompanyAlert {
   const Tag4CompanyAlert({
     required this.title,
+    this.userId,
     required this.department,
     required this.summary,
     required this.isPositive,
@@ -221,6 +283,7 @@ class Tag4CompanyAlert {
   });
 
   final String title;
+  final int? userId;
   final String department;
   final String summary;
   final bool isPositive;
@@ -267,6 +330,8 @@ class Tag4GanttItem {
     this.milestone,
     this.category = '',
     this.department = '',
+    this.ownerUserId,
+    this.departmentId,
   });
 
   final String id;
@@ -281,6 +346,8 @@ class Tag4GanttItem {
   final Tag4GanttMilestone? milestone;
   final String category;
   final String department;
+  final int? ownerUserId;
+  final int? departmentId;
 }
 
 class Tag4MonthSnapshot {
@@ -294,6 +361,10 @@ class Tag4MonthSnapshot {
     this.hasRewardSource = true,
     this.loadedSources = const <String>[],
     this.access = const Tag4Access(),
+    this.organization = const [],
+    this.scoringProfile = '',
+    this.hasTaskOnTimeData = true,
+    this.hasScopedTaskSource = true,
     required this.userName,
     required this.userTitle,
     required this.grade,
@@ -335,6 +406,10 @@ class Tag4MonthSnapshot {
   final bool hasRewardSource;
   final List<String> loadedSources;
   final Tag4Access access;
+  final List<Tag4OrganizationDepartment> organization;
+  final String scoringProfile;
+  final bool hasTaskOnTimeData;
+  final bool hasScopedTaskSource;
 
   // 员工本人视角
   final String userName;

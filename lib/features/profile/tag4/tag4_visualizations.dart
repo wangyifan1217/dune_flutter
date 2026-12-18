@@ -283,8 +283,8 @@ class _Tag4RadarChartState extends State<Tag4RadarChart>
               Expanded(
                 child: Text(
                   selected.hasData
-                      ? '${selected.name} ${selected.score} 分 · ${selected.hint}'
-                      : '${selected.name} · 暂无数据',
+                      ? '${selected.name} ${selected.score} 分${selected.status == 'partial' ? ' · 部分数据' : ''}'
+                      : '${selected.name} · ${selected.statusLabel}',
                   style: const TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
@@ -1430,8 +1430,10 @@ class _Tag4GanttChartState extends State<Tag4GanttChart> {
                           ),
                           decoration: BoxDecoration(
                             color: milestone.isReward
-                                ? const Color(0xFF2F8F7E).withValues(alpha: 0.14)
-                                : const Color(0xFFC2453A).withValues(alpha: 0.14),
+                                ? const Color(0xFF2F8F7E)
+                                      .withValues(alpha: 0.14)
+                                : const Color(0xFFC2453A)
+                                      .withValues(alpha: 0.14),
                             borderRadius: BorderRadius.circular(999),
                           ),
                           child: Text(
@@ -1486,7 +1488,11 @@ class _Tag4GanttChartState extends State<Tag4GanttChart> {
       ),
       child: Text(
         text,
-        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: ink),
+        style: TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w700,
+          color: ink,
+        ),
       ),
     );
   }

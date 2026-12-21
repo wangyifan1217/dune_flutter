@@ -232,6 +232,7 @@ class TurtleInlineChatViewState extends State<TurtleInlineChatView> {
           : TurtleContextSanitizer.sanitize(title).text,
       createdAtMs: _activeSessionCreatedMs,
       updatedAtMs: now,
+      pinnedContext: _attachedContextPrompt.trim(),
       messages: _messages
           .map((m) {
             final metric = _metricsById[m.id];
@@ -399,12 +400,16 @@ class TurtleInlineChatViewState extends State<TurtleInlineChatView> {
     _lastUserPrompt = '';
     _coverage = '';
     final spec = _resolveAssistantById(s.assistantId);
+    final restoredPin = s.pinnedContext.trim().isNotEmpty
+        ? s.pinnedContext.trim()
+        : _attachedContextPrompt.trim();
     _service.restoreHistory(
       s.messages
           .where((m) => !m.isError)
           .map((m) => {'role': m.role, 'content': m.content})
           .toList(growable: false),
       assistant: spec,
+      pinnedContext: restoredPin,
     );
     setState(() {
       _assistant = spec;
@@ -451,6 +456,7 @@ class TurtleInlineChatViewState extends State<TurtleInlineChatView> {
             .map((m) => {'role': m.role, 'content': m.content})
             .toList(growable: false),
         assistant: spec,
+        pinnedContext: _attachedContextPrompt.trim(),
       );
     }
     showDunesToast(
@@ -526,6 +532,9 @@ class TurtleInlineChatViewState extends State<TurtleInlineChatView> {
     _jobId = api.id;
     final sessionId = _activeSessionId;
     final service = _service;
+    if (_attachedContextPrompt.trim().isNotEmpty) {
+      service.setPinnedContext(_attachedContextPrompt);
+    }
     service.prepareTurn();
     final period = initial && request?.periodStart != null;
     final turn = TurtleAssistantRegistry.forTurn(

@@ -11,6 +11,7 @@ import '../conversation/conversation_service.dart';
 import '../drive/chat_save_to_drive.dart';
 import '../kb/kb_document_coordinator.dart';
 import '../kb/native_kb_service.dart';
+import '../share/external_share_service.dart';
 import 'file_download.dart' as file_dl;
 import 'im_ui_kit.dart';
 
@@ -311,6 +312,17 @@ class _ChatFilePreviewPageState extends State<ChatFilePreviewPage> {
     }
   }
 
+  Future<void> _shareExternally() async {
+    final path = await _ensureDownloaded();
+    if (!mounted || path == null || path.isEmpty) return;
+    try {
+      await ExternalShareService.instance.shareFiles(<String>[path]);
+    } catch (e) {
+      if (!mounted) return;
+      showDunesToast(context, friendlyErrorText(e, fallback: '调起系统分享失败'));
+    }
+  }
+
   String get _driveSourceKey {
     final objectKey = (widget.payload?['objectKey'] ?? '').toString().trim();
     if (objectKey.isNotEmpty) return objectKey;
@@ -602,6 +614,45 @@ class _ChatFilePreviewPageState extends State<ChatFilePreviewPage> {
                 ),
               ],
               const Spacer(flex: 3),
+              if (ExternalShareService.instance.isMobileSupported) ...[
+                ImTapScale(
+                  onTap: _busy ? null : _shareExternally,
+                  borderRadius: BorderRadius.circular(14),
+                  child: Container(
+                    width: double.infinity,
+                    height: 46,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF07C160).withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: const Color(0xFF07C160).withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(
+                          Icons.share_rounded,
+                          size: 18,
+                          color: Color(0xFF07C160),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          _busy ? '准备中…' : '转发到微信 / 外部应用',
+                          style: DunesTypography.sans(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: const Color(0xFF07C160),
+                            context: context,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ],
               ImTapScale(
                 onTap: _busy ? null : _openWithOtherApp,
                 borderRadius: BorderRadius.circular(14),

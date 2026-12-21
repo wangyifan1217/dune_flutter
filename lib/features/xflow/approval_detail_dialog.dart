@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' show CupertinoPageRoute;
 import 'package:flutter/material.dart';
 
 import '../../core/navigation/navigation_controller.dart';
@@ -79,7 +80,7 @@ Future<void> showApprovalDetailOverlay({
   }
 
   return Navigator.of(context).push<void>(
-    MaterialPageRoute<void>(
+    CupertinoPageRoute<void>(
       builder: (ctx) => Scaffold(
         resizeToAvoidBottomInset: true,
         backgroundColor: DunesColors.resolve(

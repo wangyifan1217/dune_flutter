@@ -27,8 +27,13 @@ class TurtleContextSanitizer {
     r'\b(sk-[A-Za-z0-9_\-]{16,}|AIza[0-9A-Za-z_\-]{20,})\b',
   );
   static final RegExp _credentialPairRe = RegExp(
-    r'(密码|口令|passwd|password|pwd|secret|token|access[_\s-]?key)'
+    r'(密码|口令|passwd|password|pwd|secret|access[_\s-]?key)'
     r'(\s*[:=：]\s*)([^\s,;，；\n]{4,})',
+    caseSensitive: false,
+  );
+  // 仅对疑似真实密钥的 token 值脱敏，排除纯数字及带中文单位的算力/用量数值（如 token: 182000、token: 93.2万）。
+  static final RegExp _tokenCredentialRe = RegExp(
+    r'\b(token)(\s*[:=：]\s*)(?!(?:\d+(?:\.\d+)?)(?:[万亿kKmMbB])?(?:[\s,;，；\n]|$))([A-Za-z][A-Za-z0-9._\-]{11,}|eyJ[A-Za-z0-9._\-]{10,})',
     caseSensitive: false,
   );
   static final RegExp _privateIpRe = RegExp(
@@ -37,15 +42,16 @@ class TurtleContextSanitizer {
 
   static List<Map<String, dynamic>> history(List<Map<String, dynamic>> input) {
     final result = <Map<String, dynamic>>[];
-    var remaining = 14000;
+    var remaining = 48000;
     for (final msg in input.reversed) {
-      if (result.length >= 10 || remaining < 120) break;
+      if (result.length >= 24 || remaining < 120) break;
       if (!const ['user', 'assistant'].contains(msg['role']) ||
           msg.containsKey('tool_calls'))
         continue;
       final text = sanitize(
         '${msg['content'] ?? ''}',
-        maxChars: remaining > 4000 ? 4000 : remaining,
+        maxChars: remaining > 16000 ? 16000 : remaining,
+        headTail: true,
       ).text;
       if (text.trim().isEmpty) continue;
       result.add({'role': msg['role'], 'content': text});
@@ -70,11 +76,13 @@ class TurtleContextSanitizer {
   }
 
   /// 对即将发往大模型的业务上下文做轻量敏感凭据掩码与长度截断。
-  /// [preferTail] 为 true 时（如群聊记录）优先保留末尾最新内容；否则保留头部核心内容。
+  /// [headTail] 为 true 时优先保留前 70% 抬头/正文 + 后 30% 末尾，避免砍掉审批/纪要标题与金额；
+  /// 否则按 [preferTail] 决定保留尾部（适合群聊记录）或头部。
   static TurtleSanitizedContext sanitize(
     String raw, {
     int maxChars = 12000,
     bool preferTail = true,
+    bool headTail = false,
   }) {
     var text = raw;
     var redacted = 0;
@@ -95,6 +103,11 @@ class TurtleContextSanitizer {
       return '${m.group(1)}${m.group(2)}***已脱敏***';
     });
 
+    text = text.replaceAllMapped(_tokenCredentialRe, (m) {
+      redacted++;
+      return '${m.group(1)}${m.group(2)}***已脱敏***';
+    });
+
     if (redacted > 0) {
       warnings.add('已自动隐藏 $redacted 处疑似密码/密钥信息');
     }
@@ -106,7 +119,13 @@ class TurtleContextSanitizer {
     var truncated = false;
     if (maxChars > 0 && text.length > maxChars) {
       truncated = true;
-      if (preferTail) {
+      if (headTail && maxChars >= 200) {
+        final headLen = (maxChars * 0.7).round();
+        final tailLen = maxChars - headLen;
+        final head = text.substring(0, headLen);
+        final tail = text.substring(text.length - tailLen);
+        text = '$head\n…（中间过长片段已自动省略以保留首尾核心信息）…\n$tail';
+      } else if (preferTail) {
         final keep = text.substring(text.length - maxChars);
         text = '…（较早内容已自动截断以提升分析速度）…\n$keep';
       } else {

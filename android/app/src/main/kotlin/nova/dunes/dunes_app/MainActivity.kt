@@ -38,6 +38,7 @@ private const val RECORDER_TAG = "DunesRecorder"
 class MainActivity : FlutterActivity() {
     private var turtleWorkspace: WorkspacePlugin? = null
     private var turtleDeviceTools: DeviceLocalToolsHandler? = null
+    private var shareBridge: ShareBridge? = null
     private val voiceChannel = "dunes/audio_recorder"
     private val voiceStreamChannel = "dunes/audio_recorder_stream"
     private val voiceEventsChannel = "dunes/audio_recorder_events"
@@ -98,6 +99,11 @@ class MainActivity : FlutterActivity() {
             it.attachActivity(this)
             it.configure(flutterEngine.dartExecutor.binaryMessenger)
             it.receiveConversation(intent)
+        }
+        shareBridge = ShareBridge(applicationContext).also {
+            it.attachActivity(this)
+            it.configure(flutterEngine.dartExecutor.binaryMessenger)
+            it.handleIncomingIntent(intent)
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.dunes.app/biometric")
             .setMethodCallHandler { call, result ->
@@ -1468,6 +1474,7 @@ class MainActivity : FlutterActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         TurtleBackgroundRuntime.get(applicationContext).receiveConversation(intent)
+        shareBridge?.handleIncomingIntent(intent)
         if (intent.action == MeetingRecordingService.OPEN_MEETING_ACTION) {
             emitRecorderEvent("openMeeting")
         }
@@ -1482,6 +1489,9 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         TurtleBackgroundRuntime.get(applicationContext).detachActivity(this)
+        shareBridge?.detachActivity(this)
+        shareBridge?.dispose()
+        shareBridge = null
         turtleDeviceTools?.detachActivity(this)
         turtleDeviceTools?.dispose()
         turtleDeviceTools = null

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/cupertino.dart' show CupertinoPageRoute;
 import 'package:flutter/material.dart';
 
 import '../../core/navigation/navigation_controller.dart';
@@ -52,7 +53,7 @@ Future<void> openLinkedProposalDetail({
 
   if (linkedProposalOpensSubmission(businessType)) {
     await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
+      CupertinoPageRoute<void>(
         builder: (ctx) {
           void close() {
             if (Navigator.of(ctx).canPop()) {
@@ -85,7 +86,7 @@ Future<void> openLinkedProposalDetail({
   }
 
   await Navigator.of(context).push<void>(
-    MaterialPageRoute<void>(
+    CupertinoPageRoute<void>(
       builder: (ctx) {
         void close() {
           if (Navigator.of(ctx).canPop()) {

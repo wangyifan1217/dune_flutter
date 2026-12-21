@@ -2368,7 +2368,7 @@ int proposalIntakeOwnerUserId(Map<String, dynamic> form, String prefix) {
 }
 
 /// 当前账号是否允许 PATCH 草稿。与后端 UpdateProposalIntake 口径对齐：
-/// 填写中为发起人 / 科技填写人 / 财务二 / 查看全部；复核中另含市场一；
+/// 填写中为发起人 / 科技填写人 / 财务二 / 查看全部；复核中及复核驳回退回修改中另含市场一；
 /// 科技修订仅科技填写人或财务二。旁观打开别人的单不能保存。
 bool proposalIntakeCanPatchDraft(
   ProposalIntakeRow row, {
@@ -2393,7 +2393,13 @@ bool proposalIntakeCanPatchDraft(
   if (row.createdBy == userId) return true;
   if (isOwner('technologyOwner') || isOwner('financeOwner2')) return true;
   if (viewAll) return true;
-  return isOwner('marketOwner1') && row.status == 'reviewing';
+  final returnedForEdit =
+      row.review['reviewRejected'] == true &&
+      row.review['presidentRejected'] != true &&
+      row.status != 'pending_president' &&
+      row.status != 'done';
+  return isOwner('marketOwner1') &&
+      (row.status == 'reviewing' || returnedForEdit);
 }
 
 /// 返回列表时是否自动保存。已完成 / 待最终确认只读，不能再 PATCH 草稿。
@@ -3032,7 +3038,7 @@ String proposalIntakeTaskBannerBody(
     return '字段旁的「已复核」还不算过。请到科技部最底部点「确认本板块通过」。点保存不会结束复核。';
   }
   if (action == 'review_finance_module') {
-    return '先在财务部成本里多选业务成本公式（与收入、项目成本同一套），再到本板块最底部点「整个板块复核通过」。也可直接整板块驳回。';
+    return '核对业务成本与财务测算后，到本板块最底部点「整个板块复核通过」。也可直接整板块驳回。';
   }
   if (proposalIntakeActionIsModuleReview(action)) {
     return '看完内容后，到本板块最底部点「整个板块复核通过」。也可直接整板块驳回。';
@@ -3528,7 +3534,9 @@ List<ProposalIntakeProgressStep> proposalIntakeProgressSteps({
       id: 'review_market',
       role: '市场部负责人一',
       name: ownerName('marketOwner1'),
-      action: '到市场部底部点「整个板块复核通过」',
+      action: purchase
+          ? '到市场部底部点「整个板块复核通过」'
+          : '填写业务成本，并到市场部底部点「整个板块复核通过」',
       state: reviewerState('marketCompleted', techRound: true),
       time: reviewedAt,
       doneAt: doneOf('marketCompleted'),
@@ -3567,7 +3575,7 @@ List<ProposalIntakeProgressStep> proposalIntakeProgressSteps({
         id: 'review_finance_module',
         role: '财务部负责人一',
         name: ownerName('financeOwner1'),
-        action: '在成本里选好业务成本公式，再到财务部底部点「整个板块复核通过」',
+        action: '核对业务成本后，到财务部底部点「整个板块复核通过」',
         state: reviewerState('financeCompleted', active: finance2Done),
         time: reviewedAt,
         // 财务整板块要等负责人二逐条复核完才开始。

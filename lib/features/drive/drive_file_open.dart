@@ -12,6 +12,7 @@ import '../docs/native_office_editor_page.dart';
 import '../docs/office_docs_service.dart';
 import '../chat/chat_file_type_icon.dart';
 import '../chat/file_download.dart' as file_dl;
+import '../share/external_share_service.dart';
 import '../shell/dunes_toast.dart';
 import 'drive_subpages.dart';
 import 'native_drive_models.dart';
@@ -403,6 +404,21 @@ class _DriveFilePreviewPageState extends State<_DriveFilePreviewPage> {
     }
   }
 
+  Future<void> _shareExternally() async {
+    final path = await _ensureDownloaded();
+    if (path == null || path.isEmpty || !mounted) return;
+    try {
+      await ExternalShareService.instance.shareFiles(<String>[path]);
+    } catch (e) {
+      if (!mounted) return;
+      showDunesCenterToast(
+        context,
+        friendlyErrorText(e, fallback: '调起系统分享失败'),
+        kind: DunesToastKind.error,
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final downloaded = _localPath != null && _localPath!.isNotEmpty;
@@ -506,6 +522,40 @@ class _DriveFilePreviewPageState extends State<_DriveFilePreviewPage> {
                 ),
               ],
               const Spacer(flex: 3),
+              if (ExternalShareService.instance.isMobileSupported) ...[
+                SizedBox(
+                  width: double.infinity,
+                  height: 46,
+                  child: OutlinedButton.icon(
+                    onPressed: _busy ? null : _shareExternally,
+                    icon: const Icon(
+                      Icons.share_rounded,
+                      size: 18,
+                      color: Color(0xFF07C160),
+                    ),
+                    label: Text(
+                      _busy ? '准备中…' : '转发到微信 / 外部应用',
+                      style: DunesTypography.sans(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: const Color(0xFF07C160),
+                        context: context,
+                      ),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      side: BorderSide(
+                        color: const Color(0xFF07C160).withValues(alpha: 0.4),
+                      ),
+                      backgroundColor: const Color(0xFF07C160)
+                          .withValues(alpha: 0.08),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ],
               SizedBox(
                 width: double.infinity,
                 height: 48,

@@ -68,8 +68,8 @@ const List<PermissionDomainMeta> kPermissionDomains = [
   ),
   PermissionDomainMeta(
     id: 'qianji',
-    title: '千机任务与双树汇报',
-    subtitle: '千机工作台、任务子权限、双树汇总与查阅',
+    title: '千机任务与周报',
+    subtitle: '千机工作台、任务子权限、工作周报与经营周报',
     icon: Icons.hub_rounded,
     color: Color(0xFF2563EB),
   ),
@@ -205,7 +205,7 @@ const List<PermissionDef> kPermissionDefs = [
     description: '差旅地图查看全部员工（未开通仅本人及下属）',
   ),
 
-  // 3. 千机任务与双树汇报
+  // 3. 千机任务与周报
   PermissionDef(
     key: 'qianjiAccess',
     domainId: 'qianji',
@@ -222,8 +222,8 @@ const List<PermissionDef> kPermissionDefs = [
   PermissionDef(
     key: 'weeklyReportAccess',
     domainId: 'qianji',
-    label: '周报月报入口',
-    description: '查看与提交工作周报、月报与季报',
+    label: '工作周报（填报与复核）',
+    description: '提交个人工作周报与复核下属周报',
   ),
   PermissionDef(
     key: 'dunesWeeklyReportScope',
@@ -232,12 +232,6 @@ const List<PermissionDef> kPermissionDefs = [
     description: '控制每周一 08:30 沙丘周报 IM 推送与视角：不推送 / 板块负责人 / 老板全局',
     isHighRisk: true,
     isWeeklyReportScope: true,
-  ),
-  PermissionDef(
-    key: 'weeklyReportDualTreeAccess',
-    domainId: 'qianji',
-    label: '双树周报汇总',
-    description: '查看三列双树周报 AI 汇总大盘',
   ),
   PermissionDef(
     key: 'taskLookupAccess',
@@ -394,6 +388,14 @@ const List<PermissionDef> kPermissionDefs = [
     domainId: 'ai',
     label: 'MCP · 数商查数工具',
     description: '授权在 Turtle 中调用外部数商查数 MCP（默认关闭，前后端强校验）',
+    isHighRisk: true,
+    isMcpKey: true,
+  ),
+  PermissionDef(
+    key: 'mcpPermissions.bpstudio',
+    domainId: 'ai',
+    label: 'MCP · 专业BP制作（全量知识库）',
+    description: '授权在 Turtle 中跨部门检索全量知识库并使用黄金3套开源风格制作专业 BP（默认关闭，前后端强校验）',
     isHighRisk: true,
     isMcpKey: true,
   ),

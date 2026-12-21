@@ -24,6 +24,8 @@ import 'dunes_meeting_mcp_engine.dart';
 import 'dunes_lighthouse_mcp_engine.dart';
 import 'dunes_qianji_mcp_engine.dart';
 import 'dunes_requirement_mcp_engine.dart';
+import 'bp_template_picker_sheet.dart';
+import 'dunes_bp_mcp_engine.dart';
 import 'dunes_shushang_mcp_engine.dart';
 import 'dunes_workbench_mcp_engine.dart';
 import 'turtle_action_dock.dart';
@@ -499,6 +501,14 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                           originalSession: widget.session,
                         ),
                       ),
+                    if (session.effectiveBpStudioMcpAccess)
+                      HostInMemoryMcpServer(
+                        id: DunesBpMcpEngine.serverId,
+                        name: DunesBpMcpEngine.serverName,
+                        engineFactory: () => DunesBpMcpEngine(
+                          originalSession: widget.session,
+                        ),
+                      ),
                   ],
                   hostName:
                       (getCachedMyPageProfile(
@@ -598,6 +608,12 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                             forceFullWorkspace: true,
                             preferDrawerOnDesktop: widget.isDrawer,
                           ),
+                      onOpenBpPicker: session.effectiveBpStudioMcpAccess
+                          ? () => showBpTemplatePickerSheet(
+                                context,
+                                preferDrawerOnDesktop: widget.isDrawer,
+                              )
+                          : null,
                     ),
                     const _TurtleContextChipsBar(),
                     if (kEnableTurtlePromptStrip &&
@@ -682,6 +698,7 @@ class _TurtleWorkspaceTopBar extends StatefulWidget {
     this.isDrawer = false,
     this.onToggleExpandDrawer,
     this.onTriggerRadar,
+    this.onOpenBpPicker,
   });
 
   final VoidCallback onReturn;
@@ -692,6 +709,7 @@ class _TurtleWorkspaceTopBar extends StatefulWidget {
   final bool isDrawer;
   final VoidCallback? onToggleExpandDrawer;
   final VoidCallback? onTriggerRadar;
+  final VoidCallback? onOpenBpPicker;
 
   @override
   State<_TurtleWorkspaceTopBar> createState() => _TurtleWorkspaceTopBarState();
@@ -785,6 +803,58 @@ class _TurtleWorkspaceTopBarState extends State<_TurtleWorkspaceTopBar> {
                     ),
                   ),
                   SizedBox(width: isCompactBar ? 6 : 8),
+                  if (widget.onOpenBpPicker != null) ...[
+                    Tooltip(
+                      message: '专业版 BP 制作（跨部门全量知识库 · 黄金 3 套风格模板）',
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(
+                          isCompactBar ? 9 : 10,
+                        ),
+                        onTap: widget.onOpenBpPicker,
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
+                          height: isCompactBar ? 28 : 30,
+                          padding: EdgeInsets.symmetric(
+                            horizontal: isCompactBar ? 8 : 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF2563EB).withValues(
+                              alpha: isDark ? 0.22 : 0.09,
+                            ),
+                            borderRadius: BorderRadius.circular(
+                              isCompactBar ? 9 : 10,
+                            ),
+                            border: Border.all(
+                              color: const Color(0xFF2563EB).withValues(
+                                alpha: isDark ? 0.36 : 0.22,
+                              ),
+                              width: 0.8,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.slideshow_rounded,
+                                size: 14,
+                                color: Color(0xFF2563EB),
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                'BP',
+                                style: TextStyle(
+                                  fontSize: isCompactBar ? 11.5 : 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: const Color(0xFF2563EB),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    SizedBox(width: isCompactBar ? 5 : 6),
+                  ],
                   if (widget.onTriggerRadar != null) ...[
                     Tooltip(
                       message: '今日管理雷达（待办审批 · 超时提案 · 逾期任务 · 会议跟进）',

@@ -17,6 +17,8 @@ import '../native/native_screen_host.dart';
 import '../meeting/meeting_live_controller.dart';
 import '../meeting/meeting_recording_chrome.dart';
 import '../nova/presence/nova_presence_host.dart';
+import '../share/external_share_intake_sheet.dart';
+import '../share/external_share_service.dart';
 import '../update/app_update_top_banner.dart';
 
 /// App 主壳：全部页面由 Flutter 原生承载。
@@ -45,6 +47,7 @@ class _DunesShellState extends State<DunesShell> with WidgetsBindingObserver {
   double? _edgeDragY;
   bool _edgeDragUnfocused = false;
   bool _startingMobileEggs = false;
+  StreamSubscription<SharedIncomingPayload>? _incomingShareSub;
 
   @override
   void initState() {
@@ -57,10 +60,33 @@ class _DunesShellState extends State<DunesShell> with WidgetsBindingObserver {
     if (!kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.iOS ||
             defaultTargetPlatform == TargetPlatform.android)) {
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => unawaited(_startMobileEggs()),
+      _incomingShareSub = ExternalShareService.instance.incomingStream.listen(
+        _handleIncomingExternalShare,
       );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(_startMobileEggs());
+        unawaited(_consumePendingExternalShare());
+      });
     }
+  }
+
+  Future<void> _consumePendingExternalShare() async {
+    final pending = await ExternalShareService.instance
+        .ensureListeningAndConsumePending();
+    if (pending != null && !pending.isEmpty && mounted) {
+      _handleIncomingExternalShare(pending);
+    }
+  }
+
+  void _handleIncomingExternalShare(SharedIncomingPayload payload) {
+    if (!mounted || payload.isEmpty) return;
+    unawaited(
+      showExternalShareIntakeSheet(
+        context: context,
+        session: widget.session,
+        payload: payload,
+      ),
+    );
   }
 
   Future<void> _startMobileEggs() async {
@@ -103,6 +129,7 @@ class _DunesShellState extends State<DunesShell> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _incomingShareSub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _navigation.dispose();
     super.dispose();

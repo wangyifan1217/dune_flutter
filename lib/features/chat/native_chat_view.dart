@@ -42,6 +42,7 @@ import '../conversation/conversation_realtime_hub.dart';
 import '../conversation/conversation_realtime_service.dart';
 import '../conversation/conversation_service.dart';
 import '../conversation/im_user_status.dart';
+import '../share/external_share_service.dart';
 import '../conversation/inbox_format.dart';
 import '../conversation/inbox_widgets.dart' show WorkgroupTag;
 import '../desktop/windows_desktop_tray.dart';
@@ -6333,6 +6334,13 @@ class _NativeChatViewState extends State<NativeChatView>
           label: '转发',
           icon: Icons.shortcut_rounded,
         ),
+        if (ExternalShareService.instance.isMobileSupported &&
+            (isImage || isFile || _messageCopyText(m).isNotEmpty))
+          const _MessageQuickAction(
+            id: 'share_wechat',
+            label: '转发到微信',
+            icon: Icons.share_rounded,
+          ),
         if (m.id > 0)
           const _MessageQuickAction(
             id: 'favorite',
@@ -6449,6 +6457,9 @@ class _NativeChatViewState extends State<NativeChatView>
         break;
       case 'forward':
         _forwardMessage(m);
+        break;
+      case 'share_wechat':
+        await _shareMessageExternally(m, attachmentName);
         break;
       case 'favorite':
         await _favoriteMessage(m);
@@ -9325,6 +9336,67 @@ class _NativeChatViewState extends State<NativeChatView>
         setState(() => _downloadedFileKeys.add(key));
       },
     );
+  }
+
+  /// 将消息（文本 / 图片 / 文件）通过系统分享面板转发到微信或外部应用。
+  Future<void> _shareMessageExternally(
+    NativeChatMessage m,
+    String attachmentName,
+  ) async {
+    final kind = m.kind.toUpperCase();
+    try {
+      if (kind == 'IMAGE' || kind == 'FILE' || kind == 'VIDEO') {
+        final payload = m.payload;
+        final fallbackName = kind == 'IMAGE'
+            ? 'image_${m.id}.jpg'
+            : (kind == 'VIDEO' ? 'video_${m.id}.mp4' : 'file_${m.id}');
+        final fileName = attachmentName.trim().isNotEmpty
+            ? attachmentName.trim()
+            : fallbackName;
+        final mimeType = (payload?['mimeType'] ?? '').toString().trim();
+        if (ConversationService.hasAuthMedia(payload)) {
+          _showToast('正在准备分享文件…');
+          final bytes = await _service.loadChatMediaBytes(payload);
+          if (!mounted) return;
+          if (bytes.isEmpty) {
+            _showToast('文件内容为空', error: true);
+            return;
+          }
+          await ExternalShareService.instance.shareBytes(
+            bytes: bytes,
+            fileName: fileName,
+            mimeType: mimeType.isEmpty ? null : mimeType,
+          );
+          return;
+        }
+        final cacheKey = _fileCacheKey(payload);
+        final path = await _saveAttachmentToDisk(
+          payload,
+          fileName,
+          cacheKey: cacheKey,
+        );
+        if (!mounted) return;
+        if (path == null || path.isEmpty) {
+          _showToast('无法读取文件内容', error: true);
+          return;
+        }
+        await ExternalShareService.instance.shareFiles(
+          <String>[path],
+          mimeType: mimeType.isEmpty ? null : mimeType,
+        );
+        return;
+      }
+
+      final text = _messageCopyText(m).trim();
+      if (text.isEmpty) {
+        _showToast('当前消息暂不支持外部分享', error: true);
+        return;
+      }
+      await ExternalShareService.instance.shareText(text);
+    } catch (e) {
+      if (!mounted) return;
+      _showToast(friendlyErrorText(e, fallback: '调起系统分享失败'), error: true);
+    }
   }
 
   /// 将会话附件存入微盘（可选空间与文件夹）。

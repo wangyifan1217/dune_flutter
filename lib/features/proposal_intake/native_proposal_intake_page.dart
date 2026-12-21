@@ -4137,8 +4137,9 @@ class _ProposalIntakeFormState extends State<ProposalIntakeForm> {
 
   bool get _canEditBusinessCost =>
       !_isLocked &&
+      !_row.techRevisionOpen &&
       _isMarketOwner1 &&
-      _stage == 'reviewing' &&
+      (_stage == 'reviewing' || _returnedForEdit) &&
       (_isPurchase || !_moduleReviewed('financeCompleted'));
 
   bool get _canSave {
@@ -14977,7 +14978,7 @@ class _ProposalIntakeFormState extends State<ProposalIntakeForm> {
         _moduleReview(
           key: _financeModuleReviewKey,
           title: '财务部负责人一 · 整板块复核',
-          description: '先在成本里选好业务成本公式。仅当财务部负责人二逐条复核完成后才能通过。发现问题可直接驳回本板块。',
+          description: '核对业务成本与财务测算后整板块复核。仅当财务部负责人二逐条复核完成后才能通过。发现问题可直接驳回本板块。',
           keyName: 'financeCompleted',
           buttonLabel: '整个财务部板块复核通过',
           locked: !_allFinanceItemsReviewed,
@@ -15335,7 +15336,7 @@ class _ProposalIntakeFormState extends State<ProposalIntakeForm> {
       revenueEditable: editable,
       categoryEditable: {
         kProposalCostCategoryProject: editable,
-        // 复核默认是只读简单行。业务成本仍要让财务部负责人一在这里从名单多选。
+        // 复核默认是只读简单行。业务成本仍要让市场部负责人一在这里从名单多选。
         kProposalCostCategoryBusiness: !readOnly && _canEditBusinessCost,
         kProposalCostCategoryOperating:
             editable &&
@@ -15401,7 +15402,7 @@ class _ProposalIntakeFormState extends State<ProposalIntakeForm> {
                   _financeReviewSection(owner, 'profit'),
                   _financeReviewSection(owner, 'margin'),
                 ]),
-                // 业务成本由财务部负责人一填，不走财务部负责人二逐条复核。
+                // 业务成本由市场部负责人一填，不走财务部负责人二逐条复核。
                 'businessCost' => null,
                 _ => _rowReviewToggle(
                   _financeReviewSection(owner, key),

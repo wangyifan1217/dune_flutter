@@ -91,9 +91,13 @@ class TurtleAssistantRegistry {
         'dunes_drive_search',
         'dunes_drive_save_note_draft',
         'dunes_proposal_detail',
+        'dunes_im_conversations_list',
+        'dunes_im_messages_list',
+        'dunes_org_directory_search',
         'dunes_im_send_draft',
         'dunes_meetings_access',
         'dunes_meetings_list',
+        'dunes_lighthouse_sales',
         'dunes_qianji_*',
       ],
       sourceTag: '通用',
@@ -108,6 +112,7 @@ class TurtleAssistantRegistry {
       defaultTier: TurtleModelTier.standard,
       allowedToolNames: <String>[
         'dunes_qianji_*',
+        'dunes_lighthouse_sales',
         'dunes_proposals_list',
         'dunes_proposal_detail',
         'dunes_todos_list',
@@ -237,6 +242,7 @@ class TurtleAssistantRegistry {
         : im && RegExp(r'发送到|发到群|发送消息|发给').hasMatch(question)
         ? const ['dunes_im_send_draft']
         : (spec.id == meetingHelperId &&
+              question.length >= 200 &&
               RegExp('核心结论|未决风险|会议总结|总结会议').hasMatch(question) &&
               !action)
         ? const <String>[]

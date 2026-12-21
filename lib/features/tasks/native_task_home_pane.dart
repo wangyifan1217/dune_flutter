@@ -1398,13 +1398,13 @@ class _NativeTaskHomePaneState extends State<NativeTaskHomePane> {
             const SizedBox(width: 7),
             if (compact)
               const Text(
-                '双树周报',
+                '工作周报',
                 style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
               )
             else
               const Expanded(
                 child: Text(
-                  '打开双树周报',
+                  '打开工作周报',
                   style: TextStyle(fontWeight: FontWeight.w600),
                 ),
               ),

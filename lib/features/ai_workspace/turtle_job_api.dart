@@ -125,13 +125,21 @@ class TurtleJobApi {
         final text = StringBuffer();
         int? paint;
         final lines = res.stream
-            .timeout(const Duration(seconds: 25))
+            .timeout(const Duration(seconds: 90))
             .transform(utf8.decoder)
             .transform(const LineSplitter());
         await for (final line in lines) {
           if (stopped()) break;
           if (line.trim().isEmpty) continue;
-          final ev = jsonDecode(line) as Map<String, dynamic>;
+          Map<String, dynamic> ev;
+          try {
+            final decoded = jsonDecode(line);
+            if (decoded is! Map<String, dynamic>) continue;
+            ev = decoded;
+          } catch (_) {
+            continue;
+          }
+          if (ev['heartbeat'] == true) continue;
           if (ev['state'] != null && ev['state'] != 'running') {
             // Publish the committed snapshot before waiting for HTTP subscription teardown.
             final pending = _foreground;

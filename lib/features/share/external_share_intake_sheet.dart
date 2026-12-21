@@ -248,14 +248,14 @@ class _ExternalShareIntakeSheetState extends State<_ExternalShareIntakeSheet> {
         color: bg,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
       ),
-      padding: const EdgeInsets.fromLTRB(18, 10, 18, 18),
+      padding: const EdgeInsets.fromLTRB(18, 10, 18, 16),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Center(
             child: Container(
-              width: 38,
+              width: 36,
               height: 4,
               decoration: BoxDecoration(
                 color: border,
@@ -263,85 +263,61 @@ class _ExternalShareIntakeSheetState extends State<_ExternalShareIntakeSheet> {
               ),
             ),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           Row(
             children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: accent.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                alignment: Alignment.center,
-                child: Icon(Icons.file_download_done_rounded,
-                    color: accent, size: 20),
-              ),
-              const SizedBox(width: 10),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '接收到外部内容',
-                      style: DunesTypography.sans(
-                        context: context,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        color: text,
-                      ),
-                    ),
-                    Text(
-                      files.isNotEmpty
-                          ? '来自微信或其他应用 · 共 ${files.length} 个文件'
-                          : '来自微信或其他应用的文本内容',
-                      style: DunesTypography.sans(
-                        context: context,
-                        fontSize: 12,
-                        color: text2,
-                      ),
-                    ),
-                  ],
+                child: Text(
+                  files.isNotEmpty
+                      ? '选择发送位置（共 ${files.length} 个文件）'
+                      : '选择外部文本去向',
+                  style: DunesTypography.sans(
+                    context: context,
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w700,
+                    color: text,
+                  ),
                 ),
               ),
               IconButton(
                 onPressed: () => Navigator.of(context).pop(),
+                visualDensity: VisualDensity.compact,
                 icon: Icon(Icons.close_rounded, color: text2, size: 20),
               ),
             ],
           ),
-          const SizedBox(height: 14),
-          // 预览卡片
+          const SizedBox(height: 8),
+          // 精简文件/文本预览条
           Container(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(
               color: surface2,
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: border),
+              border: Border.all(color: border.withValues(alpha: 0.7)),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                for (final f in files.take(3)) ...[
+                for (final f in files.take(2)) ...[
                   _FilePreviewRow(file: f),
-                  if (f != files.take(3).last) const SizedBox(height: 8),
+                  if (f != files.take(2).last) const SizedBox(height: 8),
                 ],
-                if (files.length > 3) ...[
-                  const SizedBox(height: 6),
+                if (files.length > 2) ...[
+                  const SizedBox(height: 5),
                   Text(
-                    '还有 ${files.length - 3} 个文件…',
+                    '等共 ${files.length} 个文件',
                     style: DunesTypography.sans(
                       context: context,
-                      fontSize: 12,
+                      fontSize: 11.5,
                       color: text2,
                     ),
                   ),
                 ],
                 if (sharedText.isNotEmpty) ...[
-                  if (files.isNotEmpty) const Divider(height: 16),
+                  if (files.isNotEmpty) const Divider(height: 14),
                   Text(
                     sharedText,
-                    maxLines: 3,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: DunesTypography.sans(
                       context: context,
@@ -354,131 +330,132 @@ class _ExternalShareIntakeSheetState extends State<_ExternalShareIntakeSheet> {
               ],
             ),
           ),
-          // 「是否同时收入知识库」开关
-          if (_canUseKb) ...[
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: _alsoIngestKb
-                    ? accent.withValues(alpha: 0.08)
-                    : surface2,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: _alsoIngestKb
-                      ? accent.withValues(alpha: 0.35)
-                      : border,
+          const SizedBox(height: 16),
+          // 一排清晰快捷宫格（高度紧凑、一步直达）
+          Row(
+            children: [
+              Expanded(
+                child: _GridActionButton(
+                  icon: Icons.chat_bubble_rounded,
+                  color: const Color(0xFF07C160),
+                  label: '发给联系人',
+                  onTap: () => _pickTarget(_IntakeTarget.im),
                 ),
               ),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.auto_stories_rounded,
-                    size: 19,
-                    color: _alsoIngestKb ? accent : text2,
+              if (files.isNotEmpty)
+                Expanded(
+                  child: _GridActionButton(
+                    icon: Icons.cloud_upload_rounded,
+                    color: const Color(0xFF2563EB),
+                    label: '存微盘',
+                    onTap: () => _pickTarget(_IntakeTarget.drive),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '同时收入知识库',
-                          style: DunesTypography.sans(
-                            context: context,
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w600,
-                            color: text,
+                ),
+              if (_canUseKb)
+                Expanded(
+                  child: _GridActionButton(
+                    icon: Icons.library_books_rounded,
+                    color: const Color(0xFF7045B2),
+                    label: '收入知识库',
+                    onTap: () => _pickTarget(_IntakeTarget.kbOnly),
+                  ),
+                ),
+              if (_canUseTurtle)
+                Expanded(
+                  child: _GridActionButton(
+                    icon: Icons.auto_awesome_rounded,
+                    color: const Color(0xFFD97706),
+                    label: '问 Turtle',
+                    onTap: () => _pickTarget(_IntakeTarget.turtle),
+                  ),
+                ),
+            ],
+          ),
+          // 底部轻量一行复选框：发聊天/存微盘时可选顺便入库
+          if (_canUseKb) ...[
+            const SizedBox(height: 12),
+            Divider(height: 1, color: border.withValues(alpha: 0.55)),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => setState(() => _alsoIngestKb = !_alsoIngestKb),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: Checkbox(
+                          value: _alsoIngestKb,
+                          activeColor: accent,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(5),
                           ),
+                          onChanged: (v) =>
+                              setState(() => _alsoIngestKb = v ?? false),
                         ),
-                        if (_alsoIngestKb && _kbFolders.isNotEmpty)
-                          GestureDetector(
-                            onTap: _pickKbFolder,
-                            child: Padding(
-                              padding: const EdgeInsets.only(top: 2),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    '目录：${_selectedKbFolderName ?? '默认根目录'}',
-                                    style: DunesTypography.sans(
-                                      context: context,
-                                      fontSize: 11.5,
-                                      color: accent,
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                  ),
-                                  Icon(
-                                    Icons.keyboard_arrow_down_rounded,
-                                    size: 15,
-                                    color: accent,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          )
-                        else
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        '发聊天/存微盘时同时收入知识库',
+                        style: DunesTypography.sans(
+                          context: context,
+                          fontSize: 12.5,
+                          color: _alsoIngestKb ? text : text2,
+                          fontWeight: _alsoIngestKb
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const Spacer(),
+                if (_kbFolders.isNotEmpty)
+                  GestureDetector(
+                    onTap: _pickKbFolder,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: accent.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
                           Text(
-                            _loadingKbFolders
-                                ? '正在加载知识库目录…'
-                                : '开启后将同步向量化入库，方便 AI 检索',
+                            _selectedKbFolderName ?? '默认目录',
                             style: DunesTypography.sans(
                               context: context,
                               fontSize: 11.5,
-                              color: text2,
+                              color: accent,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
-                      ],
+                          Icon(
+                            Icons.keyboard_arrow_down_rounded,
+                            size: 14,
+                            color: accent,
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                else if (_loadingKbFolders)
+                  SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 1.8,
+                      color: text2,
                     ),
                   ),
-                  Switch.adaptive(
-                    value: _alsoIngestKb,
-                    activeTrackColor: accent,
-                    onChanged: (v) => setState(() => _alsoIngestKb = v),
-                  ),
-                ],
-              ),
-            ),
-          ],
-          const SizedBox(height: 14),
-          // 去向操作按钮
-          _ActionTile(
-            icon: Icons.chat_bubble_rounded,
-            color: const Color(0xFF07C160),
-            title: '发送到沙丘聊天',
-            subtitle: '选择联系人或群聊直接发送',
-            onTap: () => _pickTarget(_IntakeTarget.im),
-          ),
-          if (files.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            _ActionTile(
-              icon: Icons.cloud_upload_rounded,
-              color: const Color(0xFF2563EB),
-              title: '存入沙丘微盘',
-              subtitle: '选择微盘空间与目录永久保存',
-              onTap: () => _pickTarget(_IntakeTarget.drive),
-            ),
-          ],
-          if (_canUseKb) ...[
-            const SizedBox(height: 8),
-            _ActionTile(
-              icon: Icons.library_books_rounded,
-              color: const Color(0xFF7045B2),
-              title: '直接收入知识库',
-              subtitle: _selectedKbFolderName != null
-                  ? '入库至「$_selectedKbFolderName」并自动解析'
-                  : '上传到知识库并自动向量化解析',
-              onTap: () => _pickTarget(_IntakeTarget.kbOnly),
-            ),
-          ],
-          if (_canUseTurtle) ...[
-            const SizedBox(height: 8),
-            _ActionTile(
-              icon: Icons.auto_awesome_rounded,
-              color: const Color(0xFFD97706),
-              title: '交给 Turtle 分析',
-              subtitle: '让 AI 协助解读、总结或提炼要点',
-              onTap: () => _pickTarget(_IntakeTarget.turtle),
+              ],
             ),
           ],
         ],
@@ -560,84 +537,54 @@ class _FilePreviewRow extends StatelessWidget {
   }
 }
 
-class _ActionTile extends StatelessWidget {
-  const _ActionTile({
+class _GridActionButton extends StatelessWidget {
+  const _GridActionButton({
     required this.icon,
     required this.color,
-    required this.title,
-    required this.subtitle,
+    required this.label,
     required this.onTap,
   });
 
   final IconData icon;
   final Color color;
-  final String title;
-  final String subtitle;
+  final String label;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final surface2 = DunesColors.resolve(
-      context,
-      DunesColors.bgSoft,
-      role: DunesColorRole.surface,
-    );
-    final border = DunesColors.resolve(context, DunesColors.border);
     final text = DunesColors.resolve(context, DunesColors.text);
-    final text2 = DunesColors.resolve(context, DunesColors.text2);
 
-    return Material(
-      color: surface2,
+    return InkWell(
+      onTap: onTap,
       borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: border),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                alignment: Alignment.center,
-                child: Icon(icon, color: color, size: 19),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 50,
+              height: 50,
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.13),
+                borderRadius: BorderRadius.circular(15),
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: DunesTypography.sans(
-                        context: context,
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w600,
-                        color: text,
-                      ),
-                    ),
-                    Text(
-                      subtitle,
-                      style: DunesTypography.sans(
-                        context: context,
-                        fontSize: 12,
-                        color: text2,
-                      ),
-                    ),
-                  ],
-                ),
+              alignment: Alignment.center,
+              child: Icon(icon, color: color, size: 24),
+            ),
+            const SizedBox(height: 7),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: DunesTypography.sans(
+                context: context,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: text,
               ),
-              Icon(Icons.chevron_right_rounded, color: text2, size: 20),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

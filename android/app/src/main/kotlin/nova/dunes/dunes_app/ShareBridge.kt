@@ -293,15 +293,16 @@ class ShareBridge(private val appContext: Context) : MethodChannel.MethodCallHan
     private fun copyIncomingUri(uri: Uri, targetDir: File, index: Int): Map<String, Any>? {
         return try {
             var displayName = queryDisplayName(uri)
-            val mimeType = appContext.contentResolver.getType(uri)
-                ?: guessMimeFromName(displayName)
+            val contentMime = appContext.contentResolver.getType(uri)
+            var mimeType = guessMimeFromName(displayName)
+                ?: contentMime
                 ?: "application/octet-stream"
 
             if (displayName.isBlank()) {
                 val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType) ?: "bin"
                 displayName = "shared_${index + 1}.$ext"
             }
-            val safeName = sanitizeFileName(displayName)
+            var safeName = sanitizeFileName(displayName)
             var outFile = File(targetDir, safeName)
             if (outFile.exists()) {
                 outFile = File(targetDir, "${index + 1}_$safeName")
@@ -313,6 +314,29 @@ class ShareBridge(private val appContext: Context) : MethodChannel.MethodCallHan
                     src.copyTo(dst)
                 }
             }
+
+            // 微信在 Android 上也可能将 Office 文档（docx/xlsx/pptx）或无后缀文件识别成 .zip/.bin；
+            // 按文件头魔数与 ZIP 内部特征目录自动还原真实扩展名与 MIME。
+            val lowerExt = outFile.extension.lowercase()
+            if (lowerExt.isEmpty() || lowerExt == "zip" || lowerExt == "bin" || lowerExt == "dat") {
+                val detected = detectFileFormat(outFile)
+                if (detected != null && detected.first != lowerExt) {
+                    val stem = safeName.substringBeforeLast('.', safeName).ifBlank { "shared_${index + 1}" }
+                    val fixedName = "$stem.${detected.first}"
+                    var fixedFile = File(targetDir, fixedName)
+                    if (fixedFile.exists()) {
+                        fixedFile = File(targetDir, "${index + 1}_$fixedName")
+                    }
+                    if (outFile.renameTo(fixedFile)) {
+                        outFile = fixedFile
+                        safeName = fixedName
+                        mimeType = detected.second
+                    }
+                }
+            } else {
+                guessMimeFromName(safeName)?.let { mimeType = it }
+            }
+
             mapOf(
                 "path" to outFile.absolutePath,
                 "name" to safeName,
@@ -321,6 +345,48 @@ class ShareBridge(private val appContext: Context) : MethodChannel.MethodCallHan
             )
         } catch (e: Exception) {
             Log.e(SHARE_TAG, "copyIncomingUri failed: $uri", e)
+            null
+        }
+    }
+
+    private fun detectFileFormat(file: File): Pair<String, String>? {
+        return try {
+            val buf = ByteArray(minOf(file.length(), 65536L).toInt())
+            if (buf.size < 4) return null
+            file.inputStream().use { input ->
+                var offset = 0
+                while (offset < buf.size) {
+                    val n = input.read(buf, offset, buf.size - offset)
+                    if (n <= 0) break
+                    offset += n
+                }
+            }
+            val b0 = buf[0].toInt() and 0xFF
+            val b1 = buf[1].toInt() and 0xFF
+            val b2 = buf[2].toInt() and 0xFF
+            val b3 = buf[3].toInt() and 0xFF
+            when {
+                b0 == 0x25 && b1 == 0x50 && b2 == 0x44 && b3 == 0x46 ->
+                    "pdf" to "application/pdf"
+                b0 == 0x89 && b1 == 0x50 && b2 == 0x4E && b3 == 0x47 ->
+                    "png" to "image/png"
+                b0 == 0xFF && b1 == 0xD8 && b2 == 0xFF ->
+                    "jpg" to "image/jpeg"
+                b0 == 0x50 && b1 == 0x4B && b2 == 0x03 && b3 == 0x04 -> {
+                    val text = String(buf, Charsets.ISO_8859_1)
+                    when {
+                        text.contains("word/") ->
+                            "docx" to "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                        text.contains("xl/") ->
+                            "xlsx" to "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                        text.contains("ppt/") ->
+                            "pptx" to "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                        else -> "zip" to "application/zip"
+                    }
+                }
+                else -> null
+            }
+        } catch (_: Exception) {
             null
         }
     }

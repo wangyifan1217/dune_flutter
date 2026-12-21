@@ -191,13 +191,31 @@ final class ShareBridge {
           }
         }
         let rawName = url.lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
-        let safeName = rawName.isEmpty ? "shared_\(idx + 1)" : rawName
+        var safeName = rawName.isEmpty ? "shared_\(idx + 1)" : rawName
         var destURL = batchDir.appendingPathComponent(safeName)
         if fm.fileExists(atPath: destURL.path) {
           destURL = batchDir.appendingPathComponent("\(idx + 1)_\(safeName)")
         }
         do {
           try fm.copyItem(at: url, to: destURL)
+          let lowerExt = destURL.pathExtension.lowercased()
+          if lowerExt.isEmpty || lowerExt == "zip" || lowerExt == "bin" || lowerExt == "dat" {
+            if let headData = try? Data(contentsOf: destURL, options: .mappedIfSafe) {
+              let detected = Self.detectFormat(from: headData)
+              if detected.ext != "bin" && detected.ext != lowerExt {
+                let stem = (safeName as NSString).deletingPathExtension
+                let fixedName = "\(stem.isEmpty ? "shared_\(idx + 1)" : stem).\(detected.ext)"
+                var fixedDest = batchDir.appendingPathComponent(fixedName)
+                if fm.fileExists(atPath: fixedDest.path) {
+                  fixedDest = batchDir.appendingPathComponent("\(idx + 1)_\(fixedName)")
+                }
+                if (try? fm.moveItem(at: destURL, to: fixedDest)) != nil {
+                  destURL = fixedDest
+                  safeName = fixedName
+                }
+              }
+            }
+          }
           let attrs = try? fm.attributesOfItem(atPath: destURL.path)
           let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
           let mimeType = Self.guessMimeType(for: destURL)
@@ -253,6 +271,35 @@ final class ShareBridge {
       return mime
     }
     return "application/octet-stream"
+  }
+
+  private static func detectFormat(from data: Data) -> (ext: String, mime: String) {
+    let bytes = [UInt8](data.prefix(16))
+    if bytes.count >= 4 {
+      if bytes[0] == 0x25 && bytes[1] == 0x50 && bytes[2] == 0x44 && bytes[3] == 0x46 {
+        return ("pdf", "application/pdf")
+      }
+      if bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47 {
+        return ("png", "image/png")
+      }
+      if bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+        return ("jpg", "image/jpeg")
+      }
+      if bytes[0] == 0x50 && bytes[1] == 0x4B && bytes[2] == 0x03 && bytes[3] == 0x04 {
+        let prefixSlice = data.prefix(min(data.count, 65536))
+        if prefixSlice.range(of: Data("word/".utf8)) != nil {
+          return ("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        }
+        if prefixSlice.range(of: Data("xl/".utf8)) != nil {
+          return ("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        }
+        if prefixSlice.range(of: Data("ppt/".utf8)) != nil {
+          return ("pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation")
+        }
+        return ("zip", "application/zip")
+      }
+    }
+    return ("bin", "application/octet-stream")
   }
 
   private static func topViewController() -> UIViewController? {

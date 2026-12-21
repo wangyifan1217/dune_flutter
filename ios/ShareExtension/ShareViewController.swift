@@ -111,12 +111,13 @@ final class ShareViewController: UIViewController {
       }
 
       for provider in providers {
+        let suggested = provider.suggestedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
           group.enter()
           provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { data, _ in
             defer { group.leave() }
             guard let url = Self.extractURL(from: data) else { return }
-            if let entry = Self.copyFile(url, to: batchDir, index: nextIndex()) {
+            if let entry = Self.copyFile(url, suggestedName: suggested, to: batchDir, index: nextIndex()) {
               appendFile(entry)
             }
           }
@@ -126,7 +127,7 @@ final class ShareViewController: UIViewController {
             defer { group.leave() }
             let idx = nextIndex()
             if let url = Self.extractURL(from: data) {
-              if let entry = Self.copyFile(url, to: batchDir, index: idx) {
+              if let entry = Self.copyFile(url, suggestedName: suggested, to: batchDir, index: idx) {
                 appendFile(entry)
               }
             } else if let image = data as? UIImage,
@@ -160,7 +161,7 @@ final class ShareViewController: UIViewController {
           provider.loadItem(forTypeIdentifier: UTType.movie.identifier, options: nil) { data, _ in
             defer { group.leave() }
             guard let url = Self.extractURL(from: data) else { return }
-            if let entry = Self.copyFile(url, to: batchDir, index: nextIndex()) {
+            if let entry = Self.copyFile(url, suggestedName: suggested, to: batchDir, index: nextIndex()) {
               appendFile(entry)
             }
           }
@@ -170,7 +171,7 @@ final class ShareViewController: UIViewController {
             defer { group.leave() }
             guard let url = Self.extractURL(from: data) else { return }
             if url.isFileURL {
-              if let entry = Self.copyFile(url, to: batchDir, index: nextIndex()) {
+              if let entry = Self.copyFile(url, suggestedName: suggested, to: batchDir, index: nextIndex()) {
                 appendFile(entry)
               }
             } else {
@@ -191,17 +192,19 @@ final class ShareViewController: UIViewController {
             defer { group.leave() }
             let idx = nextIndex()
             if let url = Self.extractURL(from: data) {
-              if let entry = Self.copyFile(url, to: batchDir, index: idx) {
+              if let entry = Self.copyFile(url, suggestedName: suggested, to: batchDir, index: idx) {
                 appendFile(entry)
               }
             } else if let rawData = data as? Data {
-              let name = "shared_\(idx).bin"
+              let detected = Self.detectFormat(from: rawData)
+              let base = suggested.isEmpty ? "shared_\(idx)" : suggested
+              let name = base.contains(".") ? base : "\(base).\(detected.ext)"
               let dest = batchDir.appendingPathComponent(name)
               if (try? rawData.write(to: dest)) != nil {
                 appendFile([
                   "path": dest.path,
                   "name": name,
-                  "mimeType": "application/octet-stream",
+                  "mimeType": detected.mime,
                   "size": Int64(rawData.count),
                 ])
               }
@@ -258,20 +261,47 @@ final class ShareViewController: UIViewController {
     return nil
   }
 
-  private static func copyFile(_ url: URL, to dir: URL, index: Int) -> [String: Any]? {
+  private static func copyFile(_ url: URL, suggestedName: String, to dir: URL, index: Int) -> [String: Any]? {
     let accessed = url.startAccessingSecurityScopedResource()
     defer {
       if accessed { url.stopAccessingSecurityScopedResource() }
     }
     let fm = FileManager.default
-    let rawName = url.lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
-    let safeName = rawName.isEmpty ? "shared_\(index)" : rawName
+    var rawName = url.lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !suggestedName.isEmpty {
+      let urlExt = (rawName as NSString).pathExtension.lowercased()
+      let sugExt = (suggestedName as NSString).pathExtension.lowercased()
+      if rawName.isEmpty || urlExt == "zip" || urlExt == "bin" || urlExt.isEmpty {
+        rawName = sugExt.isEmpty && !urlExt.isEmpty ? "\(suggestedName).\(urlExt)" : suggestedName
+      }
+    }
+    var safeName = rawName.isEmpty ? "shared_\(index)" : rawName
     var dest = dir.appendingPathComponent(safeName)
     if fm.fileExists(atPath: dest.path) {
       dest = dir.appendingPathComponent("\(index)_\(safeName)")
     }
     do {
       try fm.copyItem(at: url, to: dest)
+      // 微信在 iOS 上常将 Office 文档（docx/xlsx/pptx）或无后缀文件标成 .zip；
+      // 按文件头/ZIP 内目录特征自动还原真实扩展名与 MIME。
+      let lowerExt = dest.pathExtension.lowercased()
+      if lowerExt.isEmpty || lowerExt == "zip" || lowerExt == "bin" || lowerExt == "dat" {
+        if let headData = try? Data(contentsOf: dest, options: .mappedIfSafe) {
+          let detected = detectFormat(from: headData)
+          if detected.ext != "bin" && detected.ext != lowerExt {
+            let stem = (safeName as NSString).deletingPathExtension
+            let fixedName = "\(stem.isEmpty ? "shared_\(index)" : stem).\(detected.ext)"
+            var fixedDest = dir.appendingPathComponent(fixedName)
+            if fm.fileExists(atPath: fixedDest.path) {
+              fixedDest = dir.appendingPathComponent("\(index)_\(fixedName)")
+            }
+            if (try? fm.moveItem(at: dest, to: fixedDest)) != nil {
+              dest = fixedDest
+              safeName = fixedName
+            }
+          }
+        }
+      }
       let attrs = try? fm.attributesOfItem(atPath: dest.path)
       let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
       let ext = dest.pathExtension
@@ -286,5 +316,40 @@ final class ShareViewController: UIViewController {
     } catch {
       return nil
     }
+  }
+
+  /// 检测文件魔数与 Office Open XML（docx/xlsx/pptx）ZIP 内部标识，防止被误判为 .zip。
+  private static func detectFormat(from data: Data) -> (ext: String, mime: String) {
+    let bytes = [UInt8](data.prefix(16))
+    if bytes.count >= 4 {
+      // PDF: %PDF
+      if bytes[0] == 0x25 && bytes[1] == 0x50 && bytes[2] == 0x44 && bytes[3] == 0x46 {
+        return ("pdf", "application/pdf")
+      }
+      // PNG
+      if bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47 {
+        return ("png", "image/png")
+      }
+      // JPEG
+      if bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+        return ("jpg", "image/jpeg")
+      }
+      // ZIP / OOXML (PK\x03\x04)
+      if bytes[0] == 0x50 && bytes[1] == 0x4B && bytes[2] == 0x03 && bytes[3] == 0x04 {
+        let scanLen = min(data.count, 65536)
+        let prefixSlice = data.prefix(scanLen)
+        if prefixSlice.range(of: Data("word/".utf8)) != nil {
+          return ("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        }
+        if prefixSlice.range(of: Data("xl/".utf8)) != nil {
+          return ("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        }
+        if prefixSlice.range(of: Data("ppt/".utf8)) != nil {
+          return ("pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation")
+        }
+        return ("zip", "application/zip")
+      }
+    }
+    return ("bin", "application/octet-stream")
   }
 }

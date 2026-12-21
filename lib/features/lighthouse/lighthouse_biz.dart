@@ -12,8 +12,10 @@ import 'lighthouse_discount_strip.dart';
 import 'lighthouse_service.dart';
 import 'lighthouse_shared_card_data.dart';
 import 'lighthouse_theme.dart';
+import 'lighthouse_view_as.dart';
 import 'lighthouse_visibility_sheet.dart';
 
+part 'lighthouse_biz_backfill.dart';
 part 'lighthouse_biz_growth.dart';
 part 'lighthouse_biz_tier.dart';
 
@@ -388,6 +390,12 @@ class LighthouseBizHost extends StatelessWidget {
             ),
           );
         }
+        if (settings.name == '/backfill') {
+          return CupertinoPageRoute<void>(
+            settings: settings,
+            builder: (_) => LighthouseBizBackfillPage(service: service, proposal: args),
+          );
+        }
         if (settings.name == '/tier') {
           return CupertinoPageRoute<void>(
             settings: settings,
@@ -471,6 +479,7 @@ class _BizHubState extends State<LighthouseBizHubPage> {
   String _created = '';
   String _growthMode = 'today';
   final GlobalKey _boardKey = GlobalKey();
+  final GlobalKey<_BizBackfillCardState> _backfillKey = GlobalKey<_BizBackfillCardState>();
   String _keyword = '';
   bool _searching = false;
   final TextEditingController _searchCtl = TextEditingController();
@@ -583,7 +592,7 @@ class _BizHubState extends State<LighthouseBizHubPage> {
 
   Future<void> _refresh() async {
     widget.service.clearBizCache();
-    await Future.wait([_loadOverview(), _loadList()]);
+    await Future.wait([_loadOverview(), _loadList(), if (_backfillKey.currentState != null) _backfillKey.currentState!.reload()]);
   }
 
   void _switchTab(_BizTab t) {
@@ -615,6 +624,12 @@ class _BizHubState extends State<LighthouseBizHubPage> {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: EdgeInsets.fromLTRB(22, 8, 22, bottom),
           children: [
+            // 2026-12-21 · 提案回填放在业务最上面；没开权限的人整块不出现。
+            _BizBackfillCard(
+              key: _backfillKey,
+              service: widget.service,
+              onOpen: (p) => Navigator.of(context).pushNamed('/backfill', arguments: p),
+            ),
             _buildOverviewCard(context),
             const SizedBox(height: 12),
             if (_map(_overview?['growth']).isNotEmpty) ...[

@@ -55,6 +55,7 @@ String _moduleLabel(String key) => switch (key) {
   'fund_transfer' => '资管资金调动',
   'biz' => '业务平台',
   'biz_backfill' => '提案回填',
+  'biz_backfill_log' => '回填记录',
   'discount' => '折扣返点',
   _ => key,
 };

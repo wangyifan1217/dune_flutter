@@ -805,6 +805,7 @@ class SettingsProvider extends ChangeNotifier {
 
   SettingsProvider._withoutLoad(this._preferences)
     : managedModel = null,
+      managedSearchService = null,
       backupPasswordStore = const BackupSecurePasswordStore(),
       onProviderModelsRetired = null,
       _loaded = Future<void>.value();

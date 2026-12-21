@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/cupertino.dart' show CupertinoPageRoute;
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/theme/dunes_theme.dart';
 import '../auth/auth_session.dart';
@@ -393,7 +395,13 @@ class LighthouseBizHost extends StatelessWidget {
         if (settings.name == '/backfill') {
           return CupertinoPageRoute<void>(
             settings: settings,
-            builder: (_) => LighthouseBizBackfillPage(service: service, proposal: args),
+            builder: (_) => LighthouseBizBackfillPage(service: service, proposal: args, readOnly: args['_readOnly'] == true),
+          );
+        }
+        if (settings.name == '/backfill-log') {
+          return CupertinoPageRoute<void>(
+            settings: settings,
+            builder: (_) => LighthouseBizBackfillLogPage(service: service),
           );
         }
         if (settings.name == '/tier') {
@@ -629,6 +637,7 @@ class _BizHubState extends State<LighthouseBizHubPage> {
               key: _backfillKey,
               service: widget.service,
               onOpen: (p) => Navigator.of(context).pushNamed('/backfill', arguments: p),
+              onOpenLog: () => Navigator.of(context).pushNamed('/backfill-log'),
             ),
             _buildOverviewCard(context),
             const SizedBox(height: 12),

@@ -1196,6 +1196,20 @@ class LighthouseService {
     query: <String, String>{if (platform.isNotEmpty) 'platform': platform},
   );
 
+  /// 子平台已同步回来的产品，按名称给每个待填产品推荐（最多 3 个）：{items: {产品 id: [...]}}。
+  Future<Map<String, dynamic>> fetchBizBackfillCandidates(String proposalCode, String platform) => _backfillSend(
+    'GET',
+    '/lighthouse/biz/backfill/candidates',
+    query: <String, String>{'proposalCode': proposalCode, 'platform': platform},
+  );
+
+  /// 回填记录（近 90 天）：[operator] 为空 = 所有人。
+  Future<Map<String, dynamic>> fetchBizBackfillLog({String operator = '', int page = 1, int size = 30}) => _backfillSend(
+    'GET',
+    '/lighthouse/biz/backfill/log',
+    query: <String, String>{if (operator.isNotEmpty) 'operator': operator, 'page': '$page', 'size': '$size'},
+  );
+
   /// [action] = check / submit / undo / resync。
   Future<Map<String, dynamic>> bizBackfillAction(String action, Map<String, dynamic> body) =>
       _backfillSend('POST', '/lighthouse/biz/backfill/$action', body: body);

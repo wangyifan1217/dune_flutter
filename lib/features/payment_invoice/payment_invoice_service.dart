@@ -98,6 +98,93 @@ class PrefsPaymentInvoiceProgressStore implements PaymentInvoiceProgressStore {
   }
 }
 
+abstract class PaymentInvoiceColumnWidthStore {
+  Future<Map<String, Map<String, double>>> load();
+  Future<void> save(Map<String, Map<String, double>> widthsByKind);
+}
+
+class MemoryPaymentInvoiceColumnWidthStore
+    implements PaymentInvoiceColumnWidthStore {
+  MemoryPaymentInvoiceColumnWidthStore([
+    Map<String, Map<String, double>>? seed,
+  ]) : _map = {
+         for (final entry in (seed ?? const {}).entries)
+           entry.key: Map<String, double>.from(entry.value),
+       };
+
+  Map<String, Map<String, double>> _map;
+
+  @override
+  Future<Map<String, Map<String, double>>> load() async => {
+    for (final entry in _map.entries)
+      entry.key: Map<String, double>.from(entry.value),
+  };
+
+  @override
+  Future<void> save(Map<String, Map<String, double>> widthsByKind) async {
+    _map = {
+      for (final entry in widthsByKind.entries)
+        entry.key: Map<String, double>.from(entry.value),
+    };
+  }
+}
+
+class PrefsPaymentInvoiceColumnWidthStore
+    implements PaymentInvoiceColumnWidthStore {
+  static const prefsKey = 'payment_invoice_column_widths_v1';
+
+  @override
+  Future<Map<String, Map<String, double>>> load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(prefsKey);
+      if (raw == null || raw.isEmpty) return {};
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return {};
+      final out = <String, Map<String, double>>{};
+      for (final kindEntry in decoded.entries) {
+        if (kindEntry.value is! Map) continue;
+        final cols = <String, double>{};
+        for (final colEntry in (kindEntry.value as Map).entries) {
+          final value = colEntry.value;
+          final parsed = value is num
+              ? value.toDouble()
+              : double.tryParse('$value');
+          if (parsed != null && parsed.isFinite && parsed > 0) {
+            cols['${colEntry.key}'] = parsed;
+          }
+        }
+        if (cols.isNotEmpty) out['${kindEntry.key}'] = cols;
+      }
+      return out;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  @override
+  Future<void> save(Map<String, Map<String, double>> widthsByKind) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final clean = <String, Map<String, double>>{};
+      for (final kindEntry in widthsByKind.entries) {
+        final cols = <String, double>{};
+        for (final colEntry in kindEntry.value.entries) {
+          if (colEntry.value.isFinite && colEntry.value > 0) {
+            cols[colEntry.key] = colEntry.value;
+          }
+        }
+        if (cols.isNotEmpty) clean[kindEntry.key] = cols;
+      }
+      if (clean.isEmpty) {
+        await prefs.remove(prefsKey);
+      } else {
+        await prefs.setString(prefsKey, jsonEncode(clean));
+      }
+    } catch (_) {}
+  }
+}
+
 class PaymentInvoiceService {
   PaymentInvoiceService({
     required this.session,

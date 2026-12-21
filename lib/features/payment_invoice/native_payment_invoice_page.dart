@@ -27,12 +27,14 @@ class NativePaymentInvoicePage extends StatefulWidget {
     super.key,
     required this.session,
     this.service,
+    this.columnWidthStore,
     this.staticPreview = kPaymentInvoiceStaticPreview,
     this.onChromeChanged,
   });
 
   final AuthSession session;
   final PaymentInvoiceService? service;
+  final PaymentInvoiceColumnWidthStore? columnWidthStore;
   final bool staticPreview;
   final ValueChanged<TaskShellChrome>? onChromeChanged;
 
@@ -43,6 +45,7 @@ class NativePaymentInvoicePage extends StatefulWidget {
 
 class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
   late final PaymentInvoiceService _service;
+  late final PaymentInvoiceColumnWidthStore _columnWidthStore;
   final _keywordCtrl = TextEditingController();
   final _idCtrl = TextEditingController();
   final _titleCtrl = TextEditingController();
@@ -54,6 +57,14 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
   Timer? _debounce;
   int _tab = 0;
   bool _filtersExpanded = false;
+  Map<String, Map<String, double>> _savedColWidths = {};
+  final Set<String> _dirtyColWidthKeys = {};
+  Future<void> _widthWrites = Future<void>.value();
+  String? _resizingColKey;
+  String? _hoveredResizeColKey;
+  double _resizeStartWidth = 0;
+  double _resizeDragAccum = 0;
+  double _lastLedgerViewportWidth = 0;
 
   bool _loading = true;
   String? _error;
@@ -113,11 +124,200 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
   void initState() {
     super.initState();
     _service = widget.service ?? PaymentInvoiceService(session: widget.session);
+    _columnWidthStore =
+        widget.columnWidthStore ?? PrefsPaymentInvoiceColumnWidthStore();
     _keywordCtrl.addListener(_scheduleLoad);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       widget.onChromeChanged?.call(const TaskShellChrome(lockPageSwipe: true));
     });
-    if (_canAccess) unawaited(_load());
+    if (_canAccess) {
+      unawaited(_restoreColumnWidths());
+      unawaited(_load());
+    }
+  }
+
+  String get _kindStorageKey =>
+      _kind == PaymentInvoiceKind.payment ? 'payment' : 'invoice';
+
+  Future<void> _restoreColumnWidths() async {
+    final loaded = await _columnWidthStore.load();
+    if (!mounted || loaded.isEmpty) return;
+    setState(() {
+      final merged = <String, Map<String, double>>{};
+      for (final entry in loaded.entries) {
+        final cols = <String, double>{};
+        for (final colEntry in entry.value.entries) {
+          if (!_dirtyColWidthKeys.contains('${entry.key}:${colEntry.key}')) {
+            cols[colEntry.key] = colEntry.value;
+          }
+        }
+        if (cols.isNotEmpty) merged[entry.key] = cols;
+      }
+      for (final kindEntry in _savedColWidths.entries) {
+        final target = merged.putIfAbsent(kindEntry.key, () => {});
+        for (final colEntry in kindEntry.value.entries) {
+          target[colEntry.key] = colEntry.value;
+        }
+      }
+      _savedColWidths = merged;
+    });
+  }
+
+  void _persistColumnWidths() {
+    final snapshot = <String, Map<String, double>>{
+      for (final entry in _savedColWidths.entries)
+        if (entry.value.isNotEmpty)
+          entry.key: Map<String, double>.from(entry.value),
+    };
+    _widthWrites = _widthWrites.then((_) async {
+      await _columnWidthStore.save(snapshot);
+    });
+  }
+
+  void _setColWidth(String key, double width, {bool persist = false}) {
+    final col = _dataCols.where((c) => c.key == key).firstOrNull;
+    if (col == null || !width.isFinite) return;
+    final clamped = width.clamp(col.minWidth, col.maxWidth).toDouble();
+    final kindKey = _kindStorageKey;
+    _dirtyColWidthKeys.add('$kindKey:$key');
+    setState(() {
+      final next = Map<String, double>.from(_savedColWidths[kindKey] ?? const {});
+      next[key] = clamped;
+      _savedColWidths = {..._savedColWidths, kindKey: next};
+    });
+    if (persist) _persistColumnWidths();
+  }
+
+  bool get _hasCustomColWidths {
+    final map = _savedColWidths[_kindStorageKey];
+    return map != null && map.isNotEmpty;
+  }
+
+  void _resetColumnWidths() {
+    final kindKey = _kindStorageKey;
+    if (!_hasCustomColWidths) return;
+    for (final col in _dataCols) {
+      _dirtyColWidthKeys.add('$kindKey:${col.key}');
+    }
+    setState(() {
+      final next = Map<String, Map<String, double>>.from(_savedColWidths);
+      next.remove(kindKey);
+      _savedColWidths = next;
+    });
+    _persistColumnWidths();
+  }
+
+  List<double> _resolveColWidths(double availableWidth) {
+    final cols = _dataCols;
+    final overrides = _savedColWidths[_kindStorageKey] ?? const {};
+    final widths = List<double>.generate(cols.length, (i) {
+      final col = cols[i];
+      final saved = overrides[col.key];
+      if (saved != null && saved.isFinite) {
+        return saved.clamp(col.minWidth, col.maxWidth).toDouble();
+      }
+      return col.defaultWidth;
+    });
+    final usedWidth =
+        widths.fold<double>(0, (sum, w) => sum + w) + _actionWidth;
+    final slack = availableWidth - usedWidth;
+    if (slack > 0) {
+      final flexIndexes = <int>[
+        for (var i = 0; i < cols.length; i++)
+          if (cols[i].flex != null && !overrides.containsKey(cols[i].key)) i,
+      ];
+      final totalFlex = flexIndexes.fold<int>(
+        0,
+        (sum, idx) => sum + (cols[idx].flex ?? 0),
+      );
+      if (totalFlex > 0) {
+        for (final idx in flexIndexes) {
+          widths[idx] += slack * (cols[idx].flex! / totalFlex);
+        }
+      }
+    }
+    return widths;
+  }
+
+  double _measureTextWidth(String text, TextStyle style) {
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    final width = painter.width;
+    painter.dispose();
+    return width;
+  }
+
+  double _computeAutoFitWidth(_LedgerCol col, int colIndex) {
+    const horizontalPadding = 26.0;
+    final headerStyle = DunesTypography.sans(
+      fontSize: 12,
+      fontWeight: FontWeight.w600,
+      color: DunesColors.resolve(context, DunesColors.text2),
+      context: context,
+    );
+    var maxContent = _measureTextWidth(col.title, headerStyle) + 8;
+    for (final row in _pagedRows) {
+      final value = _rowCellTexts(row)[colIndex];
+      final isPill =
+          col.key == 'status' ||
+          col.key == 'payAccountType' ||
+          col.key == 'returnedInvoice' ||
+          col.key == 'issueStatus';
+      final isMoney =
+          col.key == 'appliedAmount' ||
+          col.key == 'issuedAmount' ||
+          col.key == 'unissuedAmount';
+      final style = isPill
+          ? const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)
+          : col.key == 'id'
+          ? const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)
+          : col.key == 'issuedAmount'
+          ? const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              fontFeatures: [FontFeature.tabularFigures()],
+            )
+          : TextStyle(
+              fontSize: 13,
+              height: 1.45,
+              fontWeight: isMoney ? FontWeight.w700 : FontWeight.w400,
+              fontFeatures: isMoney ? const [FontFeature.tabularFigures()] : null,
+            );
+      var measured = _measureTextWidth(value, style);
+      if (isPill) measured += 18;
+      if (measured > maxContent) maxContent = measured;
+    }
+    return (maxContent + horizontalPadding)
+        .ceilToDouble()
+        .clamp(col.minWidth, col.maxWidth)
+        .toDouble();
+  }
+
+  void _autoFitColumn(String key) {
+    final cols = _dataCols;
+    final idx = cols.indexWhere((c) => c.key == key);
+    if (idx < 0) return;
+    _setColWidth(key, _computeAutoFitWidth(cols[idx], idx), persist: true);
+  }
+
+  void _autoFitAllColumns() {
+    final cols = _dataCols;
+    if (cols.isEmpty) return;
+    final kindKey = _kindStorageKey;
+    final next = <String, double>{};
+    for (var i = 0; i < cols.length; i++) {
+      final col = cols[i];
+      next[col.key] = _computeAutoFitWidth(col, i);
+      _dirtyColWidthKeys.add('$kindKey:${col.key}');
+    }
+    setState(() {
+      _savedColWidths = {..._savedColWidths, kindKey: next};
+    });
+    _persistColumnWidths();
   }
 
   @override
@@ -689,6 +889,38 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
                   ),
                   child: const Text('重置全部筛选', style: TextStyle(fontSize: 12)),
                 ),
+              if (_rows.isNotEmpty && MediaQuery.sizeOf(context).width >= 760) ...[
+                TextButton.icon(
+                  onPressed: _autoFitAllColumns,
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    foregroundColor: DunesColors.resolve(
+                      context,
+                      DunesColors.text2,
+                    ),
+                  ),
+                  icon: const Icon(Icons.fit_screen_outlined, size: 14),
+                  label: const Text('自动适应列宽', style: TextStyle(fontSize: 12)),
+                ),
+                if (_hasCustomColWidths)
+                  TextButton(
+                    onPressed: _resetColumnWidths,
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      foregroundColor: DunesColors.resolve(
+                        context,
+                        DunesColors.text3,
+                      ),
+                    ),
+                    child: const Text('恢复默认列宽', style: TextStyle(fontSize: 12)),
+                  ),
+              ],
             ],
           ),
         ),
@@ -1141,43 +1373,125 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
     );
   }
 
-  static const _actionWidth = 120.0;
+  static const _actionWidth = 136.0;
 
   List<_LedgerCol> get _dataCols {
     if (_kind == PaymentInvoiceKind.payment) {
       return const [
-        _LedgerCol('审批编号', width: 125),
-        _LedgerCol('发起日期', width: 100),
-        _LedgerCol('审批名称', flex: 14, maxLines: 2),
-        _LedgerCol('发起人', width: 64),
-        _LedgerCol('费用用途', flex: 26, maxLines: 2),
-        _LedgerCol('收款账户', flex: 18, maxLines: 2),
-        _LedgerCol('申请金额', width: 100),
-        _LedgerCol('账户类型', width: 86),
-        _LedgerCol('审批状态', width: 80),
-        _LedgerCol('回票附件', width: 84),
+        _LedgerCol('id', '审批编号', defaultWidth: 168, minWidth: 96, maxWidth: 280),
+        _LedgerCol('date', '发起日期', defaultWidth: 118, minWidth: 96, maxWidth: 200),
+        _LedgerCol(
+          'title',
+          '审批名称',
+          defaultWidth: 160,
+          minWidth: 100,
+          maxWidth: 420,
+          flex: 14,
+          maxLines: 2,
+        ),
+        _LedgerCol('initiator', '发起人', defaultWidth: 84, minWidth: 68, maxWidth: 200),
+        _LedgerCol(
+          'purpose',
+          '费用用途',
+          defaultWidth: 240,
+          minWidth: 120,
+          maxWidth: 520,
+          flex: 26,
+          maxLines: 2,
+        ),
+        _LedgerCol(
+          'account',
+          '收款账户',
+          defaultWidth: 190,
+          minWidth: 120,
+          maxWidth: 480,
+          flex: 18,
+          maxLines: 2,
+        ),
+        _LedgerCol(
+          'appliedAmount',
+          '申请金额',
+          defaultWidth: 128,
+          minWidth: 96,
+          maxWidth: 260,
+        ),
+        _LedgerCol(
+          'payAccountType',
+          '账户类型',
+          defaultWidth: 96,
+          minWidth: 76,
+          maxWidth: 180,
+        ),
+        _LedgerCol('status', '审批状态', defaultWidth: 96, minWidth: 76, maxWidth: 180),
+        _LedgerCol(
+          'returnedInvoice',
+          '回票附件',
+          defaultWidth: 112,
+          minWidth: 84,
+          maxWidth: 220,
+        ),
       ];
     }
     return const [
-      _LedgerCol('发起日期', width: 100),
-      _LedgerCol('审批名称', flex: 12, maxLines: 2),
-      _LedgerCol('发起人', width: 64),
-      _LedgerCol('申请事由', flex: 18, maxLines: 2),
-      _LedgerCol('客户/推广商', flex: 10, maxLines: 2),
-      _LedgerCol('审批状态', width: 80),
-      _LedgerCol('申请金额', width: 88),
-      _LedgerCol('已开金额', width: 88),
-      _LedgerCol('未开金额', width: 88),
-      _LedgerCol('开票状态', width: 72),
+      _LedgerCol('date', '发起日期', defaultWidth: 118, minWidth: 96, maxWidth: 200),
+      _LedgerCol(
+        'title',
+        '审批名称',
+        defaultWidth: 150,
+        minWidth: 100,
+        maxWidth: 420,
+        flex: 12,
+        maxLines: 2,
+      ),
+      _LedgerCol('initiator', '发起人', defaultWidth: 84, minWidth: 68, maxWidth: 200),
+      _LedgerCol(
+        'purpose',
+        '申请事由',
+        defaultWidth: 210,
+        minWidth: 120,
+        maxWidth: 520,
+        flex: 18,
+        maxLines: 2,
+      ),
+      _LedgerCol(
+        'counterparty',
+        '客户/推广商',
+        defaultWidth: 148,
+        minWidth: 100,
+        maxWidth: 420,
+        flex: 10,
+        maxLines: 2,
+      ),
+      _LedgerCol('status', '审批状态', defaultWidth: 96, minWidth: 76, maxWidth: 180),
+      _LedgerCol(
+        'appliedAmount',
+        '申请金额',
+        defaultWidth: 128,
+        minWidth: 96,
+        maxWidth: 260,
+      ),
+      _LedgerCol(
+        'issuedAmount',
+        '已开金额',
+        defaultWidth: 128,
+        minWidth: 96,
+        maxWidth: 260,
+      ),
+      _LedgerCol(
+        'unissuedAmount',
+        '未开金额',
+        defaultWidth: 128,
+        minWidth: 96,
+        maxWidth: 260,
+      ),
+      _LedgerCol(
+        'issueStatus',
+        '开票状态',
+        defaultWidth: 96,
+        minWidth: 76,
+        maxWidth: 180,
+      ),
     ];
-  }
-
-  double get _minTableWidth {
-    var width = _actionWidth;
-    for (final col in _dataCols) {
-      width += col.width ?? 96;
-    }
-    return width;
   }
 
   Widget _buildBody() {
@@ -1273,7 +1587,10 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
         if (constraints.maxWidth < 760) {
           return _buildMobileCards();
         }
-        final tableWidth = math.max(constraints.maxWidth, _minTableWidth);
+        _lastLedgerViewportWidth = constraints.maxWidth;
+        final colWidths = _resolveColWidths(constraints.maxWidth);
+        final tableWidth =
+            colWidths.fold<double>(0, (sum, w) => sum + w) + _actionWidth;
         return ScrollConfiguration(
           behavior: ScrollConfiguration.of(context).copyWith(
             dragDevices: {
@@ -1315,11 +1632,13 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
                   child: Column(
                     children: [
                       _ledgerLine(
+                        colWidths: colWidths,
                         color: DunesColors.resolve(
                           context,
                           const Color(0xFFFAFAFA),
                         ),
                         minHeight: 40,
+                        isHeader: true,
                         cells: [
                           for (final col in _dataCols)
                             Text(
@@ -1358,8 +1677,11 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
                             controller: _vScroll,
                             primary: false,
                             itemCount: _pagedRows.length,
-                            itemBuilder: (context, idx) =>
-                                _dataRow(_pagedRows[idx], zebra: idx.isOdd),
+                            itemBuilder: (context, idx) => _dataRow(
+                              _pagedRows[idx],
+                              colWidths: colWidths,
+                              zebra: idx.isOdd,
+                            ),
                           ),
                         ),
                       ),
@@ -1573,10 +1895,12 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
   }
 
   Widget _ledgerLine({
+    required List<double> colWidths,
     required List<Widget> cells,
     required Widget action,
     Color? color,
     double minHeight = 52,
+    bool isHeader = false,
   }) {
     return Container(
       constraints: BoxConstraints(minHeight: minHeight),
@@ -1601,7 +1925,9 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             for (var i = 0; i < _dataCols.length; i++)
-              _cellBox(_dataCols[i], cells[i]),
+              isHeader
+                  ? _headerCellBox(_dataCols[i], colWidths[i], cells[i])
+                  : _cellBox(colWidths[i], cells[i]),
             SizedBox(
               width: _actionWidth,
               child: Padding(
@@ -1615,45 +1941,133 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
     );
   }
 
-  Widget _cellBox(_LedgerCol col, Widget child) {
-    final padded = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      child: Align(alignment: Alignment.topLeft, child: child),
+  Widget _headerCellBox(_LedgerCol col, double width, Widget child) {
+    final active =
+        _resizingColKey == col.key || _hoveredResizeColKey == col.key;
+    final dividerColor = active
+        ? _themePurple
+        : DunesColors.resolve(context, _line, role: DunesColorRole.border);
+    return SizedBox(
+      width: width,
+      child: Stack(
+        fit: StackFit.passthrough,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Align(alignment: Alignment.centerLeft, child: child),
+          ),
+          Positioned(
+            top: 0,
+            bottom: 0,
+            right: 0,
+            width: 10,
+            child: Tooltip(
+              message: '拖动调整列宽 · 双击自适应',
+              child: MouseRegion(
+                cursor: SystemMouseCursors.resizeColumn,
+                onEnter: (_) {
+                  if (_hoveredResizeColKey != col.key) {
+                    setState(() => _hoveredResizeColKey = col.key);
+                  }
+                },
+                onExit: (_) {
+                  if (_hoveredResizeColKey == col.key &&
+                      _resizingColKey != col.key) {
+                    setState(() => _hoveredResizeColKey = null);
+                  }
+                },
+                child: GestureDetector(
+                  key: ValueKey('payment_invoice_resize_${col.key}'),
+                  behavior: HitTestBehavior.translucent,
+                  dragStartBehavior: DragStartBehavior.down,
+                  onDoubleTap: () => _autoFitColumn(col.key),
+                  onHorizontalDragStart: (_) {
+                    final resolved = _lastLedgerViewportWidth > 0
+                        ? _resolveColWidths(_lastLedgerViewportWidth)
+                        : null;
+                    final idx = _dataCols.indexWhere((c) => c.key == col.key);
+                    _resizeStartWidth =
+                        (resolved != null && idx >= 0 ? resolved[idx] : width);
+                    _resizeDragAccum = 0;
+                    setState(() => _resizingColKey = col.key);
+                  },
+                  onHorizontalDragUpdate: (details) {
+                    _resizeDragAccum += details.delta.dx;
+                    _setColWidth(
+                      col.key,
+                      _resizeStartWidth + _resizeDragAccum,
+                    );
+                  },
+                  onHorizontalDragEnd: (_) {
+                    setState(() => _resizingColKey = null);
+                    _persistColumnWidths();
+                  },
+                  onHorizontalDragCancel: () {
+                    setState(() => _resizingColKey = null);
+                    _persistColumnWidths();
+                  },
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: Container(
+                      width: active ? 2 : 1,
+                      margin: EdgeInsets.symmetric(vertical: active ? 4 : 9),
+                      color: dividerColor,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
-    if (col.flex != null) {
-      return Expanded(flex: col.flex!, child: padded);
-    }
-    return SizedBox(width: col.width, child: padded);
   }
 
-  Widget _dataRow(PaymentInvoiceRow row, {bool zebra = false}) {
-    final values = _kind == PaymentInvoiceKind.payment
-        ? [
-            row.displayId,
-            _dateLabel(row.createdAt),
-            row.title,
-            row.createdByName.isEmpty ? '—' : row.createdByName,
-            row.purpose.isEmpty ? '—' : row.purpose.replaceAll('\n', ' '),
-            row.payeeAccount.isEmpty
-                ? '—'
-                : row.payeeAccount.replaceAll('\n', ' '),
-            formatPaymentInvoiceMoney(row.appliedAmount),
-            row.payAccountType.isEmpty ? '未标明' : row.payAccountType,
-            paymentInvoiceStatusLabel(row.status),
-            _returnedInvoiceLabel(row),
-          ]
-        : [
-            _dateLabel(row.createdAt),
-            row.title,
-            row.createdByName.isEmpty ? '—' : row.createdByName,
-            row.purpose.isEmpty ? '—' : row.purpose.replaceAll('\n', ' '),
-            row.counterparty.isEmpty ? '—' : row.counterparty,
-            paymentInvoiceStatusLabel(row.status),
-            formatPaymentInvoiceMoney(row.appliedAmount),
-            formatPaymentInvoiceMoney(row.issuedAmount),
-            formatPaymentInvoiceMoney(row.unissuedAmount),
-            invoiceIssueStatusLabel(row.issueStatus),
-          ];
+  Widget _cellBox(double width, Widget child) {
+    return SizedBox(
+      width: width,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Align(alignment: Alignment.topLeft, child: child),
+      ),
+    );
+  }
+
+  List<String> _rowCellTexts(PaymentInvoiceRow row) {
+    if (_kind == PaymentInvoiceKind.payment) {
+      return [
+        row.displayId,
+        _dateLabel(row.createdAt),
+        row.title,
+        row.createdByName.isEmpty ? '—' : row.createdByName,
+        row.purpose.isEmpty ? '—' : row.purpose.replaceAll('\n', ' '),
+        row.payeeAccount.isEmpty ? '—' : row.payeeAccount.replaceAll('\n', ' '),
+        formatPaymentInvoiceMoney(row.appliedAmount),
+        row.payAccountType.isEmpty ? '未标明' : row.payAccountType,
+        paymentInvoiceStatusLabel(row.status),
+        _returnedInvoiceLabel(row),
+      ];
+    }
+    return [
+      _dateLabel(row.createdAt),
+      row.title,
+      row.createdByName.isEmpty ? '—' : row.createdByName,
+      row.purpose.isEmpty ? '—' : row.purpose.replaceAll('\n', ' '),
+      row.counterparty.isEmpty ? '—' : row.counterparty,
+      paymentInvoiceStatusLabel(row.status),
+      formatPaymentInvoiceMoney(row.appliedAmount),
+      formatPaymentInvoiceMoney(row.issuedAmount),
+      formatPaymentInvoiceMoney(row.unissuedAmount),
+      invoiceIssueStatusLabel(row.issueStatus),
+    ];
+  }
+
+  Widget _dataRow(
+    PaymentInvoiceRow row, {
+    required List<double> colWidths,
+    bool zebra = false,
+  }) {
+    final values = _rowCellTexts(row);
 
     Widget cellWidget(int i) {
       final colTitle = _dataCols[i].title;
@@ -1745,6 +2159,7 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
         hoverColor: _themePurple.withValues(alpha: 0.04),
         onTap: () => unawaited(_openDetail(row)),
         child: _ledgerLine(
+          colWidths: colWidths,
           cells: [for (var i = 0; i < _dataCols.length; i++) cellWidget(i)],
           action: Wrap(
             spacing: 0,
@@ -1912,9 +2327,21 @@ class _NativePaymentInvoicePageState extends State<NativePaymentInvoicePage> {
 }
 
 class _LedgerCol {
-  const _LedgerCol(this.title, {this.width, this.flex, this.maxLines = 1});
+  const _LedgerCol(
+    this.key,
+    this.title, {
+    required this.defaultWidth,
+    this.minWidth = 68,
+    this.maxWidth = 520,
+    this.flex,
+    this.maxLines = 1,
+  });
+
+  final String key;
   final String title;
-  final double? width;
+  final double defaultWidth;
+  final double minWidth;
+  final double maxWidth;
   final int? flex;
   final int maxLines;
 }

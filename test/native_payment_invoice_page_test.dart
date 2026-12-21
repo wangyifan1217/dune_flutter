@@ -176,4 +176,145 @@ void main() {
     expect(find.text('2 / 2'), findsOneWidget);
     expect(find.text('年会场地布置及物料'), findsOneWidget);
   });
+
+  testWidgets('supports dragging, auto-fitting, resetting, and persisting column widths', (
+    tester,
+  ) async {
+    final widthStore = MemoryPaymentInvoiceColumnWidthStore();
+    final service = PaymentInvoiceService(
+      session: allowed,
+      progressStore: MemoryPaymentInvoiceProgressStore(),
+      client: MockClient((request) async {
+        if (request.url.path.endsWith('/payment-invoices')) {
+          final kind = request.url.queryParameters['kind'];
+          final items = kind == 'invoice'
+              ? [
+                  {
+                    'businessId': 31,
+                    'businessType': 'INVOICE',
+                    'title': '发票申请',
+                    'tagLabel': '发票审批',
+                    'status': 'APPROVED',
+                    'createdByName': '赵六',
+                    'createdAt': '2026-09-04T02:00:00Z',
+                    'formData': {
+                      'appliedAmount': 1234567.89,
+                      'issuedAmount': 500000,
+                      'customerName': '平安科技',
+                      'expensePurpose': '年度信息服务费结算',
+                    },
+                  },
+                ]
+              : [
+                  {
+                    'businessId': 32,
+                    'businessType': 'FINANCE_ADMIN_PROCUREMENT',
+                    'templateKey': 'finance-admin-procurement',
+                    'title': '行政采购审批',
+                    'tagLabel': '付款审批',
+                    'status': 'APPROVED',
+                    'createdByName': '叶子扬',
+                    'createdAt': '2026-09-03T02:00:00Z',
+                    'formData': {
+                      'appliedAmount': 1234567.89,
+                      'expensePurpose': '服务器托管与网络专线年费',
+                      'payeeAccount': '招商银行 571900112233',
+                      'payAccountType': '对公',
+                    },
+                  },
+                ];
+          return http.Response.bytes(
+            utf8.encode(
+              jsonEncode({
+                'data': {
+                  'items': items,
+                  'total': items.length,
+                  'page': 1,
+                  'pageSize': 10,
+                },
+              }),
+            ),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('not found', 404);
+      }),
+    );
+
+    Widget buildPage() => MaterialApp(
+      home: Scaffold(
+        body: NativePaymentInvoicePage(
+          session: allowed,
+          service: service,
+          columnWidthStore: widthStore,
+          staticPreview: false,
+        ),
+      ),
+    );
+
+    double headerCellWidth(String key) {
+      final handle = find.byKey(ValueKey('payment_invoice_resize_$key'));
+      final sizedBox = find.ancestor(
+        of: handle,
+        matching: find.byType(SizedBox),
+      );
+      for (final elem in sizedBox.evaluate()) {
+        final widget = elem.widget as SizedBox;
+        if (widget.width != null && widget.width! > 20) {
+          return widget.width!;
+        }
+      }
+      fail('Could not find header SizedBox width for $key');
+    }
+
+    await pumpWide(tester, buildPage());
+    await tester.pumpAndSettle();
+
+    expect(headerCellWidth('date'), 118);
+    expect(headerCellWidth('appliedAmount'), 128);
+    expect(find.text('自动适应列宽'), findsOneWidget);
+    expect(find.text('恢复默认列宽'), findsNothing);
+
+    await tester.drag(
+      find.byKey(const ValueKey('payment_invoice_resize_date')),
+      const Offset(40, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(headerCellWidth('date'), 158);
+    expect(find.text('恢复默认列宽'), findsOneWidget);
+
+    final persisted = await widthStore.load();
+    expect(persisted['payment']?['date'], 158);
+
+    // Rebuild page to simulate refresh and ensure width restores from store.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    await pumpWide(tester, buildPage());
+    await tester.pumpAndSettle();
+    expect(headerCellWidth('date'), 158);
+
+    // Switching to invoice tab keeps its own independent defaults.
+    await tester.tap(find.text('发票审批'));
+    await tester.pumpAndSettle();
+    expect(headerCellWidth('date'), 118);
+    expect(headerCellWidth('appliedAmount'), 128);
+    expect(headerCellWidth('issuedAmount'), 128);
+    expect(headerCellWidth('unissuedAmount'), 128);
+
+    // Auto-fit all columns on invoice tab persists widths independently.
+    await tester.tap(find.text('自动适应列宽'));
+    await tester.pumpAndSettle();
+    final afterAutoFit = await widthStore.load();
+    expect(afterAutoFit['invoice']?['appliedAmount'], isNotNull);
+    expect(afterAutoFit['payment']?['date'], 158);
+
+    // Resetting invoice tab leaves payment tab's saved width untouched.
+    await tester.tap(find.text('恢复默认列宽'));
+    await tester.pumpAndSettle();
+    expect(headerCellWidth('appliedAmount'), 128);
+    final afterReset = await widthStore.load();
+    expect(afterReset['invoice'], isNull);
+    expect(afterReset['payment']?['date'], 158);
+  });
 }

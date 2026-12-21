@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:dunes_app/features/auth/auth_session.dart';
 import 'package:dunes_app/features/payment_invoice/payment_invoice_catalog.dart';
@@ -307,5 +308,22 @@ void main() {
     );
     final local = await store.load();
     expect(local['INVOICE:8']?.issuedAmount, 300);
+  });
+
+  test('persists and sanitizes column widths per tab in prefs store', () async {
+    SharedPreferences.setMockInitialValues({});
+    final store = PrefsPaymentInvoiceColumnWidthStore();
+    expect(await store.load(), isEmpty);
+
+    await store.save({
+      'payment': {'appliedAmount': 168.5, 'date': 132},
+      'invoice': {'issuedAmount': 156, 'bad': double.nan, 'zero': 0},
+    });
+    final loaded = await store.load();
+    expect(loaded['payment'], {'appliedAmount': 168.5, 'date': 132.0});
+    expect(loaded['invoice'], {'issuedAmount': 156.0});
+
+    await store.save({});
+    expect(await store.load(), isEmpty);
   });
 }

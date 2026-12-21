@@ -118,6 +118,13 @@ jobs:
           cp "$PP_PATH" ~/Library/MobileDevice/Provisioning\ Profiles/"$PP_UUID.mobileprovision"
           echo "Installed provisioning profile: Nova-Dunes-AdHoc ($PP_UUID)"
 
+          # 若旧版 AdHoc Profile 未包含 App Groups 权限，构建时自动移除 entitlements 中的该项，避免 AdHoc 签名失败。
+          if ! security cms -D -i "$PP_PATH" | grep -q "com.apple.security.application-groups"; then
+            echo "::warning::AdHoc profile does not include App Groups; stripping com.apple.security.application-groups for AdHoc build."
+            plutil -remove com.apple.security.application-groups ios/Runner/Runner.entitlements || true
+            plutil -remove com.apple.security.application-groups ios/Runner/RunnerRelease.entitlements || true
+          fi
+
       - name: Configure manual code signing
         env:
           IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}

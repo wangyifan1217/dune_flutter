@@ -285,15 +285,25 @@ final class ShareBridge {
       if bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
         return ("jpg", "image/jpeg")
       }
+      if bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x38 {
+        return ("gif", "image/gif")
+      }
+      if bytes.count >= 12 &&
+         bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46 &&
+         bytes[8] == 0x57 && bytes[9] == 0x45 && bytes[10] == 0x42 && bytes[11] == 0x50
+      {
+        return ("webp", "image/webp")
+      }
       if bytes[0] == 0x50 && bytes[1] == 0x4B && bytes[2] == 0x03 && bytes[3] == 0x04 {
-        let prefixSlice = data.prefix(min(data.count, 65536))
-        if prefixSlice.range(of: Data("word/".utf8)) != nil {
+        let head = data.prefix(min(data.count, 65536))
+        let tail = data.suffix(min(data.count, 65536))
+        if head.range(of: Data("word/".utf8)) != nil || tail.range(of: Data("word/".utf8)) != nil {
           return ("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
         }
-        if prefixSlice.range(of: Data("xl/".utf8)) != nil {
+        if head.range(of: Data("xl/".utf8)) != nil || tail.range(of: Data("xl/".utf8)) != nil {
           return ("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         }
-        if prefixSlice.range(of: Data("ppt/".utf8)) != nil {
+        if head.range(of: Data("ppt/".utf8)) != nil || tail.range(of: Data("ppt/".utf8)) != nil {
           return ("pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation")
         }
         return ("zip", "application/zip")

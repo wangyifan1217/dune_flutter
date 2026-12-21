@@ -12,7 +12,30 @@ typedef AssistantToolHistory = ({
   String? reasoning,
 });
 
-AssistantToolHistory buildAssistantToolHistory(List<MessagePart> parts) {
+/// Default character budget for replaying completed historical MCP/tool results
+/// in subsequent turns. Keeps full small results intact while preventing giant
+/// multi-kilobyte JSON blobs from slowing down every follow-up turn.
+const int kHistoricalToolResultMaxChars = 1500;
+
+/// Compacts oversized historical tool outputs using head+tail preservation.
+/// Active in-progress tool rounds should NOT call this; only completed prior
+/// turns whose conclusions are already summarized in the assistant reply.
+String compactHistoricalToolResult(
+  String raw, {
+  int maxChars = kHistoricalToolResultMaxChars,
+}) {
+  if (maxChars <= 0 || raw.length <= maxChars) return raw;
+  final headLen = (maxChars * 2) ~/ 3;
+  final tailLen = maxChars - headLen;
+  final omitted = raw.length - headLen - tailLen;
+  return '${raw.substring(0, headLen)}\n…[历史工具原始输出已压缩，省略 $omitted 字符；关键结论见助手回复，如需原表细节可重新调用该工具]…\n${raw.substring(raw.length - tailLen)}';
+}
+
+AssistantToolHistory buildAssistantToolHistory(
+  List<MessagePart> parts, {
+  int? maxHistoricalToolResultChars,
+  bool omitReasoning = false,
+}) {
   final messages = <Map<String, dynamic>>[];
   var text = StringBuffer();
   var reasoning = StringBuffer();
@@ -26,8 +49,8 @@ AssistantToolHistory buildAssistantToolHistory(List<MessagePart> parts) {
       messages.add({
         'role': 'assistant',
         'content': text.toString(),
-        'reasoning_content': reasoning.toString(),
-        if (details != null) 'reasoning_details': details,
+        if (!omitReasoning) 'reasoning_content': reasoning.toString(),
+        if (!omitReasoning && details != null) 'reasoning_details': details,
         'tool_calls': [
           for (final tool in tools)
             {
@@ -49,11 +72,21 @@ AssistantToolHistory buildAssistantToolHistory(List<MessagePart> parts) {
         ],
       });
       for (final tool in tools) {
+        final normalized = toolResultContentForModel(
+          tool['content'].toString(),
+        );
+        final content =
+            maxHistoricalToolResultChars != null && normalized is String
+                ? compactHistoricalToolResult(
+                    normalized,
+                    maxChars: maxHistoricalToolResultChars,
+                  )
+                : normalized;
         messages.add({
           'role': 'tool',
           'tool_call_id': tool['id'],
           'name': tool['name'],
-          'content': toolResultContentForModel(tool['content'].toString()),
+          'content': content,
           if (tool['metadata'] != null) 'metadata': tool['metadata'],
         });
       }

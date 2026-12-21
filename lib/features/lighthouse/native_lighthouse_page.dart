@@ -15622,8 +15622,12 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
   bool _pnlUnavailable = false;
 
   /// 2026-12-15 · 资管损益卡默认收起：只留抬头（标题 · 张数 · 总数），点抬头展开。
-  ///   大数卡「损益 ±x万 ›」跳过来时自动展开。
-  bool _pnlCardOpen = false;
+  /// 2026-12-21 · 与经营概览一致彻底默认收起：仅在当前页（标签/周期/日期/二级页）展开，
+  ///   切换任何一项即自动收回；大数卡「损益 ±x万 ›」跳过来时在当前页自动展开。
+  String? _pnlCardOpenKey;
+
+  bool get _pnlCardOpen =>
+      _pnlCardOpenKey != null && _pnlCardOpenKey == _railKey;
 
   bool get _pnlPeriod => true;
 
@@ -17107,7 +17111,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       return;
     }
     // 卡默认收起：跳过来时先展开，下一帧再滚（展开后高度变了）。
-    if (!_pnlCardOpen) setState(() => _pnlCardOpen = true);
+    if (!_pnlCardOpen) setState(() => _pnlCardOpenKey = _railKey);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final c = _pnlPanelKey.currentContext;
       if (c == null || !mounted) return;
@@ -17466,7 +17470,9 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
           LighthouseFeedback.instance.play(
             _pnlCardOpen ? LighthouseFeedbackKind.collapse : LighthouseFeedbackKind.expand,
           );
-          setState(() => _pnlCardOpen = !_pnlCardOpen);
+          setState(
+            () => _pnlCardOpenKey = _pnlCardOpen ? null : _railKey,
+          );
         },
         child: header,
       ),

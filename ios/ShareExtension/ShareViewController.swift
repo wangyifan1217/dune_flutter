@@ -121,6 +121,24 @@ final class ShareViewController: UIViewController {
               appendFile(entry)
             }
           }
+        } else if provider.hasItemConformingToTypeIdentifier(UTType.gif.identifier) {
+          group.enter()
+          provider.loadDataRepresentation(forTypeIdentifier: UTType.gif.identifier) { rawData, _ in
+            defer { group.leave() }
+            guard let rawData = rawData, !rawData.isEmpty else { return }
+            let idx = nextIndex()
+            let base = suggested.isEmpty ? "image_\(idx)" : (suggested as NSString).deletingPathExtension
+            let name = "\(base.isEmpty ? "image_\(idx)" : base).gif"
+            let dest = batchDir.appendingPathComponent(name)
+            if (try? rawData.write(to: dest)) != nil {
+              appendFile([
+                "path": dest.path,
+                "name": name,
+                "mimeType": "image/gif",
+                "size": Int64(rawData.count),
+              ])
+            }
+          }
         } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
           group.enter()
           provider.loadItem(forTypeIdentifier: UTType.image.identifier, options: nil) { data, _ in
@@ -334,17 +352,28 @@ final class ShareViewController: UIViewController {
       if bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
         return ("jpg", "image/jpeg")
       }
-      // ZIP / OOXML (PK\x03\x04)
+      // GIF: GIF87a / GIF89a
+      if bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x38 {
+        return ("gif", "image/gif")
+      }
+      // WEBP: RIFF....WEBP
+      if bytes.count >= 12 &&
+         bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46 &&
+         bytes[8] == 0x57 && bytes[9] == 0x45 && bytes[10] == 0x42 && bytes[11] == 0x50
+      {
+        return ("webp", "image/webp")
+      }
+      // ZIP / OOXML (PK\x03\x04): 同时扫描文件头 64KB 与末尾 64KB（ZIP Central Directory 固定在文件末尾）
       if bytes[0] == 0x50 && bytes[1] == 0x4B && bytes[2] == 0x03 && bytes[3] == 0x04 {
-        let scanLen = min(data.count, 65536)
-        let prefixSlice = data.prefix(scanLen)
-        if prefixSlice.range(of: Data("word/".utf8)) != nil {
+        let head = data.prefix(min(data.count, 65536))
+        let tail = data.suffix(min(data.count, 65536))
+        if head.range(of: Data("word/".utf8)) != nil || tail.range(of: Data("word/".utf8)) != nil {
           return ("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
         }
-        if prefixSlice.range(of: Data("xl/".utf8)) != nil {
+        if head.range(of: Data("xl/".utf8)) != nil || tail.range(of: Data("xl/".utf8)) != nil {
           return ("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         }
-        if prefixSlice.range(of: Data("ppt/".utf8)) != nil {
+        if head.range(of: Data("ppt/".utf8)) != nil || tail.range(of: Data("ppt/".utf8)) != nil {
           return ("pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation")
         }
         return ("zip", "application/zip")

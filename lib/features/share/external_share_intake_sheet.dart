@@ -725,13 +725,23 @@ Future<bool> _sendIncomingToIm({
       if (!file.existsSync()) continue;
       final bytes = await file.readAsBytes();
       if (bytes.isEmpty) continue;
-      await ChatFileUploadCoordinator.instance.sendFile(
-        session: session,
-        conversationId: conversationId,
-        bytes: bytes,
-        fileName: f.name,
-        mimeType: f.mimeType,
-      );
+      if (f.isImage) {
+        await chat.sendImage(
+          conversationId: conversationId,
+          bytes: bytes,
+          fileName: f.name,
+          mimeType: f.mimeType,
+          sourceLabel: '图片',
+        );
+      } else {
+        await ChatFileUploadCoordinator.instance.sendFile(
+          session: session,
+          conversationId: conversationId,
+          bytes: bytes,
+          fileName: f.name,
+          mimeType: f.mimeType,
+        );
+      }
     }
 
     if (payload.text.trim().isNotEmpty) {

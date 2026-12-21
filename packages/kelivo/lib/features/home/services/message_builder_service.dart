@@ -515,7 +515,13 @@ class MessageBuilderService {
         reasoningDetails = _reasoningDetailsForApi(m);
       }
       if (includeToolMessages && m.role == 'assistant' && preserveToolTurns) {
-        final history = buildAssistantToolHistory(m.parts);
+        final isCompletedHistory = !m.isStreaming;
+        final history = buildAssistantToolHistory(
+          m.parts,
+          maxHistoricalToolResultChars: isCompletedHistory
+              ? kHistoricalToolResultMaxChars
+              : null,
+        );
         for (final message in history.messages) {
           identify(message, m.id);
           ContextSegmentTags.replaceWithSingle(
@@ -582,11 +588,18 @@ class MessageBuilderService {
               });
 
               final c = e['content'];
+              final normalizedToolContent = toolResultContentForModel(
+                c?.toString(),
+              );
+              final compactedToolContent =
+                  !m.isStreaming && normalizedToolContent is String
+                      ? compactHistoricalToolResult(normalizedToolContent)
+                      : normalizedToolContent;
               toolMessages.add({
                 'role': 'tool',
                 'name': name,
                 'tool_call_id': id,
-                'content': toolResultContentForModel(c?.toString()),
+                'content': compactedToolContent,
                 if (metadata != null) 'metadata': metadata,
               });
             }

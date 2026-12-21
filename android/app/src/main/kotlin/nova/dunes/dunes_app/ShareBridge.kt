@@ -316,13 +316,17 @@ class ShareBridge(private val appContext: Context) : MethodChannel.MethodCallHan
             }
 
             // 微信在 Android 上也可能将 Office 文档（docx/xlsx/pptx）或无后缀文件识别成 .zip/.bin；
-            // 按文件头魔数与 ZIP 内部特征目录自动还原真实扩展名与 MIME。
+            // 按文件头魔数与 ZIP 中央目录（ZipFile）自动还原真实扩展名与 MIME。
             val lowerExt = outFile.extension.lowercase()
             if (lowerExt.isEmpty() || lowerExt == "zip" || lowerExt == "bin" || lowerExt == "dat") {
                 val detected = detectFileFormat(outFile)
                 if (detected != null && detected.first != lowerExt) {
                     val stem = safeName.substringBeforeLast('.', safeName).ifBlank { "shared_${index + 1}" }
-                    val fixedName = "$stem.${detected.first}"
+                    val fixedName = if (stem.lowercase().endsWith(".${detected.first}")) {
+                        stem
+                    } else {
+                        "$stem.${detected.first}"
+                    }
                     var fixedFile = File(targetDir, fixedName)
                     if (fixedFile.exists()) {
                         fixedFile = File(targetDir, "${index + 1}_$fixedName")
@@ -372,16 +376,38 @@ class ShareBridge(private val appContext: Context) : MethodChannel.MethodCallHan
                     "png" to "image/png"
                 b0 == 0xFF && b1 == 0xD8 && b2 == 0xFF ->
                     "jpg" to "image/jpeg"
+                b0 == 0x47 && b1 == 0x49 && b2 == 0x46 && b3 == 0x38 ->
+                    "gif" to "image/gif"
+                buf.size >= 12 &&
+                    b0 == 0x52 && b1 == 0x49 && b2 == 0x46 && b3 == 0x46 &&
+                    (buf[8].toInt() and 0xFF) == 0x57 && (buf[9].toInt() and 0xFF) == 0x45 &&
+                    (buf[10].toInt() and 0xFF) == 0x42 && (buf[11].toInt() and 0xFF) == 0x50 ->
+                    "webp" to "image/webp"
                 b0 == 0x50 && b1 == 0x4B && b2 == 0x03 && b3 == 0x04 -> {
-                    val text = String(buf, Charsets.ISO_8859_1)
-                    when {
-                        text.contains("word/") ->
-                            "docx" to "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                        text.contains("xl/") ->
-                            "xlsx" to "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                        text.contains("ppt/") ->
-                            "pptx" to "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-                        else -> "zip" to "application/zip"
+                    try {
+                        java.util.zip.ZipFile(file).use { zf ->
+                            var hasWord = false
+                            var hasExcel = false
+                            var hasPpt = false
+                            val entries = zf.entries()
+                            while (entries.hasMoreElements()) {
+                                val name = entries.nextElement().name
+                                when {
+                                    name.startsWith("word/") -> hasWord = true
+                                    name.startsWith("xl/") -> hasExcel = true
+                                    name.startsWith("ppt/") -> hasPpt = true
+                                }
+                                if (hasWord || hasExcel || hasPpt) break
+                            }
+                            when {
+                                hasWord -> "docx" to "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                                hasExcel -> "xlsx" to "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                                hasPpt -> "pptx" to "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                                else -> "zip" to "application/zip"
+                            }
+                        }
+                    } catch (_: Exception) {
+                        "zip" to "application/zip"
                     }
                 }
                 else -> null

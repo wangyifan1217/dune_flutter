@@ -58,6 +58,7 @@ String _moduleLabel(String key) => switch (key) {
   'biz' => '业务平台',
   'biz_backfill' => '提案回填',
   'biz_backfill_log' => '回填记录',
+  'checkup_push' => '体检推送',
   'discount' => '折扣返点',
   _ => key,
 };
@@ -620,11 +621,28 @@ class _LhVisibilityDialogState extends State<_LhVisibilityDialog> {
       // 2026-12-16 · 关一个产品：二选一「只藏」（数照算，名字合成「其他（未开放）」）/「完全排除」。
       final hide = await _askHideOrExclude(user);
       if (hide == null || !mounted) return;
-      item = _item(id, enabled: false, access: hide ? {'hide': true} : null);
+      if (hide) {
+        item = _item(id, enabled: false, access: {'hide': true});
+      } else {
+        final access = await _denyAccess(user);
+        if (access == null || !mounted) return;
+        item = _item(id, enabled: false, access: access);
+      }
+    } else if (!on) {
+      final access = await _denyAccess(user);
+      if (access == null || !mounted) return;
+      item = _item(id, enabled: false, access: access);
     } else {
       item = _item(id, enabled: on);
     }
     await _submit([item], busy: {id});
+  }
+
+  /// 2026-12-21 · 产品 / 供给 / 渠道里屏蔽一行：只屏蔽这个标签，不影响另外两个（三个标签都屏蔽只能在人员页加）。
+  /// 返回要写的细项（null = 取消，现在不会取消）。
+  Future<Map<String, dynamic>?> _denyAccess(Map<String, dynamic> user) async {
+    if (!widget.scopedLedger || (widget.entity ?? '').trim().isNotEmpty) return <String, dynamic>{};
+    return <String, dynamic>{'tabOnly': true};
   }
 
   /// 只写了产品（没写三级 / 省份 / 主体）的账本行：能选「只藏」。
@@ -663,11 +681,14 @@ class _LhVisibilityDialogState extends State<_LhVisibilityDialog> {
     final moduleName = _moduleLabel(widget.module);
     final hasRules = user['hasRules'] == true;
     final elsewhere = user['ledgerElsewhere'] == true;
-    final rowsOnly = widget.ledger && !hasRules && !elsewhere && user['dataScopeOverride'] == null;
+    // 2026-12-21 · 产品 / 供给 / 渠道各自的数据范围：只把这个标签设成「只看放行」，不动别的标签。
+    final rowsOnly = widget.scopedLedger
+        ? !hasRules
+        : widget.ledger && !hasRules && !elsewhere && user['dataScopeOverride'] == null;
     final message = !widget.ledger
         ? '$name还没开「$moduleName」。放行$_rowName会同时打开「$moduleName」。'
         : rowsOnly
-        ? '$name还没开「$moduleName」板块。会同时打开板块，并设成「只看放行的行」，他只看得到这一行。'
+        ? '$name还没开「$moduleName」板块。会同时打开板块，并把这个板块设成「只看放行」，他只看得到这一行。'
         : hasRules
         ? '$name还没开「$moduleName」板块。会同时打开板块；除了这一行，他还能按自己的数据规则看到板块里的其他行。'
         : '$name还没开「$moduleName」板块。他在别的板块能看全部，打开后「$moduleName」他也能看全部，不只这一行。';
@@ -685,9 +706,11 @@ class _LhVisibilityDialogState extends State<_LhVisibilityDialog> {
     if (ok != true || !mounted) return;
     await _submit([
       _item(id, enabled: true),
-      _item(id, rowLevel: false, enabled: true,
-          access: _accessOf(user, drill: true, cash: true, total: true, entity: true)),
-      if (rowsOnly) _item(id, module: '*', rowLevel: false, enabled: true, access: {'dataScope': 'rows'}),
+      _item(id, rowLevel: false, enabled: true, access: {
+        ..._accessOf(user, drill: true, cash: true, total: true, entity: true),
+        if (rowsOnly && widget.scopedLedger) 'dataScope': 'rows',
+      }),
+      if (rowsOnly && !widget.scopedLedger) _item(id, module: '*', rowLevel: false, enabled: true, access: {'dataScope': 'rows'}),
     ], busy: {id}, grantEntry: true);
   }
 
@@ -827,8 +850,15 @@ class _LhVisibilityDialogState extends State<_LhVisibilityDialog> {
         if (_kpiTasks(user).isNotEmpty) return t('绩效任务', (_kVisKpi, _kVisKpiBg));
         return t('仅看数', green);
       case 'override_on':
-        return t('单独放行', purple);
+        // 2026-12-21 · 产品 / 供给 / 渠道里的放行只管这个标签。
+        return t(widget.scopedLedger && _row ? '只在本标签放行' : '单独放行', purple);
       case 'override_off':
+        if (widget.scopedLedger && _row) {
+          final ov = _map(user['override']);
+          final acc = _map(ov?['access']);
+          if (acc?['hide'] == true) return t('只藏', red);
+          return t(acc?['tabOnly'] == true ? '只屏蔽本标签' : '三个标签都屏蔽', red);
+        }
         return t('已关闭', red);
     }
     if (user['noEntry'] == true) return t('板块未开', grey);
@@ -1223,7 +1253,9 @@ class _LhVisibilityDialogState extends State<_LhVisibilityDialog> {
       if (ov != null && base.isEmpty) {
         item = _item(id, enabled: true, reset: true);
       } else {
-        item = _item(id, enabled: false);
+        final access = await _denyAccess(user);
+        if (access == null || !mounted) return;
+        item = _item(id, enabled: false, access: access);
       }
     }
     await _submit([item], busy: {id});

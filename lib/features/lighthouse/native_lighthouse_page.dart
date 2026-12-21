@@ -37847,8 +37847,15 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
   /// 「指标设置」里关掉的经营概览指标（这次打开灯塔有效；利润不能关）。
   final Set<String> _railHidden = {};
 
-  /// 2026-12-16 · 经营概览默认收起，点标题展开（这次打开灯塔有效）。
-  bool _railOpen = false;
+  /// 2026-12-16 · 经营概览默认收起，点标题展开。
+  /// 2026-12-21 · 彻底默认收起：只在当前这一页（标签 / 周期 / 日期 / 二级页）展开，
+  /// 换了任何一样就自动收回去，不再一直开着。
+  String? _railOpenKey;
+
+  String get _railKey =>
+      '$_tab|$_period|$_periodOffset|${_customStart?.toIso8601String() ?? ''}|${_customEnd?.toIso8601String() ?? ''}|${_detailKey ?? ''}';
+
+  bool get _railOpen => _railOpenKey != null && _railOpenKey == _railKey;
 
   static const _kRailLabels = <String, String>{
     'sales': '销售额',
@@ -38124,7 +38131,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
             child: _LhScrollSafeTap(
               onTap: () {
                 LighthouseFeedback.instance.play(LighthouseFeedbackKind.select, sound: false);
-                setState(() => _railOpen = !_railOpen);
+                setState(() => _railOpenKey = _railOpen ? null : _railKey);
               },
               child: Row(
                 children: [
@@ -60353,6 +60360,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       onVersion: _checkupVersion,
       onAsk: _checkupAsk,
       onUpdated: _checkupUpdated,
+      service: _service, // 2026-12-21 · 关联提案 / 推送给负责人
     );
   }
 

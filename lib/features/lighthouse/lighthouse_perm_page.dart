@@ -7,6 +7,7 @@ import '../../core/theme/dunes_theme.dart';
 import '../auth/auth_session.dart';
 import '../chat/user_avatar_widget.dart';
 import 'lighthouse_feedback.dart';
+import 'lighthouse_perm_rows.dart';
 import 'lighthouse_service.dart';
 import 'lighthouse_theme.dart';
 import 'lighthouse_visibility_sheet.dart';
@@ -18,9 +19,11 @@ import 'lighthouse_visibility_sheet.dart';
 //           点一行 = 这个板块的「谁能看到」（沿用原弹窗，可开关）。
 //   按人员：搜人 → 进人员页。
 //   待过期：30 天内到期的例外和规则，点进人员页。
-//   人员页：1 入口（数据范围）→ 2 板块 → 3 规则（2026-12-16 起管理人能直接增删改）→ 4 例外（可撤销）
-//           → 复制权限（从别人那里照抄一份）。
+//   人员页（2026-12-21 起按标签管）：他能看到什么（总览）→ 规则（三个标签共用）→ 标签一 / 二 / 三
+//           （开关、细项、数据范围、只在本标签的放行和屏蔽）→ 三个标签都屏蔽 → 其他板块 → 全公司数
+//           → 切换视角 → 其他例外 → 复制权限。见 lighthouse_perm_rows.dart（加放行 / 加屏蔽）。
 //   查看记录（2026-12-16）：谁用「看他的灯塔」看过谁，管理人可见。
+//   改动记录（2026-12-21）：谁什么时候给谁改了什么（板块、放行、屏蔽、数据范围、规则），人员页底部也有他自己的。
 //   数据：lighthouse-go /lighthouse/perm/*；改权限走 /lighthouse/visibility/override。
 // ═════════════════════════════════════════════════════════════════════════════
 
@@ -69,8 +72,18 @@ class LighthousePermPage extends StatefulWidget {
 }
 
 class _LighthousePermPageState extends State<LighthousePermPage> {
-  int _tab = 0; // 0 按板块 / 1 按人员 / 2 待过期 / 3 查看记录（管理人）
+  int _tab = 0; // 0 按板块 / 1 按人员 / 2 待过期 / 3 改动记录 / 4 查看记录（管理人）
   List<Map<String, dynamic>>? _viewLog;
+  // 2026-12-21 · 改动记录（留痕）：全部人一份，人员页里他自己一份。
+  List<Map<String, dynamic>>? _audit;
+  int _auditTotal = 0;
+  int _auditPage = 1;
+  bool _auditLoading = false;
+  String? _auditError;
+  String _auditQuery = '';
+  List<Map<String, dynamic>>? _userAudit;
+  int _userAuditTotal = 0;
+  int _userAuditPage = 1;
   String? _viewLogError;
   bool _loading = true;
   String? _error;
@@ -86,8 +99,6 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
   Map<String, dynamic>? _user;
   bool _showOffModules = false;
   bool _showDisabledRules = false;
-  bool _showAllProdsOnPerson = false;
-  bool _showAllProvsOnPerson = false;
   bool _saving = false;
   // 管理人看到的规则（带 id，能改）；拉不到时退回只读列表。
   List<Map<String, dynamic>>? _adminRules;
@@ -164,12 +175,14 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
       _user = null;
       _userError = null;
       _adminRules = null;
+      _userAudit = null;
+      _userAuditTotal = 0;
+      _userAuditPage = 1;
       _showOffModules = false;
       _showDisabledRules = false;
-      _showAllProdsOnPerson = false;
-      _showAllProvsOnPerson = false;
     });
     await _loadUser();
+    unawaited(_loadUserAudit());
   }
 
   Future<void> _loadUser({bool quiet = false}) async {
@@ -205,7 +218,7 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
     try {
       await widget.service.putVisibilityOverrides(items, grantEntry: grantEntry);
       LighthouseFeedback.instance.play(LighthouseFeedbackKind.select, sound: false);
-      await Future.wait([_loadUser(quiet: true), _loadOverview(quiet: true)]);
+      await Future.wait([_loadUser(quiet: true), _loadOverview(quiet: true), _loadUserAudit()]);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
@@ -305,7 +318,7 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
 
   Widget _tabs() {
     final expiring = _list(_overview['expiring']).length + _list(_overview['rulesEnding']).length;
-    final labels = ['按板块', '按人员', expiring > 0 ? '待过期 $expiring' : '待过期', if (widget.canManage) '查看记录'];
+    final labels = ['按板块', '按人员', expiring > 0 ? '待过期 $expiring' : '待过期', '改动', if (widget.canManage) '查看记录'];
     return Container(
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
@@ -325,7 +338,8 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
                     if (_tab == i) return;
                     LighthouseFeedback.instance.play(LighthouseFeedbackKind.select, sound: false);
                     setState(() => _tab = i);
-                    if (i == 3) unawaited(_loadViewLog());
+                    if (i == 3) unawaited(_loadAudit());
+                    if (i == 4) unawaited(_loadViewLog());
                   },
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 160),
@@ -368,7 +382,8 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
     final children = switch (_tab) {
       1 => _peopleList(),
       2 => _expiringList(),
-      3 => _viewLogList(),
+      3 => _auditList(),
+      4 => _viewLogList(),
       _ => _boardList(),
     };
     return ListView(
@@ -1145,11 +1160,15 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
                     padding: const EdgeInsets.fromLTRB(14, 12, 14, 28),
                     children: [
                       _userHead(u),
-                      _layerEntry(u),
+                      _userOverview(u),
+                      _layerRules(u),
+                      for (final k in kLhPermTabs) _tabCard(u, k),
+                      _layerDenyAll(u),
                       _layerModules(u),
                       _layerFeatures(u),
-                      _layerRules(u),
-                      _layerOverrides(u),
+                      _layerViewAs(u),
+                      _layerOtherOverrides(u),
+                      _userAuditCard(u),
                       if (widget.canManage) _copyCard(u),
                     ],
                   ),
@@ -1193,14 +1212,16 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
     padding: const EdgeInsets.only(top: 12, bottom: 8),
     child: Row(
       children: [
-        Container(
-          width: 20,
-          height: 20,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(color: _c(LhColors.purple), shape: BoxShape.circle),
-          child: Text('$n', style: _s(12, Colors.white, w: FontWeight.w800)),
-        ),
-        const SizedBox(width: 8),
+        if (n > 0) ...[
+          Container(
+            width: 20,
+            height: 20,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: _c(LhColors.purple), shape: BoxShape.circle),
+            child: Text('$n', style: _s(12, Colors.white, w: FontWeight.w800)),
+          ),
+          const SizedBox(width: 8),
+        ],
         Text(title, style: _s(15, LhColors.ink, w: FontWeight.w800)),
         const SizedBox(width: 8),
         Expanded(child: Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: _s(12, LhColors.mute2))),
@@ -1208,124 +1229,53 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
     ),
   );
 
-  // 1 入口：数据范围（按规则 / 仅例外 / 全部）。看全部的人由管理后台设置，这里只读。
-  Widget _layerEntry(Map<String, dynamic> u) {
+  // 切换视角（2026-12-21 · 原「入口」里的全局数据范围去掉了，改到每个标签卡里设）。
+  Widget _layerViewAs(Map<String, dynamic> u) {
     final id = _int(u['userId']);
-    final viewAll = u['viewAll'] == true;
-    final scope = (u['dataScope'] ?? 'rules').toString();
-    final hasOv = u['dataScopeOverride'] is Map;
-    const options = [('rules', '按规则'), ('rows', '仅例外'), ('all', '全部')];
-    void pick(String v) {
-      if (viewAll || v == scope || _locked) return;
-      final item = v == 'rules'
-          ? <String, dynamic>{'userId': id, 'module': '*', 'enabled': true, 'reset': true}
-          : <String, dynamic>{
-              'userId': id,
-              'module': '*',
-              'enabled': true,
-              'validTo': '',
-              'reset': false,
-              'access': {'dataScope': v},
-            };
-      if (v == 'rules' && !hasOv) return;
-      unawaited(_save([item]));
-    }
-
     return _card(
-      padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
       children: [
-        _layerHead(1, '入口', '看多大范围'),
-        _divider(),
-        const SizedBox(height: 10),
         Row(
           children: [
-            Expanded(child: Text('数据范围', style: _s(14, LhColors.ink))),
-            Container(
-              padding: const EdgeInsets.all(2),
-              decoration: BoxDecoration(
-                color: _c(const Color(0xFFF1EEF6), role: DunesColorRole.surface),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  for (final o in options)
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => pick(o.$1),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: scope == o.$1 ? _c(Colors.white, role: DunesColorRole.surface) : Colors.transparent,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(o.$2,
-                            style: _s(12, scope == o.$1 ? _kPermDeep : const Color(0xFF4A4360),
-                                w: scope == o.$1 ? FontWeight.w700 : FontWeight.w400)),
-                      ),
-                    ),
+                  Text('可以切换视角', style: _s(14, LhColors.ink)),
+                  const SizedBox(height: 2),
+                  Text(
+                    u['isManager'] == true ? '授权管理人默认可以' : '能看别人的灯塔（只读），被看的人不知道',
+                    style: _s(11, LhColors.mute2),
+                  ),
                 ],
               ),
             ),
+            Switch.adaptive(
+              value: u['isManager'] == true || u['viewAs'] == true,
+              activeTrackColor: _c(LhColors.purple),
+              onChanged: u['isManager'] == true || _locked
+                  ? null
+                  : (v) => unawaited(_save([
+                      v
+                          ? {'userId': id, 'module': 'view_as', 'enabled': true, 'validTo': '', 'reset': false}
+                          : {'userId': id, 'module': 'view_as', 'enabled': true, 'reset': true},
+                    ])),
+            ),
           ],
-        ),
-        const SizedBox(height: 8),
-        Text(
-          viewAll
-              ? '他有「看全部数据」（管理后台设置），下面的规则不限制他。'
-              : switch (scope) {
-                  'rows' => '只看下面「例外」里放行的行。',
-                  'all' => '账本数据全部能看，不受规则限制。',
-                  _ => '按下面的「规则」看数据。',
-                },
-          style: _s(12, LhColors.mute2),
-        ),
-        const SizedBox(height: 6),
-        _divider(),
-        Padding(
-          padding: const EdgeInsets.only(top: 4),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('可以切换视角', style: _s(14, LhColors.ink)),
-                    const SizedBox(height: 2),
-                    Text(
-                      u['isManager'] == true ? '授权管理人默认可以' : '能看别人的灯塔（只读），被看的人不知道',
-                      style: _s(11, LhColors.mute2),
-                    ),
-                  ],
-                ),
-              ),
-              Switch.adaptive(
-                value: u['isManager'] == true || u['viewAs'] == true,
-                activeTrackColor: _c(LhColors.purple),
-                onChanged: u['isManager'] == true || _locked
-                    ? null
-                    : (v) => unawaited(_save([
-                        v
-                            ? {'userId': id, 'module': 'view_as', 'enabled': true, 'validTo': '', 'reset': false}
-                            : {'userId': id, 'module': 'view_as', 'enabled': true, 'reset': true},
-                      ])),
-              ),
-            ],
-          ),
         ),
       ],
     );
   }
 
-  // 2 板块：开着的在上；没开的收起。
+  // 其他板块（产品 / 供给 / 渠道在上面的标签卡里）：开着的在上；没开的收起。
   Widget _layerModules(Map<String, dynamic> u) {
-    final modules = _list(u['modules']);
+    final modules = _list(u['modules']).where((m) => !kLhPermTabs.contains(m['key'])).toList();
     final on = modules.where((m) => m['on'] == true).toList();
     final off = modules.where((m) => m['on'] != true).toList();
     return _card(
       padding: const EdgeInsets.fromLTRB(14, 0, 14, 4),
       children: [
-        _layerHead(2, '板块', '一个开关管一个板块'),
+        _layerHead(0, '其他板块', '一个开关管一个板块'),
         if (off.isNotEmpty && u['viewAll'] != true) ...[
           _divider(),
           Padding(
@@ -1387,8 +1337,6 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
       details.add(('主体明细', items.contains('assets_entity'), 'assets_entity'));
     }
     final muted = _c(const Color(0xFFA9A3B8));
-    final userProducts = key == 'product' && on ? _list(u['products']) : const <Map<String, dynamic>>[];
-    final userProvinces = key == 'supply' && on ? _list(u['provinces']) : const <Map<String, dynamic>>[];
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 9),
       child: Column(
@@ -1449,202 +1397,9 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
               ),
             ],
           ),
-          if (userProducts.isNotEmpty) _userInlineProducts(u, userProducts),
-          if (userProvinces.isNotEmpty) _userInlineProvinces(u, userProvinces),
         ],
       ),
     );
-  }
-
-  /// 2026-12-16 · 人员页「产品板块」内直接展示具体产品三态开关（开 / 只藏 / 关）。
-  Widget _userInlineProducts(Map<String, dynamic> u, List<Map<String, dynamic>> allProds) {
-    final activeProds = allProds.where((p) => (p['state'] ?? 'off') != 'off').toList();
-    final shown = _showAllProdsOnPerson || activeProds.isEmpty ? allProds : activeProds;
-    return Container(
-      margin: const EdgeInsets.only(top: 8),
-      padding: const EdgeInsets.fromLTRB(10, 4, 10, 4),
-      decoration: BoxDecoration(
-        color: _c(const Color(0xFFFAF9FC), role: DunesColorRole.surface),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: _c(const Color(0xFFECE8F4), role: DunesColorRole.border)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (var i = 0; i < shown.length; i++) ...[
-            if (i > 0) _divider(),
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 7),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text((shown[i]['product'] ?? '').toString(),
-                            maxLines: 1, overflow: TextOverflow.ellipsis, style: _s(12.5, LhColors.ink, w: FontWeight.w600)),
-                        const SizedBox(height: 1),
-                        Text((shown[i]['tag'] ?? '').toString(),
-                            maxLines: 1, overflow: TextOverflow.ellipsis, style: _s(10.5, LhColors.mute2)),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  _triSwitch(
-                    (shown[i]['state'] ?? 'off').toString(),
-                    _locked ? null : (next) => _setUserProductState(u, shown[i], next),
-                  ),
-                ],
-              ),
-            ),
-          ],
-          if (allProds.length > activeProds.length && activeProds.isNotEmpty) ...[
-            _divider(),
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => setState(() => _showAllProdsOnPerson = !_showAllProdsOnPerson),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Text(
-                  _showAllProdsOnPerson ? '收起未开放产品 ▴' : '展开全部 ${allProds.length} 个产品开关 ▾',
-                  textAlign: TextAlign.center,
-                  style: _s(11.5, _kPermDeep, w: FontWeight.w600),
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _triSwitch(String current, ValueChanged<String>? onPick) {
-    Widget btn(String key, String label, Color activeBg) {
-      final active = current == key;
-      return GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onPick == null || active ? null : () => onPick(key),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-          decoration: BoxDecoration(
-            color: active ? activeBg : Colors.transparent,
-            borderRadius: BorderRadius.circular(6),
-          ),
-          child: Text(
-            label,
-            style: _s(11, active ? Colors.white : LhColors.mute, w: FontWeight.w600),
-          ),
-        ),
-      );
-    }
-
-    return Container(
-      padding: const EdgeInsets.all(2),
-      decoration: BoxDecoration(
-        color: _c(const Color(0xFFF1EEF6), role: DunesColorRole.surface),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          btn('on', '开', const Color(0xFF1E7E52)),
-          const SizedBox(width: 2),
-          btn('hide', '只藏', const Color(0xFFD9822B)),
-          const SizedBox(width: 2),
-          btn('off', '关', const Color(0xFFC2492A)),
-        ],
-      ),
-    );
-  }
-
-  void _setUserProductState(Map<String, dynamic> u, Map<String, dynamic> prod, String target) {
-    final uid = _int(u['userId']);
-    final product = (prod['product'] ?? '').toString();
-    final baseOn = prod['baseOn'] == true;
-    final Map<String, dynamic> item;
-    if (target == 'on') {
-      item = baseOn
-          ? {'userId': uid, 'module': 'product', 'product': product, 'enabled': true, 'reset': true}
-          : {'userId': uid, 'module': 'product', 'product': product, 'enabled': true, 'validTo': '', 'reset': false};
-    } else if (target == 'hide') {
-      item = {
-        'userId': uid,
-        'module': 'product',
-        'product': product,
-        'enabled': false,
-        'validTo': '',
-        'reset': false,
-        'access': {'hide': true},
-      };
-    } else {
-      item = !baseOn
-          ? {'userId': uid, 'module': 'product', 'product': product, 'enabled': false, 'reset': true}
-          : {'userId': uid, 'module': 'product', 'product': product, 'enabled': false, 'validTo': '', 'reset': false};
-    }
-    unawaited(_save([item]));
-  }
-
-  /// 2026-12-16 · 人员页「供给板块」内直接展示省份胶囊开关。
-  Widget _userInlineProvinces(Map<String, dynamic> u, List<Map<String, dynamic>> allProvs) {
-    final onProvs = allProvs.where((p) => p['on'] == true).toList();
-    final shown = _showAllProvsOnPerson || onProvs.isEmpty ? allProvs : onProvs;
-    return Padding(
-      padding: const EdgeInsets.only(top: 8),
-      child: Wrap(
-        spacing: 5,
-        runSpacing: 5,
-        children: [
-          for (final pr in shown)
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: _locked ? null : () => _toggleUserProvince(u, pr),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
-                decoration: BoxDecoration(
-                  color: _c(pr['on'] == true ? const Color(0xFFFAF8FE) : const Color(0xFFF4F2F7), role: DunesColorRole.surface),
-                  border: Border.all(
-                    color: pr['on'] == true
-                        ? _c(const Color(0xFFE3DCF4), role: DunesColorRole.border)
-                        : Colors.transparent,
-                  ),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  '${pr['on'] == true ? '✓ ' : '+ '}${_shortProvince((pr['province'] ?? '').toString())}',
-                  style: _s(11, pr['on'] == true ? _kPermDeep : LhColors.mute, w: pr['on'] == true ? FontWeight.w600 : FontWeight.w400),
-                ),
-              ),
-            ),
-          if (allProvs.length > onProvs.length && onProvs.isNotEmpty)
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => setState(() => _showAllProvsOnPerson = !_showAllProvsOnPerson),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
-                decoration: BoxDecoration(
-                  color: _c(const Color(0xFFF4F2F7), role: DunesColorRole.surface),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  _showAllProvsOnPerson ? '收起 ▴' : '+ 省份 ▾',
-                  style: _s(11, LhColors.mute, w: FontWeight.w600),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  void _toggleUserProvince(Map<String, dynamic> u, Map<String, dynamic> pr) {
-    final uid = _int(u['userId']);
-    final province = (pr['province'] ?? '').toString();
-    final nextOn = pr['on'] != true;
-    final baseOn = pr['baseOn'] == true;
-    final item = nextOn == baseOn
-        ? {'userId': uid, 'module': 'supply', 'province': province, 'enabled': nextOn, 'reset': true}
-        : {'userId': uid, 'module': 'supply', 'province': province, 'enabled': nextOn, 'validTo': '', 'reset': false};
-    unawaited(_save([item]));
   }
 
   void _toggleModule(Map<String, dynamic> u, Map<String, dynamic> m, bool on) {
@@ -1816,7 +1571,7 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
     return _card(
       padding: const EdgeInsets.fromLTRB(14, 0, 14, 4),
       children: [
-        _layerHead(3, '规则', '板块里能看哪些数据'),
+        _layerHead(0, '规则', '三个标签都按这个'),
         if (rules.isEmpty) ...[
           _divider(),
           Padding(
@@ -1861,26 +1616,344 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
     );
   }
 
-  // 4 例外：单独放行 / 屏蔽，可撤销。
-  Widget _layerOverrides(Map<String, dynamic> u) {
-    final list = _list(u['overrides']);
+  // ─────────────── 2026-12-21 · 按标签管：产品 / 供给 / 渠道各一张卡 ───────────────
+  //   规则三个标签共用；数据范围、放行每个标签自己的；屏蔽可以只管本标签，也可以三个标签都屏蔽。
+  //   主 Hero、AI、导出这些不属于某个标签的地方，按三个标签都能看的部分算。
+
+  Map<String, dynamic>? _asMap(Object? raw) => raw is Map ? Map<String, dynamic>.from(raw) : null;
+
+  Map<String, dynamic>? _moduleOf(Map<String, dynamic> u, String key) {
+    for (final m in _list(u['modules'])) {
+      if (m['key'] == key) return m;
+    }
+    return null;
+  }
+
+  bool _ovOn(Map<String, dynamic> o, String today) {
+    if (o['enabled'] != true) return false;
+    final to = (o['validTo'] ?? '').toString();
+    return to.isEmpty || today.isEmpty || today.compareTo(to) <= 0;
+  }
+
+  String _scopeOf(Map<String, dynamic>? o, String today) {
+    if (o == null || !_ovOn(o, today)) return '';
+    final v = (_asMap(o['access'])?['dataScope'] ?? '').toString();
+    return const {'rules', 'rows', 'all'}.contains(v) ? v : '';
+  }
+
+  /// 以前的全局数据范围（module = "*"），没有为空。
+  String _globalScope(Map<String, dynamic> u) => _scopeOf(_asMap(u['dataScopeOverride']), (u['today'] ?? '').toString());
+
+  /// 标签自己设的数据范围，没有为空。
+  String _ownScope(Map<String, dynamic> u, String key) =>
+      _scopeOf(_asMap(_moduleOf(u, key)?['moduleOverride']), (u['today'] ?? '').toString());
+
+  /// 标签实际的数据范围：自己设的 > 以前的全局 > 跟规则。看全部的人 = all。
+  String _tabScope(Map<String, dynamic> u, String key) {
+    if (u['viewAll'] == true) return 'all';
+    final own = _ownScope(u, key);
+    if (own.isNotEmpty) return own;
+    final g = _globalScope(u);
+    return g.isNotEmpty ? g : 'rules';
+  }
+
+  String _scopeLabel(String v) => switch (v) {
+    'rows' => '只看放行',
+    'all' => '全部',
+    _ => '跟规则',
+  };
+
+  bool _tabOnlyDeny(Map<String, dynamic> o) => o['enabled'] != true && _asMap(o['access'])?['tabOnly'] == true;
+
+  bool _rowLevel(Map<String, dynamic> o) => (o['entity'] ?? '').toString().isEmpty;
+
+  /// 只在这个标签放行的。
+  List<Map<String, dynamic>> _tabAllows(Map<String, dynamic> u, String key) =>
+      _list(u['overrides']).where((o) => o['module'] == key && o['enabled'] == true && _rowLevel(o)).toList();
+
+  /// 只屏蔽这个标签的。
+  List<Map<String, dynamic>> _tabDenies(Map<String, dynamic> u, String key) =>
+      _list(u['overrides']).where((o) => o['module'] == key && _tabOnlyDeny(o) && _rowLevel(o)).toList();
+
+  /// 三个标签都屏蔽的（含「只藏」）。
+  List<Map<String, dynamic>> _allDenies(Map<String, dynamic> u) => _list(u['overrides'])
+      .where((o) => kLhPermTabs.contains(o['module']) && o['enabled'] != true && !_tabOnlyDeny(o) && _rowLevel(o))
+      .toList();
+
+  /// 上面都没归进去的例外（资管主体、人效等）。
+  List<Map<String, dynamic>> _otherOverrides(Map<String, dynamic> u) =>
+      _list(u['overrides']).where((o) => !kLhPermTabs.contains(o['module']) || !_rowLevel(o)).toList();
+
+  /// 一条例外的坐标：产品 › 三级 · 省。
+  String _coordLabel(Map<String, dynamic> o) {
+    var prod = (o['product'] ?? '').toString();
+    final l3 = (o['productL3'] ?? '').toString();
+    if (l3.isNotEmpty) prod = prod.isEmpty ? l3 : '$prod › $l3';
+    final prov = (o['province'] ?? '').toString();
+    final parts = [if (prod.isNotEmpty) prod, if (prov.isNotEmpty) _shortProvince(prov)];
+    return parts.isEmpty ? (o['label'] ?? '').toString() : parts.join(' · ');
+  }
+
+  Widget _userOverview(Map<String, dynamic> u) {
+    final viewAll = u['viewAll'] == true;
+    final all = _allDenies(u).length;
+    TableRow row(List<Widget> cells, {bool head = false}) => TableRow(
+      decoration: head ? null : BoxDecoration(border: Border(top: BorderSide(color: _c(_kPermLine, role: DunesColorRole.border)))),
+      children: [for (final c in cells) Padding(padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8), child: c)],
+    );
+    Text h(String t) => Text(t, style: _s(11.5, LhColors.mute2));
+    Text v(String t, {bool strong = false, Color? color}) =>
+        Text(t, style: _s(12.5, color ?? LhColors.ink, w: strong ? FontWeight.w600 : FontWeight.w400));
     return _card(
-      padding: const EdgeInsets.fromLTRB(14, 0, 14, 4),
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
       children: [
-        _layerHead(4, '例外', '单独开或关，最优先'),
-        if (list.isEmpty) ...[
-          _divider(),
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Text('没有例外。到产品 / 供给卡上点「👥」可以单独放行或屏蔽。', style: _s(13, LhColors.mute2)),
+        _layerHead(0, '他能看到什么', viewAll ? '看全部数据（管理后台设置）' : ''),
+        Table(
+          columnWidths: const {0: FlexColumnWidth(1.5), 1: FlexColumnWidth(1), 2: FlexColumnWidth(0.8), 3: FlexColumnWidth(0.8)},
+          children: [
+            row([const SizedBox.shrink(), h('范围'), h('放行'), h('屏蔽')], head: true),
+            for (final k in kLhPermTabs)
+              () {
+                final on = _moduleOf(u, k)?['on'] == true;
+                final allows = _tabAllows(u, k).length;
+                final denies = _tabDenies(u, k).length + all;
+                return row([
+                  v(lhPermTabLabel(k), strong: true),
+                  v(on ? _scopeLabel(_tabScope(u, k)) : '没开', color: on ? null : LhColors.mute2),
+                  v(on ? '$allows' : '—', strong: allows > 0, color: allows > 0 ? _kPermDeep : null),
+                  v(on ? '$denies' : '—', strong: denies > 0, color: denies > 0 ? _kPermOff : null),
+                ]);
+              }(),
+          ],
+        ),
+        _divider(),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+          child: Row(
+            children: [
+              Expanded(child: Text('主 Hero · AI · 导出', style: _s(12.5, LhColors.ink, w: FontWeight.w600))),
+              Text('三个标签都能看的部分', style: _s(12.5, LhColors.ink2)),
+            ],
           ),
-        ],
-        for (final o in list) ...[_divider(), _overrideRow(u, o)],
+        ),
       ],
     );
   }
 
-  Widget _overrideRow(Map<String, dynamic> u, Map<String, dynamic> o) {
+  Widget _tabCard(Map<String, dynamic> u, String key) {
+    final m = _moduleOf(u, key);
+    if (m == null) return const SizedBox.shrink();
+    final on = m['on'] == true;
+    final viewAll = u['viewAll'] == true;
+    final access = _asMap(m['access']) ?? const <String, dynamic>{};
+    final scope = _tabScope(u, key);
+    final allows = _tabAllows(u, key);
+    final denies = _tabDenies(u, key);
+    final muted = _c(const Color(0xFFA9A3B8));
+    final details = <(String, bool, String)>[
+      ('下钻', access['drill'] == true, 'drill'),
+      ('现金流', access['cash'] != false, 'cash'),
+    ];
+    return _card(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+      children: [
+        Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(color: _c(LhColors.purple), borderRadius: BorderRadius.circular(6)),
+              child: Text('标签${kLhPermTabNo[key]}', style: _s(11.5, Colors.white, w: FontWeight.w700)),
+            ),
+            const SizedBox(width: 8),
+            Text(kLhPermTabName[key] ?? key, style: _s(15, on ? LhColors.ink : LhColors.mute2, w: FontWeight.w800)),
+            const Spacer(),
+            Switch.adaptive(
+              value: on,
+              activeTrackColor: _c(LhColors.purple),
+              onChanged: _locked ? null : (v) => _toggleModule(u, m, v),
+            ),
+          ],
+        ),
+        if (on) ...[
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              for (final d in details)
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _locked ? null : () => _toggleDetail(u, m, d.$3, !d.$2),
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 28),
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: _c(d.$2 ? _kPermChip : const Color(0xFFF4F2F7), role: DunesColorRole.surface),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      '${d.$2 ? '✓' : '✕'} ${d.$1}',
+                      style: d.$2
+                          ? _s(12, _kPermDeep, w: FontWeight.w600)
+                          : _s(12, muted).copyWith(decoration: TextDecoration.lineThrough, decorationColor: muted),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(child: Text('数据范围', style: _s(14, LhColors.ink))),
+              if (viewAll)
+                Text('全部（看全部数据）', style: _s(12.5, LhColors.mute2))
+              else
+                Container(
+                  padding: const EdgeInsets.all(2),
+                  decoration: BoxDecoration(
+                    color: _c(const Color(0xFFF1EEF6), role: DunesColorRole.surface),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final o in const ['rules', 'rows', 'all'])
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: _locked ? null : () => _setTabScope(u, key, o),
+                          child: Container(
+                            constraints: const BoxConstraints(minHeight: 30),
+                            alignment: Alignment.center,
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: scope == o ? _c(Colors.white, role: DunesColorRole.surface) : Colors.transparent,
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(_scopeLabel(o),
+                                style: _s(12, scope == o ? _kPermDeep : const Color(0xFF4A4360),
+                                    w: scope == o ? FontWeight.w700 : FontWeight.w400)),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+          if (!viewAll && scope == 'rows' && allows.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text('只看放行，但还没有放行：这个标签看不到数据', style: _s(12, _kPermWarn)),
+            ),
+          if (!viewAll && scope == 'rules') _tabRules(u),
+          const SizedBox(height: 8),
+          _divider(),
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Row(
+              children: [
+                Expanded(child: Text('只在本标签', style: _s(13, LhColors.ink, w: FontWeight.w700))),
+                if (widget.canManage) ...[
+                  TextButton(
+                    onPressed: _locked ? null : () => _openRowEditor(u, deny: false, tab: key),
+                    style: TextButton.styleFrom(foregroundColor: _c(LhColors.purple), minimumSize: const Size(44, 36)),
+                    child: const Text('+ 放行'),
+                  ),
+                  TextButton(
+                    onPressed: _locked ? null : () => _openRowEditor(u, deny: true, tab: key),
+                    style: TextButton.styleFrom(foregroundColor: _c(_kPermOff), minimumSize: const Size(44, 36)),
+                    child: const Text('+ 屏蔽'),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (allows.isEmpty && denies.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text('没有单独放行或屏蔽', style: _s(12.5, LhColors.mute2)),
+            ),
+          for (final o in allows) _overrideRow(u, o, chip: _chip('放行'), label: _coordLabel(o)),
+          for (final o in denies)
+            _overrideRow(u, o, chip: _chip('屏蔽', fg: _kPermOff, bg: _kPermOffSoft), label: _coordLabel(o)),
+        ],
+      ],
+    );
+  }
+
+  Widget _layerDenyAll(Map<String, dynamic> u) {
+    final list = _allDenies(u);
+    return _card(
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Row(
+            children: [
+              Text('屏蔽', style: _s(15, LhColors.ink, w: FontWeight.w800)),
+              const SizedBox(width: 8),
+              Expanded(child: Text('三个标签都不给看', style: _s(12, _kPermOff))),
+              if (widget.canManage)
+                TextButton(
+                  onPressed: _locked ? null : () => _openRowEditor(u, deny: true, tab: 'product', allTabs: true),
+                  style: TextButton.styleFrom(foregroundColor: _c(_kPermOff), minimumSize: const Size(44, 36)),
+                  child: const Text('+ 屏蔽'),
+                ),
+            ],
+          ),
+        ),
+        if (list.isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text('没有', style: _s(12.5, LhColors.mute2)),
+          ),
+        for (final o in list)
+          () {
+            final hide = _asMap(o['access'])?['hide'] == true;
+            // 以前（按标签管之前）设的屏蔽没有细项，都是三个标签一起屏蔽；可以一键改成只屏蔽原来那个标签。
+            final legacy = !hide && o['access'] == null;
+            final tab = (o['module'] ?? '').toString();
+            return _overrideRow(
+              u,
+              o,
+              chip: hide
+                  ? _chip('只藏', fg: _kPermWarn, bg: const Color(0xFFFBF3E2))
+                  : _chip('屏蔽', fg: _kPermOff, bg: _kPermOffSoft),
+              label: _coordLabel(o),
+              note: legacy ? '以前在${lhPermTabLabel(tab)}设的' : null,
+              action: legacy ? ('改成只屏蔽${lhPermTabLabel(tab)}', () => _makeTabOnly(u, o)) : null,
+            );
+          }(),
+      ],
+    );
+  }
+
+  Widget _layerOtherOverrides(Map<String, dynamic> u) {
+    final list = _otherOverrides(u);
+    if (list.isEmpty) return const SizedBox.shrink();
+    return _card(
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 4),
+      children: [
+        _layerHead(0, '其他例外', '资管主体、其他板块'),
+        for (final o in list) ...[
+          _divider(),
+          _overrideRow(
+            u,
+            o,
+            chip: o['enabled'] == true ? _chip('放行') : _chip('屏蔽', fg: _kPermOff, bg: _kPermOffSoft),
+            label: (o['label'] ?? '').toString(),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _overrideRow(
+    Map<String, dynamic> u,
+    Map<String, dynamic> o, {
+    required Widget chip,
+    required String label,
+    String? note,
+    (String, VoidCallback)? action,
+  }) {
     final enabled = o['enabled'] == true;
     final on = o['on'] == true;
     final validTo = (o['validTo'] ?? '').toString();
@@ -1895,26 +1968,174 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
       term = d == null ? '至 ${_md(validTo)}' : (d <= 0 ? '今天到期' : '剩 $d 天');
     }
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 10),
+      padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
         children: [
-          enabled ? _chip('放行') : _chip('屏蔽', fg: _kPermOff, bg: _kPermOffSoft),
+          chip,
           const SizedBox(width: 8),
           Expanded(
-            child: Text((o['label'] ?? '').toString(),
-                maxLines: 1, overflow: TextOverflow.ellipsis, style: _s(14, on || !enabled ? LhColors.ink : LhColors.mute2)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label,
+                    maxLines: 2, overflow: TextOverflow.ellipsis, style: _s(13.5, on || !enabled ? LhColors.ink : LhColors.mute2)),
+                if (note != null) Text(note, style: _s(11.5, _kPermWarn)),
+                if (action != null && widget.canManage)
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _locked ? null : action.$2,
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(action.$1, style: _s(12, LhColors.purple, w: FontWeight.w600)),
+                    ),
+                  ),
+              ],
+            ),
           ),
           Text(term, style: _s(12, term.startsWith('剩') || term == '今天到期' ? _kPermWarn : LhColors.mute2)),
-          const SizedBox(width: 4),
-          TextButton(
-            onPressed: _locked ? null : () => _resetOverride(u, o),
-            style: TextButton.styleFrom(
-              minimumSize: const Size(44, 36),
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              foregroundColor: _c(LhColors.purple),
+          if (widget.canManage) ...[
+            const SizedBox(width: 2),
+            TextButton(
+              onPressed: _locked ? null : () => _resetOverride(u, o),
+              style: TextButton.styleFrom(
+                minimumSize: const Size(44, 36),
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                foregroundColor: _c(LhColors.purple),
+              ),
+              child: const Text('撤销'),
             ),
-            child: const Text('撤销'),
-          ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openRowEditor(Map<String, dynamic> u, {required bool deny, required String tab, bool allTabs = false}) async {
+    final items = await showLhPermRowEditor(
+      context,
+      user: u,
+      deny: deny,
+      tab: tab,
+      allTabs: allTabs,
+      extraRules: _adminRules ?? const [],
+      tabOn: {for (final k in kLhPermTabs) k: _moduleOf(u, k)?['on'] == true},
+      tabScope: {for (final k in kLhPermTabs) k: _tabScope(u, k)},
+    );
+    if (items == null || items.isEmpty || !mounted) return;
+    await _save(items, grantEntry: !deny);
+  }
+
+  /// 改一个标签的数据范围。以前有全局的：先把它抄到另外两个标签上，再去掉全局的，避免别的标签跟着变。
+  void _setTabScope(Map<String, dynamic> u, String key, String v) {
+    if (_locked || u['viewAll'] == true || _tabScope(u, key) == v) return;
+    final id = _int(u['userId']);
+    final global = _globalScope(u);
+    Map<String, dynamic> write(String k, String scope) {
+      final m = _moduleOf(u, k) ?? const <String, dynamic>{};
+      final ov = _asMap(m['moduleOverride']);
+      final acc = _asMap(m['access']) ?? const <String, dynamic>{};
+      final prev = _asMap(ov?['access']) ?? <String, dynamic>{};
+      return {
+        'userId': id,
+        'module': k,
+        'enabled': true,
+        'validTo': (ov?['validTo'] ?? '').toString(),
+        'reset': false,
+        'access': {...prev, 'drill': acc['drill'] == true, 'cash': acc['cash'] != false, 'dataScope': scope},
+      };
+    }
+
+    final items = <Map<String, dynamic>>[];
+    if (global.isNotEmpty) {
+      for (final k in kLhPermTabs) {
+        if (k != key && _ownScope(u, k).isEmpty && _moduleOf(u, k)?['on'] == true) items.add(write(k, global));
+      }
+      items.add({'userId': id, 'module': '*', 'enabled': true, 'reset': true});
+    }
+    items.add(write(key, v));
+    unawaited(_save(items));
+  }
+
+  /// 以前设的「三个标签都屏蔽」改成只屏蔽原来那个标签（期限不变）。
+  Future<void> _makeTabOnly(Map<String, dynamic> u, Map<String, dynamic> o) async {
+    final tab = lhPermTabLabel((o['module'] ?? '').toString());
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('改成只屏蔽$tab？'),
+        content: Text('「${_coordLabel(o)}」改完后只在$tab看不到，其他两个标签会按规则重新看到。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
+          TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('改')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await _save([
+      {
+        'userId': _int(u['userId']),
+        'module': (o['module'] ?? '').toString(),
+        'product': (o['product'] ?? '').toString(),
+        'productL3': (o['productL3'] ?? '').toString(),
+        'province': (o['province'] ?? '').toString(),
+        'enabled': false,
+        'validTo': (o['validTo'] ?? '').toString(),
+        'reset': false,
+        'access': {'tabOnly': true},
+      },
+    ]);
+  }
+
+  /// 标签卡里「跟规则」时把规则列出来（规则三个标签共用，在上面「规则」里改）。
+  Widget _tabRules(Map<String, dynamic> u) {
+    final rules = _list(u['rules']);
+    final active = rules.where((r) => r['active'] != false).toList();
+    final idle = rules.length - active.length;
+    if (rules.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Text('没有规则：这个标签能看全部数据', style: _s(12, _kPermWarn)),
+      );
+    }
+    if (active.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Text('规则都没生效：这个标签看不到数据', style: _s(12, _kPermOff)),
+      );
+    }
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.fromLTRB(10, 7, 10, 7),
+      decoration: BoxDecoration(
+        color: _c(const Color(0xFFFAF9FC), role: DunesColorRole.surface),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: _c(const Color(0xFFECE8F4), role: DunesColorRole.border)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('按这 ${active.length} 条规则', style: _s(12, LhColors.ink2, w: FontWeight.w600)),
+          for (final r in active)
+            Padding(
+              padding: const EdgeInsets.only(top: 5),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text((r['label'] ?? '').toString(),
+                        maxLines: 2, overflow: TextOverflow.ellipsis, style: _s(13, LhColors.ink)),
+                  ),
+                  if (r['kpiTask'] == true) ...[const SizedBox(width: 6), _chip('绩效任务', fg: _kPermKpi, bg: _kPermKpiSoft)],
+                  const SizedBox(width: 6),
+                  Text((r['validTo'] ?? '').toString().isEmpty ? '永久' : '至 ${_md(r['validTo'].toString())}',
+                      style: _s(11.5, LhColors.mute2)),
+                ],
+              ),
+            ),
+          if (idle > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 5),
+              child: Text('另有 $idle 条没生效', style: _s(11.5, LhColors.mute2)),
+            ),
         ],
       ),
     );
@@ -2067,6 +2288,199 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
     });
   }
 
+  // ───────────────────────────── 改动记录（2026-12-21 · 留痕） ─────────────────────────────
+  //   谁、什么时候、给谁、改了什么：板块开关、放行、屏蔽、数据范围、规则都记，不能删。
+
+  Future<void> _loadAudit({bool more = false}) async {
+    if (_auditLoading) return;
+    final page = more ? _auditPage + 1 : 1;
+    setState(() {
+      _auditLoading = true;
+      if (!more) _auditError = null;
+    });
+    try {
+      final data = await widget.service.fetchPermAudit(q: _auditQuery, page: page);
+      if (!mounted) return;
+      final items = _list(data['items']);
+      setState(() {
+        _audit = more ? [...?_audit, ...items] : items;
+        _auditTotal = _int(data['total']);
+        _auditPage = page;
+        _auditError = null;
+      });
+    } catch (e) {
+      if (mounted) setState(() => _auditError = e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _auditLoading = false);
+    }
+  }
+
+  Future<void> _loadUserAudit({bool more = false}) async {
+    final id = _userId;
+    if (id == null) return;
+    final page = more ? _userAuditPage + 1 : 1;
+    try {
+      final data = await widget.service.fetchPermAudit(userId: id, page: page, size: 10);
+      if (!mounted || _userId != id) return;
+      final items = _list(data['items']);
+      setState(() {
+        _userAudit = more ? [...?_userAudit, ...items] : items;
+        _userAuditTotal = _int(data['total']);
+        _userAuditPage = page;
+      });
+    } catch (_) {
+      if (mounted && _userId == id && _userAudit == null) setState(() => _userAudit = const []);
+    }
+  }
+
+  Widget _auditRow(Map<String, dynamic> e, {bool showUser = true}) {
+    final kind = (e['kind'] ?? '').toString();
+    final color = switch (kind) {
+      'open' => const Color(0xFF2F6B3A),
+      'close' => _kPermOff,
+      'reset' => LhColors.mute2,
+      _ => _kPermDeep,
+    };
+    final user = (e['userName'] ?? '').toString();
+    final uid = _int(e['userId']);
+    final detail = (e['detail'] ?? '').toString();
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: showUser && uid > 0 ? () => _openUser(uid) : null,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 9),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: 7,
+              height: 7,
+              margin: const EdgeInsets.only(top: 6, right: 9),
+              decoration: BoxDecoration(color: _c(color), shape: BoxShape.circle),
+            ),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    [
+                      (e['at'] ?? '').toString(),
+                      '${e['operator'] ?? ''} 改',
+                      if (showUser && user.isNotEmpty) '给 $user',
+                    ].join(' · '),
+                    style: _s(11.5, LhColors.mute2),
+                  ),
+                  const SizedBox(height: 2),
+                  Text((e['title'] ?? '').toString(), style: _s(13.5, LhColors.ink, w: FontWeight.w600)),
+                  if (detail.isNotEmpty) ...[
+                    const SizedBox(height: 1),
+                    Text(detail, style: _s(12, LhColors.ink2)),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _userAuditCard(Map<String, dynamic> u) {
+    final list = _userAudit;
+    return _card(
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 4),
+      children: [
+        _layerHead(0, '改动记录', _userAuditTotal > 0 ? '共 $_userAuditTotal 条' : ''),
+        if (list == null)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 12),
+            child: Center(child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))),
+          )
+        else if (list.isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text('还没有改动', style: _s(12.5, LhColors.mute2)),
+          )
+        else ...[
+          for (var i = 0; i < list.length; i++) ...[
+            if (i > 0) _divider(),
+            _auditRow(list[i], showUser: false),
+          ],
+          if (list.length < _userAuditTotal) ...[
+            _divider(),
+            TextButton(
+              onPressed: () => _loadUserAudit(more: true),
+              style: TextButton.styleFrom(foregroundColor: _c(LhColors.purple)),
+              child: const Text('看更多'),
+            ),
+          ],
+        ],
+      ],
+    );
+  }
+
+  List<Widget> _auditList() {
+    final list = _audit;
+    final search = Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: TextField(
+        onSubmitted: (v) {
+          _auditQuery = v.trim();
+          unawaited(_loadAudit());
+        },
+        textInputAction: TextInputAction.search,
+        decoration: InputDecoration(
+          isDense: true,
+          hintText: '搜人、产品、省份或改的人',
+          prefixIcon: const Icon(Icons.search_rounded, size: 18),
+          filled: true,
+          fillColor: _c(Colors.white, role: DunesColorRole.surface),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+        ),
+      ),
+    );
+    if (list == null) {
+      return [
+        search,
+        const SizedBox(height: 60),
+        Center(
+          child: _auditError != null
+              ? Text(_auditError!, style: _s(13, LhColors.mute2))
+              : const CircularProgressIndicator(strokeWidth: 2),
+        ),
+      ];
+    }
+    return [
+      search,
+      if (list.isEmpty)
+        Padding(
+          padding: const EdgeInsets.only(top: 60),
+          child: Center(child: Text(_auditQuery.isEmpty ? '还没有改动' : '没有找到', style: _s(13, LhColors.mute2))),
+        )
+      else
+        _card(
+          children: [
+            for (var i = 0; i < list.length; i++) ...[
+              if (i > 0) _divider(),
+              _auditRow(list[i]),
+            ],
+            if (list.length < _auditTotal) ...[
+              _divider(),
+              TextButton(
+                onPressed: _auditLoading ? null : () => _loadAudit(more: true),
+                style: TextButton.styleFrom(foregroundColor: _c(LhColors.purple)),
+                child: Text(_auditLoading ? '加载中…' : '看更多（共 $_auditTotal 条）'),
+              ),
+            ],
+          ],
+        ),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: Text('板块开关、放行、屏蔽、数据范围、规则的每次改动都会记下，不能删。', style: _s(11, LhColors.mute2)),
+      ),
+    ];
+  }
+
   // ───────────────────────────── 查看记录 ─────────────────────────────
 
   Future<void> _loadViewLog() async {
@@ -2211,7 +2625,7 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
     return _card(
       padding: const EdgeInsets.fromLTRB(14, 0, 14, 4),
       children: [
-        _layerHead(3, '规则', '板块里能看哪些数据'),
+        _layerHead(0, '规则', '三个标签都按这个'),
         if (activeRules.isEmpty) ...[
           _divider(),
           Padding(
@@ -2379,7 +2793,7 @@ class _LighthousePermPageState extends State<LighthousePermPage> {
     try {
       await run();
       LighthouseFeedback.instance.play(LighthouseFeedbackKind.select, sound: false);
-      await Future.wait([_loadUser(quiet: true), _loadOverview(quiet: true)]);
+      await Future.wait([_loadUser(quiet: true), _loadOverview(quiet: true), _loadUserAudit()]);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(

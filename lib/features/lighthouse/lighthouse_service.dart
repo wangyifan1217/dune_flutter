@@ -581,6 +581,60 @@ class LighthouseService {
     await _permSend('POST', '/lighthouse/checkup/run', body: const {'product': ''});
   }
 
+  // ── 2026-12-21 · 体检关联提案 + 推送给负责人（lighthouse-go checkup_link_handlers.go） ──
+
+  /// 一个项目关联的提案、产品同步状态、今天推送过的记录。
+  Future<Map<String, dynamic>> fetchCheckupLink(
+    String date,
+    String product,
+    String project, {
+    List<String> provinces = const [],
+  }) async {
+    final data = await _permSend('GET', '/lighthouse/checkup/link', query: {
+      'date': date,
+      'product': product,
+      'project': project,
+      if (provinces.isNotEmpty) 'provinces': provinces.join(','),
+      '_t': DateTime.now().millisecondsSinceEpoch.toString(),
+    }, timeout: const Duration(seconds: 30));
+    return data is Map ? Map<String, dynamic>.from(data) : const {};
+  }
+
+  /// 推送给负责人（用本人身份，不跟视角切换）。返回这次推送 {id, at, byName, recipients:[{userId,name,ok}]}。
+  Future<Map<String, dynamic>> pushCheckup({
+    required String date,
+    required String product,
+    required String project,
+    required String proposalCode,
+    required List<Map<String, dynamic>> people,
+    required String message,
+  }) =>
+      _backfillSend('POST', '/lighthouse/checkup/push', body: {
+        'date': date,
+        'product': product,
+        'project': project,
+        'proposalCode': proposalCode,
+        'people': people,
+        'message': message,
+      });
+
+  /// 推送时「添加人」：按姓名 / 账号搜。
+  Future<List<Map<String, dynamic>>> searchCheckupPeople(String q) async {
+    final uri = _uri('/lighthouse/checkup/people', {'q': q});
+    final resp = await _client.get(uri, headers: _headersFor(asSelf: true)).timeout(requestTimeout);
+    Map<String, dynamic>? decoded;
+    try {
+      final d = jsonDecode(resp.body);
+      if (d is Map) decoded = Map<String, dynamic>.from(d);
+    } catch (_) {}
+    if (resp.statusCode < 200 || resp.statusCode >= 300 || decoded?['success'] == false) {
+      throw Exception((decoded?['message'] ?? decoded?['error'] ?? '搜人失败（HTTP ${resp.statusCode}）').toString());
+    }
+    final list = decoded?['data'];
+    if (list is! List) return const [];
+    return [for (final e in list) if (e is Map) Map<String, dynamic>.from(e)];
+  }
+
   /// 按「绩效产品负责人」表更新数据规则（只动表里的人）。[dryRun] 先预览；[onlyUsers] 指定只更新勾选的姓名。
   /// 返回每人 {userName, found, before, after, error}。
   Future<List<Map<String, dynamic>>> syncPermSheet(
@@ -607,6 +661,19 @@ class LighthouseService {
     final list = data is Map ? data['entries'] : null;
     if (list is! List) return const [];
     return [for (final e in list) if (e is Map) Map<String, dynamic>.from(e)];
+  }
+
+  /// 2026-12-21 · 权限改动记录（留痕）。[userId] 只看这个人的；[q] 搜人、产品、省份或改的人。
+  /// 返回 {items:[{id, at, operator, userId, userName, kind, title, detail}], total, page, size}。
+  Future<Map<String, dynamic>> fetchPermAudit({int? userId, String q = '', int page = 1, int size = 30}) async {
+    final data = await _permSend('GET', '/lighthouse/perm/audit', query: {
+      if (userId != null) 'userId': '$userId',
+      if (q.trim().isNotEmpty) 'q': q.trim(),
+      'page': '$page',
+      'size': '$size',
+      '_t': DateTime.now().millisecondsSinceEpoch.toString(),
+    });
+    return data is Map ? Map<String, dynamic>.from(data) : const {};
   }
 
   /// 「👥 N」：一次取一批行的可见人数（与 /visibility 同口径）。

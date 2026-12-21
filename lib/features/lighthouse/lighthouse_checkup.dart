@@ -942,6 +942,7 @@ class _LhCheckupPanelState extends State<LhCheckupPanel> {
               date: widget.date,
               product: _p.product,
               project: x.name,
+              checkupProject: x,
             ),
           if (x.needsFix) ...[
             const SizedBox(height: 6),

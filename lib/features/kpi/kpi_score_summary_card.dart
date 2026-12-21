@@ -80,22 +80,32 @@ class KpiScoreSummaryRow {
   };
 
   factory KpiScoreSummaryRow.fromJson(Map<String, dynamic> json, int index) {
-    final label = '${json['gradeLabel'] ?? ''}'.trim();
+    var label = '${json['gradeLabel'] ?? ''}'.trim();
     var code = '${json['grade'] ?? ''}'.trim();
     if (code.isEmpty) code = kpiGradeCodeFromLabel(label);
+    final score = (json['score'] as num?)?.toDouble() ?? 0;
+    var coef = (json['coefficient'] as num?)?.toDouble() ?? 0;
+    final pending = json['pending'] == true;
+    final skipped = json['skipped'] == true;
+    final unscored = json['unscored'] == true;
+    if (!pending && !skipped && !unscored && (code == '不合格' || score < 50)) {
+      coef = 0;
+      if (code.isEmpty || code == '辅') code = '不合格';
+      if (label.isEmpty || label.startsWith('辅')) label = '不合格';
+    }
     return KpiScoreSummaryRow(
       rank: (json['rank'] as num?)?.toInt() ?? index + 1,
       name: '${json['name'] ?? ''}'.trim(),
       userId: (json['userId'] as num?)?.toInt() ?? 0,
       department: '${json['department'] ?? ''}'.trim(),
       position: '${json['position'] ?? ''}'.trim(),
-      score: (json['score'] as num?)?.toDouble() ?? 0,
+      score: score,
       gradeCode: code,
       gradeLabel: label,
-      coefficient: (json['coefficient'] as num?)?.toDouble() ?? 0,
-      pending: json['pending'] == true,
-      skipped: json['skipped'] == true,
-      unscored: json['unscored'] == true,
+      coefficient: coef,
+      pending: pending,
+      skipped: skipped,
+      unscored: unscored,
       skipLabel: '${json['skipLabel'] ?? ''}'.trim(),
       projectScore: _positiveSummaryNum(json['projectScore']),
     );
@@ -277,21 +287,32 @@ class KpiScoreSummaryData {
       final m = RegExp(r'^(\d+)\.\s*(.*)$').firstMatch(rawName);
       final name = (m?.group(2) ?? rawName).trim();
       if (name.isEmpty) continue;
-      final gradeLabel = at('绩效等级');
+      var gradeLabel = at('绩效等级');
       final scoreText = at('绩效得分');
       final pending = gradeLabel == '待录入';
+      final unscored = !pending && scoreText.isEmpty && gradeLabel.isEmpty;
+      final score = double.tryParse(scoreText) ?? 0;
+      var gradeCode = kpiGradeCodeFromLabel(gradeLabel);
+      var coef = double.tryParse(at('绩效系数')) ?? 0;
+      if (!pending && !unscored && (gradeCode == '不合格' || score < 50)) {
+        coef = 0;
+        if (gradeCode.isEmpty || gradeCode == '辅') gradeCode = '不合格';
+        if (gradeLabel.isEmpty || gradeLabel.startsWith('辅')) {
+          gradeLabel = '不合格';
+        }
+      }
       rows.add(
         KpiScoreSummaryRow(
           rank: int.tryParse(m?.group(1) ?? '') ?? rows.length + 1,
           name: name,
           department: at('部门'),
           position: at('岗位'),
-          score: double.tryParse(scoreText) ?? 0,
-          gradeCode: kpiGradeCodeFromLabel(gradeLabel),
+          score: score,
+          gradeCode: gradeCode,
           gradeLabel: gradeLabel,
-          coefficient: double.tryParse(at('绩效系数')) ?? 0,
+          coefficient: coef,
           pending: pending,
-          unscored: !pending && scoreText.isEmpty && gradeLabel.isEmpty,
+          unscored: unscored,
         ),
       );
     }

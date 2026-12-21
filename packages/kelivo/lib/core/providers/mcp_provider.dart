@@ -446,6 +446,7 @@ class McpProvider extends ChangeNotifier {
   final EnvironmentProvider? environment;
   final WorkspaceProvider? workspaces;
   final List<HostInMemoryMcpServer> hostMcpServers;
+  final bool autoConnectOnLoad;
   bool _stdioWasAvailable = false;
 
   bool get supportsStdioWorkspaceBinding =>
@@ -521,6 +522,7 @@ class McpProvider extends ChangeNotifier {
     this.environment,
     this.workspaces,
     this.hostMcpServers = const [],
+    this.autoConnectOnLoad = true,
   }) : _now = now ?? DateTime.now,
        _oauthService = oauthService ?? McpOAuthService(),
        _ownsOAuthService = oauthService == null {
@@ -603,6 +605,7 @@ class McpProvider extends ChangeNotifier {
 
   bool canSelectServer(McpServerConfig server) =>
       statusFor(server.id) == McpStatus.connected ||
+      (server.enabled && statusFor(server.id) == McpStatus.onDemand) ||
       (server.enabled &&
           server.followConversationWorkspace &&
           supportsStdioWorkspaceBinding &&
@@ -709,14 +712,19 @@ class McpProvider extends ChangeNotifier {
     }
     // initialize statuses
     for (final s in _servers) {
-      _connections.putIfAbsent(s.id, _ServerConnection.new);
+      final state = _connections.putIfAbsent(s.id, _ServerConnection.new);
+      if (!autoConnectOnLoad && s.enabled && state.client == null) {
+        state.status = McpStatus.onDemand;
+      }
     }
     _notify();
 
     // Auto-connect enabled servers
-    for (final s in _servers.where((e) => e.enabled)) {
-      // fire and forget
-      unawaited(connect(s.id));
+    if (autoConnectOnLoad) {
+      for (final s in _servers.where((e) => e.enabled)) {
+        // fire and forget
+        unawaited(connect(s.id));
+      }
     }
   }
 
@@ -3351,6 +3359,18 @@ class McpProvider extends ChangeNotifier {
       await _finishDisconnect(detached, terminateSession: false);
     }
     await _connect(id);
+  }
+
+  Future<bool> ensureConnectedWithTools(String id) async {
+    await ensureConnected(id);
+    if (_disposed || !isConnected(id)) return false;
+    final server = getById(id);
+    if (server != null &&
+        !server.followConversationWorkspace &&
+        server.declaredTools.isEmpty) {
+      await refreshTools(id);
+    }
+    return true;
   }
 
   Future<mcp.CallToolResult?> callTool(

@@ -1025,9 +1025,7 @@ class MyApp extends StatelessWidget {
           create: (ctx) => AssistantProvider(
             preferences: businessPreferences,
             chatService: ctx.read<ChatService>(),
-            defaultMcpServerIds: hostMcpServers
-                .map((s) => s.id)
-                .toList(growable: false),
+            clearLegacyAutoBoundHostMcp: embedded,
           ),
         ),
         ChangeNotifierProvider(
@@ -1167,6 +1165,7 @@ class MyApp extends StatelessWidget {
             environment: ctx.read<EnvironmentProvider>(),
             workspaces: ctx.read<WorkspaceProvider>(),
             hostMcpServers: hostMcpServers,
+            autoConnectOnLoad: !embedded,
           ),
         ),
         ChangeNotifierProvider(

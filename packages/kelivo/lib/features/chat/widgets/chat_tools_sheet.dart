@@ -496,6 +496,12 @@ class _McpGroup extends StatelessWidget {
       final next = selected.toSet();
       if (value) {
         next.add(id);
+        final server = mcp.getById(id);
+        if (server != null &&
+            !server.followConversationWorkspace &&
+            !mcp.isConnected(id)) {
+          unawaited(mcp.connect(id));
+        }
       } else {
         next.remove(id);
       }

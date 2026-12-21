@@ -110,6 +110,12 @@ class _McpTab extends StatelessWidget {
                       padding: const EdgeInsets.all(8),
                       onTap: () async {
                         Haptics.light();
+                        for (final server in servers) {
+                          if (!server.followConversationWorkspace &&
+                              !mcp.isConnected(server.id)) {
+                            unawaited(mcp.connect(server.id));
+                          }
+                        }
                         await updateSelected(
                           servers.map((server) => server.id).toSet(),
                         );
@@ -150,6 +156,10 @@ class _McpTab extends StatelessWidget {
                     final ids = selected.toSet();
                     if (enabled) {
                       ids.add(server.id);
+                      if (!server.followConversationWorkspace &&
+                          !mcp.isConnected(server.id)) {
+                        unawaited(mcp.connect(server.id));
+                      }
                     } else {
                       ids.remove(server.id);
                     }

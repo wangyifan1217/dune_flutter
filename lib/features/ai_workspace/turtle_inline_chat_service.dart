@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
+import 'package:Kelivo/core/services/mcp/mcp_tool_context_optimizer.dart';
 import 'package:Kelivo/embedded/turtle_reply_text.dart';
 
 import 'package:crypto/crypto.dart';
@@ -104,10 +105,67 @@ class TurtleInlineChatService {
 
   final List<Map<String, dynamic>> _apiHistory = <Map<String, dynamic>>[];
 
-  /// 全局工具 Schema 缓存，避免每次打开轻副驾驶重复拉取 MCP tools/list。
-  static List<Map<String, dynamic>>? _globalToolsCache;
+  /// 按 MCP 引擎类型分片缓存工具 Schema，避免无关助手触发远端 MCP tools/list，
+  /// 也避免单个远端 MCP 空列表/失败导致全局缓存永远失效。
+  static final Map<String, List<Map<String, dynamic>>> _globalToolsByKind =
+      <String, List<Map<String, dynamic>>>{};
   static final Map<String, String> _globalToolOwnerKinds = <String, String>{};
   final Map<String, dynamic> _toolOwners = <String, dynamic>{};
+
+  static void clearToolCache() {
+    _globalToolsByKind.clear();
+    _globalToolOwnerKinds.clear();
+  }
+
+  static const Map<String, List<String>> _enginePrefixes =
+      <String, List<String>>{
+        'kb': ['dunes_kb_'],
+        'meeting': ['dunes_meetings_'],
+        'qianji': ['dunes_qianji_'],
+        'lighthouse': ['dunes_lighthouse_'],
+        'requirement': ['dunes_req_'],
+        'bpstudio': ['bp_'],
+        'workbench': [
+          'dunes_todos_',
+          'dunes_task',
+          'dunes_proposal',
+          'dunes_im_',
+          'dunes_drive_',
+          'dunes_org_',
+          'dunes_kb_save_document_draft',
+        ],
+      };
+
+  static bool _engineMayServeAssistant(
+    String kind,
+    TurtleAssistantSpec assistant,
+  ) {
+    final rules = assistant.allowedToolNames;
+    if (rules.isEmpty) return false;
+    final prefixes = _enginePrefixes[kind];
+    if (prefixes == null) {
+      // Dynamic remote MCP (e.g. shushang): skip only if every rule targets a known static prefix.
+      return rules.any((rule) {
+        final probe = rule.endsWith('*')
+            ? rule.substring(0, rule.length - 1)
+            : rule;
+        return !probe.startsWith('dunes_') && !probe.startsWith('bp_');
+      });
+    }
+    for (final rule in rules) {
+      if (rule.endsWith('*')) {
+        final rulePrefix = rule.substring(0, rule.length - 1);
+        if (prefixes.any(
+          (p) => p.startsWith(rulePrefix) || rulePrefix.startsWith(p),
+        )) {
+          return true;
+        }
+      } else if (prefixes.any((p) => rule.startsWith(p))) {
+        return true;
+      }
+    }
+    return false;
+  }
   http.Client? _activeClient;
   http.Client? _pooledClient;
 
@@ -273,68 +331,72 @@ class TurtleInlineChatService {
       (kind: 'qianji', engine: _qianjiMcp),
       if (_requirementMcp != null)
         (kind: 'requirement', engine: _requirementMcp),
-      if (_shushangMcp != null)
-        (kind: 'shushang', engine: _shushangMcp),
-      if (_bpMcp != null)
-        (kind: 'bpstudio', engine: _bpMcp),
-      if (_lighthouseMcp != null)
-        (kind: 'lighthouse', engine: _lighthouseMcp),
-    ];
+      if (_shushangMcp != null) (kind: 'shushang', engine: _shushangMcp),
+      if (_bpMcp != null) (kind: 'bpstudio', engine: _bpMcp),
+      if (_lighthouseMcp != null) (kind: 'lighthouse', engine: _lighthouseMcp),
+    ].where((e) => _engineMayServeAssistant(e.kind, assistant)).toList();
 
-    if (_globalToolsCache == null ||
-        entries.any((e) => !_globalToolOwnerKinds.containsValue(e.kind))) {
-      final tools = <Map<String, dynamic>>[];
-      for (final item in entries) {
-        try {
-          final res = await item.engine.handleMessage({
-            'jsonrpc': '2.0',
-            'id': 1,
-            'method': 'tools/list',
-          });
-          if (res is Map &&
-              res['result'] is Map &&
-              res['result']['tools'] is List) {
-            for (final raw in res['result']['tools'] as List) {
-              if (raw is! Map) continue;
-              final name = '${raw['name'] ?? ''}'.trim();
-              if (name.isEmpty) continue;
-              _globalToolOwnerKinds[name] = item.kind;
-              tools.add({
-                'type': 'function',
-                'function': {
-                  'name': name,
-                  'description': '${raw['description'] ?? ''}',
-                  'parameters': raw['inputSchema'] is Map
-                      ? raw['inputSchema']
-                      : const {'type': 'object', 'properties': {}},
-                },
-              });
+    final toFetch = entries
+        .where((e) => !_globalToolsByKind.containsKey(e.kind))
+        .toList();
+    if (toFetch.isNotEmpty) {
+      await Future.wait(
+        toFetch.map((item) async {
+          try {
+            final res = await item.engine.handleMessage({
+              'jsonrpc': '2.0',
+              'id': 1,
+              'method': 'tools/list',
+            });
+            if (res is Map &&
+                res['result'] is Map &&
+                res['result']['tools'] is List) {
+              final engineTools = <Map<String, dynamic>>[];
+              for (final raw in res['result']['tools'] as List) {
+                if (raw is! Map) continue;
+                final name = '${raw['name'] ?? ''}'.trim();
+                if (name.isEmpty) continue;
+                _globalToolOwnerKinds[name] = item.kind;
+                engineTools.add({
+                  'type': 'function',
+                  'function': {
+                    'name': name,
+                    'description': '${raw['description'] ?? ''}',
+                    'parameters': raw['inputSchema'] is Map
+                        ? raw['inputSchema']
+                        : const {'type': 'object', 'properties': {}},
+                  },
+                });
+              }
+              if (engineTools.isNotEmpty) {
+                _globalToolsByKind[item.kind] = engineTools;
+              }
             }
-          }
-        } catch (_) {}
-      }
-      if (tools.isEmpty) throw Exception('工具暂不可用，请重试');
-      if (entries.every((e) => _globalToolOwnerKinds.containsValue(e.kind)))
-        _globalToolsCache = tools;
-      else
-        return tools
-            .where((t) {
-              final name = '${t['function']['name'] ?? ''}';
-              return assistant.isToolAllowed(name) &&
-                  _toolOwners.containsKey(_globalToolOwnerKinds[name]);
-            })
-            .toList();
+          } catch (_) {}
+        }),
+      );
     }
 
-    return _globalToolsCache!
-        .where((t) {
-          final fn = t['function'];
-          final name = fn is Map ? '${fn['name'] ?? ''}' : '';
-          final kind = _globalToolOwnerKinds[name];
-          if (kind == null || !_toolOwners.containsKey(kind)) return false;
-          return assistant.isToolAllowed(name);
-        })
-        .toList(growable: false);
+    final tools = <Map<String, dynamic>>[];
+    for (final item in entries) {
+      final cached = _globalToolsByKind[item.kind];
+      if (cached == null) continue;
+      for (final t in cached) {
+        final fn = t['function'];
+        final name = fn is Map ? '${fn['name'] ?? ''}' : '';
+        if (name.isEmpty ||
+            !_toolOwners.containsKey(item.kind) ||
+            !assistant.isToolAllowed(name)) {
+          continue;
+        }
+        _globalToolOwnerKinds[name] = item.kind;
+        tools.add(t);
+      }
+    }
+    if (entries.isNotEmpty && tools.isEmpty) {
+      throw Exception('工具暂不可用，请重试');
+    }
+    return tools;
   }
 
   Map<String, dynamic> _buildEngineMap() => <String, dynamic>{
@@ -614,6 +676,9 @@ class TurtleInlineChatService {
           _activeClient = client;
           _running = job;
           int? first;
+          final jobTools = (periodStart == null && tools.isNotEmpty)
+              ? optimizeMcpToolDefinitions(tools, messages: _apiHistory)
+              : const <Map<String, dynamic>>[];
           try {
             final result = await _guard(
               job.start(
@@ -628,7 +693,7 @@ class TurtleInlineChatService {
                   'tier': spec.defaultTier.name,
                   if (periodStart != null) 'from': periodStart,
                   if (periodEnd != null) 'to': periodEnd,
-                  if (periodStart == null && tools.isNotEmpty) 'tools': tools,
+                  if (jobTools.isNotEmpty) 'tools': jobTools,
                 },
                 (text, status) {
                   if (_cancelled) return;
@@ -642,7 +707,7 @@ class TurtleInlineChatService {
             answer = await acceptJob(
               result,
               spec,
-              tools.map((t) => t['function']['name'] as String).toList(),
+              jobTools.map((t) => t['function']['name'] as String).toList(),
             );
             onMetrics?.call(
               ttftMs: first,
@@ -735,7 +800,9 @@ class TurtleInlineChatService {
       for (var round = 0; round < 6; round++) {
         if (_cancelled) break;
         final isFinalSynthesis = round == 5;
-        final roundTools = isFinalSynthesis ? const <Map<String, dynamic>>[] : tools;
+        final roundTools = isFinalSynthesis
+            ? const <Map<String, dynamic>>[]
+            : optimizeMcpToolDefinitions(tools, messages: _apiHistory);
         final req = http.Request('POST', uri)
           ..headers['Authorization'] = 'Bearer $_activeToken'
           ..headers['Content-Type'] = 'application/json'
@@ -954,7 +1021,7 @@ class TurtleInlineChatService {
         final calls = assistantToolCalls.map((tc) {
           final fn = tc['function'] as Map;
           final name = fn['name'].toString();
-          if (!tools.any((tool) => tool['function']['name'] == name) ||
+          if (!roundTools.any((tool) => tool['function']['name'] == name) ||
               !spec.isToolAllowed(name)) {
             throw Exception('当前助手未开放该工具');
           }

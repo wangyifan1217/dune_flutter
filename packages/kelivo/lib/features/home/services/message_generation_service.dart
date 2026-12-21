@@ -49,6 +49,7 @@ import '../../../utils/kelivo_file_uri.dart';
 import '../../../utils/assistant_regex.dart';
 import '../../../core/models/assistant_regex.dart';
 import '../controllers/stream_controller.dart' as stream_ctrl;
+import '../../../core/services/mcp/mcp_tool_context_optimizer.dart';
 import '../controllers/generation_controller.dart';
 import 'ask_user_interaction_service.dart';
 import 'context_assembly.dart';
@@ -390,7 +391,7 @@ class MessageGenerationService {
           discoverWorkspaceTools &&
           ModelSpecResolver.instance.spec(cfg, modelId).supportsTool,
     );
-    final toolDefs = generationController.buildToolDefinitions(
+    final rawToolDefs = generationController.buildToolDefinitions(
       settings,
       assistant,
       providerKey,
@@ -399,6 +400,11 @@ class MessageGenerationService {
       mcpRouteSnapshot: mcpRouteSnapshot,
       workspaceContext: workspaceContext,
       conversationId: currentConversation?.id,
+    );
+    final toolDefs = optimizeMcpToolDefinitions(
+      rawToolDefs,
+      messages: apiMessages,
+      isMcpTool: mcpRouteSnapshot.containsExposedName,
     );
     return UnprocessedRequestContext(
       apiMessages: apiMessages,

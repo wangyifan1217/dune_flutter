@@ -24,6 +24,10 @@ class ImageCompressConfig {
 class ImageCompressor {
   static const int kMinBytesToCompress = 64 * 1024;
 
+  /// Base64 编码后约膨胀 1.33 倍；原始图片超过 3.2 MiB 时编码后会逼近/超过 5 MiB
+  /// 单张预检上限。此类超大原图/透明 PNG 强制自动缩放压缩，避免用户发送被预检拦截。
+  static const int kForceCompressThresholdBytes = 3200 * 1024;
+
   /// Keeps the imported pixels as an edit baseline without making our own
   /// source copy look like a shared upload during a second dedupe pass.
   static Future<({UploadWrite source, UploadWrite? image})?> prepareForEditing(
@@ -142,20 +146,45 @@ class ImageCompressor {
     Uint8List bytes,
     ImageCompressConfig config,
   ) async {
-    if (!config.enabled || bytes.lengthInBytes < kMinBytesToCompress) {
+    final forceForBudget = bytes.lengthInBytes >= kForceCompressThresholdBytes;
+    if (!forceForBudget &&
+        (!config.enabled || bytes.lengthInBytes < kMinBytesToCompress)) {
       return null;
     }
 
     try {
-      return await compute(
+      final firstQuality = forceForBudget && !config.enabled
+          ? 85
+          : config.quality;
+      final firstLongEdge = forceForBudget && !config.enabled
+          ? 2048
+          : config.maxLongEdge;
+      var result = await compute(
         _compressTask,
         _CompressTaskParams(
           bytes: bytes,
-          quality: config.quality,
-          maxLongEdge: config.maxLongEdge,
-          includeTransparent: config.includeTransparent,
+          quality: firstQuality,
+          maxLongEdge: firstLongEdge,
+          includeTransparent: config.includeTransparent || forceForBudget,
         ),
       );
+      if (forceForBudget &&
+          (result == null ||
+              result.lengthInBytes >= kForceCompressThresholdBytes)) {
+        final fallback = await compute(
+          _compressTask,
+          _CompressTaskParams(
+            bytes: result ?? bytes,
+            quality: 72,
+            maxLongEdge: 1600,
+            includeTransparent: true,
+          ),
+        );
+        if (fallback != null && fallback.isNotEmpty) {
+          result = fallback;
+        }
+      }
+      return result;
     } catch (error, stackTrace) {
       debugPrint('[ImageCompressor] Compression failed: $error');
       debugPrintStack(stackTrace: stackTrace);

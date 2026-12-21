@@ -38,6 +38,8 @@ const Color _kVisKpi = Color(0xFF2F5DA8);
 const Color _kVisKpiBg = Color(0xFFE6EEFA);
 
 const _kLedgerModules = {'product', 'supply', 'channel', 'people', 'net_ta', 'analysis'};
+/// 2026-12-21 · 三块独立：这三块各自可以单独「看本板块全部数据」（板块级例外 access.dataScope = all）。
+const _kScopedLedgerModules = {'product', 'supply', 'channel'};
 const _kFundModules = {'fund_pool', 'business_finance'};
 
 String _moduleLabel(String key) => switch (key) {
@@ -146,6 +148,7 @@ class _LhVisibilityDialog extends StatefulWidget {
       (entity ?? '').isEmpty;
 
   bool get ledger => _kLedgerModules.contains(module);
+  bool get scopedLedger => _kScopedLedgerModules.contains(module);
   bool get fund => _kFundModules.contains(module);
 
   Map<String, dynamic> get coords => {
@@ -698,15 +701,21 @@ class _LhVisibilityDialogState extends State<_LhVisibilityDialog> {
 
   // ───── 板块：开关 / 细项 / 期限 ─────
 
-  Map<String, dynamic> _accessOf(Map<String, dynamic> user, {bool? drill, bool? cash, bool? total, bool? entity}) {
+  /// 这一块单独开了「看本板块全部数据」没有（只看这一块自己的例外，不看整体的数据范围）。
+  bool _moduleAllData(Map<String, dynamic> user) =>
+      widget.scopedLedger && (_map(_moduleOv(user)?['access'])?['dataScope'] == 'all');
+
+  Map<String, dynamic> _accessOf(Map<String, dynamic> user, {bool? drill, bool? cash, bool? total, bool? entity, bool? allData}) {
     final a = _map(user['access']) ?? const <String, dynamic>{};
     final items = (a['fundItems'] as List?)?.map((e) => '$e').toSet() ?? <String>{};
     final t = total ?? items.contains('assets_total');
     final e = entity ?? items.contains('assets_entity');
+    final all = allData ?? _moduleAllData(user);
     return {
       if (widget.ledger) 'drill': drill ?? (a['drill'] == true),
       if (widget.ledger) 'cash': cash ?? (a['cash'] != false),
       if (widget.fund) 'fundItems': [if (t) 'assets_total', if (e) 'assets_entity'],
+      if (widget.scopedLedger && all) 'dataScope': 'all',
     };
   }
 
@@ -832,6 +841,7 @@ class _LhVisibilityDialogState extends State<_LhVisibilityDialog> {
     final a = _map(user['access']) ?? const <String, dynamic>{};
     final parts = <String>[];
     if (widget.ledger) {
+      if (_moduleAllData(user)) parts.add('本板块全部数据');
       parts.add(a['drill'] == true ? '可下钻明细' : '仅汇总');
       if (a['cash'] != false) parts.add('可看现金流');
     } else if (widget.fund) {
@@ -1495,6 +1505,8 @@ class _LhVisibilityDialogState extends State<_LhVisibilityDialog> {
     );
     final subs = <Widget>[
       if (widget.ledger) ...[
+        if (widget.scopedLedger)
+          sub('本板块看全部数据（不受数据规则限制）', _moduleAllData(user), (v) => unawaited(_setModuleAccess(user, _accessOf(user, allData: v)))),
         sub('可下钻明细', a['drill'] == true, (v) => unawaited(_setModuleAccess(user, _accessOf(user, drill: v)))),
         sub('可看经营性净现金流', a['cash'] != false, (v) => unawaited(_setModuleAccess(user, _accessOf(user, cash: v)))),
       ],

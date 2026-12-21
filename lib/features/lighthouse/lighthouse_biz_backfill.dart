@@ -137,12 +137,21 @@ class _BizBackfillCardState extends State<_BizBackfillCard> {
     final all = _list(data['proposals']);
     final pending = _i(summary['pending']) ?? 0;
     final failed = _i(summary['failed']) ?? 0;
+    final synced = _i(summary['synced']) ?? 0;
     final q = _backfillNorm(_query);
     final proposals = all.where((p) {
       if (_onlyFailed && (_i(p['failed']) ?? 0) == 0) return false;
       if (q.isEmpty) return true;
       return _backfillNorm('${_s(p['name'])}${_s(p['code'])}').contains(q);
-    }).toList();
+    }).toList()
+      // 先处理失败的，再是子平台已同步多的（点几下就能填完），再是等得久的。
+      ..sort((a, b) {
+        final f = ((_i(b['failed']) ?? 0) > 0 ? 1 : 0).compareTo((_i(a['failed']) ?? 0) > 0 ? 1 : 0);
+        if (f != 0) return f;
+        final sy = (_i(b['synced']) ?? 0).compareTo(_i(a['synced']) ?? 0);
+        if (sy != 0) return sy;
+        return (_backfillWaitDays(_s(b['since'])) ?? 0).compareTo(_backfillWaitDays(_s(a['since'])) ?? 0);
+      });
     final shown = _showAll || proposals.length <= 10 ? proposals : proposals.take(10).toList();
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -172,6 +181,8 @@ class _BizBackfillCardState extends State<_BizBackfillCard> {
               children: [
                 _BackfillStat(label: '待填编号', value: pending, fg: _kCopper, bg: _kCopperSoft),
                 const SizedBox(width: 8),
+                _BackfillStat(label: '子平台已同步', value: synced, fg: _kDeep, bg: _kLavender),
+                const SizedBox(width: 8),
                 _BackfillStat(
                   label: '同步失败',
                   value: failed,
@@ -181,7 +192,7 @@ class _BizBackfillCardState extends State<_BizBackfillCard> {
                   onTap: failed > 0 || _onlyFailed ? () => setState(() => _onlyFailed = !_onlyFailed) : null,
                 ),
                 const SizedBox(width: 8),
-                _BackfillStat(label: '今日完成', value: _i(summary['todayDone']) ?? 0, fg: _kDeep, bg: _kLavender),
+                _BackfillStat(label: '今日完成', value: _i(summary['todayDone']) ?? 0, fg: _kGrey, bg: _kGreySoft),
               ],
             ),
             const SizedBox(height: 10),
@@ -242,6 +253,7 @@ class _BizBackfillCardState extends State<_BizBackfillCard> {
     final failed = _i(p['failed']) ?? 0;
     final total = _i(p['total']) ?? 0;
     final filled = total - pending;
+    final synced = _i(p['synced']) ?? 0;
     final wait = _backfillWaitDays(_s(p['since']));
     final failedOnly = failed > 0 && pending == 0;
     final label = !canWrite ? '查看' : (failedOnly ? '处理失败（$failed）' : '填编号（$pending）');
@@ -274,9 +286,10 @@ class _BizBackfillCardState extends State<_BizBackfillCard> {
                       children: [
                         _tag(context, _s(p['platformName']), _Tone.purple),
                         if (failed > 0) _tag(context, '同步失败 $failed', _Tone.coral),
+                        if (synced > 0) _tag(context, '子平台已同步 $synced', _Tone.purple),
                         if (total > 0) Text('已填 $filled / $total', style: _sans(context, size: 11.5, color: _kInk2)),
                         if (wait != null && wait >= 1 && pending > 0)
-                          Text('等了 $wait 天', style: _sans(context, size: 11.5, weight: wait >= 3 ? FontWeight.w600 : FontWeight.w400, color: wait >= 3 ? _kCoral : _kInk2)),
+                          Text('等了 $wait 天', style: _sans(context, size: 11.5, color: _kInk2)),
                       ],
                     ),
                   ],
@@ -296,7 +309,7 @@ class _BizBackfillCardState extends State<_BizBackfillCard> {
               ),
             ],
           ),
-          if (total > 0) ...[
+          if (total > 0 && filled > 0) ...[
             const SizedBox(height: 8),
             ClipRRect(
               borderRadius: BorderRadius.circular(3),
@@ -424,6 +437,8 @@ class _BizBackfillPageState extends State<LighthouseBizBackfillPage> {
   final Map<String, TextEditingController> _ids = {};
   final Map<String, TextEditingController> _codes = {};
   Map<String, List<Map<String, dynamic>>> _candidates = const {};
+  /// 结算不一致时选哪一套：keep 保留现有 / proposal 用提案的。
+  final Map<String, String> _settle = {};
   Timer? _saveTimer;
 
   String get _code => _s(_proposal['code']);
@@ -556,8 +571,26 @@ class _BizBackfillPageState extends State<LighthouseBizBackfillPage> {
           'externalId': _ctl(_ids, _s(p['id'])).text.trim(),
           'externalCode': _ctl(_codes, _s(p['id'])).text.trim(),
           if (withExpected) 'expected': _s(byId[_s(p['id'])]?['expected']),
+          if (_settle[_s(p['id'])] != null) 'settle': _settle[_s(p['id'])],
         },
     ];
+  }
+
+  /// 有同名同步产品、还没填的：一下全填上。
+  List<(String, Map<String, dynamic>)> get _exactPicks => [
+    for (final p in _pending)
+      if ((_ids[_s(p['id'])]?.text.trim().isEmpty ?? true) && (_codes[_s(p['id'])]?.text.trim().isEmpty ?? true))
+        for (final c in (_candidates[_s(p['id'])] ?? const <Map<String, dynamic>>[]).take(1))
+          if ((c['score'] is num ? (c['score'] as num).toDouble() : 0) >= 1) (_s(p['id']), c),
+  ];
+
+  void _fillExact() {
+    final picks = _exactPicks;
+    for (final (id, c) in picks) {
+      _ctl(_ids, id).text = _s(c['externalId']);
+      _ctl(_codes, id).text = _s(c['externalCode']);
+    }
+    _toast('填入 ${picks.length} 个');
   }
 
   Future<void> _check() async {
@@ -572,6 +605,7 @@ class _BizBackfillPageState extends State<LighthouseBizBackfillPage> {
       if (!mounted) return;
       setState(() {
         _checked = _list(data['rows']).where((r) => _s(r['result']) != 'skip').toList();
+        _settle.removeWhere((id, _) => !_checked.any((r) => _s(r['productId']) == id && _s(r['result']) == 'choose'));
         _step = 1;
       });
     } catch (e) {
@@ -585,7 +619,11 @@ class _BizBackfillPageState extends State<LighthouseBizBackfillPage> {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      final rows = _rows(withExpected: true).where((r) => _s(r['expected']).isNotEmpty).toList();
+      final unchosen = {
+        for (final r in _checked)
+          if (_s(r['result']) == 'choose' && _settle[_s(r['productId'])] == null) _s(r['productId']),
+      };
+      final rows = _rows(withExpected: true).where((r) => _s(r['expected']).isNotEmpty && !unchosen.contains(_s(r['productId']))).toList();
       final data = await widget.service.bizBackfillAction('submit', {'proposalCode': _code, 'platform': _platform, 'rows': rows});
       if (!mounted) return;
       final result = _list(data['rows']);
@@ -785,6 +823,8 @@ class _BizBackfillPageState extends State<LighthouseBizBackfillPage> {
             Text('已填 $_filledCount / ${pending.length}', style: _sans(context, size: 13, weight: FontWeight.w600, color: _kInk2)),
             if (pending.length > 8)
               SizedBox(width: 200, child: _backfillSearch(context, '搜产品', (v) => setState(() => _query = v))),
+            if (_exactPicks.isNotEmpty)
+              _secondaryButton(context, '填入同名的同步产品（${_exactPicks.length}）', _busy ? null : _fillExact, height: 36),
             _secondaryButton(context, '粘贴多行', _busy ? null : () => unawaited(_paste()), height: 36),
             _primaryButton(context, '下一步：检查', _busy ? null : _check, height: 36),
           ],
@@ -888,10 +928,21 @@ class _BizBackfillPageState extends State<LighthouseBizBackfillPage> {
   // ── 2 检查 ──
 
   List<Widget> _checkStep(BuildContext context) {
-    final ready = _checked.where((r) => const {'ok', 'merge'}.contains(_s(r['result']))).length;
-    final blocked = _checked.length - ready;
+    final ready = _checked.where((r) {
+      final res = _s(r['result']);
+      return res == 'ok' || res == 'merge' || (res == 'choose' && _settle[_s(r['productId'])] != null);
+    }).length;
+    final choosing = _checked.where((r) => _s(r['result']) == 'choose' && _settle[_s(r['productId'])] == null).length;
+    final blocked = _checked.length - ready - choosing;
     return [
-      Text(blocked == 0 ? '可提交 $ready 个' : '可提交 $ready 个，$blocked 个要改', style: _sans(context, size: 13, weight: FontWeight.w600, color: _kInk2)),
+      Text(
+        [
+          '可提交 $ready 个',
+          if (choosing > 0) '$choosing 个要选结算',
+          if (blocked > 0) '$blocked 个要改',
+        ].join('，'),
+        style: _sans(context, size: 13, weight: FontWeight.w600, color: _kInk2),
+      ),
       const SizedBox(height: 8),
       _bizSpaced([for (final r in _checked) _resultRow(context, r)]),
       const SizedBox(height: 16),
@@ -906,12 +957,19 @@ class _BizBackfillPageState extends State<LighthouseBizBackfillPage> {
   }
 
   Widget _resultRow(BuildContext context, Map<String, dynamic> r) {
+    final id = _s(r['productId']);
+    final choice = _settle[id];
     final (text, tone) = switch (_s(r['result'])) {
       'ok' => ('可提交 · 新建', _Tone.purple),
-      'merge' => ('可提交 · 关联子平台已同步的产品', _Tone.purple),
+      'merge' when _s(r['settle']) == 'same' => ('可提交 · 关联已有产品（结算一致）', _Tone.purple),
+      'merge' => ('可提交 · 关联已有产品', _Tone.purple),
+      'choose' when choice == 'keep' => ('可提交 · 关联已有产品，保留现有结算', _Tone.purple),
+      'choose' when choice == 'proposal' => ('可提交 · 关联已有产品，用提案的结算', _Tone.purple),
+      'choose' => ('已有产品的结算和提案不一样，选用哪一套', _Tone.copper),
       'done' => ('已提交', _Tone.purple),
       _ => (_s(r['message']).isEmpty ? '不能提交' : _s(r['message']), _Tone.coral),
     };
+    final diff = _list(r['diff']);
     final code = _s(r['externalCode']);
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
@@ -927,6 +985,47 @@ class _BizBackfillPageState extends State<LighthouseBizBackfillPage> {
           ),
           const SizedBox(height: 6),
           _tag(context, text, tone),
+          if (_s(r['result']) == 'choose' && diff.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            _settleDiffTable(context, diff),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                _backfillChip(context, '保留现有', choice == 'keep', () => setState(() => _settle[id] = 'keep')),
+                _backfillChip(context, '用提案的', choice == 'proposal', () => setState(() => _settle[id] = 'proposal')),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _settleDiffTable(BuildContext context, List<Map<String, dynamic>> diff) {
+    TextStyle head() => _sans(context, size: 11.5, weight: FontWeight.w600, color: _kInk2);
+    TextStyle cell() => _sans(context, size: 12.5);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+      decoration: BoxDecoration(
+        color: _bg(context, Colors.white),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: _ln(context, _kEdge), width: 0.8),
+      ),
+      child: Table(
+        columnWidths: const {0: FlexColumnWidth(2), 1: FlexColumnWidth(3), 2: FlexColumnWidth(3)},
+        defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+        children: [
+          TableRow(children: [
+            Padding(padding: const EdgeInsets.only(bottom: 4), child: Text('结算项', style: head())),
+            Padding(padding: const EdgeInsets.only(bottom: 4), child: Text('现有', style: head())),
+            Padding(padding: const EdgeInsets.only(bottom: 4), child: Text('提案', style: head())),
+          ]),
+          for (final d in diff)
+            TableRow(children: [
+              Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Text(_s(d['item']), style: cell())),
+              Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Text(_s(d['current']), style: cell())),
+              Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Text(_s(d['proposal']), style: cell())),
+            ]),
         ],
       ),
     );

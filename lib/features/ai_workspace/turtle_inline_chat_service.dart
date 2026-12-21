@@ -760,6 +760,7 @@ class TurtleInlineChatService {
 
         int? lastPaint;
         final contentBuf = StringBuffer();
+        final thinkStripper = _ThinkTagStripper();
         final toolCallsByIndex = <int, Map<String, String>>{};
         final contentType = (streamed.headers['content-type'] ?? '')
             .toLowerCase();
@@ -791,14 +792,31 @@ class TurtleInlineChatService {
             final delta = choices.first is Map ? choices.first['delta'] : null;
             if (delta is! Map) continue;
 
+            final reasoningDelta =
+                delta['reasoning_content'] ?? delta['reasoning'];
+            if (reasoningDelta is String &&
+                reasoningDelta.isNotEmpty &&
+                contentBuf.isEmpty &&
+                toolCallsByIndex.isEmpty) {
+              onDelta('', '正在思考…');
+            }
+
             final textDelta = delta['content'];
             if (textDelta is String && textDelta.isNotEmpty) {
-              ttftMs ??= stopwatch.elapsedMilliseconds;
-              contentBuf.write(textDelta);
-              if (lastPaint == null ||
-                  stopwatch.elapsedMilliseconds - lastPaint >= 65) {
-                lastPaint = stopwatch.elapsedMilliseconds;
-                onDelta(contentBuf.toString(), '');
+              final cleanDelta = thinkStripper.feed(textDelta);
+              if (cleanDelta.isEmpty &&
+                  thinkStripper.inThink &&
+                  contentBuf.isEmpty &&
+                  toolCallsByIndex.isEmpty) {
+                onDelta('', '正在思考…');
+              } else if (cleanDelta.isNotEmpty) {
+                ttftMs ??= stopwatch.elapsedMilliseconds;
+                contentBuf.write(cleanDelta);
+                if (lastPaint == null ||
+                    stopwatch.elapsedMilliseconds - lastPaint >= 65) {
+                  lastPaint = stopwatch.elapsedMilliseconds;
+                  onDelta(contentBuf.toString(), '');
+                }
               }
             }
 
@@ -844,8 +862,13 @@ class TurtleInlineChatService {
             final msg = decoded['choices'][0]['message'];
             if (msg is Map) {
               if (msg['content'] is String) {
-                contentBuf.write(msg['content'] as String);
-                onDelta(contentBuf.toString(), '');
+                final clean = _ThinkTagStripper.stripAll(
+                  msg['content'] as String,
+                );
+                if (clean.isNotEmpty) {
+                  contentBuf.write(clean);
+                  onDelta(contentBuf.toString(), '');
+                }
               }
               if (msg['tool_calls'] is List) {
                 var i = 0;
@@ -865,9 +888,14 @@ class TurtleInlineChatService {
           }
         }
 
+        final tail = thinkStripper.flush();
+        if (tail.isNotEmpty) {
+          contentBuf.write(tail);
+          onDelta(contentBuf.toString(), '');
+        }
         if (_cancelled) throw const TurtleStopped();
         if (toolCallsByIndex.isEmpty) {
-          finalAnswer = contentBuf.toString();
+          finalAnswer = contentBuf.toString().trimLeft();
 
           stopwatch.stop();
           onMetrics?.call(
@@ -987,7 +1015,7 @@ class TurtleInlineChatService {
           }),
         );
         _apiHistory.addAll(results);
-        onDelta(contentBuf.toString(), '正在整理回答…');
+        onDelta('', '正在整理回答…');
       }
 
       if (_cancelled) throw const TurtleStopped();
@@ -997,6 +1025,70 @@ class TurtleInlineChatService {
         _activeClient = null;
       }
     }
+  }
+}
+
+/// 流式剥离 `<think>...</think>` 思考过程标签（支持跨 SSE 分片截断），
+/// 防止推理模型的内部思考过程泄漏到最终正文。
+class _ThinkTagStripper {
+  bool _inThink = false;
+  String _pending = '';
+
+  bool get inThink => _inThink;
+
+  String feed(String chunk) {
+    if (chunk.isEmpty) return '';
+    var s = _pending + chunk;
+    _pending = '';
+    final out = StringBuffer();
+    while (s.isNotEmpty) {
+      if (_inThink) {
+        final lower = s.toLowerCase();
+        final endIdx = lower.indexOf('</think>');
+        if (endIdx >= 0) {
+          s = s.substring(endIdx + '</think>'.length);
+          _inThink = false;
+          continue;
+        }
+        _pending = s.length > 8 ? s.substring(s.length - 8) : s;
+        break;
+      }
+      final lower = s.toLowerCase();
+      final startIdx = lower.indexOf('<think>');
+      if (startIdx >= 0) {
+        out.write(s.substring(0, startIdx));
+        s = s.substring(startIdx + '<think>'.length);
+        _inThink = true;
+        continue;
+      }
+      final lt = s.lastIndexOf('<');
+      if (lt >= 0 && s.length - lt < '<think>'.length) {
+        final tail = s.substring(lt).toLowerCase();
+        if ('<think>'.startsWith(tail)) {
+          out.write(s.substring(0, lt));
+          _pending = s.substring(lt);
+          break;
+        }
+      }
+      out.write(s);
+      break;
+    }
+    return out.toString();
+  }
+
+  String flush() {
+    if (_inThink || _pending.isEmpty) {
+      _pending = '';
+      return '';
+    }
+    final rem = _pending;
+    _pending = '';
+    return rem;
+  }
+
+  static String stripAll(String raw) {
+    final stripper = _ThinkTagStripper();
+    return (stripper.feed(raw) + stripper.flush()).trimLeft();
   }
 }
 

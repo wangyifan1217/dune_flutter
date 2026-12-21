@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../features/mcp/widgets/mcp_selection_guide.dart';
 import '../features/mcp/widgets/mcp_server_avatar.dart';
 import '../features/mcp/widgets/mcp_tool_connection_status.dart';
 import '../features/mcp/utils/mcp_tool_groups.dart';
@@ -280,6 +281,12 @@ class _ToolsContent extends StatelessWidget {
     }
 
     final groups = [if (supportsModelTools) ...mcpToolGroups(mcp)];
+    final allServers = groups
+        .expand((group) => group.servers)
+        .toList(growable: false);
+    final selectedMcpCount = allServers
+        .where((server) => selected.contains(server.id))
+        .length;
 
     final localToolIds = supportsModelTools
         ? availableLocalToolIds()
@@ -334,6 +341,14 @@ class _ToolsContent extends StatelessWidget {
               : l10n.mcpAssistantSheetTitle,
         ),
       );
+      if (allServers.isNotEmpty && selectedMcpCount == 0) {
+        rows.add(
+          (context) => const Padding(
+            padding: EdgeInsets.fromLTRB(4, 2, 4, 6),
+            child: McpAllOffGuideCard(compact: true),
+          ),
+        );
+      }
       if (conversationScoped) {
         rows.add(
           (context) => _RowItem(
@@ -392,6 +407,7 @@ class _ToolsContent extends StatelessWidget {
                 ? null
                 : '${tools.where((t) => t.enabled).length}/${tools.length}',
             label: s.name,
+            subtitle: mcpGuidanceSubtitle(context, mcp, s),
             selected: isSelected,
             onTap: () async {
               final set = selected.toSet();
@@ -556,9 +572,13 @@ class _RowItemState extends State<_RowItem> {
                         if (widget.subtitle case final subtitle?)
                           Text(
                             subtitle,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: 12,
+                              fontSize: 11.5,
+                              height: 1.3,
                               color: cs.onSurfaceVariant,
+                              decoration: TextDecoration.none,
                             ),
                           ),
                       ],

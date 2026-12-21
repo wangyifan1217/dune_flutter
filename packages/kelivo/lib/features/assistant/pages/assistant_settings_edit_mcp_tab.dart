@@ -14,6 +14,9 @@ class _McpTab extends StatelessWidget {
 
     final selected = assistant.mcpServerIds.toSet();
     final servers = mcp.servers.where(mcp.canSelectServer).toList();
+    final selectedCount = servers
+        .where((server) => selected.contains(server.id))
+        .length;
 
     Future<void> updateSelected(Set<String> ids) {
       return context.read<AssistantProvider>().updateAssistant(
@@ -131,11 +134,17 @@ class _McpTab extends StatelessWidget {
                   ),
                 ),
               )
-            else
+            else ...[
+              if (selectedCount == 0)
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(12, 0, 12, 10),
+                  child: McpAllOffGuideCard(),
+                ),
               for (final server in servers) ...[
                 _iosDivider(context),
                 _McpServerRow(
                   server: server,
+                  subtitle: mcpGuidanceSubtitle(context, mcp, server),
                   selected: selected.contains(server.id),
                   toolsTag: tag(
                     l10n.assistantEditMcpToolsCountTag(
@@ -157,6 +166,7 @@ class _McpTab extends StatelessWidget {
                   },
                 ),
               ],
+            ],
           ],
         ),
       ],
@@ -167,12 +177,14 @@ class _McpTab extends StatelessWidget {
 class _McpServerRow extends StatelessWidget {
   const _McpServerRow({
     required this.server,
+    this.subtitle,
     required this.selected,
     required this.toolsTag,
     required this.onChanged,
   });
 
   final McpServerConfig server;
+  final String? subtitle;
   final bool selected;
   final Widget toolsTag;
   final ValueChanged<bool> onChanged;
@@ -198,15 +210,34 @@ class _McpServerRow extends StatelessWidget {
                   ),
                   const SizedBox(width: 12),
                   Expanded(
-                    child: Text(
-                      server.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 15,
-                        color: color,
-                        fontWeight: AppFontWeights.semibold,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          server.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 15,
+                            color: color,
+                            fontWeight: AppFontWeights.semibold,
+                          ),
+                        ),
+                        if (subtitle case final text?) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            text,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              height: 1.3,
+                              color: cs.onSurface.withValues(alpha: 0.62),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
                   const SizedBox(width: 8),

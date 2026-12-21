@@ -454,6 +454,8 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                       HostInMemoryMcpServer(
                         id: DunesLighthouseMcpEngine.serverId,
                         name: DunesLighthouseMcpEngine.serverName,
+                        description: '查询你有权查看的产品、供应与渠道销售数据',
+                        recommendedFor: '查业绩排行、对比周期销量、做经营分析',
                         engineFactory: () => DunesLighthouseMcpEngine(
                           originalSession: widget.session,
                         ),
@@ -461,6 +463,8 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                     HostInMemoryMcpServer(
                       id: DunesMeetingMcpEngine.serverId,
                       name: DunesMeetingMcpEngine.serverName,
+                      description: '检索你参与或有权督导的会议纪要与行动项',
+                      recommendedFor: '回顾会议结论、梳理待办事项、跟进历史纪要',
                       engineFactory: () => DunesMeetingMcpEngine(
                         originalSession: widget.session,
                       ),
@@ -468,12 +472,16 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                     HostInMemoryMcpServer(
                       id: DunesKbMcpEngine.serverId,
                       name: DunesKbMcpEngine.serverName,
+                      description: '按你的权限搜索并读取个人与团队知识库文档',
+                      recommendedFor: '查公司制度、业务规范、沉淀文档与资料',
                       engineFactory: () =>
                           DunesKbMcpEngine(originalSession: widget.session),
                     ),
                     HostInMemoryMcpServer(
                       id: DunesWorkbenchMcpEngine.serverId,
                       name: DunesWorkbenchMcpEngine.serverName,
+                      description: '查询待办审批、任务、群消息、微盘与通讯录，并可经你确认后创建任务或发消息',
+                      recommendedFor: '查待办、找同事、整理群聊、建任务或存文档',
                       engineFactory: () => DunesWorkbenchMcpEngine(
                         originalSession: widget.session,
                       ),
@@ -481,6 +489,8 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                     HostInMemoryMcpServer(
                       id: DunesQianjiMcpEngine.serverId,
                       name: DunesQianjiMcpEngine.serverName,
+                      description: '只读查询资金流向、月结、差旅、员工画像与督导统计',
+                      recommendedFor: '看经营汇总、查差旅报销与团队督导指标',
                       engineFactory: () => DunesQianjiMcpEngine(
                         originalSession: widget.session,
                       ),
@@ -489,6 +499,8 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                       HostInMemoryMcpServer(
                         id: DunesRequirementMcpEngine.serverId,
                         name: DunesRequirementMcpEngine.serverName,
+                        description: '对话式提报沙丘产品需求、自动查重、附议已有需求并查进度',
+                        recommendedFor: '反馈体验问题、提新功能想法、跟进需求状态',
                         engineFactory: () => DunesRequirementMcpEngine(
                           originalSession: widget.session,
                         ),
@@ -497,6 +509,8 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                       HostInMemoryMcpServer(
                         id: DunesShushangMcpEngine.serverId,
                         name: DunesShushangMcpEngine.serverName,
+                        description: '查询授权范围内的数商外部业务指标与报表（仅限已开通权限账号）',
+                        recommendedFor: '数商专项数据核对与明细查询',
                         engineFactory: () => DunesShushangMcpEngine(
                           originalSession: widget.session,
                         ),
@@ -505,6 +519,8 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                       HostInMemoryMcpServer(
                         id: DunesBpMcpEngine.serverId,
                         name: DunesBpMcpEngine.serverName,
+                        description: '基于全公司知识库深度调研，按 3 套开源风格辅助撰写商业计划书',
+                        recommendedFor: '制作融资 BP、路演 PPT、合作方案与红队体检',
                         engineFactory: () => DunesBpMcpEngine(
                           originalSession: widget.session,
                         ),

@@ -22,6 +22,7 @@ import 'package:uuid/uuid.dart';
 import '../../chat/widgets/chat_message_widget.dart';
 import '../../chat/widgets/chat_gradient_background.dart';
 import '../../home/widgets/assistant_avatar.dart';
+import '../../mcp/widgets/mcp_selection_guide.dart';
 import '../../model/widgets/model_select_sheet.dart';
 import '../../../core/models/assistant.dart';
 import '../widgets/assistant_reasoning_picker.dart';

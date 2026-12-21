@@ -7,6 +7,7 @@ import '../../../theme/design_tokens.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../shared/widgets/ios_switch.dart';
 import '../../../theme/app_font_weights.dart';
+import 'mcp_selection_guide.dart';
 import 'mcp_server_avatar.dart';
 import 'package:Kelivo/theme/app_semantic_colors.dart';
 
@@ -39,6 +40,9 @@ class _ConversationMcpSheet extends StatelessWidget {
 
     final selected = chat.getConversationMcpServers(conversationId).toSet();
     final servers = mcp.servers.where(mcp.canSelectServer).toList();
+    final selectedCount = servers
+        .where((server) => selected.contains(server.id))
+        .length;
 
     Widget tag(String text) => Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -133,6 +137,11 @@ class _ConversationMcpSheet extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 6),
+            if (servers.isNotEmpty && selectedCount == 0)
+              const Padding(
+                padding: EdgeInsets.fromLTRB(12, 0, 12, 8),
+                child: McpAllOffGuideCard(),
+              ),
             Expanded(
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -249,6 +258,25 @@ class _ConversationMcpSheet extends StatelessWidget {
                                                 ),
                                               ],
                                             ),
+                                            if (mcpGuidanceSubtitle(
+                                                  context,
+                                                  mcp,
+                                                  s,
+                                                )
+                                                case final subtitle?) ...[
+                                              const SizedBox(height: 4),
+                                              Text(
+                                                subtitle,
+                                                maxLines: 2,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  height: 1.35,
+                                                  color: cs.onSurface
+                                                      .withValues(alpha: 0.68),
+                                                ),
+                                              ),
+                                            ],
                                             const SizedBox(height: 8),
                                             Wrap(
                                               spacing: 6,

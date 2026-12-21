@@ -15,6 +15,7 @@ import 'approval_pending_nav.dart';
 import 'native_b10_page.dart';
 import 'task_todo_actions.dart';
 import 'computer_subsidy.dart';
+import 'hr_approval_fields.dart';
 import 'xflow_detail_comments.dart';
 import 'xflow_bill_refresh.dart';
 import 'xflow_bill_cascade.dart';
@@ -855,7 +856,12 @@ class _NativeXflowSubmissionPageState extends State<NativeXflowSubmissionPage> {
                                 title: titledForm,
                                 child: XfDetFormSections(
                                   sections: buildFieldSections(
-                                    _template!.fields,
+                                    [
+                                      for (final f in _template!.fields)
+                                        if (f.key != 'probationSnapshot' &&
+                                            f.key != 'computerCommitment')
+                                          f,
+                                    ],
                                     _liveBillForm ?? detail!.formData,
                                     bundle!.detail,
                                   ),
@@ -872,6 +878,24 @@ class _NativeXflowSubmissionPageState extends State<NativeXflowSubmissionPage> {
                                       },
                                 ),
                               ),
+                              if ((detail?.formData ?? const {})
+                                  .containsKey('computerCommitment'))
+                                XflowFormCard(
+                                  title: '承诺书',
+                                  child: ComputerCommitment(
+                                    service: _service,
+                                    value: detail!.formData['computerCommitment'],
+                                  ),
+                                ),
+                              if (detail?.formData['probationSnapshot'] is List)
+                                XflowFormCard(
+                                  title: '转正考核',
+                                  child: HrGoalOverview(
+                                    goals:
+                                        detail!.formData['probationSnapshot']
+                                            as List,
+                                  ),
+                                ),
                               XfDetTaskCompletionCard(
                                 form:
                                     detail?.formData ??

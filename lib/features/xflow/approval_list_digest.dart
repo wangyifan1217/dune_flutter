@@ -50,6 +50,11 @@ List<ApprovalListHighlight> buildApprovalListHighlights({
     ];
   }
   final buckets = _HighlightBuckets(title: title);
+  // 含多行付款明细时优先展示总金额 totalAmount，避免先扫到明细第一行的 paymentAmount 覆盖总金额。
+  final totalText = approvalListDisplayText(form['totalAmount']);
+  if (totalText.isNotEmpty) {
+    buckets.addAmount(totalText);
+  }
   final seen = <String>{};
   for (final field in fields) {
     if (field.key.isEmpty) continue;

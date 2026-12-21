@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/cupertino.dart' show CupertinoPageRoute;
 import 'package:flutter/material.dart';
 
 import '../../core/platform/desktop_features.dart';
@@ -72,14 +73,15 @@ Future<void> showProposalIntakeOverlay({
   }
 
   return Navigator.of(context).push<void>(
-    MaterialPageRoute<void>(
-      builder: (ctx) => Material(
-        color: DunesColors.resolve(
+    CupertinoPageRoute<void>(
+      builder: (ctx) => Scaffold(
+        resizeToAvoidBottomInset: true,
+        backgroundColor: DunesColors.resolve(
           ctx,
           DunesColors.bgApp,
           role: DunesColorRole.surface,
         ),
-        child: SafeArea(
+        body: SafeArea(
           bottom: false,
           child: hostFor(() {
             if (Navigator.of(ctx).canPop()) {

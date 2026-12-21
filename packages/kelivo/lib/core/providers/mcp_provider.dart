@@ -437,7 +437,7 @@ class McpProvider extends ChangeNotifier {
   final Map<String, _ServerConnection> _connections = {};
   List<McpServerConfig> _servers = [];
   Future<void> _serverMutationTail = Future<void>.value();
-  Duration _requestTimeout = const Duration(seconds: 30);
+  Duration _requestTimeout = const Duration(seconds: 120);
   bool _disposed = false;
   final McpStdioCommandResolver _stdioCommandResolver =
       McpStdioCommandResolver();
@@ -3322,7 +3322,13 @@ class McpProvider extends ChangeNotifier {
         final normalized = _normalizeArgsForTool(current, current.name, args);
         // A transport failure may follow successful execution. Never replay this call.
         try {
-          return await state.client!.callTool(current.name, normalized);
+          return await state.client!
+              .callTool(current.name, normalized)
+              .timeout(const Duration(seconds: 25));
+        } on TimeoutException {
+          return _toolError(
+            '工具 ${current.name} 查询超时（超过 25 秒），请告知用户该数据源暂未响应，切勿编造数据。',
+          );
         } on mcp.McpError catch (error) {
           if (error.code != null) return _toolError(error.toString());
           return _toolError('Workspace MCP tool result is unknown: $error');
@@ -3357,7 +3363,13 @@ class McpProvider extends ChangeNotifier {
         'This MCP server requires a conversation workspace context.',
       );
     }
-    await ensureConnected(serverId);
+    try {
+      await ensureConnected(serverId).timeout(const Duration(seconds: 12));
+    } on TimeoutException {
+      return _toolError(
+        '连接 MCP 服务超时（超过 12 秒），请告知用户该数据源暂不可用，切勿编造数据。',
+      );
+    }
     final state = _connections[serverId];
     if (state == null) return null;
     final client = state.client;
@@ -3376,9 +3388,15 @@ class McpProvider extends ChangeNotifier {
     )?.tools.where((tool) => tool.name == toolName).firstOrNull;
     final normalized = _normalizeArgsForTool(tool, toolName, args);
     try {
-      final result = await client.callTool(toolName, normalized);
+      final result = await client
+          .callTool(toolName, normalized)
+          .timeout(const Duration(seconds: 25));
       _finishScopeUpgrade(state, scopeOperation);
       return result;
+    } on TimeoutException {
+      return _toolError(
+        '工具 $toolName 查询超时（超过 25 秒），请告知用户该数据源暂未响应，切勿编造数据。',
+      );
     } catch (error) {
       if (error is mcp.McpError && error.code == -32602) {
         return _toolError(error.toString());

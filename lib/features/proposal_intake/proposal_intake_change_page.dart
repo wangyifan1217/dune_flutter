@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/cupertino.dart' show CupertinoPageRoute;
 import 'package:flutter/material.dart';
 
 import '../../core/platform/desktop_features.dart';
@@ -63,7 +64,7 @@ Future<void> showProposalIntakeChange({
     );
   }
   return Navigator.of(context).push<void>(
-    MaterialPageRoute<void>(
+    CupertinoPageRoute<void>(
       builder: (ctx) => Material(
         color: DunesColors.resolve(ctx, DunesColors.bgApp, role: DunesColorRole.surface),
         child: SafeArea(child: page),

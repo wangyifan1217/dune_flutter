@@ -412,36 +412,46 @@ class DunesWorkbenchMcpEngine implements InMemoryMcpEngine {
     final spacesData = _unwrapData(spacesResp);
     final spaces = spacesData is List ? spacesData : const [];
 
-    final matchedItems = <Map<String, dynamic>>[];
-    for (final s in spaces.take(6)) {
-      if (s is! Map) continue;
-      final sid = s['id'];
-      if (sid == null) continue;
-      final params = <String, String>{
-        'spaceId': '$sid',
-        if (q.isNotEmpty) 'q': q,
-      };
-      try {
-        final itemsResp = await dunesHttpGet(
-          session,
-          '/drive/items?${Uri(queryParameters: params).query}',
-          client: _client,
-        );
-        final itemsData = _unwrapData(itemsResp);
-        final list = itemsData is List ? itemsData : const [];
-        for (final it in list.take(10)) {
-          if (it is! Map) continue;
-          matchedItems.add({
-            'id': it['id'],
-            'spaceName': s['name'] ?? '',
-            'name': it['name'] ?? '',
-            'isFolder': it['isFolder'] == true || it['kind'] == 'FOLDER',
-            'sizeBytes': it['sizeBytes'] ?? 0,
-            'updatedAt': it['updatedAt'] ?? '',
-          });
+    final targetSpaces = spaces
+        .take(6)
+        .whereType<Map>()
+        .where((s) => s['id'] != null)
+        .toList(growable: false);
+    final perSpaceItems = await Future.wait(
+      targetSpaces.map((s) async {
+        final sid = s['id'];
+        final params = <String, String>{
+          'spaceId': '$sid',
+          if (q.isNotEmpty) 'q': q,
+        };
+        try {
+          final itemsResp = await dunesHttpGet(
+            session,
+            '/drive/items?${Uri(queryParameters: params).query}',
+            client: _client,
+          );
+          final itemsData = _unwrapData(itemsResp);
+          final list = itemsData is List ? itemsData : const [];
+          return [
+            for (final it in list.take(10))
+              if (it is Map)
+                <String, dynamic>{
+                  'id': it['id'],
+                  'spaceName': s['name'] ?? '',
+                  'name': it['name'] ?? '',
+                  'isFolder': it['isFolder'] == true || it['kind'] == 'FOLDER',
+                  'sizeBytes': it['sizeBytes'] ?? 0,
+                  'updatedAt': it['updatedAt'] ?? '',
+                },
+          ];
+        } catch (_) {
+          return const <Map<String, dynamic>>[];
         }
-      } catch (_) {}
-    }
+      }),
+    );
+    final matchedItems = <Map<String, dynamic>>[
+      for (final batch in perSpaceItems) ...batch,
+    ];
 
     return _okJson({
       'spacesCount': spaces.length,

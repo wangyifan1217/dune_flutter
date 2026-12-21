@@ -67,6 +67,7 @@ class TurtlePersistedSession {
     this.pending = false,
     this.unread = false,
     this.draftTools = const [],
+    this.pinnedContext = '',
     this.workspaceTopicId,
     this.syncedToWorkspace = false,
   });
@@ -86,6 +87,7 @@ class TurtlePersistedSession {
   final String jobId;
   final bool pending, unread;
   final List<String> draftTools;
+  final String pinnedContext;
   final String? workspaceTopicId;
   final bool syncedToWorkspace;
 
@@ -102,6 +104,7 @@ class TurtlePersistedSession {
     bool? pending,
     bool? unread,
     List<String>? draftTools,
+    String? pinnedContext,
     String? workspaceTopicId,
     bool? syncedToWorkspace,
   }) {
@@ -120,6 +123,7 @@ class TurtlePersistedSession {
       pending: pending ?? this.pending,
       unread: unread ?? this.unread,
       draftTools: draftTools ?? this.draftTools,
+      pinnedContext: pinnedContext ?? this.pinnedContext,
       workspaceTopicId: workspaceTopicId ?? this.workspaceTopicId,
       syncedToWorkspace: syncedToWorkspace ?? this.syncedToWorkspace,
     );
@@ -136,15 +140,21 @@ class TurtlePersistedSession {
     'contextKey': contextKey,
     'title': '[$sourceTag] $title',
     'updatedAtMs': updatedAtMs,
-    'messages': messages
-        .where((m) => !m.isError && m.content.trim().isNotEmpty)
-        .map(
-          (m) => {
-            'role': m.role,
-            'content': TurtleContextSanitizer.sanitize(m.content).text,
-          },
-        )
-        .toList(growable: false),
+    'messages': [
+      if (pinnedContext.trim().isNotEmpty)
+        {
+          'role': 'user',
+          'content': '【业务上下文】\n${TurtleContextSanitizer.sanitize(pinnedContext, maxChars: 16000, headTail: true).text}',
+        },
+      ...messages
+          .where((m) => !m.isError && m.content.trim().isNotEmpty)
+          .map(
+            (m) => {
+              'role': m.role,
+              'content': TurtleContextSanitizer.sanitize(m.content, maxChars: 16000, headTail: true).text,
+            },
+          ),
+    ],
   };
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -157,6 +167,7 @@ class TurtlePersistedSession {
     if (pending) 'pending': true,
     if (unread) 'unread': true,
     if (draftTools.isNotEmpty) 'draftTools': draftTools,
+    if (pinnedContext.isNotEmpty) 'pinnedContext': pinnedContext,
     'contextKey': contextKey,
     'title': title,
     'createdAtMs': createdAtMs,
@@ -190,6 +201,7 @@ class TurtlePersistedSession {
       draftTools:
           (json['draftTools'] as List?)?.whereType<String>().toList() ??
           const [],
+      pinnedContext: '${json['pinnedContext'] ?? ''}',
       contextKey: '${json['contextKey'] ?? ''}',
       title: '${json['title'] ?? '新对话'}',
       createdAtMs: (json['createdAtMs'] as num?)?.toInt() ?? 0,

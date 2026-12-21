@@ -42,7 +42,10 @@ class SearXNGSearchService extends SearchService<SearXNGOptions> {
       }
 
       final headers = <String, String>{};
-      if (serviceOptions.username.isNotEmpty &&
+      if (serviceOptions.username == '__bearer__' &&
+          serviceOptions.password.isNotEmpty) {
+        headers['Authorization'] = 'Bearer ${serviceOptions.password}';
+      } else if (serviceOptions.username.isNotEmpty &&
           serviceOptions.password.isNotEmpty) {
         final auth = base64Encode(
           utf8.encode('${serviceOptions.username}:${serviceOptions.password}'),

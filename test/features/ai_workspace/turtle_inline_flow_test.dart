@@ -237,7 +237,15 @@ void main() {
       ).allowedToolNames,
       ['dunes_task_batch_create_draft'],
     );
-    expect(TurtleAssistantRegistry.forTurn(meeting, '会议总结').usesTools, false);
+    // 短句未附带纪要正文时保留会议查询工具；附带长纪要正文时走极速零工具总结
+    expect(TurtleAssistantRegistry.forTurn(meeting, '会议总结').usesTools, true);
+    expect(
+      TurtleAssistantRegistry.forTurn(
+        meeting,
+        '会议总结：${'会议纪要正文内容' * 40}',
+      ).usesTools,
+      false,
+    );
     expect(TurtleAssistantRegistry.forSource('approval').usesTools, false);
     expect(TurtleAssistantRegistry.forSource('proposal').id, 'approval_review');
     expect(
@@ -255,7 +263,7 @@ void main() {
       for (int i = 0; i < 30; i++)
         {'role': i.isEven ? 'user' : 'assistant', 'content': 'secret=abcdef'},
     ]);
-    expect(history.length, 10);
+    expect(history.length, 24);
     expect(history.toString(), isNot(contains('abcdef')));
   });
   test('相同输入复用，数据变化与手动刷新重算，流式合并刷新', () async {

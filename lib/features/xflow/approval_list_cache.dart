@@ -87,4 +87,10 @@ class ApprovalListCache {
     _snapshots.remove(key);
     _scrollOffsets.remove(key);
   }
+
+  void invalidateUser(int userId) {
+    if (userId <= 0) return;
+    final prefix = '$userId|';
+    _snapshots.removeWhere((key, _) => key.startsWith(prefix));
+  }
 }

@@ -112,20 +112,35 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security list-keychain -d user -s "$KEYCHAIN_PATH"
 
-      - name: Install App Store provisioning profile
+      - name: Install App Store provisioning profiles
         env:
           BUILD_PROVISION_PROFILE_BASE64: ${{ secrets.IOS_PROVISION_PROFILE_APPSTORE_BASE64 }}
+          SHARE_EXT_PROVISION_PROFILE_BASE64: ${{ secrets.IOS_SHARE_EXT_PROVISION_PROFILE_BASE64 }}
         run: |
+          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+
           PP_PATH=$RUNNER_TEMP/build_pp_appstore.mobileprovision
           echo -n "$BUILD_PROVISION_PROFILE_BASE64" | base64 --decode -o "$PP_PATH"
-
           PP_UUID=$(security cms -D -i "$PP_PATH" | plutil -extract UUID raw -)
           PP_NAME=$(security cms -D -i "$PP_PATH" | plutil -extract Name raw -)
-          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
           cp "$PP_PATH" ~/Library/MobileDevice/Provisioning\ Profiles/"$PP_UUID.mobileprovision"
           echo "Installed App Store profile: $PP_NAME ($PP_UUID)"
           if [ "$PP_NAME" != "Nova-Dunes-AppStore" ]; then
             echo "::warning::Profile name is '$PP_NAME', expected 'Nova-Dunes-AppStore'. Update ios/ExportOptions.appstore.plist if needed."
+          fi
+
+          if [ -n "$SHARE_EXT_PROVISION_PROFILE_BASE64" ]; then
+            EXT_PP_PATH=$RUNNER_TEMP/build_pp_share_ext.mobileprovision
+            echo -n "$SHARE_EXT_PROVISION_PROFILE_BASE64" | base64 --decode -o "$EXT_PP_PATH"
+            EXT_PP_UUID=$(security cms -D -i "$EXT_PP_PATH" | plutil -extract UUID raw -)
+            EXT_PP_NAME=$(security cms -D -i "$EXT_PP_PATH" | plutil -extract Name raw -)
+            cp "$EXT_PP_PATH" ~/Library/MobileDevice/Provisioning\ Profiles/"$EXT_PP_UUID.mobileprovision"
+            echo "Installed ShareExtension profile: $EXT_PP_NAME ($EXT_PP_UUID)"
+            echo "IOS_SHARE_EXT_PROFILE_NAME=$EXT_PP_NAME" >> "$GITHUB_ENV"
+            echo "ENABLE_SHARE_EXT=true" >> "$GITHUB_ENV"
+          else
+            echo "::warning::IOS_SHARE_EXT_PROVISION_PROFILE_BASE64 is not set; skipping ShareExtension target."
+            echo "ENABLE_SHARE_EXT=false" >> "$GITHUB_ENV"
           fi
 
       - name: Configure manual code signing (App Store)
@@ -172,6 +187,28 @@ jobs:
           pbx.write_text(text, encoding="utf-8")
           print(f"App Store signing configured for {runner_bundle} ({count} configs)")
           PY
+
+      - name: Add ShareExtension target to Xcode project
+        if: env.ENABLE_SHARE_EXT == 'true'
+        env:
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          IOS_SHARE_EXT_PROFILE_NAME: ${{ env.IOS_SHARE_EXT_PROFILE_NAME }}
+        run: |
+          POD_BIN=$(which pod)
+          POD_SHEBANG=$(head -n 1 "$POD_BIN" | sed 's/^#!//')
+          if $POD_SHEBANG -e "require 'xcodeproj'" 2>/dev/null; then
+            $POD_SHEBANG ios/scripts/add_share_extension.rb
+          elif ruby -e "require 'xcodeproj'" 2>/dev/null; then
+            ruby ios/scripts/add_share_extension.rb
+          else
+            gem install xcodeproj --no-document
+            ruby ios/scripts/add_share_extension.rb
+          fi
+
+      - name: Strip ShareExtension from ExportOptions when disabled
+        if: env.ENABLE_SHARE_EXT != 'true'
+        run: |
+          plutil -remove provisioningProfiles.nova\.dunes\.dunes-app\.ShareExtension ios/ExportOptions.appstore.plist || true
 
       - name: Build App Store IPA
         env:

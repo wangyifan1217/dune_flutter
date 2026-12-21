@@ -54,8 +54,14 @@ Future<void> showFundingProposalOverlay({
 
   return Navigator.of(context).push<void>(
     _FundingPageRoute(
-      builder: (_) => Material(
-        child: SafeArea(child: page()),
+      builder: (ctx) => Scaffold(
+        resizeToAvoidBottomInset: true,
+        backgroundColor: DunesColors.resolve(
+          ctx,
+          DunesColors.bgApp,
+          role: DunesColorRole.surface,
+        ),
+        body: SafeArea(child: page()),
       ),
     ),
   );

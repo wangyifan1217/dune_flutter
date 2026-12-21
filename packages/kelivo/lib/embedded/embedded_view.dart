@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import '../core/models/chat_message.dart';
 import '../main.dart' show MyApp, resetEmbeddedStartupFlags;
 import '../core/providers/settings_provider.dart' show ProviderConfig;
+import '../core/services/search/search_service.dart' show SearchServiceOptions;
 import 'embedded_navigation_scope.dart' show EmbeddedPromptPayload;
 import 'embedded_runtime.dart';
 import 'embedded_asset_bundle.dart';
@@ -29,6 +30,7 @@ class KelivoEmbeddedView extends StatefulWidget {
     this.hostName,
     this.hostAvatarBuilder,
     this.hostModel,
+    this.hostSearchService,
     this.hostMcpServers = const [],
     this.loadingBuilder,
     this.onReady,
@@ -49,6 +51,7 @@ class KelivoEmbeddedView extends StatefulWidget {
   final String? hostName;
   final Widget Function(BuildContext context, double size)? hostAvatarBuilder;
   final ProviderConfig Function()? hostModel;
+  final SearchServiceOptions Function()? hostSearchService;
   final List<HostInMemoryMcpServer> hostMcpServers;
   final WidgetBuilder? loadingBuilder;
   final VoidCallback? onReady;
@@ -548,6 +551,7 @@ class _KelivoEmbeddedViewState extends State<KelivoEmbeddedView> {
           hostName: widget.hostName,
           hostAvatarBuilder: widget.hostAvatarBuilder,
           hostModel: widget.hostModel,
+          hostSearchService: widget.hostSearchService,
           hostMcpServers: widget.hostMcpServers,
           onHostUriTap: widget.onHostUriTap,
           hostPromptRequest: widget.promptRequest,

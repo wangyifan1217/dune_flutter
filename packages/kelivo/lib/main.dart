@@ -1,6 +1,7 @@
 import 'features/update/pages/update_details.dart';
 import 'embedded/embedded_navigation_scope.dart';
 import 'embedded/host_inmemory_mcp.dart';
+import 'core/services/search/search_service.dart' show SearchServiceOptions;
 import 'features/update/widgets/update_restart_overlay.dart';
 import 'core/services/media/media_file_store.dart';
 import 'core/services/media/media_generation_runner.dart';
@@ -969,6 +970,7 @@ class MyApp extends StatelessWidget {
     this.hostName,
     this.hostAvatarBuilder,
     this.hostModel,
+    this.hostSearchService,
     this.hostMcpServers = const [],
     this.onHostUriTap,
     this.hostPromptRequest,
@@ -982,6 +984,7 @@ class MyApp extends StatelessWidget {
   final String? hostName;
   final Widget Function(BuildContext context, double size)? hostAvatarBuilder;
   final ProviderConfig Function()? hostModel;
+  final SearchServiceOptions Function()? hostSearchService;
   final List<HostInMemoryMcpServer> hostMcpServers;
   final bool Function(Uri uri)? onHostUriTap;
   final ValueListenable<EmbeddedPromptPayload?>? hostPromptRequest;
@@ -1043,6 +1046,7 @@ class MyApp extends StatelessWidget {
             final settings = SettingsProvider(
               businessPreferences,
               managedModel: hostModel,
+              managedSearchService: hostSearchService,
               mediaOutputsSaved: mediaRunner.mediaOutputsSaved,
               backupPasswordStore: BackupSecurePasswordStore(
                 namespace: Platform.isWindows

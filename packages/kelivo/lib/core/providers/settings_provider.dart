@@ -652,6 +652,7 @@ class SettingsProvider extends ChangeNotifier {
 
   Map<String, ProviderConfig> _providerConfigs = {};
   final ProviderConfig Function()? managedModel;
+  final SearchServiceOptions Function()? managedSearchService;
   bool get hasManagedModel => managedModel != null;
 
   bool get canGenerateImages {
@@ -789,6 +790,7 @@ class SettingsProvider extends ChangeNotifier {
   SettingsProvider(
     this._preferences, {
     this.managedModel,
+    this.managedSearchService,
     this.onProviderModelsRetired,
     Stream<String>? mediaOutputsSaved,
     this.backupPasswordStore = const BackupSecurePasswordStore(),
@@ -803,6 +805,7 @@ class SettingsProvider extends ChangeNotifier {
 
   SettingsProvider._withoutLoad(this._preferences)
     : managedModel = null,
+      managedSearchService = null,
       backupPasswordStore = const BackupSecurePasswordStore(),
       onProviderModelsRetired = null,
       _loaded = Future<void>.value();
@@ -1654,6 +1657,28 @@ class SettingsProvider extends ChangeNotifier {
       } catch (_) {}
     }
     _searchServiceSelected = prefs.getInt(_searchSelectedKey) ?? 0;
+    if (managedSearchService != null) {
+      final managed = managedSearchService!();
+      final hadPrevious = _searchServices.isNotEmpty &&
+          _searchServiceSelected >= 0 &&
+          _searchServiceSelected < _searchServices.length;
+      final previousSelected =
+          hadPrevious ? _searchServices[_searchServiceSelected] : null;
+      final filtered = _searchServices
+          .where((s) => s.id != managed.id)
+          .toList(growable: true);
+      _searchServices = [managed, ...filtered];
+      if (previousSelected == null ||
+          previousSelected is BingLocalOptions ||
+          previousSelected.id == managed.id) {
+        _searchServiceSelected = 0;
+      } else {
+        final nextIdx = _searchServices.indexWhere(
+          (s) => s.id == previousSelected.id,
+        );
+        _searchServiceSelected = nextIdx >= 0 ? nextIdx : 0;
+      }
+    }
     _searchEnabled = prefs.getBool(_searchEnabledKey) ?? false;
     _searchAutoTestOnLaunch =
         prefs.getBool(_searchAutoTestOnLaunchKey) ?? false;

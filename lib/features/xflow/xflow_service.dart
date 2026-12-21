@@ -8,6 +8,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../auth/auth_session.dart';
 import 'electronic_reimbursement_form.dart';
 import 'xflow_approval_catalog.dart';
+import 'approval_list_cache.dart';
+import 'approval_list_digest.dart';
 import 'xflow_models.dart';
 import 'xflow_template_runtime.dart';
 
@@ -1423,6 +1425,9 @@ class XflowService {
     if (pid > 0 && (proposalId == null || proposalId <= 0)) {
       await clearLocalDraft(businessType: businessType, businessId: null);
     }
+    ApprovalListDigestStore.invalidateById(pid > 0 ? pid : proposalId);
+    ApprovalListDigestStore.invalidateById(proposalId);
+    ApprovalListCache.instance.invalidateUser(session.userId);
     return raw;
   }
 
@@ -1448,6 +1453,10 @@ class XflowService {
       businessId: null,
     );
     await clearLocalDraft(businessId: null);
+    final pid = _int(raw['proposalId'] ?? raw['businessId'] ?? raw['id']);
+    ApprovalListDigestStore.invalidateById(clearDraftBusinessId);
+    ApprovalListDigestStore.invalidateById(pid);
+    ApprovalListCache.instance.invalidateUser(session.userId);
     return raw;
   }
 
@@ -1462,6 +1471,8 @@ class XflowService {
     );
     await clearLocalDraft(businessId: proposalId);
     await clearLocalDraft(businessId: null);
+    ApprovalListDigestStore.invalidateById(proposalId);
+    ApprovalListCache.instance.invalidateUser(session.userId);
     return raw;
   }
 
@@ -1485,12 +1496,15 @@ class XflowService {
   Future<Map<String, dynamic>> patchProposal({
     required int proposalId,
     required Map<String, dynamic> formValues,
-  }) {
-    return _request(
+  }) async {
+    final raw = await _request(
       '/xflow/proposals/$proposalId',
       method: 'PATCH',
       body: formValues,
     );
+    ApprovalListDigestStore.invalidateById(proposalId);
+    ApprovalListCache.instance.invalidateUser(session.userId);
+    return raw;
   }
 
   Future<Map<String, dynamic>> voidProposal(int proposalId) {
@@ -1548,6 +1562,11 @@ class XflowService {
       businessType: businessType,
       businessId: businessId,
     );
+    ApprovalListDigestStore.invalidateById(
+      businessId,
+      businessType: businessType,
+    );
+    ApprovalListCache.instance.invalidateUser(session.userId);
     return XflowSubmissionDetail.fromJson(raw);
   }
 
@@ -1563,6 +1582,11 @@ class XflowService {
     );
     await clearLocalDraft(businessType: businessType, businessId: businessId);
     await clearLocalDraft(businessType: businessType, businessId: null);
+    ApprovalListDigestStore.invalidateById(
+      businessId,
+      businessType: businessType,
+    );
+    ApprovalListCache.instance.invalidateUser(session.userId);
     return raw;
   }
 

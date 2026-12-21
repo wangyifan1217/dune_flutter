@@ -551,4 +551,47 @@ void main() {
     expect(find.text('系数 0'), findsOneWidget);
     expect(find.text('不合格'), findsOneWidget);
   });
+
+  test('旧版客户端转发的低于50分/不合格行（系数0.6）解析时强制归零', () {
+    final data = KpiScoreSummaryData.fromMessage({
+      'kpiScoreSummary': true,
+      'month': '2026-11',
+      'kpiSummary': {
+        'title': '2026年11月 月度绩效考评汇总',
+        'month': '2026-11',
+        'rows': [
+          {
+            'rank': 1,
+            'name': '石志华',
+            'score': 59.03,
+            'grade': '辅',
+            'gradeLabel': '辅（专项改进）',
+            'coefficient': 0.6,
+          },
+          {
+            'rank': 2,
+            'name': '陈晨',
+            'score': 0.0,
+            'grade': '不合格',
+            'gradeLabel': '不合格',
+            'coefficient': 0.6,
+          },
+          {
+            'rank': 3,
+            'name': '黄永刚',
+            'score': 45.0,
+            'grade': '辅',
+            'gradeLabel': '辅（专项改进）',
+            'coefficient': 0.6,
+          },
+        ],
+      },
+    }, '');
+    expect(data, isNotNull);
+    expect(data!.rows[0].coefficient, 0.6);
+    expect(data.rows[1].gradeCode, '不合格');
+    expect(data.rows[1].coefficient, 0);
+    expect(data.rows[2].gradeCode, '不合格');
+    expect(data.rows[2].coefficient, 0);
+  });
 }

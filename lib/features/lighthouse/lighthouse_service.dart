@@ -1187,6 +1187,62 @@ class LighthouseService {
     return _getData('/lighthouse/biz/integration', <String, String>{'view': view}, '对接动态加载失败');
   }
 
+  // ── 2026-12-21 · 业务 › 提案回填（写操作：不带视角切换头，按本人身份）──
+
+  /// 回填列表：summary / platforms / proposals。没开「提案回填」的人抛「暂无权限」。
+  Future<Map<String, dynamic>> fetchBizBackfill({String platform = ''}) => _backfillSend(
+    'GET',
+    '/lighthouse/biz/backfill',
+    query: <String, String>{if (platform.isNotEmpty) 'platform': platform},
+  );
+
+  /// 子平台已同步回来的产品，按名称给每个待填产品推荐（最多 3 个）：{items: {产品 id: [...]}}。
+  Future<Map<String, dynamic>> fetchBizBackfillCandidates(String proposalCode, String platform) => _backfillSend(
+    'GET',
+    '/lighthouse/biz/backfill/candidates',
+    query: <String, String>{'proposalCode': proposalCode, 'platform': platform},
+  );
+
+  /// 回填记录（近 90 天）：[operator] 为空 = 所有人。
+  Future<Map<String, dynamic>> fetchBizBackfillLog({String operator = '', int page = 1, int size = 30}) => _backfillSend(
+    'GET',
+    '/lighthouse/biz/backfill/log',
+    query: <String, String>{if (operator.isNotEmpty) 'operator': operator, 'page': '$page', 'size': '$size'},
+  );
+
+  /// [action] = check / submit / undo / resync。
+  Future<Map<String, dynamic>> bizBackfillAction(String action, Map<String, dynamic> body) =>
+      _backfillSend('POST', '/lighthouse/biz/backfill/$action', body: body);
+
+  Future<Map<String, dynamic>> _backfillSend(
+    String method,
+    String path, {
+    Object? body,
+    Map<String, String>? query,
+  }) async {
+    final uri = _uri(path, query);
+    late final http.Response resp;
+    try {
+      final req = http.Request(method, uri)..headers.addAll(_headersFor(asSelf: true));
+      if (body != null) req.body = jsonEncode(body);
+      resp = await http.Response.fromStream(await _client.send(req)).timeout(const Duration(seconds: 40));
+    } on TimeoutException {
+      throw Exception('请求超时，请重试');
+    }
+    Map<String, dynamic>? decoded;
+    try {
+      final d = jsonDecode(resp.body);
+      if (d is Map) decoded = Map<String, dynamic>.from(d);
+    } catch (_) {}
+    if (resp.statusCode < 200 || resp.statusCode >= 300 || decoded?['success'] == false) {
+      final fallback = resp.statusCode == 403 ? '暂无权限' : '操作失败（HTTP ${resp.statusCode}）';
+      throw Exception((decoded?['message'] ?? decoded?['error'] ?? fallback).toString());
+    }
+    // 灯塔转发时已经去掉了业务平台的 {success,data} 外壳，直接是数据。
+    final data = decoded != null && decoded.containsKey('success') ? decoded['data'] : decoded;
+    return data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{};
+  }
+
   Future<Map<String, dynamic>> _getData(
     String path,
     Map<String, String> query,

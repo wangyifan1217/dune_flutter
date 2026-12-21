@@ -193,7 +193,7 @@ class _ChatAuthImageBubbleState extends State<ChatAuthImageBubble> {
   @override
   Widget build(BuildContext context) {
     final publicUrl = _publicUrl;
-    if (publicUrl != null) {
+    if (publicUrl != null && !_useBytesFallback) {
       return _ChatInlineImage(
         url: publicUrl,
         isGif: _isGif,

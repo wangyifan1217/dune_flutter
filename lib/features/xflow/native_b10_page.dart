@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/cupertino.dart' show CupertinoPageRoute;
 import 'package:flutter/material.dart';
 
 import '../../core/navigation/navigation_controller.dart';
@@ -52,7 +53,7 @@ Future<void> openLinkedProposalDetail({
 
   if (linkedProposalOpensSubmission(businessType)) {
     await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
+      CupertinoPageRoute<void>(
         builder: (ctx) {
           void close() {
             if (Navigator.of(ctx).canPop()) {
@@ -60,13 +61,14 @@ Future<void> openLinkedProposalDetail({
             }
           }
 
-          return Material(
-            color: DunesColors.resolve(
+          return Scaffold(
+            resizeToAvoidBottomInset: true,
+            backgroundColor: DunesColors.resolve(
               ctx,
               DunesColors.bgApp,
               role: DunesColorRole.surface,
             ),
-            child: NativeXflowSubmissionPage(
+            body: NativeXflowSubmissionPage(
               session: session,
               navigation: _LinkedProposalBackNav(onClose: close),
               businessType: businessType.trim(),
@@ -84,7 +86,7 @@ Future<void> openLinkedProposalDetail({
   }
 
   await Navigator.of(context).push<void>(
-    MaterialPageRoute<void>(
+    CupertinoPageRoute<void>(
       builder: (ctx) {
         void close() {
           if (Navigator.of(ctx).canPop()) {
@@ -92,13 +94,14 @@ Future<void> openLinkedProposalDetail({
           }
         }
 
-        return Material(
-          color: DunesColors.resolve(
+        return Scaffold(
+          resizeToAvoidBottomInset: true,
+          backgroundColor: DunesColors.resolve(
             ctx,
             DunesColors.bgApp,
             role: DunesColorRole.surface,
           ),
-          child: NativeB10Page(
+          body: NativeB10Page(
             session: session,
             navigation: _LinkedProposalBackNav(onClose: close),
             proposalId: proposalId,

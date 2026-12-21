@@ -56,7 +56,7 @@ class _TopologyWeeklyEntry {
     final s = periodStart.length >= 10 ? periodStart.substring(5) : periodStart;
     final e = periodEnd.length >= 10 ? periodEnd.substring(5) : periodEnd;
     if (s.isNotEmpty && e.isNotEmpty) return '$s ~ $e';
-    return s.isNotEmpty ? s : '双树周报';
+    return s.isNotEmpty ? s : '工作周报';
   }
 
   String get summaryText {
@@ -574,8 +574,8 @@ class _ProposalHorizontalTopologySectionState
                   ),
                   guideItem(
                     Icons.edit_note_rounded,
-                    '双树周报进展（统一填报口）',
-                    '提案推进进度统一在「双树周报」中填报并自动回流至此，避免两头重复填写；点击右上角「去双树周报填报」即可自动带入本提案。',
+                    '工作周报进展（统一填报口）',
+                    '提案推进进度统一在「工作周报」中填报并自动回流至此，避免两头重复填写；点击右上角「去工作周报填报」即可自动带入本提案。',
                   ),
                 ],
               ),
@@ -1223,7 +1223,7 @@ class _ProposalHorizontalTopologySectionState
                           ),
                           const SizedBox(width: 5),
                           Text(
-                            '去双树周报填报',
+                            '去工作周报填报',
                             style: DunesTypography.sans(
                               context: context,
                               fontSize: 12,
@@ -2558,7 +2558,7 @@ class _ProposalHorizontalTopologySectionState
             Icon(Icons.account_tree_outlined, size: 15, color: accentText),
             const SizedBox(width: 5),
             Text(
-              '双树周报进展回流 (${_weeklyReports.length})',
+              '工作周报进展回流 (${_weeklyReports.length})',
               style: DunesTypography.sans(
                 context: context,
                 fontSize: 12,
@@ -2591,23 +2591,6 @@ class _ProposalHorizontalTopologySectionState
                   ),
                 ),
               ),
-            const SizedBox(width: 4),
-            ImTapScale(
-              onTap: () => unawaited(_openDualTreeWeeklyReport(initialTab: 1)),
-              borderRadius: BorderRadius.circular(999),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                child: Text(
-                  '查看双树汇总 ›',
-                  style: DunesTypography.sans(
-                    context: context,
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    color: accentText,
-                  ),
-                ),
-              ),
-            ),
           ],
         ),
         const SizedBox(height: 8),
@@ -2820,7 +2803,7 @@ class _ProposalHorizontalTopologySectionState
                   Row(
                     children: [
                       Text(
-                        '04 · 双树周报进展',
+                        '04 · 工作周报进展',
                         style: TextStyle(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w700,
@@ -2903,7 +2886,7 @@ class _ProposalHorizontalTopologySectionState
                       ),
                     const Spacer(),
                     Text(
-                      '点击前往双树周报填报 ›',
+                      '点击前往工作周报填报 ›',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: DunesTypography.sans(
@@ -2927,7 +2910,7 @@ class _ProposalHorizontalTopologySectionState
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '点此前往双树周报填报进度，提交后自动回流至此',
+                      '点此前往工作周报填报进度，提交后自动回流至此',
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: DunesTypography.sans(

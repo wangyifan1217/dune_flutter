@@ -10,6 +10,8 @@
 	<dict>
 		<key>nova.dunes.dunes-app</key>
 		<string>Nova-Dunes-AppStore</string>
+		<key>nova.dunes.dunes-app.ShareExtension</key>
+		<string>Nova-Dunes-ShareExtension-AppStore</string>
 	</dict>
 	<key>signingStyle</key>
 	<string>manual</string>

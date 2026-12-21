@@ -1,5 +1,10 @@
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+import '../auth/auth_session_coordinator.dart';
+import '../dunes_requirement/dunes_requirement_service.dart';
 import '../shell/dunes_toast.dart';
 import 'turtle_bridge.dart';
 
@@ -15,7 +20,60 @@ class TurtlePendingActionDock extends StatefulWidget {
 
 class _TurtlePendingActionDockState extends State<TurtlePendingActionDock> {
   final Set<String> _runningIds = <String>{};
+  final Set<String> _uploadingIds = <String>{};
   final Map<String, Set<String>> _batchSelections = <String, Set<String>>{};
+  final Map<String, List<({DunesReqImage image, Uint8List previewBytes})>>
+  _uploadedImages =
+      <String, List<({DunesReqImage image, Uint8List previewBytes})>>{};
+
+  Future<void> _pickAndUploadImages(TurtlePendingAction action) async {
+    if (_uploadingIds.contains(action.id) || _runningIds.contains(action.id)) {
+      return;
+    }
+    final session = AuthSessionCoordinator.instance.session;
+    if (session == null) {
+      showDunesToast(context, '请先登录沙丘后再上传图片');
+      return;
+    }
+    final current = _uploadedImages.putIfAbsent(action.id, () => []);
+    if (current.length >= 9) {
+      showDunesToast(context, '最多支持上传 9 张图片');
+      return;
+    }
+    final picked = await FilePicker.platform.pickFiles(
+      type: FileType.image,
+      allowMultiple: true,
+      withData: true,
+    );
+    if (picked == null || picked.files.isEmpty || !mounted) return;
+    setState(() => _uploadingIds.add(action.id));
+    final svc = DunesRequirementService(session);
+    try {
+      for (final file in picked.files) {
+        if (current.length >= 9) break;
+        final bytes = file.bytes;
+        if (bytes == null || bytes.isEmpty) continue;
+        final uploaded = await svc.uploadImage(
+          bytes: bytes,
+          filename: file.name,
+        );
+        if (!mounted) return;
+        setState(() {
+          current.add((image: uploaded, previewBytes: bytes));
+        });
+      }
+    } catch (e) {
+      if (!mounted) return;
+      showDunesToast(
+        context,
+        '图片上传失败：${e.toString().replaceFirst('Exception: ', '')}',
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _uploadingIds.remove(action.id));
+      }
+    }
+  }
 
   Set<String> _selectionFor(TurtlePendingAction action) {
     return _batchSelections.putIfAbsent(
@@ -38,11 +96,16 @@ class _TurtlePendingActionDockState extends State<TurtlePendingActionDock> {
     }
     setState(() => _runningIds.add(action.id));
     try {
+      final imgs = (_uploadedImages[action.id] ?? const [])
+          .map((e) => e.image.toJson())
+          .toList(growable: false);
       final result = await TurtleBridge.instance.executePendingAction(
         action.id,
         selectedBatchIds: selected,
+        uploadedImages: imgs,
       );
       _batchSelections.remove(action.id);
+      _uploadedImages.remove(action.id);
       if (!mounted) return;
       showDunesToast(context, result);
     } catch (e) {
@@ -65,6 +128,7 @@ class _TurtlePendingActionDockState extends State<TurtlePendingActionDock> {
     'send_im' => Icons.send_rounded,
     'save_drive' => Icons.cloud_upload_rounded,
     'save_kb' => Icons.menu_book_rounded,
+    'submit_dunes_requirement' => Icons.lightbulb_outline_rounded,
     _ => Icons.bolt_rounded,
   };
 
@@ -278,6 +342,95 @@ class _TurtlePendingActionDockState extends State<TurtlePendingActionDock> {
                         ),
                       ),
                     ),
+                  if (action.supportsImageUpload) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        for (
+                          var i = 0;
+                          i < (_uploadedImages[action.id]?.length ?? 0);
+                          i++
+                        )
+                          Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(8),
+                                child: Image.memory(
+                                  _uploadedImages[action.id]![i].previewBytes,
+                                  width: 48,
+                                  height: 48,
+                                  fit: BoxFit.cover,
+                                ),
+                              ),
+                              Positioned(
+                                top: -6,
+                                right: -6,
+                                child: GestureDetector(
+                                  onTap: running
+                                      ? null
+                                      : () => setState(() {
+                                          _uploadedImages[action.id]!.removeAt(
+                                            i,
+                                          );
+                                        }),
+                                  child: Container(
+                                    width: 18,
+                                    height: 18,
+                                    decoration: const BoxDecoration(
+                                      color: Color(0xFF1F2937),
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: const Icon(
+                                      Icons.close_rounded,
+                                      size: 12,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                          ),
+                          onPressed:
+                              running || _uploadingIds.contains(action.id)
+                              ? null
+                              : () => _pickAndUploadImages(action),
+                          icon: _uploadingIds.contains(action.id)
+                              ? const SizedBox(
+                                  width: 12,
+                                  height: 12,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 1.8,
+                                  ),
+                                )
+                              : const Icon(
+                                  Icons.add_photo_alternate_outlined,
+                                  size: 15,
+                                ),
+                          label: Text(
+                            _uploadingIds.contains(action.id)
+                                ? '上传中...'
+                                : '添加图片（${_uploadedImages[action.id]?.length ?? 0}/9）',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                   const SizedBox(height: 10),
                   Row(
                     children: [
@@ -299,6 +452,7 @@ class _TurtlePendingActionDockState extends State<TurtlePendingActionDock> {
                             ? null
                             : () {
                                 _batchSelections.remove(action.id);
+                                _uploadedImages.remove(action.id);
                                 TurtleBridge.instance
                                     .dismissPendingAction(action.id);
                               },

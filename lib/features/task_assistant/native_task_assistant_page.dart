@@ -787,7 +787,7 @@ class _NativeTaskAssistantPageState extends State<NativeTaskAssistantPage> {
                 if (!_showTasks)
                   _compactHeaderAction(
                     icon: Icons.account_tree_rounded,
-                    tooltip: '双树周报',
+                    tooltip: '工作周报',
                     onPressed: () => Navigator.of(context).push(
                       CupertinoPageRoute<void>(
                         builder: (ctx) => NativeWeeklyReportPage(

@@ -140,7 +140,7 @@ class DunesMeetingMcpEngine implements InMemoryMcpEngine {
             'mineOnly': scope == 'mine',
             'terms': raw.map((e) => (e as String).trim()).toList(),
             'offset': _number(args['offset'], 0, 0, 100000),
-            'limit': _number(args['limit'], 12, 1, 50),
+            'limit': _number(args['limit'], 8, 1, 20),
           });
         case 'dunes_meetings_read':
           final id = int.tryParse('${args['meeting_id'] ?? ''}') ?? 0;
@@ -214,7 +214,7 @@ class DunesMeetingMcpEngine implements InMemoryMcpEngine {
       }
       if (name == 'dunes_meetings_search') {
         if (data is! List) return _error('会议证据响应格式无效。');
-        return _json({'scope': scope, 'results': data});
+        return _json({'scope': scope, ..._trimSearchResults(data)});
       }
       if (data is! Map || data['allowed'] == false) {
         return _error('会议不存在或当前用户无权访问。');
@@ -232,8 +232,18 @@ class DunesMeetingMcpEngine implements InMemoryMcpEngine {
         'actionItems',
         'kbUpload',
       ]);
+      _capStringField(result, 'summary', 10000);
+      _capStringField(result, 'minutes', 12000);
       if (args['include_transcript'] == true && data['transcript'] is List) {
-        result['transcript'] = data['transcript'];
+        final full = data['transcript'] as List;
+        final capped = _trimTranscriptSegments(full);
+        result['transcript'] = capped.items;
+        result['transcriptTotalSegments'] = full.length;
+        if (capped.truncated) {
+          result['transcriptTruncated'] = true;
+          result['transcriptHint'] =
+              '逐字稿较长，本次仅返回前 ${capped.items.length}/${full.length} 段以控制上下文体积；如需查看特定段落请传入 segment_id 精准定位。';
+        }
       }
       return _json({'scope': scope, ...result});
     } catch (error) {
@@ -256,6 +266,62 @@ class DunesMeetingMcpEngine implements InMemoryMcpEngine {
     for (final key in keys)
       if (source.containsKey(key)) key: source[key],
   };
+
+  static void _capStringField(
+    Map<String, dynamic> target,
+    String key,
+    int maxChars,
+  ) {
+    final v = target[key];
+    if (v is String && v.length > maxChars) {
+      target[key] =
+          '${v.substring(0, maxChars)}\n…（内容较长，已截断 ${v.length - maxChars} 字以控制上下文大小）';
+    }
+  }
+
+  static Map<String, dynamic> _trimSearchResults(List rawResults) {
+    const maxTotalChars = 16000;
+    final kept = <dynamic>[];
+    var used = 0;
+    var truncated = false;
+    for (final item in rawResults) {
+      final encoded = jsonEncode(item);
+      if (used + encoded.length > maxTotalChars && kept.isNotEmpty) {
+        truncated = true;
+        break;
+      }
+      kept.add(item);
+      used += encoded.length;
+    }
+    return {
+      'results': kept,
+      'returnedCount': kept.length,
+      'totalCount': rawResults.length,
+      if (truncated)
+        'hint': '搜索结果较多已按上下文预算截断，可缩小关键词或翻页（offset）继续查看。',
+    };
+  }
+
+  static ({List<dynamic> items, bool truncated}) _trimTranscriptSegments(
+    List full,
+  ) {
+    const maxSegments = 80;
+    const maxTotalChars = 14000;
+    final kept = <dynamic>[];
+    var used = 0;
+    for (final seg in full) {
+      if (kept.length >= maxSegments) {
+        return (items: kept, truncated: true);
+      }
+      final encoded = jsonEncode(seg);
+      if (used + encoded.length > maxTotalChars && kept.isNotEmpty) {
+        return (items: kept, truncated: true);
+      }
+      kept.add(seg);
+      used += encoded.length;
+    }
+    return (items: kept, truncated: false);
+  }
   static int _number(dynamic value, int fallback, int min, int max) {
     final n = value is int ? value : int.tryParse('$value');
     return n == null ? fallback : n.clamp(min, max);

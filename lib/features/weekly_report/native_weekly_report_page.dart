@@ -70,7 +70,7 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
     }
     return base;
   }
-  late int _tabIdx = widget.initialTab; // 0 = 我的周报, 1 = 三列双树汇总, 2 = 待我复核
+  late int _tabIdx = widget.initialTab == 1 ? 0 : widget.initialTab; // 0 = 我的周报, 2 = 待我复核（1 = 旧版三列双树汇总已下线）
   late String _dualView = widget.initialDualView; // executive | detail
   String _groupBy = 'market'; // market | tech
   late String _sectorFilter = widget.initialSector;
@@ -79,10 +79,6 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
   bool _saving = false;
   bool _reviewing = false;
   bool _forwardingToIm = false;
-  late bool _canViewDualTree =
-      widget.initialTab == 1 ||
-      widget.session.weeklyReportDualTreeAccess ||
-      widget.session.mineCompanyView;
   String? _error;
 
   WeeklyMyBundle? _myBundle;
@@ -302,11 +298,6 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
         final report = bundle.report;
         setState(() {
           _myBundle = bundle;
-          _canViewDualTree =
-              bundle.canViewDualTree ??
-              (widget.session.weeklyReportDualTreeAccess ||
-                  widget.session.mineCompanyView ||
-                  pending.isNotEmpty);
           _pendingReviews = pending;
           _sectorCtrl.text = bundle.defaultSector.isNotEmpty
               ? bundle.defaultSector
@@ -398,7 +389,6 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
           _dualTree = dual;
           _hybridReport = hybrid;
           _hybridError = hybridErr;
-          _canViewDualTree = true;
           for (final r in dual.rows) {
             final s = r.marketSector.trim();
             if (s.isNotEmpty) _knownSectors.add(s);
@@ -423,7 +413,6 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
           if (_tabIdx == 1 &&
               e.toString().contains('403')) {
             setState(() {
-              _canViewDualTree = false;
               _tabIdx = 0;
               _periodType = 'week';
             });
@@ -510,7 +499,7 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
             ? BackButton(onPressed: widget.onBack)
             : null,
         title: Text(
-          isCompactTop ? '周报' : '周报与双树汇报',
+          isCompactTop ? '周报' : '工作周报',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: DunesTypography.sans(
@@ -786,24 +775,16 @@ class _NativeWeeklyReportPageState extends State<NativeWeeklyReportPage> {
                         unawaited(_load());
                       },
                     ),
-                    if (_canViewDualTree)
-                      segTab(isCompact ? '双树汇总' : '三列双树汇总', _tabIdx == 1, () {
-                        if (_tabIdx == 1) return;
-                        setState(() => _tabIdx = 1);
-                        unawaited(_load());
-                      }),
                   ],
                 ),
               ),
               SizedBox(height: isCompact ? 8 : 10),
-              // 第二行：周期切换（我的周报仅按周填报；双树汇总支持周/月/季自动聚合）+ 日期翻页器
+              // 第二行：周期切换（我的周报按周填报）+ 日期翻页器
               Row(
                 children: [
                   if (_tabIdx == 0)
                     Tooltip(
-                      message: _canViewDualTree
-                          ? '月报与季报由周报自动汇总，请在「三列双树汇总」切换查看'
-                          : '个人周报仅按周填报提交',
+                      message: '个人周报按周填报提交',
                       child: Container(
                         padding: EdgeInsets.symmetric(
                           horizontal: isCompact ? 8 : 10,

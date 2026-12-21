@@ -32,6 +32,7 @@ class PermissionDef {
     this.isTag4Scope = false,
     this.isWeeklyReportScope = false,
     this.isTaskSubKey = false,
+    this.isMcpKey = false,
   });
 
   final String key;
@@ -42,9 +43,12 @@ class PermissionDef {
   final bool isTag4Scope;
   final bool isWeeklyReportScope;
   final bool isTaskSubKey;
+  final bool isMcpKey;
 
   String get taskSubKey =>
       isTaskSubKey ? key.replaceFirst('taskPermissions.', '') : '';
+
+  String get mcpKey => isMcpKey ? key.replaceFirst('mcpPermissions.', '') : '';
 }
 
 const List<PermissionDomainMeta> kPermissionDomains = [
@@ -64,8 +68,8 @@ const List<PermissionDomainMeta> kPermissionDomains = [
   ),
   PermissionDomainMeta(
     id: 'qianji',
-    title: '千机任务与双树汇报',
-    subtitle: '千机工作台、任务子权限、双树汇总与查阅',
+    title: '千机任务与周报',
+    subtitle: '千机工作台、任务子权限、工作周报与经营周报',
     icon: Icons.hub_rounded,
     color: Color(0xFF2563EB),
   ),
@@ -201,7 +205,7 @@ const List<PermissionDef> kPermissionDefs = [
     description: '差旅地图查看全部员工（未开通仅本人及下属）',
   ),
 
-  // 3. 千机任务与双树汇报
+  // 3. 千机任务与周报
   PermissionDef(
     key: 'qianjiAccess',
     domainId: 'qianji',
@@ -218,8 +222,8 @@ const List<PermissionDef> kPermissionDefs = [
   PermissionDef(
     key: 'weeklyReportAccess',
     domainId: 'qianji',
-    label: '周报月报入口',
-    description: '查看与提交工作周报、月报与季报',
+    label: '工作周报（填报与复核）',
+    description: '提交个人工作周报与复核下属周报',
   ),
   PermissionDef(
     key: 'dunesWeeklyReportScope',
@@ -228,12 +232,6 @@ const List<PermissionDef> kPermissionDefs = [
     description: '控制每周一 08:30 沙丘周报 IM 推送与视角：不推送 / 板块负责人 / 老板全局',
     isHighRisk: true,
     isWeeklyReportScope: true,
-  ),
-  PermissionDef(
-    key: 'weeklyReportDualTreeAccess',
-    domainId: 'qianji',
-    label: '双树周报汇总',
-    description: '查看三列双树周报 AI 汇总大盘',
   ),
   PermissionDef(
     key: 'taskLookupAccess',
@@ -258,6 +256,12 @@ const List<PermissionDef> kPermissionDefs = [
     domainId: 'qianji',
     label: '提案 SLA 查阅',
     description: '查阅提案流转节点 SLA 达标情况',
+  ),
+  PermissionDef(
+    key: 'dunesRequirementAccess',
+    domainId: 'qianji',
+    label: '沙丘需求池',
+    description: '进入工作台「沙丘需求池」子版块，查看全员提报需求并管理状态与回复',
   ),
   PermissionDef(
     key: 'taskPermissions.pending',
@@ -379,6 +383,22 @@ const List<PermissionDef> kPermissionDefs = [
     label: '数字员工',
     description: '访问与调用企业数字员工能力',
   ),
+  PermissionDef(
+    key: 'mcpPermissions.shushang',
+    domainId: 'ai',
+    label: 'MCP · 数商查数工具',
+    description: '授权在 Turtle 中调用外部数商查数 MCP（默认关闭，前后端强校验）',
+    isHighRisk: true,
+    isMcpKey: true,
+  ),
+  PermissionDef(
+    key: 'mcpPermissions.bpstudio',
+    domainId: 'ai',
+    label: 'MCP · 专业BP制作（全量知识库）',
+    description: '授权在 Turtle 中跨部门检索全量知识库并使用黄金3套开源风格制作专业 BP（默认关闭，前后端强校验）',
+    isHighRisk: true,
+    isMcpKey: true,
+  ),
 
   // 6. 全域督查与效能
   PermissionDef(
@@ -469,6 +489,7 @@ class PermissionUserItem {
     required this.tag4Scope,
     this.dunesWeeklyReportScope = 'none',
     required this.taskPermissions,
+    this.mcpPermissions = const {},
   });
 
   final int id;
@@ -484,6 +505,7 @@ class PermissionUserItem {
   final String tag4Scope;
   final String dunesWeeklyReportScope;
   final Map<String, bool> taskPermissions;
+  final Map<String, bool> mcpPermissions;
 
   String get nameOrFallback =>
       displayName.trim().isNotEmpty ? displayName.trim() : username;
@@ -506,12 +528,18 @@ class PermissionUserItem {
     if (def.isTaskSubKey) {
       return taskPermissions[def.taskSubKey] == true;
     }
+    if (def.isMcpKey) {
+      return mcpPermissions[def.mcpKey] == true;
+    }
     return permissions[def.key] == true;
   }
 
   bool boolValueFor(PermissionDef def) {
     if (def.isTaskSubKey) {
       return taskPermissions[def.taskSubKey] == true;
+    }
+    if (def.isMcpKey) {
+      return mcpPermissions[def.mcpKey] == true;
     }
     return permissions[def.key] == true;
   }
@@ -566,6 +594,7 @@ class PermissionUserItem {
         tag4Scope: tag4Scope,
         dunesWeeklyReportScope: value.toString(),
         taskPermissions: taskPermissions,
+        mcpPermissions: mcpPermissions,
       );
     }
     if (key.startsWith('taskPermissions.')) {
@@ -586,6 +615,27 @@ class PermissionUserItem {
         tag4Scope: tag4Scope,
         dunesWeeklyReportScope: dunesWeeklyReportScope,
         taskPermissions: nextTask,
+        mcpPermissions: mcpPermissions,
+      );
+    }
+    if (key.startsWith('mcpPermissions.')) {
+      final mcpKey = key.replaceFirst('mcpPermissions.', '');
+      final nextMcp = Map<String, bool>.from(mcpPermissions);
+      nextMcp[mcpKey] = value == true;
+      return PermissionUserItem(
+        id: id,
+        username: username,
+        displayName: displayName,
+        phone: phone,
+        departmentName: departmentName,
+        title: title,
+        avatarPreset: avatarPreset,
+        avatarObjectKey: avatarObjectKey,
+        roles: roles,
+        permissions: permissions,
+        tag4Scope: tag4Scope,
+        taskPermissions: taskPermissions,
+        mcpPermissions: nextMcp,
       );
     }
     final nextPerms = Map<String, bool>.from(permissions);
@@ -604,6 +654,7 @@ class PermissionUserItem {
       tag4Scope: tag4Scope,
       dunesWeeklyReportScope: dunesWeeklyReportScope,
       taskPermissions: taskPermissions,
+      mcpPermissions: mcpPermissions,
     );
   }
 
@@ -620,6 +671,13 @@ class PermissionUserItem {
     if (taskRaw is Map) {
       taskRaw.forEach((k, v) {
         tasks[k.toString()] = v == true;
+      });
+    }
+    final mcpRaw = json['mcpPermissions'];
+    final mcps = <String, bool>{};
+    if (mcpRaw is Map) {
+      mcpRaw.forEach((k, v) {
+        mcps[k.toString()] = v == true;
       });
     }
     return PermissionUserItem(
@@ -639,6 +697,7 @@ class PermissionUserItem {
       dunesWeeklyReportScope:
           (json['dunesWeeklyReportScope'] ?? 'none').toString().trim().toLowerCase(),
       taskPermissions: tasks,
+      mcpPermissions: mcps,
     );
   }
 }

@@ -334,7 +334,7 @@ void main() {
     },
   );
   test(
-    'sales finance owner one can save; purchase still uses market owner one',
+    'market owner one can save in review stage for both sales and purchase',
     () {
       ProposalIntakeRow row(String kind) => ProposalIntakeRow.fromJson({
         'id': 1,
@@ -343,8 +343,8 @@ void main() {
         'createdBy': 11,
         'form': {'financeOwner1UserId': 7, 'marketOwner1UserId': 4},
       });
-      expect(proposalIntakeCanPatchDraft(row('sales'), userId: 7), isTrue);
-      expect(proposalIntakeCanPatchDraft(row('sales'), userId: 4), isFalse);
+      expect(proposalIntakeCanPatchDraft(row('sales'), userId: 4), isTrue);
+      expect(proposalIntakeCanPatchDraft(row('sales'), userId: 7), isFalse);
       expect(proposalIntakeCanPatchDraft(row('purchase'), userId: 4), isTrue);
       expect(proposalIntakeCanPatchDraft(row('purchase'), userId: 7), isFalse);
     },

@@ -214,34 +214,42 @@ class DunesKbMcpEngine implements InMemoryMcpEngine {
       ragflowDocIds: ragIds,
     );
 
-    // 由服务端先按登录人限定范围，再跨数据集检索，避免分页枚举整个组织。
-    final keywordMatchedDocs = <Map<String, dynamic>>[];
+    // 并行执行标题匹配与语义检索，避免两次串行网络请求放大耗时。
     if (rawIds is List && rawIds.isNotEmpty && localIds.isEmpty) {
       return _toolError('指定文档无法解析，请核对文档 ID。');
     }
-    if (localIds.isEmpty) {
-      final page = await kb.listDocuments(
-        keyword: query,
-        size: 10,
-        scope: turtleDataScope(args),
-      );
-      for (final d in page.items) {
-        keywordMatchedDocs.add({
-          'doc_id': d.dunesDocumentId.isNotEmpty ? d.dunesDocumentId : d.id,
-          'title': d.title.isNotEmpty ? d.title : d.fileName,
-          if (d.ownerUserId > 0) 'owner_id': d.ownerUserId,
-          if (d.ownerName.isNotEmpty) 'owner': d.ownerName,
-          'status': d.statusLabel,
-        });
-      }
-    }
+    final scope = turtleDataScope(args);
+    final keywordFuture = localIds.isEmpty
+        ? kb
+            .listDocuments(keyword: query, size: 10, scope: scope)
+            .then<List<Map<String, dynamic>>>(
+              (page) => <Map<String, dynamic>>[
+                for (final d in page.items)
+                  <String, dynamic>{
+                    'doc_id': d.dunesDocumentId.isNotEmpty
+                        ? d.dunesDocumentId
+                        : d.id,
+                    'title': d.title.isNotEmpty ? d.title : d.fileName,
+                    if (d.ownerUserId > 0) 'owner_id': d.ownerUserId,
+                    if (d.ownerName.isNotEmpty) 'owner': d.ownerName,
+                    'status': d.statusLabel,
+                  },
+              ],
+            )
+            .catchError((_) => const <Map<String, dynamic>>[])
+        : Future.value(const <Map<String, dynamic>>[]);
 
-    final chunks = await kb.retrieveScoped(
+    final chunksFuture = kb.retrieveScoped(
       query: query,
       documentIds: localIds,
       topK: topK,
-      scope: turtleDataScope(args),
+      scope: scope,
     );
+
+    final (keywordMatchedDocs, chunks) = await (
+      keywordFuture,
+      chunksFuture,
+    ).wait;
     return _toolJson({
       'scope': turtleDataScope(args),
       'query': query,

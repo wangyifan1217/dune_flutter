@@ -21,6 +21,29 @@ void main() {
     }
   });
 
+  test('sales market owner one can save after finance rejection returns to filling', () {
+    final rejected = ProposalIntakeRow.fromJson({
+      'id': 2,
+      'kind': 'sales',
+      'status': 'filling',
+      'createdBy': 1,
+      'form': {'marketOwner1UserId': 4, 'financeOwner1UserId': 7},
+      'review': {'reviewRejected': true, 'financeCompleted': false},
+    });
+    expect(proposalIntakeCanPatchDraft(rejected, userId: 4), isTrue);
+    expect(proposalIntakeCanPatchDraft(rejected, userId: 7), isFalse);
+
+    final initialFilling = ProposalIntakeRow.fromJson({
+      'id': 3,
+      'kind': 'sales',
+      'status': 'filling',
+      'createdBy': 1,
+      'form': {'marketOwner1UserId': 4, 'financeOwner1UserId': 7},
+      'review': {'reviewRejected': false},
+    });
+    expect(proposalIntakeCanPatchDraft(initialFilling, userId: 4), isFalse);
+  });
+
   testWidgets('business cost information button is usable beside the label', (
     tester,
   ) async {

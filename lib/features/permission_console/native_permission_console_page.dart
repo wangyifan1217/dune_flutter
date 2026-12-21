@@ -736,6 +736,7 @@ class _NativePermissionConsolePageState
               tag4Scope: picked.tag4Scope,
               dunesWeeklyReportScope: picked.dunesWeeklyReportScope,
               taskPermissions: Map<String, bool>.from(picked.taskPermissions),
+              mcpPermissions: Map<String, bool>.from(picked.mcpPermissions),
             );
           }).toList(growable: false);
         });

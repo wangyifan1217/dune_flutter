@@ -11,12 +11,14 @@ class PayslipCard extends StatefulWidget {
     required this.month,
     this.masked = true,
     this.onRequestUnlock,
+    this.loadAmounts,
   });
 
   final AuthSession session;
   final String month;
   final bool masked;
   final VoidCallback? onRequestUnlock;
+  final Future<Map<String, dynamic>> Function(String month)? loadAmounts;
 
   @override
   State<PayslipCard> createState() => _PayslipCardState();
@@ -67,8 +69,9 @@ class _PayslipCardState extends State<PayslipCard> {
       _error = null;
     });
     try {
-      final amounts = await PayslipService(widget.session)
-          .fetchMyPayslip(month);
+      final load =
+          widget.loadAmounts ?? PayslipService(widget.session).fetchMyPayslip;
+      final amounts = await load(month);
       if (!mounted || widget.month != month) return;
       setState(() {
         _amounts = amounts;

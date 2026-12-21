@@ -363,6 +363,8 @@ class Tag4MonthSnapshot {
     this.access = const Tag4Access(),
     this.organization = const [],
     this.scoringProfile = '',
+    this.windowDays = 30,
+    this.windowLabel = '近 30 天',
     this.hasTaskOnTimeData = true,
     this.hasScopedTaskSource = true,
     required this.userName,
@@ -408,6 +410,8 @@ class Tag4MonthSnapshot {
   final Tag4Access access;
   final List<Tag4OrganizationDepartment> organization;
   final String scoringProfile;
+  final int windowDays;
+  final String windowLabel;
   final bool hasTaskOnTimeData;
   final bool hasScopedTaskSource;
 

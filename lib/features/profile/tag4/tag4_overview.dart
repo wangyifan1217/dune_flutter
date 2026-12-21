@@ -16,6 +16,8 @@ class Tag4Overview {
     this.people, {
     this.tasks = const [],
     this.hasTaskSource = false,
+    this.windowDays = 30,
+    this.windowLabel = '近 30 天',
   });
 
   final String scope;
@@ -24,12 +26,24 @@ class Tag4Overview {
   final Map<int, Tag4OverviewPerson> people;
   final List<TaskItem> tasks;
   final bool hasTaskSource;
+  final int windowDays;
+  final String windowLabel;
 
-  static Future<Tag4Overview> fetch(AuthSession session, String month) async {
-    final response = await dunesHttpGet(
-      session,
-      '/tag4/overview?month=${Uri.encodeQueryComponent(month)}',
+  static Future<Tag4Overview> fetch(
+    AuthSession session,
+    String month, {
+    int windowDays = 30,
+    String scopeView = 'personal',
+  }) async {
+    final query = StringBuffer(
+      '/tag4/overview?month=${Uri.encodeQueryComponent(month)}'
+      '&scopeView=${Uri.encodeQueryComponent(scopeView)}',
     );
+    if (windowDays == 30 || windowDays == 60 || windowDays == 90) {
+      query.write('&windowDays=$windowDays');
+    }
+    if (scopeView == 'personal') query.write('&includeTasks=false');
+    final response = await dunesHttpGet(session, query.toString());
     if (response.statusCode == 403) {
       return const Tag4Overview('none', [], {}, {});
     }
@@ -49,24 +63,34 @@ class Tag4Overview {
       throw const FormatException('Invalid Tag4 overview');
     }
 
-    final departments = _rows(data['departments'])
-        .where((row) => _id(row['id']) > 0)
-        .map(
-          (row) => Tag4OrganizationDepartment(
-            id: _id(row['id']),
-            parentId: _id(row['parentId']) > 0 ? _id(row['parentId']) : null,
-            name: '${row['name'] ?? ''}',
-          ),
-        )
-        .toList(growable: false);
-    final teamUserIds = (data['teamUserIds'] as List)
-        .map(_id)
-        .where((id) => id > 0)
-        .toSet();
+    final departments =
+        _rows(scopeView == 'personal' ? null : data['departments'])
+            .where((row) => _id(row['id']) > 0)
+            .map(
+              (row) => Tag4OrganizationDepartment(
+                id: _id(row['id']),
+                parentId: _id(row['parentId']) > 0
+                    ? _id(row['parentId'])
+                    : null,
+                name: '${row['name'] ?? ''}',
+              ),
+            )
+            .toList(growable: false);
+    final teamUserIds =
+        (scopeView == 'personal' ? const [] : data['teamUserIds'] as List)
+            .map(_id)
+            .where((id) => id > 0)
+            .toSet();
     final people = <int, Tag4OverviewPerson>{};
     for (final row in _rows(data['people'])) {
       final userId = _id(row['userId']);
-      if (userId <= 0) continue;
+      if (userId <= 0 ||
+          (scopeView == 'personal' && userId != session.userId) ||
+          (scopeView == 'team' &&
+              userId != session.userId &&
+              !teamUserIds.contains(userId))) {
+        continue;
+      }
       final profile = WorkProfileSafePerson.fromJson({
         'userId': userId,
         'name': row['name'],
@@ -88,6 +112,12 @@ class Tag4Overview {
           if (_id(row['id']) > 0 && people.containsKey(_id(row['ownerUserId'])))
             TaskItem.fromJson(row),
     ];
+    final resolvedWindowDays = _id(data['windowDays']) > 0
+        ? _id(data['windowDays'])
+        : windowDays;
+    final resolvedWindowLabel = '${data['windowLabel'] ?? ''}'.trim().isNotEmpty
+        ? '${data['windowLabel']}'.trim()
+        : '近 $resolvedWindowDays 天';
     return Tag4Overview(
       scope,
       departments,
@@ -95,6 +125,8 @@ class Tag4Overview {
       people,
       tasks: tasks,
       hasTaskSource: hasTaskSource,
+      windowDays: resolvedWindowDays,
+      windowLabel: resolvedWindowLabel,
     );
   }
 }

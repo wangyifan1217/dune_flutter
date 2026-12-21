@@ -208,7 +208,19 @@ jobs:
       - name: Strip ShareExtension from ExportOptions when disabled
         if: env.ENABLE_SHARE_EXT != 'true'
         run: |
-          plutil -remove provisioningProfiles.nova\.dunes\.dunes-app\.ShareExtension ios/ExportOptions.appstore.plist || true
+          python3 - <<'PY'
+          import plistlib
+          from pathlib import Path
+
+          p = Path("ios/ExportOptions.appstore.plist")
+          with p.open("rb") as f:
+              data = plistlib.load(f)
+          profiles = data.get("provisioningProfiles")
+          if isinstance(profiles, dict):
+              profiles.pop("nova.dunes.dunes-app.ShareExtension", None)
+          with p.open("wb") as f:
+              plistlib.dump(data, f)
+          PY
 
       - name: Build App Store IPA
         env:

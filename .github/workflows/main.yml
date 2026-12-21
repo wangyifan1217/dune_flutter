@@ -121,8 +121,22 @@ jobs:
           # 若旧版 AdHoc Profile 未包含 App Groups 权限，构建时自动移除 entitlements 中的该项，避免 AdHoc 签名失败。
           if ! security cms -D -i "$PP_PATH" | grep -q "com.apple.security.application-groups"; then
             echo "::warning::AdHoc profile does not include App Groups; stripping com.apple.security.application-groups for AdHoc build."
-            plutil -remove com.apple.security.application-groups ios/Runner/Runner.entitlements || true
-            plutil -remove com.apple.security.application-groups ios/Runner/RunnerRelease.entitlements || true
+            python3 - <<'PY'
+          import plistlib
+          from pathlib import Path
+
+          for rel in ("ios/Runner/Runner.entitlements", "ios/Runner/RunnerRelease.entitlements"):
+              p = Path(rel)
+              if not p.exists():
+                  continue
+              with p.open("rb") as f:
+                  data = plistlib.load(f)
+              if "com.apple.security.application-groups" in data:
+                  del data["com.apple.security.application-groups"]
+                  with p.open("wb") as f:
+                      plistlib.dump(data, f)
+                  print(f"Removed com.apple.security.application-groups from {rel}")
+          PY
           fi
 
       - name: Configure manual code signing

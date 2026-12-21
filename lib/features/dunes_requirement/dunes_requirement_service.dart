@@ -143,6 +143,81 @@ class DunesReqImage {
   );
 }
 
+class DunesReqAITriage {
+  const DunesReqAITriage({
+    this.platforms = const [],
+    this.complexity = '',
+    this.suggestedModule = '',
+    this.suggestedType = '',
+    this.suggestedPriority = '',
+    this.summary = '',
+    this.acceptanceCriteria = const [],
+    this.triagedAt = '',
+    this.source = '',
+  });
+
+  final List<String> platforms;
+  final String complexity;
+  final String suggestedModule;
+  final String suggestedType;
+  final String suggestedPriority;
+  final String summary;
+  final List<String> acceptanceCriteria;
+  final String triagedAt;
+  final String source;
+
+  String get complexityLabel => switch (complexity) {
+    'small' => '小改动',
+    'large' => '需架构评审',
+    'medium' => '中等复杂度',
+    _ => '',
+  };
+
+  Color get complexityColor => switch (complexity) {
+    'small' => const Color(0xFF059669),
+    'large' => const Color(0xFFDC2626),
+    'medium' => const Color(0xFFD97706),
+    _ => const Color(0xFF6B7280),
+  };
+
+  String get platformsLabel {
+    if (platforms.isEmpty) return '';
+    final labels = platforms
+        .map(
+          (p) => switch (p) {
+            'app' => 'App',
+            'pc' => 'PC',
+            'backend' => '后端',
+            _ => p,
+          },
+        )
+        .toList(growable: false);
+    if (labels.length >= 3) return '全端';
+    return labels.join('/');
+  }
+
+  factory DunesReqAITriage.fromJson(Map<String, dynamic> json) {
+    return DunesReqAITriage(
+      platforms: (json['platforms'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .where((e) => e.isNotEmpty)
+          .toList(growable: false),
+      complexity: (json['complexity'] ?? '').toString(),
+      suggestedModule: (json['suggestedModule'] ?? '').toString(),
+      suggestedType: (json['suggestedType'] ?? '').toString(),
+      suggestedPriority: (json['suggestedPriority'] ?? '').toString(),
+      summary: (json['summary'] ?? '').toString(),
+      acceptanceCriteria:
+          (json['acceptanceCriteria'] as List<dynamic>? ?? const [])
+              .map((e) => e.toString())
+              .where((e) => e.isNotEmpty)
+              .toList(growable: false),
+      triagedAt: (json['triagedAt'] ?? '').toString(),
+      source: (json['source'] ?? '').toString(),
+    );
+  }
+}
+
 class DunesRequirementItem {
   const DunesRequirementItem({
     required this.id,
@@ -163,6 +238,7 @@ class DunesRequirementItem {
     required this.voteCount,
     required this.commentCount,
     required this.hasVoted,
+    this.aiTriage,
     required this.createdAt,
     required this.updatedAt,
   });
@@ -185,6 +261,7 @@ class DunesRequirementItem {
   final int voteCount;
   final int commentCount;
   final bool hasVoted;
+  final DunesReqAITriage? aiTriage;
   final String createdAt;
   final String updatedAt;
 
@@ -193,6 +270,10 @@ class DunesRequirementItem {
         .whereType<Map>()
         .map((e) => DunesReqImage.fromJson(Map<String, dynamic>.from(e)))
         .toList(growable: false);
+    final rawTriage = json['aiTriage'];
+    final triage = rawTriage is Map
+        ? DunesReqAITriage.fromJson(Map<String, dynamic>.from(rawTriage))
+        : null;
     return DunesRequirementItem(
       id: (json['id'] as num?)?.toInt() ?? 0,
       title: (json['title'] ?? '').toString(),
@@ -212,6 +293,7 @@ class DunesRequirementItem {
       voteCount: (json['voteCount'] as num?)?.toInt() ?? 0,
       commentCount: (json['commentCount'] as num?)?.toInt() ?? 0,
       hasVoted: json['hasVoted'] == true,
+      aiTriage: triage,
       createdAt: (json['createdAt'] ?? '').toString(),
       updatedAt: (json['updatedAt'] ?? '').toString(),
     );
@@ -264,14 +346,110 @@ class DunesRequirementListResult {
   final Map<String, int> stats;
 }
 
+class DunesReqDevJob {
+  const DunesReqDevJob({
+    required this.id,
+    required this.requirementId,
+    required this.status,
+    required this.targetRepo,
+    required this.branchName,
+    required this.prUrl,
+    required this.runnerId,
+    required this.summary,
+    required this.createdByName,
+    required this.createdAt,
+    this.startedAt = '',
+    this.finishedAt = '',
+  });
+
+  final int id;
+  final int requirementId;
+  final String status; // queued | running | pr_opened | failed | cancelled
+  final String targetRepo; // backend | frontend | both
+  final String branchName;
+  final String prUrl;
+  final String runnerId;
+  final String summary;
+  final String createdByName;
+  final String createdAt;
+  final String startedAt;
+  final String finishedAt;
+
+  bool get isActive => status == 'queued' || status == 'running';
+
+  String get statusLabel => switch (status) {
+    'queued' => '排队等待 Runner',
+    'running' => 'AI 正在开发中',
+    'pr_opened' => '已提交分支 / PR',
+    'failed' => '执行失败',
+    'cancelled' => '已取消',
+    _ => status,
+  };
+
+  Color get statusColor => switch (status) {
+    'queued' => const Color(0xFFD97706),
+    'running' => const Color(0xFF2563EB),
+    'pr_opened' => const Color(0xFF059669),
+    'failed' => const Color(0xFFDC2626),
+    _ => const Color(0xFF6B7280),
+  };
+
+  String get targetRepoLabel => switch (targetRepo) {
+    'backend' => '仅后端 (dunego)',
+    'frontend' => '仅客户端 (duneapp)',
+    _ => '前后端全栈',
+  };
+
+  factory DunesReqDevJob.fromJson(Map<String, dynamic> json) => DunesReqDevJob(
+    id: (json['id'] as num?)?.toInt() ?? 0,
+    requirementId: (json['requirementId'] as num?)?.toInt() ?? 0,
+    status: (json['status'] ?? 'queued').toString(),
+    targetRepo: (json['targetRepo'] ?? 'both').toString(),
+    branchName: (json['branchName'] ?? '').toString(),
+    prUrl: (json['prUrl'] ?? '').toString(),
+    runnerId: (json['runnerId'] ?? '').toString(),
+    summary: (json['summary'] ?? '').toString(),
+    createdByName: (json['createdByName'] ?? '').toString(),
+    createdAt: (json['createdAt'] ?? '').toString(),
+    startedAt: (json['startedAt'] ?? '').toString(),
+    finishedAt: (json['finishedAt'] ?? '').toString(),
+  );
+}
+
+class DunesReqRunnerStatus {
+  const DunesReqRunnerStatus({
+    required this.online,
+    this.runnerId = '',
+    this.lastSeenAt = '',
+    this.hint = '',
+  });
+
+  final bool online;
+  final String runnerId;
+  final String lastSeenAt;
+  final String hint;
+
+  factory DunesReqRunnerStatus.fromJson(Map<String, dynamic> json) =>
+      DunesReqRunnerStatus(
+        online: json['online'] == true,
+        runnerId: (json['runnerId'] ?? '').toString(),
+        lastSeenAt: (json['lastSeenAt'] ?? '').toString(),
+        hint: (json['hint'] ?? '').toString(),
+      );
+}
+
 class DunesRequirementDetailResult {
   const DunesRequirementDetailResult({
     required this.requirement,
     required this.comments,
+    this.devJobs = const [],
+    this.runnerStatus,
   });
 
   final DunesRequirementItem requirement;
   final List<DunesRequirementComment> comments;
+  final List<DunesReqDevJob> devJobs;
+  final DunesReqRunnerStatus? runnerStatus;
 }
 
 class DunesRequirementService {
@@ -430,7 +608,20 @@ class DunesRequirementService {
               DunesRequirementComment.fromJson(Map<String, dynamic>.from(e)),
         )
         .toList(growable: false);
-    return DunesRequirementDetailResult(requirement: req, comments: comments);
+    final devJobs = (data['devJobs'] as List<dynamic>? ?? const [])
+        .whereType<Map>()
+        .map((e) => DunesReqDevJob.fromJson(Map<String, dynamic>.from(e)))
+        .toList(growable: false);
+    final rawRunner = data['runnerStatus'];
+    final runnerStatus = rawRunner is Map
+        ? DunesReqRunnerStatus.fromJson(Map<String, dynamic>.from(rawRunner))
+        : null;
+    return DunesRequirementDetailResult(
+      requirement: req,
+      comments: comments,
+      devJobs: devJobs,
+      runnerStatus: runnerStatus,
+    );
   }
 
   Future<DunesRequirementItem> updateRequirement(
@@ -454,6 +645,35 @@ class DunesRequirementService {
     );
     final data = _unwrap(resp);
     return DunesRequirementItem.fromJson(Map<String, dynamic>.from(data as Map));
+  }
+
+  Future<DunesRequirementItem> triage(int id) async {
+    final resp = await dunesHttpPost(
+      session,
+      '/dunes-requirements/$id/triage',
+    );
+    final data = _unwrap(resp);
+    return DunesRequirementItem.fromJson(
+      Map<String, dynamic>.from(data as Map),
+    );
+  }
+
+  Future<DunesReqDevJob> dispatchDev(int id, {String targetRepo = 'both'}) async {
+    final resp = await dunesHttpPost(
+      session,
+      '/dunes-requirements/$id/dispatch-dev',
+      body: jsonEncode({'targetRepo': targetRepo}),
+    );
+    final data = _unwrap(resp);
+    return DunesReqDevJob.fromJson(Map<String, dynamic>.from(data as Map));
+  }
+
+  Future<void> cancelDev(int id) async {
+    final resp = await dunesHttpPost(
+      session,
+      '/dunes-requirements/$id/cancel-dev',
+    );
+    _unwrap(resp);
   }
 
   Future<({int voteCount, bool hasVoted})> toggleVote(int id) async {

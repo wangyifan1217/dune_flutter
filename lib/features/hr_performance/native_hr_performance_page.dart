@@ -1673,8 +1673,14 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
         if (!r.actions.contains(action))
           r: _unavailableReason(r)
         else if (action == 'hr_skip' &&
+            (r.stage != 'self' || r.skipsDirectReview) &&
             r.scoresVisible &&
-            (r.lines.isEmpty || r.lines.any((line) => line['score'] == null)))
+            (r.lines.isEmpty ||
+                r.lines.any(
+                  (line) =>
+                      line['score'] == null &&
+                      (r.stage != 'self' || line['selfScore'] == null),
+                )))
           r: '评分未填完整',
     };
     var records = candidates.where((r) => !skipped.containsKey(r)).toList();

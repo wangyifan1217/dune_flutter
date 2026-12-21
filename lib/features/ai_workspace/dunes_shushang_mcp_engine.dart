@@ -9,7 +9,7 @@ import '../auth/auth_session_coordinator.dart';
 import 'kelivo_host_export.dart' show turtleSessionMatches;
 
 /// 数商查数工具（通过沙丘后端 `dunes-mcp-go` 的 `/api/v1/qianji/shushang/mcp` 代理调用，
-/// 上游 Authorization 密钥仅保存在沙丘服务端，不下发到客户端；支持 180 秒慢查询超时）。
+/// 上游 Authorization 密钥仅保存在沙丘服务端，不下发到客户端；支持 600 秒慢查询超时）。
 class DunesShushangMcpEngine implements InMemoryMcpEngine {
   DunesShushangMcpEngine({required this.originalSession, http.Client? client})
     : _client = client ?? http.Client(),
@@ -17,7 +17,7 @@ class DunesShushangMcpEngine implements InMemoryMcpEngine {
 
   static const String serverId = 'shushang';
   static const String serverName = '数商查数工具';
-  static const Duration _timeout = Duration(seconds: 180);
+  static const Duration _timeout = Duration(seconds: 600);
 
   final AuthSession originalSession;
   final http.Client _client;

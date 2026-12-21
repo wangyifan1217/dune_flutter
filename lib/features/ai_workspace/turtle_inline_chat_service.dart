@@ -431,7 +431,7 @@ class TurtleInlineChatService {
         !_globalToolOwnerKinds.containsKey(name)) {
       throw Exception('当前助手未开放该操作，请切换到对应业务助手');
     }
-    return _guard(_rawTool(name, args).timeout(const Duration(seconds: 26)));
+    return _guard(_rawTool(name, args).timeout(const Duration(seconds: 600)));
   }
 
   Future<String> _periodRows(

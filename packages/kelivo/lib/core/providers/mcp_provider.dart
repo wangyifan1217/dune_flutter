@@ -437,7 +437,7 @@ class McpProvider extends ChangeNotifier {
   final Map<String, _ServerConnection> _connections = {};
   List<McpServerConfig> _servers = [];
   Future<void> _serverMutationTail = Future<void>.value();
-  Duration _requestTimeout = const Duration(seconds: 120);
+  Duration _requestTimeout = const Duration(seconds: 600);
   bool _disposed = false;
   final McpStdioCommandResolver _stdioCommandResolver =
       McpStdioCommandResolver();

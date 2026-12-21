@@ -3,7 +3,10 @@ import 'package:flutter/services.dart';
 
 import '../../core/theme/dunes_theme.dart';
 import 'lighthouse_feedback.dart';
+import 'lighthouse_service.dart';
 import 'lighthouse_theme.dart';
+
+part 'lighthouse_checkup_link.dart';
 
 // ═════════════════════════════════════════════════════════════════════════════
 // 灯塔 · AI 体检（2026-12-17，原型「产品卡 · AI 体检」）
@@ -15,6 +18,7 @@ import 'lighthouse_theme.dart';
 //   卡片标题旁的角标「要处理 N / 没问题」、列表顶上的汇总条也在这里。
 //   数据：lighthouse-go /lighthouse/checkup*（见 internal/lighthouse/checkup*.go）。
 //   级别和数字是规则算的，AI 只写原因和建议；模型挂了是模板句，结论照出。
+//   2026-12-21 · 要处理的项目下面多「关联提案」和「推送给负责人」，见 lighthouse_checkup_link.dart。
 // ═════════════════════════════════════════════════════════════════════════════
 
 const Color _kRed = Color(0xFFDC2626);
@@ -366,6 +370,7 @@ class LhCheckupSwitch extends StatefulWidget {
     this.onVersion,
     this.onAsk,
     this.onUpdated,
+    this.service,
   });
 
   /// 原来的近14天大图。
@@ -380,6 +385,9 @@ class LhCheckupSwitch extends StatefulWidget {
   final Future<LhCheckupProduct> Function(int id, String product)? onVersion;
   final void Function(LhCheckupProduct p)? onAsk;
   final void Function(LhCheckupProduct p)? onUpdated;
+
+  /// 2026-12-21 · 有了才显示「关联提案 / 推送给负责人」。
+  final LighthouseService? service;
 
   @override
   State<LhCheckupSwitch> createState() => _LhCheckupSwitchState();
@@ -471,6 +479,7 @@ class _LhCheckupSwitchState extends State<LhCheckupSwitch> {
             onVersion: widget.onVersion,
             onAsk: widget.onAsk,
             onUpdated: widget.onUpdated,
+            service: widget.service,
           )
         else
           widget.chart,
@@ -491,6 +500,7 @@ class LhCheckupPanel extends StatefulWidget {
     this.onVersion,
     this.onAsk,
     this.onUpdated,
+    this.service,
   });
 
   final LhCheckupProduct product;
@@ -500,6 +510,7 @@ class LhCheckupPanel extends StatefulWidget {
   final Future<LhCheckupProduct> Function(int id, String product)? onVersion;
   final void Function(LhCheckupProduct p)? onAsk;
   final void Function(LhCheckupProduct p)? onUpdated;
+  final LighthouseService? service;
 
   @override
   State<LhCheckupPanel> createState() => _LhCheckupPanelState();
@@ -602,15 +613,22 @@ class _LhCheckupPanelState extends State<LhCheckupPanel> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 5,
             children: [
-              for (final v in p.versions.length > 1 ? p.versions : const <LhCheckupVersion>[]) ...[
-                _versionPill(v),
-                const SizedBox(width: 5),
-              ],
-              const Spacer(),
+              if (p.versions.length > 1)
+                Wrap(
+                  spacing: 5,
+                  runSpacing: 5,
+                  children: [
+                    for (final v in p.versions) _versionPill(v),
+                  ],
+                ),
               Text(
-                '${p.runAt} ${p.versions.isNotEmpty && p.versions.first.id == p.runId ? '生成' : '重跑'} · 数据截至 ${p.asOf}',
+                '${p.runAt} ${_versionActionLabel(p)} · 数据截至 ${p.asOf}',
                 style: _s(10.5, LhColors.mute2),
               ),
             ],
@@ -711,20 +729,34 @@ class _LhCheckupPanelState extends State<LhCheckupPanel> {
     );
   }
 
+  String _versionActionLabel(LhCheckupProduct p) {
+    for (final v in p.versions) {
+      if (v.id == p.runId) {
+        if (v.trigger == 'manual') return '手动重跑';
+        if (v.trigger == 'auto' || v.trigger == 'noon') return '自动体检';
+      }
+    }
+    return p.versions.isNotEmpty && p.versions.first.id == p.runId ? '自动体检' : '重跑';
+  }
+
   Widget _versionPill(LhCheckupVersion v) {
     final on = v.id == _p.runId;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () => _pickVersion(v),
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 24),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        decoration: BoxDecoration(
-          color: on ? _c(LhColors.purple.withValues(alpha: 0.10), role: DunesColorRole.surface) : _c(Colors.white, role: DunesColorRole.surface),
-          borderRadius: BorderRadius.circular(99),
-          border: Border.all(color: on ? _c(LhColors.purple) : _c(const Color(0xFFDDD7E8), role: DunesColorRole.border), width: on ? 1.2 : 1),
+    final tip = v.trigger == 'manual' ? '${v.runAt} 手动重跑' : '${v.runAt} 自动体检';
+    return Tooltip(
+      message: tip,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _pickVersion(v),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 24),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          decoration: BoxDecoration(
+            color: on ? _c(LhColors.purple.withValues(alpha: 0.10), role: DunesColorRole.surface) : _c(Colors.white, role: DunesColorRole.surface),
+            borderRadius: BorderRadius.circular(99),
+            border: Border.all(color: on ? _c(LhColors.purple) : _c(const Color(0xFFDDD7E8), role: DunesColorRole.border), width: on ? 1.2 : 1),
+          ),
+          child: Text(v.runAt, style: _s(10.5, on ? LhColors.purple : LhColors.ink2, w: FontWeight.w600)),
         ),
-        child: Text(v.runAt, style: _s(10.5, on ? LhColors.purple : LhColors.ink2, w: FontWeight.w600)),
       ),
     );
   }
@@ -903,6 +935,14 @@ class _LhCheckupPanelState extends State<LhCheckupPanel> {
             ),
             child: Text('建议：${x.tip}', style: _s(11.5, LhColors.ink2, height: 1.4)),
           ),
+          if (x.needsFix && widget.service != null)
+            LhCheckupLinkBlock(
+              key: ValueKey('link|${widget.date}|${_p.product}|${x.name}'),
+              service: widget.service!,
+              date: widget.date,
+              product: _p.product,
+              project: x.name,
+            ),
           if (x.needsFix) ...[
             const SizedBox(height: 6),
             Row(

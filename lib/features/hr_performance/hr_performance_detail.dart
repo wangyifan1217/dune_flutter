@@ -381,6 +381,8 @@ class _HrPerformanceDetailState extends State<HrPerformanceDetail> {
             minLength: 1,
             message: _record.stage == 'final'
                 ? '跳过终审将立即下发结果给员工。缺少完整评分时请先使用 HR 修改评分。'
+                : _record.stage == 'self'
+                ? '跳过本人自评后将直接进入下一环节（有直属主管的进入主管初评；免直属主管初评的需已有完整评分并进入后续审核）。'
                 : '仅跳过所选人员当前审批。缺少完整评分时请先使用 HR 修改评分。',
           );
         case 'hr_return':

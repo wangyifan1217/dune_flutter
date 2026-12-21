@@ -159,6 +159,7 @@ class OfficeEditorSession {
     required this.accessTokenTtl,
     required this.canEdit,
     required this.launchHtml,
+    this.launchUrl = '',
   });
 
   final int itemId;
@@ -168,6 +169,7 @@ class OfficeEditorSession {
   final int accessTokenTtl;
   final bool canEdit;
   final String launchHtml;
+  final String launchUrl;
 
   Uri? get editorUri => Uri.tryParse(editorUrl);
 
@@ -187,6 +189,7 @@ class OfficeEditorSession {
       accessTokenTtl: (json['accessTokenTtl'] as num?)?.toInt() ?? 0,
       canEdit: json['canEdit'] == true,
       launchHtml: '${json['launchHtml'] ?? ''}',
+      launchUrl: '${json['launchUrl'] ?? ''}'.trim(),
     );
   }
 }

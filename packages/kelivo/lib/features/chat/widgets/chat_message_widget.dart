@@ -3210,7 +3210,20 @@ class _ChatMessageWidgetState extends State<ChatMessageWidget> {
   Widget _streamingIndicator() {
     if (widget.hideStreamingIndicator) return const SizedBox(height: 16);
     final retryStatus = widget.retryStatus;
-    if (retryStatus == null) return const LoadingIndicator();
+    if (retryStatus == null) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const LoadingIndicator(),
+          _LiveElapsedLabel(
+            key: ValueKey('stream-elapsed-${widget.message.id}'),
+            minSeconds: 5,
+            prefix: '思考中 · ',
+            padding: const EdgeInsets.only(left: 8),
+          ),
+        ],
+      );
+    }
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -7520,6 +7533,15 @@ class _ToolCallItemState extends State<_ToolCallItem> {
                           ),
                         ),
                       ),
+                      // Live elapsed timer for slow running tools
+                      if (widget.part.loading && !isPendingApproval)
+                        _LiveElapsedLabel(
+                          key: ValueKey('tool-elapsed-${widget.part.id}'),
+                          minSeconds: 3,
+                          prefix: '执行中 · 已耗时 ',
+                          padding: const EdgeInsets.only(top: 2),
+                          fontSize: 11,
+                        ),
                       // "Waiting for approval" subtitle
                       if (isPendingApproval && !isWorkspace) ...[
                         const SizedBox(height: 2),
@@ -9017,5 +9039,75 @@ mixin _StoredTimelineState<T extends StatefulWidget> on State<T> {
   void dispose() {
     storeViewState();
     super.dispose();
+  }
+}
+
+/// Live elapsed-time label for long-running thinking or slow MCP tool calls.
+/// Stays invisible until [minSeconds] have elapsed so fast responses remain uncluttered.
+class _LiveElapsedLabel extends StatefulWidget {
+  const _LiveElapsedLabel({
+    super.key,
+    this.minSeconds = 5,
+    this.prefix = '',
+    this.padding = EdgeInsets.zero,
+    this.fontSize = 12,
+  });
+
+  final int minSeconds;
+  final String prefix;
+  final EdgeInsetsGeometry padding;
+  final double fontSize;
+
+  @override
+  State<_LiveElapsedLabel> createState() => _LiveElapsedLabelState();
+}
+
+class _LiveElapsedLabelState extends State<_LiveElapsedLabel> {
+  final Stopwatch _stopwatch = Stopwatch()..start();
+  Timer? _timer;
+  int _seconds = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      final next = _stopwatch.elapsed.inSeconds;
+      if (next != _seconds) {
+        setState(() => _seconds = next);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _stopwatch.stop();
+    super.dispose();
+  }
+
+  String _formatElapsed(int seconds) {
+    if (seconds < 60) return '${seconds}s';
+    final m = seconds ~/ 60;
+    final s = (seconds % 60).toString().padLeft(2, '0');
+    return '$m分$s秒';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_seconds < widget.minSeconds) return const SizedBox.shrink();
+    final fg = chatSurfaceForegroundPalette(context);
+    return Padding(
+      padding: widget.padding,
+      child: Text(
+        '${widget.prefix}${_formatElapsed(_seconds)}',
+        style: TextStyle(
+          fontSize: widget.fontSize,
+          fontWeight: AppFontWeights.medium,
+          color: fg.medium,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+    );
   }
 }

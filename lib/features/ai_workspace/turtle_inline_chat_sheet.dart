@@ -273,10 +273,15 @@ class TurtleInlineChatViewState extends State<TurtleInlineChatView> {
   }
 
   Future<void> _stopJob() async {
+    _stopped = true;
+    _service.cancel();
+    if (_jobId.isEmpty) {
+      if (mounted) showDunesToast(context, '已停止生成');
+      return;
+    }
     final ok = await _jobs.stop(widget.session, _jobId);
     if (!mounted) return;
-    if (ok) _stopped = true;
-    showDunesToast(context, ok ? '已停止生成' : '停止未确认，请检查网络后重试');
+    showDunesToast(context, ok ? '已停止生成' : '已停止本地接收');
   }
 
   @override
@@ -637,12 +642,14 @@ class TurtleInlineChatViewState extends State<TurtleInlineChatView> {
       if (!mounted) return;
       final idx = _messages.indexWhere((m) => m.id == assistantId);
       if (idx >= 0) {
+        final existing = _messages[idx].content.trim();
+        final keepPartial = stopped && existing.isNotEmpty;
         setState(
           () => _messages[idx] = _messages[idx].copyWith(
-            content: error,
+            content: keepPartial ? _messages[idx].content : error,
             statusText: '',
             isStreaming: false,
-            isError: true,
+            isError: !keepPartial,
           ),
         );
       }
@@ -761,6 +768,11 @@ class TurtleInlineChatViewState extends State<TurtleInlineChatView> {
                         color: activeColor,
                       ),
                     ),
+                  ),
+                  const SizedBox(width: 8),
+                  _TurtleElapsedText(
+                    key: ValueKey('inline-elapsed-${msg.id}'),
+                    color: muted,
                   ),
                 ],
               ),
@@ -3054,4 +3066,56 @@ Future<void> showTurtleInlineSheet({
       ),
     ),
   );
+}
+
+class _TurtleElapsedText extends StatefulWidget {
+  const _TurtleElapsedText({super.key, required this.color});
+  final Color color;
+
+  @override
+  State<_TurtleElapsedText> createState() => _TurtleElapsedTextState();
+}
+
+class _TurtleElapsedTextState extends State<_TurtleElapsedText> {
+  final Stopwatch _stopwatch = Stopwatch()..start();
+  Timer? _timer;
+  int _seconds = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      final next = _stopwatch.elapsed.inSeconds;
+      if (next != _seconds) setState(() => _seconds = next);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _stopwatch.stop();
+    super.dispose();
+  }
+
+  String _format(int s) {
+    if (s < 60) return '${s}s';
+    final m = s ~/ 60;
+    final rem = (s % 60).toString().padLeft(2, '0');
+    return '$m分$rem秒';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_seconds < 3) return const SizedBox.shrink();
+    return Text(
+      _format(_seconds),
+      style: TextStyle(
+        fontSize: 11,
+        fontWeight: FontWeight.w500,
+        color: widget.color,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+    );
+  }
 }

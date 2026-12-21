@@ -480,7 +480,7 @@ class _WorkbenchKpiDetailPaneState extends State<WorkbenchKpiDetailPane> {
               ),
             ),
           ],
-          if (person.isRubric && person.isAcked) ...[
+          if (person.isAcked) ...[
             const SizedBox(height: 4),
             Text(
               '被考核人已确认 ${formatKpiAckedAt(person.ackedAt)}',
@@ -490,7 +490,7 @@ class _WorkbenchKpiDetailPaneState extends State<WorkbenchKpiDetailPane> {
                 color: DunesColors.resolve(context, DunesColors.text2),
               ),
             ),
-          ] else if (person.isRubric && person.isUnpublished) ...[
+          ] else if (person.isUnpublished) ...[
             const SizedBox(height: 4),
             Text(
               '尚未发布到绩效助手',
@@ -560,16 +560,6 @@ class _WorkbenchKpiDetailPaneState extends State<WorkbenchKpiDetailPane> {
                 style: FilledButton.styleFrom(backgroundColor: _accent),
                 child: Text(widget.busy ? '保存中…' : '保存量表分'),
               ),
-            if (widget.onAck != null) ...[
-              const SizedBox(height: 8),
-              OutlinedButton(
-                key: const Key('kpi-ack'),
-                onPressed: widget.busy
-                    ? null
-                    : () => unawaited(widget.onAck!()),
-                child: const Text('确认本月绩效'),
-              ),
-            ],
           ] else ...[
             if (person.hasBothSectors) ...[
               _SectorShareEditor(
@@ -590,6 +580,27 @@ class _WorkbenchKpiDetailPaneState extends State<WorkbenchKpiDetailPane> {
               ),
               const SizedBox(height: 12),
             ],
+            if (person.categories.isEmpty && !person.omitsScore) ...[
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: DunesColors.resolve(
+                    context,
+                    DunesColors.bgSoft,
+                    role: DunesColorRole.surface,
+                  ),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  '本月暂无灯塔业务绩效数据，按 0 分（不合格，系数 0）计算。',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: DunesColors.resolve(context, DunesColors.text2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
             for (final cat in person.categories) ...[
               _CategoryEditor(
                 category: cat,
@@ -600,13 +611,21 @@ class _WorkbenchKpiDetailPaneState extends State<WorkbenchKpiDetailPane> {
               ),
               const SizedBox(height: 12),
             ],
-            if (widget.canEdit)
+            if (widget.canEdit && person.categories.isNotEmpty)
               FilledButton(
                 key: const Key('kpi-detail-save'),
                 onPressed: widget.busy ? null : () => unawaited(_submit()),
                 style: FilledButton.styleFrom(backgroundColor: _accent),
                 child: Text(widget.busy ? '保存中…' : '保存变更'),
               ),
+          ],
+          if (widget.onAck != null) ...[
+            const SizedBox(height: 8),
+            OutlinedButton(
+              key: const Key('kpi-ack'),
+              onPressed: widget.busy ? null : () => unawaited(widget.onAck!()),
+              child: const Text('确认本月绩效'),
+            ),
           ],
         ],
       ),

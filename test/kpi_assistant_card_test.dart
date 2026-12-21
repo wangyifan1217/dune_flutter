@@ -83,4 +83,46 @@ void main() {
     await tester.tap(find.text('确认本月绩效'));
     expect(confirmed, isTrue);
   });
+
+  testWidgets('renders 0-score 不合格 card with 0 coefficient and no-data hint', (
+    tester,
+  ) async {
+    final data = KpiAssistantCardData.fromPayload({
+      'type': 'kpiResult',
+      'month': '2026-11',
+      'monthLabel': '2026年11月',
+      'userId': 2,
+      'userName': '陈晨',
+      'departmentName': '通信板块',
+      'position': '数字化解决方案高级专家',
+      'templateLabel': '月度业务绩效',
+      'mainScore': 0,
+      'grade': '不合格',
+      'gradeLabel': '不合格',
+      'coefficient': 0,
+      'status': 'pending_ack',
+      'ackHint': '本月暂无灯塔业务绩效数据，绩效计 0 分。请确认已知悉本月绩效结果。',
+      'items': const [],
+    });
+    var confirmed = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: ChatKpiAssistantCard(
+              data: data,
+              onConfirm: () => confirmed = true,
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('11月绩效已发布'), findsOneWidget);
+    expect(find.text('不合格'), findsOneWidget);
+    expect(find.text('系数'), findsOneWidget);
+    expect(find.text('0'), findsNWidgets(2)); // 0 分 + 系数 0
+    expect(find.text('本月暂无灯塔业务绩效数据，按 0 分计算'), findsOneWidget);
+    await tester.tap(find.text('确认本月绩效'));
+    expect(confirmed, isTrue);
+  });
 }

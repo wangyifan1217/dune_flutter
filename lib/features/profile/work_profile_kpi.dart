@@ -17,7 +17,7 @@ class KpiGrade {
   final double coefficient;
 }
 
-/// 优 95≤X≤100 1.1；良 85≤X<95 1；中 80≤X<85 0.9；普 75≤X<80 0.8；改 70≤X<75 0.7；辅 X<70 0.6.
+/// 优 95≤X≤100 1.1；良 85≤X<95 1；中 80≤X<85 0.9；普 75≤X<80 0.8；改 70≤X<75 0.7；辅 50≤X<70 0.6；不合格 X<50 0.
 KpiGrade kpiGradeOf(double score) {
   if (score >= 95) {
     return const KpiGrade(code: '优', label: '优（优秀）', coefficient: 1.1);
@@ -34,7 +34,10 @@ KpiGrade kpiGradeOf(double score) {
   if (score >= 70) {
     return const KpiGrade(code: '改', label: '改（重点改进）', coefficient: 0.7);
   }
-  return const KpiGrade(code: '辅', label: '辅（专项改进）', coefficient: 0.6);
+  if (score >= 50) {
+    return const KpiGrade(code: '辅', label: '辅（专项改进）', coefficient: 0.6);
+  }
+  return const KpiGrade(code: '不合格', label: '不合格', coefficient: 0);
 }
 
 double kpiWeightedContribution(double taskTotal, double weightPct) {
@@ -425,8 +428,7 @@ class WorkProfileKpiPerson {
 
   bool get omitsScore => isPending || isSkipped || isUnscored;
   bool get isAcked => ackedAt.trim().isNotEmpty;
-  bool get isUnpublished =>
-      isRubric && !isPending && !isSkipped && needsPublish;
+  bool get isUnpublished => !omitsScore && needsPublish;
 
   String get skipLabel => kpiSkipLabel(skipReason, skipNote);
 
@@ -438,12 +440,16 @@ class WorkProfileKpiPerson {
       return KpiGrade(code: '', label: skipLabel, coefficient: 0);
     }
     if (gradeLabel.trim().isNotEmpty) {
+      final fallback = kpiGradeOf(mainScore);
+      final resolvedCode = grade.trim().isEmpty ? fallback.code : grade.trim();
+      final resolvedCoef =
+          formalLocked || coefficient > 0 || resolvedCode == '不合格'
+          ? coefficient
+          : fallback.coefficient;
       return KpiGrade(
-        code: grade.trim().isEmpty ? kpiGradeOf(mainScore).code : grade.trim(),
+        code: resolvedCode,
         label: gradeLabel.trim(),
-        coefficient: formalLocked || coefficient > 0
-            ? coefficient
-            : kpiGradeOf(mainScore).coefficient,
+        coefficient: resolvedCoef,
       );
     }
     return kpiGradeOf(mainScore);

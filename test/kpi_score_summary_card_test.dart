@@ -487,4 +487,68 @@ void main() {
     await tester.pump();
     expect(opened, [11, 0]);
   });
+
+  testWidgets('低于50分按不合格与系数0渲染，不截字也不显示为横杠', (tester) async {
+    expect(kpiGradeOf(50).code, '辅');
+    expect(kpiGradeOf(50).coefficient, 0.6);
+    expect(kpiGradeOf(49.9).code, '不合格');
+    expect(kpiGradeOf(49.9).coefficient, 0);
+    expect(kpiGradeOf(0).code, '不合格');
+    expect(kpiGradeOf(0).coefficient, 0);
+    expect(kpiGradeCodeFromLabel('不合格'), '不合格');
+
+    const score = WorkProfileKpiScore(
+      month: '2026-11',
+      prevMonth: '2026-10',
+      people: [
+        WorkProfileKpiPerson(
+          userId: 1,
+          userName: '叶锦成',
+          departmentName: '通信板块',
+          position: '高级售前顾问',
+          mainScore: 77.4,
+          bonus: 0,
+          telecomWeight: 1,
+          energyWeight: 0,
+          telecomScore: 77.4,
+          energyScore: 0,
+        ),
+        WorkProfileKpiPerson(
+          userId: 2,
+          userName: '陈晨',
+          departmentName: '通信板块',
+          position: '数字化解决方案高级专家',
+          mainScore: 0,
+          bonus: 0,
+          telecomWeight: 0,
+          energyWeight: 0,
+          telecomScore: 0,
+          energyScore: 0,
+          scoreStatus: 'scored',
+          grade: '不合格',
+          gradeLabel: '不合格',
+          coefficient: 0,
+        ),
+      ],
+    );
+    final summary = kpiScoreSummaryData(score);
+    expect(summary.scoredRows.length, 2);
+    expect(summary.rows.last.gradeCode, '不合格');
+    expect(summary.rows.last.coefficient, 0);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: ChatKpiScoreSummaryCard(data: summary),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('已评 2 人'), findsOneWidget);
+    expect(find.text('不合格 1人'), findsOneWidget);
+    expect(find.text('0.00'), findsOneWidget);
+    expect(find.text('系数 0'), findsOneWidget);
+    expect(find.text('不合格'), findsOneWidget);
+  });
 }

@@ -791,9 +791,7 @@ class _NativeWorkbenchKpiPageState extends State<NativeWorkbenchKpiPage> {
         if (p.isSkipped) p,
     ].length;
     final unpublished = scored.where((p) => p.isUnpublished).length;
-    final toAck = scored
-        .where((p) => p.isRubric && !p.needsPublish && !p.isAcked)
-        .length;
+    final toAck = scored.where((p) => !p.isUnpublished && !p.isAcked).length;
     final avg = scored.isEmpty
         ? null
         : scored.fold<double>(0, (s, p) => s + p.mainScore) / scored.length;
@@ -1180,6 +1178,8 @@ Color _kpiGradeColor(String code) {
     case '改':
     case '辅':
       return DunesColors.coral;
+    case '不合格':
+      return const Color(0xFFB42318);
   }
   return DunesColors.text2;
 }
@@ -2382,10 +2382,8 @@ class _KpiPersonTile extends StatelessWidget {
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        if (person.isRubric) ...[
-                          _kpiAckText(person),
-                          const SizedBox(width: 6),
-                        ],
+                        _kpiAckText(person),
+                        const SizedBox(width: 6),
                         _KpiBadge(
                           label:
                               '${grade.code} ×${formatKpiCoefficient(grade.coefficient)}',
@@ -2655,7 +2653,7 @@ class _KpiTableRow extends StatelessWidget {
                           ),
                         ),
                       )
-                    : person.isRubric && !person.isPending
+                    : !person.omitsScore
                     ? _kpiAckText(person)
                     : Text(
                         '—',

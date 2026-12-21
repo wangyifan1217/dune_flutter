@@ -732,45 +732,47 @@ class _NativeXflowSubmissionPageState extends State<NativeXflowSubmissionPage> {
                   : () => unawaited(_forwardApproval()),
               forwarding: _forwarding,
             ),
-            if (!keyboardOpen &&
-                detail != null &&
+            if (detail != null &&
                 detail.status.toUpperCase() == 'PENDING' &&
                 widget.session.effectiveTurtleAccess &&
                 !widget.session.isExternalUser)
-              TurtleNudgeStrip(
-                message: '单据字段较多，先让 Turtle 划重点查风险？',
-                actionLabel: '帮我辅审',
-                onAction: () {
-                  final buf = StringBuffer()
-                    ..writeln('【沙丘待办审批上下文】')
-                    ..writeln('单据标题：$titledForm')
-                    ..writeln('单据 ID：${detail.id}')
-                    ..writeln('状态：${detail.status}');
-                  if (detail.formData.isNotEmpty) {
-                    buf.writeln('表单字段：');
-                    var count = 0;
-                    for (final e in detail.formData.entries) {
-                      if (count >= 60) {buf.writeln('仅展示前 60 个非空字段，请注明资料不完整。');break;}
-                      final val = '${e.value ?? ''}'.trim();
-                      if (val.isEmpty) continue;
-                      buf.writeln(
-                        '- ${e.key}: ${val.length > 380 ? '${val.substring(0, 380)}…（节选）' : val}',
-                      );
-                      count++;
+              Offstage(
+                offstage: keyboardOpen,
+                child: TurtleNudgeStrip(
+                  message: '单据字段较多，先让 Turtle 划重点查风险？',
+                  actionLabel: '帮我辅审',
+                  onAction: () {
+                    final buf = StringBuffer()
+                      ..writeln('【沙丘待办审批上下文】')
+                      ..writeln('单据标题：$titledForm')
+                      ..writeln('单据 ID：${detail.id}')
+                      ..writeln('状态：${detail.status}');
+                    if (detail.formData.isNotEmpty) {
+                      buf.writeln('表单字段：');
+                      var count = 0;
+                      for (final e in detail.formData.entries) {
+                        if (count >= 60) {buf.writeln('仅展示前 60 个非空字段，请注明资料不完整。');break;}
+                        final val = '${e.value ?? ''}'.trim();
+                        if (val.isEmpty) continue;
+                        buf.writeln(
+                          '- ${e.key}: ${val.length > 380 ? '${val.substring(0, 380)}…（节选）' : val}',
+                        );
+                        count++;
+                      }
                     }
-                  }
-                  buf.writeln(
-                    '\n请帮我做审批辅助核查：1）梳理核心金额与事实；2）指出潜在风险点；3）给出简要审批意见参考。',
-                  );
-                  TurtleBridge.instance.ask(
-                    context,
-                    TurtleContextRequest(
-                      source: 'approval',objectKey:'${widget.businessId}:${detail.id}',autoSend:true,
-                      title: '审批辅审 · $formTitle',
-                      prompt: buf.toString(),
-                    ),
-                  );
-                },
+                    buf.writeln(
+                      '\n请帮我做审批辅助核查：1）梳理核心金额与事实；2）指出潜在风险点；3）给出简要审批意见参考。',
+                    );
+                    TurtleBridge.instance.ask(
+                      context,
+                      TurtleContextRequest(
+                        source: 'approval',objectKey:'${widget.businessId}:${detail.id}',autoSend:true,
+                        title: '审批辅审 · $formTitle',
+                        prompt: buf.toString(),
+                      ),
+                    );
+                  },
+                ),
               ),
             Expanded(
               child: _loading
@@ -976,6 +978,7 @@ class _NativeXflowSubmissionPageState extends State<NativeXflowSubmissionPage> {
             ),
             if (_myTodo != null) ...[
               XfDetApproveDock(
+                key: const ValueKey('xf_det_approve_dock'),
                 onApprove: _approve,
                 onReject: _reject,
                 compact: keyboardOpen,

@@ -25,7 +25,7 @@ import '../profile/work_profile_kpi.dart';
 const int kKpiSummaryCollapsedRows = 8;
 
 /// 等级展示顺序（高 → 低）。
-const List<String> kKpiGradeOrder = ['优', '良', '中', '普', '改', '辅'];
+const List<String> kKpiGradeOrder = ['优', '良', '中', '普', '改', '辅', '不合格'];
 
 class KpiScoreSummaryRow {
   const KpiScoreSummaryRow({
@@ -313,12 +313,14 @@ String kpiMonthFromSummaryTitle(String title) {
   return '${m.group(1)}-${m.group(2)!.padLeft(2, '0')}';
 }
 
-/// 「辅（专项改进）」→「辅」。
+/// 「辅（专项改进）」→「辅」，「不合格」→「不合格」。
 String kpiGradeCodeFromLabel(String label) {
   final v = label.trim();
   if (v.isEmpty) return '';
   final cut = v.indexOf(RegExp(r'[（(]'));
-  return (cut > 0 ? v.substring(0, cut) : v.substring(0, 1)).trim();
+  if (cut > 0) return v.substring(0, cut).trim();
+  if (v == '不合格') return '不合格';
+  return v.substring(0, 1).trim();
 }
 
 /// 工作台名单 → 转发用的结构化汇总（与 [kpiScoreSummaryMarkdown] 同顺序同口径）。
@@ -463,6 +465,8 @@ double? _positiveSummaryNum(Object? raw) {
     case '改':
     case '辅':
       return (DunesColors.coral, DunesColors.coralSoft);
+    case '不合格':
+      return (const Color(0xFFB42318), const Color(0xFFFEE4E2));
   }
   return (DunesColors.text2, DunesColors.bgSoft);
 }
@@ -472,7 +476,8 @@ String _fmtScore(double v) => v.toStringAsFixed(v.abs() >= 100 ? 0 : 1);
 String _fmtProject(double v) => formatKpiProjectScore(v);
 
 String _fmtCoef(double v) {
-  if (v <= 0) return '—';
+  if (v < 0) return '—';
+  if (v == 0) return '0';
   final s = v.toStringAsFixed(2);
   return s.replaceFirst(RegExp(r'0$'), '');
 }
@@ -1203,8 +1208,13 @@ class _ChatKpiScoreSummaryCardState extends State<ChatKpiScoreSummaryCard> {
                 Tooltip(
                   message: r.gradeLabel.isEmpty ? r.gradeCode : r.gradeLabel,
                   child: Container(
-                    width: 26,
-                    height: 26,
+                    constraints: const BoxConstraints(
+                      minWidth: 26,
+                      minHeight: 26,
+                    ),
+                    padding: EdgeInsets.symmetric(
+                      horizontal: r.gradeCode.length > 1 ? 6 : 0,
+                    ),
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
                       color: DunesColors.resolveNullable(
@@ -1220,7 +1230,7 @@ class _ChatKpiScoreSummaryCardState extends State<ChatKpiScoreSummaryCard> {
                     child: Text(
                       r.gradeCode.isEmpty ? '—' : r.gradeCode,
                       style: DunesTypography.sans(
-                        fontSize: 13,
+                        fontSize: r.gradeCode.length > 1 ? 10.5 : 13,
                         fontWeight: FontWeight.w700,
                         color: gradeFg,
                         height: 1.0,

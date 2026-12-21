@@ -10,6 +10,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:Kelivo/embedded/embedded_view.dart';
 import 'package:Kelivo/core/providers/settings_provider.dart'
     show ProviderConfig;
+import 'package:Kelivo/core/services/search/search_service.dart'
+    show SearXNGOptions;
 
 import '../../core/theme/dunes_theme.dart';
 import '../../core/widgets/cached_network_image.dart';
@@ -21,6 +23,8 @@ import 'dunes_kb_mcp_engine.dart';
 import 'dunes_meeting_mcp_engine.dart';
 import 'dunes_lighthouse_mcp_engine.dart';
 import 'dunes_qianji_mcp_engine.dart';
+import 'dunes_requirement_mcp_engine.dart';
+import 'dunes_shushang_mcp_engine.dart';
 import 'dunes_workbench_mcp_engine.dart';
 import 'turtle_action_dock.dart';
 import 'turtle_bridge.dart';
@@ -430,6 +434,19 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                       },
                     );
                   },
+                  hostSearchService: () {
+                    final base = session.apiBase.trim().replaceAll(
+                      RegExp(r'/+$'),
+                      '',
+                    );
+                    return SearXNGOptions(
+                      id: 'dunes_searxng',
+                      url: '$base/qianji/searxng',
+                      language: 'zh-CN',
+                      username: '__bearer__',
+                      password: session.token,
+                    );
+                  },
                   hostMcpServers: [
                     if (session.effectiveLighthouseAccess)
                       HostInMemoryMcpServer(
@@ -466,6 +483,22 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                         originalSession: widget.session,
                       ),
                     ),
+                    if (!session.isExternalUser)
+                      HostInMemoryMcpServer(
+                        id: DunesRequirementMcpEngine.serverId,
+                        name: DunesRequirementMcpEngine.serverName,
+                        engineFactory: () => DunesRequirementMcpEngine(
+                          originalSession: widget.session,
+                        ),
+                      ),
+                    if (session.effectiveShushangMcpAccess)
+                      HostInMemoryMcpServer(
+                        id: DunesShushangMcpEngine.serverId,
+                        name: DunesShushangMcpEngine.serverName,
+                        engineFactory: () => DunesShushangMcpEngine(
+                          originalSession: widget.session,
+                        ),
+                      ),
                   ],
                   hostName:
                       (getCachedMyPageProfile(

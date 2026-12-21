@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import '../../core/platform/desktop_features.dart';
 import '../../core/theme/dunes_theme.dart';
 import '../../core/util/detail_text_format.dart';
+import '../../core/util/friendly_error.dart';
 import '../chat/chat_file_type_icon.dart';
 import '../shell/dunes_toast.dart';
 import 'xflow_approval_flow_ui.dart';
@@ -2877,6 +2878,7 @@ class _XfDetApproveCardState extends State<XfDetApproveCard> {
   }
 
   Future<void> _submit(bool approve) async {
+    if (_submitting) return;
     final text = _comment.text.trim();
     if (approve && text.isEmpty) {
       if (!_expanded) setState(() => _expanded = true);
@@ -2884,13 +2886,14 @@ class _XfDetApproveCardState extends State<XfDetApproveCard> {
       showDunesToast(context, '请填写审批意见', kind: DunesToastKind.error);
       return;
     }
+    FocusScope.of(context).unfocus();
     final ok = approve ? await confirmApproveDecision(context) : true;
+    if (!mounted) return;
     if (approve && !ok) return;
     var comment = text;
     if (!approve) {
-      if (!mounted) return;
       final reason = await confirmRejectDecision(context, initial: text);
-      if (reason == null) return;
+      if (!mounted || reason == null) return;
       comment = reason;
     }
     setState(() => _submitting = true);
@@ -2900,6 +2903,13 @@ class _XfDetApproveCardState extends State<XfDetApproveCard> {
       } else {
         await widget.onReject(comment);
       }
+    } catch (e) {
+      if (!mounted) return;
+      showDunesToast(
+        context,
+        '${approve ? '通过' : '驳回'}失败：${friendlyErrorText(e)}',
+        kind: DunesToastKind.error,
+      );
     } finally {
       if (mounted) setState(() => _submitting = false);
     }

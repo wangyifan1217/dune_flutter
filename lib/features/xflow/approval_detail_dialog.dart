@@ -80,13 +80,14 @@ Future<void> showApprovalDetailOverlay({
 
   return Navigator.of(context).push<void>(
     MaterialPageRoute<void>(
-      builder: (ctx) => Material(
-        color: DunesColors.resolve(
+      builder: (ctx) => Scaffold(
+        resizeToAvoidBottomInset: true,
+        backgroundColor: DunesColors.resolve(
           ctx,
           DunesColors.bgApp,
           role: DunesColorRole.surface,
         ),
-        child: hostFor(() {
+        body: hostFor(() {
           if (Navigator.of(ctx).canPop()) {
             Navigator.of(ctx).pop();
           }
@@ -141,11 +142,19 @@ class _ApprovalDetailOverlayHost extends StatefulWidget {
 class _ApprovalDetailOverlayHostState
     extends State<_ApprovalDetailOverlayHost> {
   late XflowProposalItem _item;
+  late final _DialogBackNav _dialogNav;
 
   @override
   void initState() {
     super.initState();
     _item = widget.initialShare.toListItem();
+    _dialogNav = _DialogBackNav(onClose: widget.onClose, backScreen: 'IM');
+  }
+
+  @override
+  void dispose() {
+    _dialogNav.dispose();
+    super.dispose();
   }
 
   void _openPending(XflowProposalItem next) {
@@ -155,7 +164,6 @@ class _ApprovalDetailOverlayHostState
   @override
   Widget build(BuildContext context) {
     final isProposal = _item.businessType.toUpperCase() == 'PROPOSAL';
-    final dialogNav = _DialogBackNav(onClose: widget.onClose, backScreen: 'IM');
     final key = ValueKey(
       '${_item.businessType}:${_item.todoHint?.businessId ?? _item.id}',
     );
@@ -164,7 +172,7 @@ class _ApprovalDetailOverlayHostState
       return NativeB10Page(
         key: key,
         session: widget.session,
-        navigation: dialogNav,
+        navigation: _dialogNav,
         proposalId: _item.id,
         todoHint: _item.todoHint,
         backScreen: 'IM',
@@ -180,7 +188,7 @@ class _ApprovalDetailOverlayHostState
     return NativeXflowSubmissionPage(
       key: key,
       session: widget.session,
-      navigation: dialogNav,
+      navigation: _dialogNav,
       businessType: _item.businessType,
       businessId: _item.todoHint?.businessId ?? _item.id,
       todoHint: _item.todoHint,

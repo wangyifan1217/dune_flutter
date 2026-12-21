@@ -9,6 +9,8 @@ import '../auth/auth_session.dart';
 import 'dunes_kb_mcp_engine.dart';
 import 'dunes_meeting_mcp_engine.dart';
 import 'dunes_qianji_mcp_engine.dart';
+import 'dunes_requirement_mcp_engine.dart';
+import 'dunes_shushang_mcp_engine.dart';
 import 'dunes_workbench_mcp_engine.dart';
 import 'turtle_assistant_registry.dart';
 import 'turtle_context_sanitizer.dart';
@@ -56,13 +58,21 @@ class TurtleInlineChatService {
     : _workbenchMcp = DunesWorkbenchMcpEngine(originalSession: session),
       _kbMcp = DunesKbMcpEngine(originalSession: session),
       _meetingMcp = DunesMeetingMcpEngine(originalSession: session),
-      _qianjiMcp = DunesQianjiMcpEngine(originalSession: session);
+      _qianjiMcp = DunesQianjiMcpEngine(originalSession: session),
+      _requirementMcp = !session.isExternalUser
+          ? DunesRequirementMcpEngine(originalSession: session)
+          : null,
+      _shushangMcp = session.effectiveShushangMcpAccess
+          ? DunesShushangMcpEngine(originalSession: session)
+          : null;
 
   final AuthSession session;
   final DunesWorkbenchMcpEngine _workbenchMcp;
   final DunesKbMcpEngine _kbMcp;
   final DunesMeetingMcpEngine _meetingMcp;
   final DunesQianjiMcpEngine _qianjiMcp;
+  final DunesRequirementMcpEngine? _requirementMcp;
+  final DunesShushangMcpEngine? _shushangMcp;
 
   final List<Map<String, dynamic>> _apiHistory = <Map<String, dynamic>>[];
 
@@ -180,6 +190,12 @@ class TurtleInlineChatService {
     _pooledClient?.close();
     _pooledClient = null;
     unawaited(_workbenchMcp.close());
+    if (_requirementMcp != null) {
+      unawaited(_requirementMcp.close());
+    }
+    if (_shushangMcp != null) {
+      unawaited(_shushangMcp.close());
+    }
     _kbMcp.close();
     _meetingMcp.close();
     _qianjiMcp.close();
@@ -194,14 +210,20 @@ class TurtleInlineChatService {
       _toolOwners.addAll(_buildEngineMap());
     }
 
-    if (_globalToolsCache == null) {
+    final entries = <({String kind, dynamic engine})>[
+      (kind: 'workbench', engine: _workbenchMcp),
+      (kind: 'kb', engine: _kbMcp),
+      (kind: 'meeting', engine: _meetingMcp),
+      (kind: 'qianji', engine: _qianjiMcp),
+      if (_requirementMcp != null)
+        (kind: 'requirement', engine: _requirementMcp),
+      if (_shushangMcp != null)
+        (kind: 'shushang', engine: _shushangMcp),
+    ];
+
+    if (_globalToolsCache == null ||
+        entries.any((e) => !_globalToolOwnerKinds.containsValue(e.kind))) {
       final tools = <Map<String, dynamic>>[];
-      final entries = <({String kind, dynamic engine})>[
-        (kind: 'workbench', engine: _workbenchMcp),
-        (kind: 'kb', engine: _kbMcp),
-        (kind: 'meeting', engine: _meetingMcp),
-        (kind: 'qianji', engine: _qianjiMcp),
-      ];
       for (final item in entries) {
         try {
           final res = await item.engine.handleMessage({
@@ -244,6 +266,8 @@ class TurtleInlineChatService {
         .where((t) {
           final fn = t['function'];
           final name = fn is Map ? '${fn['name'] ?? ''}' : '';
+          final kind = _globalToolOwnerKinds[name];
+          if (kind == null || !_toolOwners.containsKey(kind)) return false;
           return assistant.isToolAllowed(name);
         })
         .toList(growable: false);
@@ -254,6 +278,8 @@ class TurtleInlineChatService {
     'kb': _kbMcp,
     'meeting': _meetingMcp,
     'qianji': _qianjiMcp,
+    if (_requirementMcp != null) 'requirement': _requirementMcp,
+    if (_shushangMcp != null) 'shushang': _shushangMcp,
   };
 
   Future<String> _rawTool(String name, Map<String, dynamic> args) async {

@@ -73,13 +73,14 @@ Future<void> showProposalIntakeOverlay({
 
   return Navigator.of(context).push<void>(
     MaterialPageRoute<void>(
-      builder: (ctx) => Material(
-        color: DunesColors.resolve(
+      builder: (ctx) => Scaffold(
+        resizeToAvoidBottomInset: true,
+        backgroundColor: DunesColors.resolve(
           ctx,
           DunesColors.bgApp,
           role: DunesColorRole.surface,
         ),
-        child: SafeArea(
+        body: SafeArea(
           bottom: false,
           child: hostFor(() {
             if (Navigator.of(ctx).canPop()) {

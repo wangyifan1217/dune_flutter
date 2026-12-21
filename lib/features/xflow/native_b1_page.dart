@@ -322,6 +322,11 @@ class _NativeProposalListPageState extends State<_NativeProposalListPage> {
 
   Future<void> _load({bool silent = false}) async {
     final seq = ++_loadSeq;
+    if (!silent) {
+      ApprovalListDigestStore.clear();
+    } else {
+      ApprovalListDigestStore.invalidateDrafts();
+    }
     final templateTitlesFuture = _fetchTemplateTitles();
     if (!silent) {
       setState(() {
@@ -512,6 +517,10 @@ class _NativeProposalListPageState extends State<_NativeProposalListPage> {
     try {
       final copied = await _service.copyApprovalAsDraft(item);
       if (!mounted) return;
+      ApprovalListDigestStore.invalidateById(
+        copied.id,
+        businessType: copied.businessType,
+      );
       ApprovalListCache.instance.invalidate(
         userId: widget.session.userId,
         listType: _cacheListType,

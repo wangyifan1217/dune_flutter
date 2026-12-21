@@ -30,6 +30,7 @@ import '../hr_performance/native_hr_performance_page.dart';
 import '../payment_invoice/native_payment_invoice_page.dart';
 import '../payment_invoice/payment_invoice_preview.dart';
 import '../permission_console/native_permission_console_page.dart';
+import '../dunes_requirement/native_dunes_requirements_page.dart';
 import '../payroll/native_payroll_report_page.dart';
 import '../payroll/employee_payroll_page.dart';
 import '../payroll/payroll_report_service.dart';
@@ -118,6 +119,7 @@ enum _WorkbenchView {
   paymentInvoice,
   reimbursementSummary,
   permissionConsole,
+  dunesRequirements,
 }
 
 class _NativeQianjiAdminShellState extends State<NativeQianjiAdminShell> {
@@ -173,6 +175,7 @@ class _NativeQianjiAdminShellState extends State<NativeQianjiAdminShell> {
     _WorkbenchView.paymentInvoice: '付款发票审批',
     _WorkbenchView.reimbursementSummary: '报销汇总',
     _WorkbenchView.permissionConsole: '权限控制台',
+    _WorkbenchView.dunesRequirements: '沙丘需求池',
   };
 
   bool get _isQianjiAdmin => _session.effectiveQianjiAdminAccess;
@@ -1070,6 +1073,15 @@ class _NativeQianjiAdminShellState extends State<NativeQianjiAdminShell> {
           session: _session,
           embedded: true,
         );
+      case _WorkbenchView.dunesRequirements:
+        if (!_session.effectiveDunesRequirementAccess) {
+          return const Center(child: Text('无权访问沙丘需求池'));
+        }
+        return NativeDunesRequirementsPage(
+          key: const ValueKey<String>('workbench-dunes-requirements'),
+          session: _session,
+          embedded: true,
+        );
       case _WorkbenchView.overview:
         return _buildOverviewPage();
     }
@@ -1244,6 +1256,15 @@ class _NativeQianjiAdminShellState extends State<NativeQianjiAdminShell> {
           color: DunesColors.resolve(context, _themePurple),
           enabled: true,
           onTap: () => _open(_WorkbenchView.employeePayroll),
+        ),
+      if (_session.effectiveDunesRequirementAccess)
+        _WorkbenchTile(
+          title: '沙丘需求池',
+          subtitle: 'Turtle 提报 · 图片附件 · 排期跟踪',
+          icon: Icons.lightbulb_outline_rounded,
+          color: DunesColors.resolve(context, _themePurple),
+          enabled: true,
+          onTap: () => _open(_WorkbenchView.dunesRequirements),
         ),
       if (_session.effectivePermissionConsoleAccess)
         _WorkbenchTile(

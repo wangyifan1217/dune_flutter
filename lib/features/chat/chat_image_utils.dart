@@ -145,13 +145,37 @@ class _RgbaJpegRequest {
 }
 
 Uint8List _encodeRgbaJpeg(_RgbaJpegRequest req) {
+  // ui.ImageByteFormat.rawRgba 返回的是预乘 Alpha 的 RGBA 字节。
+  // 转 JPEG（无 Alpha 通道）前先按白底合成到 3 通道 RGB，避免透明 PNG 或桌面剪贴板图变黑/异常。
+  final pixelCount = req.width * req.height;
+  final rgb = Uint8List(pixelCount * 3);
+  final src = req.pixels;
+  for (var i = 0, s = 0, d = 0; i < pixelCount && s + 3 < src.length; i++, s += 4, d += 3) {
+    final a = src[s + 3];
+    if (a == 255) {
+      rgb[d] = src[s];
+      rgb[d + 1] = src[s + 1];
+      rgb[d + 2] = src[s + 2];
+    } else if (a == 0) {
+      rgb[d] = 255;
+      rgb[d + 1] = 255;
+      rgb[d + 2] = 255;
+    } else {
+      final inv = 255 - a;
+      final r = src[s] + inv;
+      final g = src[s + 1] + inv;
+      final b = src[s + 2] + inv;
+      rgb[d] = r > 255 ? 255 : r;
+      rgb[d + 1] = g > 255 ? 255 : g;
+      rgb[d + 2] = b > 255 ? 255 : b;
+    }
+  }
   final image = img.Image.fromBytes(
     width: req.width,
     height: req.height,
-    bytes: req.pixels.buffer,
-    bytesOffset: req.pixels.offsetInBytes,
-    numChannels: 4,
-    order: img.ChannelOrder.rgba,
+    bytes: rgb.buffer,
+    numChannels: 3,
+    order: img.ChannelOrder.rgb,
   );
   return Uint8List.fromList(img.encodeJpg(image, quality: req.quality));
 }

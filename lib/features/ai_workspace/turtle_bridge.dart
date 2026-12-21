@@ -99,16 +99,21 @@ class TurtlePendingAction {
     this.executor,
     this.batchItems = const [],
     this.batchExecutor,
+    this.supportsImageUpload = false,
+    this.imageExecutor,
   });
 
   final String id;
-  final String kind; // 'create_task' | 'batch_create_task' | 'update_task' | 'create_subtask' | 'send_im' | 'save_drive' | 'save_kb'
+  final String kind; // 'create_task' | 'batch_create_task' | 'update_task' | 'create_subtask' | 'send_im' | 'save_drive' | 'save_kb' | 'submit_dunes_requirement'
   final String title;
   final String summary;
   final Map<String, String> details;
   final Future<String> Function()? executor;
   final List<TurtleBatchActionItem> batchItems;
   final Future<String> Function(List<String> selectedIds)? batchExecutor;
+  final bool supportsImageUpload;
+  final Future<String> Function(List<Map<String, String>> uploadedImages)?
+  imageExecutor;
 
   bool get isBatch => batchItems.isNotEmpty && batchExecutor != null;
 }
@@ -322,6 +327,7 @@ class TurtleBridge extends ChangeNotifier {
   Future<String> executePendingAction(
     String id, {
     List<String>? selectedBatchIds,
+    List<Map<String, String>>? uploadedImages,
   }) async {
     final idx = pendingActions.value.indexWhere((item) => item.id == id);
     if (idx < 0) return '操作已过期或已处理';
@@ -333,6 +339,8 @@ class TurtleBridge extends ChangeNotifier {
       final String result;
       if (action.isBatch) {
         result = await action.batchExecutor!(selectedBatchIds ?? const []);
+      } else if (action.imageExecutor != null) {
+        result = await action.imageExecutor!(uploadedImages ?? const []);
       } else if (action.executor != null) {
         result = await action.executor!();
       } else {

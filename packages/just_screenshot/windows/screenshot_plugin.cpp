@@ -80,8 +80,9 @@ std::vector<uint8_t> EncodeBitmapToPNG(HBITMAP hBitmap, int width, int height) {
     );
     if (FAILED(hr)) break;
     
-    // Create WIC bitmap from HBITMAP
-    hr = pFactory->CreateBitmapFromHBITMAP(hBitmap, nullptr, WICBitmapUseAlpha, &pWICBitmap);
+    // Create WIC bitmap from HBITMAP (GDI BitBlt leaves alpha channel 0x00,
+    // so WICBitmapIgnoreAlpha is required to avoid completely transparent/white PNGs).
+    hr = pFactory->CreateBitmapFromHBITMAP(hBitmap, nullptr, WICBitmapIgnoreAlpha, &pWICBitmap);
     if (FAILED(hr)) break;
     
     // Create WIC stream
@@ -115,7 +116,7 @@ std::vector<uint8_t> EncodeBitmapToPNG(HBITMAP hBitmap, int width, int height) {
     hr = pFrameEncode->SetSize(width, height);
     if (FAILED(hr)) break;
     
-    WICPixelFormatGUID formatGUID = GUID_WICPixelFormat32bppBGRA;
+    WICPixelFormatGUID formatGUID = GUID_WICPixelFormat24bppBGR;
     hr = pFrameEncode->SetPixelFormat(&formatGUID);
     if (FAILED(hr)) break;
     

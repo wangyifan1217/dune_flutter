@@ -111,21 +111,24 @@ class _NativeXflowSubmissionPageState extends State<NativeXflowSubmissionPage> {
         businessType: widget.businessType,
         businessId: widget.businessId,
       );
+      final canonicalBt = detail.businessType.trim().isNotEmpty
+          ? detail.businessType
+          : widget.businessType;
       final results = await Future.wait([
         _service.fetchTemplateDetail(templateKey: detail.templateKey),
         _service.fetchSubmissionTrail(
-          businessType: detail.businessType,
+          businessType: canonicalBt,
           businessId: detail.businessId,
         ),
         _service.findMyOpenTodo(
-          businessType: widget.businessType,
-          businessId: widget.businessId,
+          businessType: canonicalBt,
+          businessId: detail.businessId,
         ),
         () async {
           try {
             return await _service.findMyOpenTask(
-              businessType: widget.businessType,
-              businessId: widget.businessId,
+              businessType: canonicalBt,
+              businessId: detail.businessId,
             );
           } catch (_) {
             return null;

@@ -79,7 +79,7 @@ class ApprovalListDigestStore {
   static final Map<String, List<XflowField>> _fields = {};
 
   static String keyOf(XflowProposalItem item) =>
-      '${item.businessType}:${item.id}';
+      '${item.businessType.trim().toUpperCase()}:${item.id}:${item.status.trim().toUpperCase()}';
 
   static bool has(XflowProposalItem item) => _lines.containsKey(keyOf(item));
 
@@ -88,6 +88,29 @@ class ApprovalListDigestStore {
 
   static void put(XflowProposalItem item, List<ApprovalListHighlight> lines) {
     _lines[keyOf(item)] = List<ApprovalListHighlight>.unmodifiable(lines);
+  }
+
+  /// 单据表单修改、保存草稿、提交或重新提交后，清掉对应单据的全部状态摘要缓存，
+  /// 避免列表继续展示复制前或修改前的旧金额。
+  static void invalidateById(int? businessId, {String? businessType}) {
+    if (businessId == null || businessId <= 0) return;
+    final bt = businessType?.trim().toUpperCase() ?? '';
+    final idToken = ':$businessId:';
+    _lines.removeWhere((key, _) {
+      if (!key.contains(idToken)) return false;
+      if (bt.isNotEmpty && !key.startsWith('$bt:')) return false;
+      return true;
+    });
+  }
+
+  /// 草稿随时可能被编辑，静默刷新列表时清掉草稿摘要以重新拉取最新金额。
+  static void invalidateDrafts() {
+    _lines.removeWhere((key, _) => key.endsWith(':DRAFT'));
+  }
+
+  /// 手动刷新列表时清空摘要缓存，确保重新拉取最新表单字段。
+  static void clear() {
+    _lines.clear();
   }
 
   static bool hasFields(String templateKey) =>

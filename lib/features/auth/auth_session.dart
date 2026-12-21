@@ -30,6 +30,7 @@ class AuthSession {
     this.qianjiAdminAccess = false,
     this.weeklyReportDualTreeAccess = false,
     this.taskPermissions = const {},
+    this.mcpPermissions = const {},
     this.robotAccess = false,
     this.digitalEmployeeAccess = false,
     this.digitalEmployeeAccessKnown = false,
@@ -62,6 +63,7 @@ class AuthSession {
     this.paymentInvoiceAccess = false,
     this.tag4Scope = '',
     this.permissionConsoleAccess = false,
+    this.dunesRequirementAccess = false,
   });
 
   final String phone;
@@ -93,6 +95,7 @@ class AuthSession {
   final bool qianjiAdminAccess;
   final bool weeklyReportDualTreeAccess;
   final Map<String, bool> taskPermissions;
+  final Map<String, bool> mcpPermissions;
   final bool robotAccess;
   final bool digitalEmployeeAccess;
 
@@ -177,11 +180,27 @@ class AuthSession {
   /// 工作台「权限控制台」入口开关（不含灯塔）。
   final bool permissionConsoleAccess;
 
+  /// 工作台「沙丘需求池」子版块开关（受权限控制台管理）。
+  final bool dunesRequirementAccess;
+
   /// 严格由后端 `org_user.permission_console_access` 控制展示。
   bool get effectivePermissionConsoleAccess {
     if (isExternalUser) return false;
     return permissionConsoleAccess || DunesDefaults.localLighthouseAccessBypass;
   }
+
+  bool get effectiveDunesRequirementAccess {
+    if (isExternalUser) return false;
+    return dunesRequirementAccess || DunesDefaults.localLighthouseAccessBypass;
+  }
+
+  /// 外部受控 MCP 权限（如 `shushang`），严格以服务端 `org_user.mcp_permissions` 为准，默认关闭。
+  bool hasMcpAccess(String serverKey) {
+    if (isExternalUser) return false;
+    return mcpPermissions[serverKey] == true;
+  }
+
+  bool get effectiveShushangMcpAccess => hasMcpAccess('shushang');
 
   String get effectiveTag4Scope {
     if (isExternalUser) return 'none';
@@ -384,6 +403,7 @@ class AuthSession {
     bool? qianjiAdminAccess,
     bool? weeklyReportDualTreeAccess,
     Map<String, bool>? taskPermissions,
+    Map<String, bool>? mcpPermissions,
     bool? robotAccess,
     bool? digitalEmployeeAccess,
     bool? digitalEmployeeAccessKnown,
@@ -416,6 +436,7 @@ class AuthSession {
     bool? paymentInvoiceAccess,
     String? tag4Scope,
     bool? permissionConsoleAccess,
+    bool? dunesRequirementAccess,
   }) {
     return AuthSession(
       phone: phone ?? this.phone,
@@ -446,6 +467,7 @@ class AuthSession {
       weeklyReportDualTreeAccess:
           weeklyReportDualTreeAccess ?? this.weeklyReportDualTreeAccess,
       taskPermissions: taskPermissions ?? this.taskPermissions,
+      mcpPermissions: mcpPermissions ?? this.mcpPermissions,
       robotAccess: robotAccess ?? this.robotAccess,
       digitalEmployeeAccess:
           digitalEmployeeAccess ?? this.digitalEmployeeAccess,
@@ -489,6 +511,8 @@ class AuthSession {
       tag4Scope: tag4Scope ?? this.tag4Scope,
       permissionConsoleAccess:
           permissionConsoleAccess ?? this.permissionConsoleAccess,
+      dunesRequirementAccess:
+          dunesRequirementAccess ?? this.dunesRequirementAccess,
     );
   }
 
@@ -559,6 +583,9 @@ class AuthSession {
       taskPermissions: data.containsKey('taskPermissions')
           ? _parseTaskPermissions(data['taskPermissions'])
           : session.taskPermissions,
+      mcpPermissions: data.containsKey('mcpPermissions')
+          ? _parseTaskPermissions(data['mcpPermissions'])
+          : session.mcpPermissions,
       robotAccess: data['robotAccess'] == true,
       digitalEmployeeAccess: data['digitalEmployeeAccess'] == true,
       digitalEmployeeAccessKnown: data.containsKey('digitalEmployeeAccess'),
@@ -591,6 +618,7 @@ class AuthSession {
       paymentInvoiceAccess: data['paymentInvoiceAccess'] == true,
       tag4Scope: (data['tag4Scope'] ?? data['tag4_scope'] ?? '').toString(),
       permissionConsoleAccess: data['permissionConsoleAccess'] == true,
+      dunesRequirementAccess: data['dunesRequirementAccess'] == true,
     );
   }
 
@@ -666,6 +694,7 @@ class AuthSession {
       paymentInvoiceAccess: claims['paymentInvoiceAccess'] == true,
       tag4Scope: (claims['tag4Scope'] ?? claims['tag4_scope'] ?? '').toString(),
       permissionConsoleAccess: claims['permissionConsoleAccess'] == true,
+      dunesRequirementAccess: claims['dunesRequirementAccess'] == true,
     );
   }
 
@@ -714,6 +743,7 @@ class AuthSession {
       'qianjiAdminAccess': qianjiAdminAccess,
       'weeklyReportDualTreeAccess': weeklyReportDualTreeAccess,
       'taskPermissions': taskPermissions,
+      'mcpPermissions': mcpPermissions,
       'robotAccess': robotAccess,
       'digitalEmployeeAccess': digitalEmployeeAccess,
       'digitalEmployeeAccessKnown': digitalEmployeeAccessKnown,
@@ -746,6 +776,7 @@ class AuthSession {
       'paymentInvoiceAccess': paymentInvoiceAccess,
       'tag4Scope': tag4Scope,
       'permissionConsoleAccess': permissionConsoleAccess,
+      'dunesRequirementAccess': dunesRequirementAccess,
     };
   }
 
@@ -781,6 +812,7 @@ class AuthSession {
       qianjiAdminAccess: json['qianjiAdminAccess'] == true,
       weeklyReportDualTreeAccess: json['weeklyReportDualTreeAccess'] == true,
       taskPermissions: _parseTaskPermissions(json['taskPermissions']),
+      mcpPermissions: _parseTaskPermissions(json['mcpPermissions']),
       robotAccess: json['robotAccess'] == true,
       digitalEmployeeAccess: json['digitalEmployeeAccess'] == true,
       digitalEmployeeAccessKnown:
@@ -815,6 +847,7 @@ class AuthSession {
       paymentInvoiceAccess: json['paymentInvoiceAccess'] == true,
       tag4Scope: (json['tag4Scope'] ?? json['tag4_scope'] ?? '').toString(),
       permissionConsoleAccess: json['permissionConsoleAccess'] == true,
+      dunesRequirementAccess: json['dunesRequirementAccess'] == true,
     );
   }
 

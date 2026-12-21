@@ -631,7 +631,13 @@ class ToolHandlerService {
         await permission.authorize(needed: true, arguments: args);
         checkEnabled();
       }
-      return toolSvc.callToolForAssistant(
+      final cancelToken = conversationId == null
+          ? null
+          : ChatApiService.activeCancelToken(conversationId);
+      if (cancelToken?.isCancelled == true) {
+        return null;
+      }
+      final callFuture = toolSvc.callToolForAssistant(
         mcp,
         assistantProvider,
         assistantId: assistant?.id,
@@ -647,6 +653,12 @@ class ToolHandlerService {
         routeSnapshot: routes,
         reservedNames: BuiltInToolNames.all,
       );
+      if (cancelToken == null) return callFuture;
+      unawaited(callFuture.then<void>((_) {}, onError: (_) {}));
+      return Future.any([
+        callFuture,
+        cancelToken.whenCancel.then((_) => null),
+      ]);
     }
 
     final workspaceTools = workspaceContext == null ? null : _workspaceTools();

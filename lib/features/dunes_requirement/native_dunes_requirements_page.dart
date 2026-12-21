@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/theme/dunes_theme.dart';
 import '../auth/auth_session.dart';
@@ -419,6 +420,19 @@ class _NativeDunesRequirementsPageState
                 if (item.source == 'turtle') ...[
                   const SizedBox(width: 6),
                   _tag('Turtle 提报', _brandPurple),
+                ],
+                if (item.aiTriage != null &&
+                    item.aiTriage!.platformsLabel.isNotEmpty) ...[
+                  const SizedBox(width: 6),
+                  _tag(item.aiTriage!.platformsLabel, const Color(0xFF0F766E)),
+                ],
+                if (item.aiTriage != null &&
+                    item.aiTriage!.complexityLabel.isNotEmpty) ...[
+                  const SizedBox(width: 6),
+                  _tag(
+                    item.aiTriage!.complexityLabel,
+                    item.aiTriage!.complexityColor,
+                  ),
                 ],
                 const Spacer(),
                 Text(
@@ -879,9 +893,12 @@ class _RequirementDetailDialogState extends State<_RequirementDetailDialog> {
   DunesRequirementDetailResult? _detail;
   bool _loading = true;
   bool _saving = false;
+  bool _triaging = false;
+  bool _dispatching = false;
   bool _dirty = false;
   String _status = 'pending';
   String _priority = 'mid';
+  String _targetRepo = 'both';
 
   @override
   void initState() {
@@ -906,6 +923,18 @@ class _RequirementDetailDialogState extends State<_RequirementDetailDialog> {
         _status = d.requirement.status;
         _priority = d.requirement.priority;
         _replyCtrl.text = d.requirement.officialReply;
+        final plats = d.requirement.aiTriage?.platforms ?? const <String>[];
+        if (plats.isNotEmpty) {
+          final hasBackend = plats.contains('backend');
+          final hasClient = plats.contains('app') || plats.contains('pc');
+          if (hasBackend && !hasClient) {
+            _targetRepo = 'backend';
+          } else if (hasClient && !hasBackend) {
+            _targetRepo = 'frontend';
+          } else {
+            _targetRepo = 'both';
+          }
+        }
         _loading = false;
       });
     } catch (e) {
@@ -916,6 +945,483 @@ class _RequirementDetailDialogState extends State<_RequirementDetailDialog> {
       );
       Navigator.of(context).pop(_dirty);
     }
+  }
+
+  String _moduleRepoHint(String module) {
+    return switch (module) {
+      'approval' =>
+        '客户端 `lib/features/xflow/` & `lib/features/b1_*/`；后端 `flow-go/internal/app/xflow*`',
+      'im' =>
+        '客户端 `lib/features/chat/` & `lib/features/conversation/`；后端 `im-go/cmd/im-svc/`',
+      'meeting' =>
+        '客户端 `lib/features/meeting/`；后端 `flow-go/internal/app/meeting*`',
+      'kb' => '客户端 `lib/features/kb/`；后端 `kb-go/`',
+      'drive' =>
+        '客户端 `lib/features/drive/` & `lib/features/docs/`；后端 `drive-go/cmd/drive-go/`',
+      'tag4' =>
+        '客户端 `lib/features/reconciliation/` & `lib/features/qianji/`；后端 `flow-go/internal/app/reconciliation*`',
+      'turtle' =>
+        '客户端 `lib/features/ai_workspace/` & `packages/kelivo/`；后端 `im-go/cmd/im-svc/turtle*` & `dunes-mcp-go/`',
+      'workbench' =>
+        '客户端 `lib/features/workbench/` & `lib/features/hr_performance/`；后端 `flow-go/internal/app/`',
+      _ => '客户端 `/Users/wang/duneapp`；后端 `/Users/wang/dunego`',
+    };
+  }
+
+  String _buildAiDevPrompt(DunesRequirementDetailResult detail) {
+    final r = detail.requirement;
+    final buf = StringBuffer()
+      ..writeln('# 沙丘需求开发工单 #${r.id}：${r.title}')
+      ..writeln()
+      ..writeln(
+        '- **需求类型**：${dunesReqTypeLabel(r.reqType)}｜**归属模块**：${dunesReqModuleLabel(r.module)}｜**优先级**：${dunesReqPriorityLabel(r.priority)}｜**状态**：${dunesReqStatusLabel(_status)}',
+      )
+      ..writeln(
+        '- **提报人**：${r.creatorName}${r.creatorDepartment.isEmpty ? '' : '（${r.creatorDepartment}）'}｜**附议数**：${r.voteCount}',
+      )
+      ..writeln('- **参考代码位置**：${_moduleRepoHint(r.module)}')
+      ..writeln()
+      ..writeln('## 需求描述 / 痛点背景')
+      ..writeln(r.description.trim().isEmpty ? '（未填写）' : r.description.trim());
+
+    if (r.expectedEffect.trim().isNotEmpty) {
+      buf
+        ..writeln()
+        ..writeln('## 预期效果')
+        ..writeln(r.expectedEffect.trim());
+    }
+    final triage = r.aiTriage;
+    if (triage != null) {
+      buf
+        ..writeln()
+        ..writeln('## AI 分诊建议')
+        ..writeln(
+          '- **涉及端**：${triage.platformsLabel.isEmpty ? '待定' : triage.platformsLabel}｜**预估复杂度**：${triage.complexityLabel.isEmpty ? '待定' : triage.complexityLabel}',
+        );
+      if (triage.summary.isNotEmpty) {
+        buf.writeln('- **落地建议**：${triage.summary}');
+      }
+      if (triage.acceptanceCriteria.isNotEmpty) {
+        buf.writeln('- **建议验收标准**：');
+        for (final ac in triage.acceptanceCriteria) {
+          buf.writeln('  - $ac');
+        }
+      }
+    }
+    final reply = _replyCtrl.text.trim().isNotEmpty
+        ? _replyCtrl.text.trim()
+        : r.officialReply.trim();
+    if (reply.isNotEmpty) {
+      buf
+        ..writeln()
+        ..writeln('## 产品拍板 / 官方说明')
+        ..writeln(reply);
+    }
+    if (detail.comments.isNotEmpty) {
+      buf
+        ..writeln()
+        ..writeln('## 补充讨论与附议场景（${detail.comments.length} 条）');
+      for (final c in detail.comments) {
+        buf.writeln('- **${c.userName}**（${c.createdAt}）：${c.content.trim()}');
+      }
+    }
+    final imageUrls = <String>[
+      for (final img in r.images)
+        if (img.resolveUrl(widget.session).isNotEmpty)
+          img.resolveUrl(widget.session),
+      for (final c in detail.comments)
+        for (final img in c.images)
+          if (img.resolveUrl(widget.session).isNotEmpty)
+            img.resolveUrl(widget.session),
+    ];
+    if (imageUrls.isNotEmpty) {
+      buf
+        ..writeln()
+        ..writeln('## 附图链接');
+      for (final u in imageUrls) {
+        buf.writeln('- $u');
+      }
+    }
+    buf
+      ..writeln()
+      ..writeln('## 开发执行要求')
+      ..writeln('1. 先检查对应模块现有实现与权限/边界逻辑，不破坏现有功能；')
+      ..writeln('2. 完成前后端（如涉及）最小必要改动；')
+      ..writeln('3. 补齐并运行相关单测与静态检查（`go test` / `dart analyze`），输出改动清单与部署提醒。');
+    return buf.toString();
+  }
+
+  Future<void> _copyAiDevPrompt() async {
+    final d = _detail;
+    if (d == null) return;
+    await Clipboard.setData(ClipboardData(text: _buildAiDevPrompt(d)));
+    if (!mounted) return;
+    showDunesToast(context, '已复制 AI 开发提示词，可直接粘贴给开发助手执行');
+  }
+
+  Future<void> _runAiTriage() async {
+    if (_triaging) return;
+    setState(() => _triaging = true);
+    try {
+      await _svc.triage(widget.reqId);
+      _dirty = true;
+      await _load();
+      if (mounted) showDunesToast(context, 'AI 分诊打标已更新');
+    } catch (e) {
+      if (mounted) {
+        showDunesToast(
+          context,
+          'AI 分诊失败：$e',
+          kind: DunesToastKind.error,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _triaging = false);
+    }
+  }
+
+  Widget _buildAiTriageSection(DunesRequirementItem r) {
+    final triage = r.aiTriage;
+    final muted = Theme.of(
+      context,
+    ).colorScheme.onSurface.withValues(alpha: 0.62);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: _brandPurple.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: _brandPurple.withValues(alpha: 0.18)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.auto_awesome_rounded,
+                size: 15,
+                color: _brandPurple,
+              ),
+              const SizedBox(width: 6),
+              const Text(
+                'AI 自动分诊',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: _brandPurple,
+                ),
+              ),
+              const Spacer(),
+              TextButton.icon(
+                onPressed: _triaging ? null : _runAiTriage,
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                icon: _triaging
+                    ? const SizedBox(
+                        width: 12,
+                        height: 12,
+                        child: CircularProgressIndicator(strokeWidth: 1.8),
+                      )
+                    : const Icon(Icons.refresh_rounded, size: 14),
+                label: Text(
+                  _triaging
+                      ? '分诊中...'
+                      : (triage == null ? '立即 AI 分诊' : '重新分诊'),
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
+            ],
+          ),
+          if (triage == null)
+            Text(
+              '尚未生成分诊结果，点击右上角「立即 AI 分诊」可自动评估涉及端、复杂度与验收标准。',
+              style: TextStyle(fontSize: 12, color: muted),
+            )
+          else ...[
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                if (triage.platformsLabel.isNotEmpty)
+                  _triageChip(
+                    '端别：${triage.platformsLabel}',
+                    const Color(0xFF0F766E),
+                  ),
+                if (triage.complexityLabel.isNotEmpty)
+                  _triageChip(
+                    '复杂度：${triage.complexityLabel}',
+                    triage.complexityColor,
+                  ),
+                if (triage.suggestedModule.isNotEmpty)
+                  _triageChip(
+                    '建议模块：${dunesReqModuleLabel(triage.suggestedModule)}',
+                    const Color(0xFF475569),
+                  ),
+              ],
+            ),
+            if (triage.summary.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(
+                triage.summary,
+                style: const TextStyle(fontSize: 12.5, height: 1.45),
+              ),
+            ],
+            if (triage.acceptanceCriteria.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              for (final ac in triage.acceptanceCriteria)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(
+                    '• $ac',
+                    style: TextStyle(fontSize: 12, color: muted, height: 1.4),
+                  ),
+                ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _triageChip(String label, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          color: color,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _dispatchToAiDev() async {
+    if (_dispatching) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('派发给 AI 自动研发'),
+        content: Text(
+          '将创建一条 AI 研发工单（目标仓库：${_targetRepo == 'backend' ? '仅后端' : _targetRepo == 'frontend' ? '仅客户端' : '前后端全栈'}）。\n'
+          'Runner 会在独立特性分支 feat/req-${widget.reqId} 上修改代码并跑检查，不会直接改动 main 分支，完成后会通过 IM 通知你审阅合并。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: _brandPurple),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('确认派发'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _dispatching = true);
+    try {
+      await _svc.dispatchDev(widget.reqId, targetRepo: _targetRepo);
+      _dirty = true;
+      await _load();
+      if (mounted) showDunesToast(context, '已派发 AI 研发任务，等待 Runner 拉取执行');
+    } catch (e) {
+      if (mounted) {
+        showDunesToast(
+          context,
+          '派发失败：$e',
+          kind: DunesToastKind.error,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _dispatching = false);
+    }
+  }
+
+  Future<void> _cancelAiDev() async {
+    if (_dispatching) return;
+    setState(() => _dispatching = true);
+    try {
+      await _svc.cancelDev(widget.reqId);
+      _dirty = true;
+      await _load();
+      if (mounted) showDunesToast(context, '已取消 AI 研发任务');
+    } catch (e) {
+      if (mounted) {
+        showDunesToast(
+          context,
+          '取消失败：$e',
+          kind: DunesToastKind.error,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _dispatching = false);
+    }
+  }
+
+  Widget _buildAiDevDispatchSection(DunesRequirementDetailResult d) {
+    final latest = d.devJobs.isNotEmpty ? d.devJobs.first : null;
+    final hasActive = latest != null && latest.isActive;
+    final canRetry =
+        latest != null &&
+        (latest.status == 'failed' || latest.status == 'cancelled');
+    final runner = d.runnerStatus;
+    final muted = Theme.of(
+      context,
+    ).colorScheme.onSurface.withValues(alpha: 0.62);
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0F766E).withValues(alpha: 0.05),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: const Color(0xFF0F766E).withValues(alpha: 0.22),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.rocket_launch_outlined,
+                size: 15,
+                color: Color(0xFF0F766E),
+              ),
+              const SizedBox(width: 6),
+              const Text(
+                'AI 自动研发派发（独立分支 + PR 审阅）',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF0F766E),
+                ),
+              ),
+              const Spacer(),
+              if (latest != null) _triageChip(latest.statusLabel, latest.statusColor),
+            ],
+          ),
+          if (runner != null && runner.hint.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: runner.online
+                        ? const Color(0xFF059669)
+                        : const Color(0xFFD97706),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    runner.hint,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: runner.online
+                          ? const Color(0xFF059669)
+                          : const Color(0xFFB45309),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  initialValue: _targetRepo,
+                  decoration: const InputDecoration(
+                    labelText: '目标仓库',
+                    isDense: true,
+                  ),
+                  items: const [
+                    DropdownMenuItem(value: 'both', child: Text('前后端全栈')),
+                    DropdownMenuItem(value: 'backend', child: Text('仅后端 (dunego)')),
+                    DropdownMenuItem(value: 'frontend', child: Text('仅客户端 (duneapp)')),
+                  ],
+                  onChanged: hasActive
+                      ? null
+                      : (v) => setState(() => _targetRepo = v ?? 'both'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              if (hasActive)
+                OutlinedButton(
+                  onPressed: _dispatching ? null : _cancelAiDev,
+                  child: const Text('取消派发'),
+                )
+              else
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF0F766E),
+                  ),
+                  onPressed: _dispatching ? null : _dispatchToAiDev,
+                  icon: Icon(
+                    canRetry
+                        ? Icons.refresh_rounded
+                        : Icons.play_arrow_rounded,
+                    size: 17,
+                  ),
+                  label: Text(
+                    _dispatching
+                        ? '派发中...'
+                        : (canRetry ? '重试派发' : '派发 AI 研发'),
+                  ),
+                ),
+            ],
+          ),
+          if (latest != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              '工单 #${latest.id} · ${latest.targetRepoLabel} · 分支 ${latest.branchName} · 派发人 ${latest.createdByName} (${latest.createdAt})',
+              style: TextStyle(fontSize: 11.5, color: muted),
+            ),
+            if (latest.prUrl.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              InkWell(
+                onTap: () async {
+                  await Clipboard.setData(ClipboardData(text: latest.prUrl));
+                  if (mounted) showDunesToast(context, '已复制 PR / 分支对比链接');
+                },
+                child: Text(
+                  'PR / 对比链接（点击复制）：${latest.prUrl}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Color(0xFF2563EB),
+                    decoration: TextDecoration.underline,
+                  ),
+                ),
+              ),
+            ],
+            if (latest.summary.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                latest.summary,
+                style: TextStyle(fontSize: 12, color: muted, height: 1.45),
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
   }
 
   Future<void> _saveAdminChanges() async {
@@ -1051,6 +1557,10 @@ class _RequirementDetailDialogState extends State<_RequirementDetailDialog> {
                       ),
                     ],
                     const Divider(height: 24),
+                    _buildAiTriageSection(d.requirement),
+                    const SizedBox(height: 12),
+                    _buildAiDevDispatchSection(d),
+                    const Divider(height: 24),
                     const Text(
                       '处理状态与官方回复',
                       style: TextStyle(
@@ -1114,12 +1624,27 @@ class _RequirementDetailDialogState extends State<_RequirementDetailDialog> {
                     const SizedBox(height: 8),
                     Align(
                       alignment: Alignment.centerRight,
-                      child: FilledButton(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: _brandPurple,
-                        ),
-                        onPressed: _saving ? null : _saveAdminChanges,
-                        child: Text(_saving ? '保存中...' : '保存处理结果'),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        alignment: WrapAlignment.end,
+                        children: [
+                          OutlinedButton.icon(
+                            onPressed: _copyAiDevPrompt,
+                            icon: const Icon(
+                              Icons.auto_awesome_outlined,
+                              size: 16,
+                            ),
+                            label: const Text('复制 AI 开发提示词'),
+                          ),
+                          FilledButton(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: _brandPurple,
+                            ),
+                            onPressed: _saving ? null : _saveAdminChanges,
+                            child: Text(_saving ? '保存中...' : '保存处理结果'),
+                          ),
+                        ],
                       ),
                     ),
                     const Divider(height: 24),

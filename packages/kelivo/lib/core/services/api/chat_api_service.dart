@@ -176,6 +176,12 @@ class ChatApiService {
   static String normalizeClaudeImageMimeForTest(String mime) =>
       normalizeClaudeImageMime(mime);
 
+  static CancelToken? activeCancelToken(String requestId) {
+    final key = requestId.trim();
+    if (key.isEmpty) return null;
+    return _activeCancelTokens[key];
+  }
+
   static void cancelRequest(String requestId) {
     final key = requestId.trim();
     if (key.isEmpty) return;

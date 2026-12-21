@@ -191,8 +191,10 @@ class _NativeApprovalAssistantPageState
 
   Future<void> _markReadIfViewing() async {
     if (!widget.autoMarkRead || _convId <= 0) return;
-    // PC 最小化/失焦/托盘时禁止已读上报，保持未读并驱动托盘闪烁。
+    // PC 最小化/失焦/托盘或 App 处于后台时禁止已读上报，避免未打开就消掉红点。
     if (windowsTrayIsWindowInactive()) return;
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    if (lifecycle != null && lifecycle != AppLifecycleState.resumed) return;
     try {
       await _service.markConversationRead(_convId);
       if (!mounted) return;

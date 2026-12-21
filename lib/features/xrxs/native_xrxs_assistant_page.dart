@@ -14,6 +14,7 @@ import '../conversation/conversation_realtime_hub.dart';
 import '../conversation/conversation_realtime_service.dart';
 import '../conversation/conversation_service.dart';
 import '../conversation/inbox_format.dart';
+import '../desktop/windows_desktop_tray.dart';
 import '../shell/dunes_toast.dart';
 import 'xrxs_chat_card.dart';
 import 'xrxs_opening_indicator.dart';
@@ -125,6 +126,7 @@ class NativeXrxsAssistantPage extends StatefulWidget {
     this.showBackButton = true,
     this.onBack,
     this.onConversationRead,
+    this.autoMarkRead = true,
   });
 
   final AuthSession session;
@@ -145,6 +147,7 @@ class NativeXrxsAssistantPage extends StatefulWidget {
   final bool showBackButton;
   final VoidCallback? onBack;
   final ValueChanged<int>? onConversationRead;
+  final bool autoMarkRead;
 
   @override
   State<NativeXrxsAssistantPage> createState() =>
@@ -173,6 +176,26 @@ class _NativeXrxsAssistantPageState extends State<NativeXrxsAssistantPage> {
     unawaited(realtime.connect());
     _realtimeSubscription = realtime.events.listen(_onRealtime);
     _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant NativeXrxsAssistantPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.autoMarkRead && widget.autoMarkRead) {
+      unawaited(_markReadIfViewing());
+    }
+  }
+
+  Future<void> _markReadIfViewing() async {
+    if (!widget.autoMarkRead || _conversationId <= 0) return;
+    if (windowsTrayIsWindowInactive()) return;
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    if (lifecycle != null && lifecycle != AppLifecycleState.resumed) return;
+    try {
+      await _service.markConversationRead(_conversationId);
+      if (!mounted) return;
+      widget.onConversationRead?.call(_conversationId);
+    } catch (_) {}
   }
 
   @override
@@ -234,8 +257,7 @@ class _NativeXrxsAssistantPageState extends State<NativeXrxsAssistantPage> {
             .ensureConversationSubscription(id),
       );
       final messages = await _service.fetchMessages(id);
-      await _service.markConversationRead(id);
-      widget.onConversationRead?.call(id);
+      unawaited(_markReadIfViewing());
       if (!mounted) return;
       final followLatest = !silent || _nearLatest();
       setState(() => _messages = xrxsAssistantFeedMessages(messages));

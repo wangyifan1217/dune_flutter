@@ -398,13 +398,17 @@ class _NativeOfficeEditorPageState extends State<NativeOfficeEditorPage>
 
   @override
   Widget build(BuildContext context) {
-    final topInset = MediaQuery.paddingOf(context).top;
+    final media = MediaQuery.of(context);
+    final topInset = media.padding.top;
+    final isMobileViewport = media.size.width < 600;
+    final keyboardOpen = isMobileViewport && media.viewInsets.bottom > 100;
     return PopScope<void>(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) unawaited(_exit());
       },
       child: Scaffold(
+        resizeToAvoidBottomInset: true,
         backgroundColor: DunesColors.resolve(
           context,
           Colors.white,
@@ -412,13 +416,13 @@ class _NativeOfficeEditorPageState extends State<NativeOfficeEditorPage>
         ),
         appBar: PreferredSize(
           preferredSize: Size.fromHeight(52 + topInset),
-          child: _buildTopBar(),
+          child: _buildTopBar(keyboardOpen: keyboardOpen),
         ),
         body: Column(
           children: [
             if (_editor != null &&
                 _error == null &&
-                (_editor!.canEdit || _failed))
+                (_failed || (_editor!.canEdit && !keyboardOpen)))
               Material(
                 color: _failed
                     ? Theme.of(context).colorScheme.errorContainer
@@ -471,7 +475,7 @@ class _NativeOfficeEditorPageState extends State<NativeOfficeEditorPage>
     );
   }
 
-  Widget _buildTopBar() {
+  Widget _buildTopBar({bool keyboardOpen = false}) {
     final accent = officeAccentColor(_displayName);
     final textPrimary = DunesColors.resolve(context, DunesColors.text);
     final textSecondary = DunesColors.resolve(context, DunesColors.text2);
@@ -616,6 +620,13 @@ class _NativeOfficeEditorPageState extends State<NativeOfficeEditorPage>
                     : const Icon(Icons.download_outlined, size: 21),
                 color: textSecondary,
               ),
+              if (keyboardOpen)
+                IconButton(
+                  tooltip: '收起键盘',
+                  onPressed: () => FocusManager.instance.primaryFocus?.unfocus(),
+                  icon: const Icon(Icons.keyboard_hide_rounded, size: 21),
+                  color: textSecondary,
+                ),
               IconButton(
                 tooltip: '刷新',
                 onPressed: _loading ? null : _refresh,
@@ -684,24 +695,48 @@ class _NativeOfficeEditorPageState extends State<NativeOfficeEditorPage>
     if (editor == null) {
       return const SizedBox.shrink();
     }
+    final isMobileViewport = MediaQuery.sizeOf(context).width < 600;
     final baseUri = editor.editorOrigin.isNotEmpty
         ? WebUri(editor.editorOrigin)
         : null;
+    WebUri? launchUri;
+    if (editor.launchUrl.isNotEmpty) {
+      final parsed = Uri.tryParse(editor.launchUrl);
+      if (parsed != null) {
+        final next = isMobileViewport
+            ? parsed.replace(
+                queryParameters: <String, String>{
+                  ...parsed.queryParameters,
+                  'mobile': '1',
+                },
+              )
+            : parsed;
+        launchUri = WebUri(next.toString());
+      }
+    }
 
     return Stack(
       children: [
         InAppWebView(
           key: ValueKey(_generation),
-          initialData: InAppWebViewInitialData(
-            data: editor.launchHtml,
-            baseUrl: baseUri,
-          ),
+          initialUrlRequest: launchUri != null
+              ? URLRequest(url: launchUri)
+              : null,
+          initialData: launchUri == null
+              ? InAppWebViewInitialData(
+                  data: editor.launchHtml,
+                  baseUrl: baseUri,
+                )
+              : null,
           initialSettings: InAppWebViewSettings(
             javaScriptEnabled: true,
             domStorageEnabled: true,
             databaseEnabled: true,
             thirdPartyCookiesEnabled: true,
             supportZoom: true,
+            builtInZoomControls: isMobileViewport,
+            displayZoomControls: false,
+            useHybridComposition: true,
             useShouldOverrideUrlLoading: false,
             mediaPlaybackRequiresUserGesture: false,
             allowsInlineMediaPlayback: true,

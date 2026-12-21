@@ -36,14 +36,16 @@ class Tag4PrivacyLockStore {
     return base64UrlEncode(bytes);
   }
 
-  static bool isSessionUnlocked(int userId) {
+  static bool isSessionUnlocked(int userId) =>
+      remainingUnlockTime(userId) > Duration.zero;
+
+  static Duration remainingUnlockTime(int userId) {
     final until = _unlockedUntil[userId];
-    if (until == null) return false;
-    if (DateTime.now().isAfter(until)) {
-      _unlockedUntil.remove(userId);
-      return false;
-    }
-    return true;
+    if (until == null) return Duration.zero;
+    final remaining = until.difference(DateTime.now());
+    if (remaining > Duration.zero) return remaining;
+    _unlockedUntil.remove(userId);
+    return Duration.zero;
   }
 
   static void markUnlocked(int userId) {
@@ -508,9 +510,7 @@ class _Tag4PrivacyLockDialogState extends State<_Tag4PrivacyLockDialog> {
               ? (_firstSetupSecret == null
                     ? '请绘制至少连接 4 个点的手势密码'
                     : '请再次绘制相同手势完成设置')
-              : (_firstSetupSecret == null
-                    ? '请输入 6 位数字安全码'
-                    : '请再次输入 6 位安全码确认'))
+              : (_firstSetupSecret == null ? '请输入 6 位数字安全码' : '请再次输入 6 位安全码确认'))
         : (_method == Tag4LockMethod.biometric
               ? '请通过手机扫脸或指纹验证身份'
               : _method == Tag4LockMethod.pattern

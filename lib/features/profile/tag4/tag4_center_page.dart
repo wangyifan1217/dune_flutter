@@ -13,6 +13,9 @@ import '../../chat/user_avatar_widget.dart';
 import '../../conversation/conversation_service.dart';
 import '../../shell/dunes_toast.dart';
 import '../../payroll/payslip_card.dart';
+import '../../payroll/payroll_report_service.dart';
+import 'tag4_dimension_help.dart';
+import 'tag4_local_ai_mcp_dialog.dart';
 import 'tag4_models.dart';
 import 'tag4_privacy_lock.dart';
 import 'tag4_service.dart';
@@ -57,9 +60,24 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
   late final ConversationService _avatarService;
   Tag4Perspective _perspective = Tag4Perspective.personal;
   late String _monthKey;
-  bool _masked = true;
+  int _windowDays = 30; // 四维算法滚动窗口：30 / 60 / 90 天
+  static const List<int> _kWindowOptions = <int>[30, 60, 90];
+  static const List<String> _kWindowLabels = <String>[
+    '近 30 天',
+    '近 60 天',
+    '近 90 天',
+  ];
+  final _salaryMasked = ValueNotifier<bool>(true);
+  Timer? _salaryMaskTimer;
+  bool get _masked =>
+      _salaryMasked.value ||
+      !Tag4PrivacyLockStore.isSessionUnlocked(widget.session.userId);
   bool _loading = true;
   int _snapshotVersion = 0;
+  int _requestVersion = 0;
+  Tag4Access? _resolvedAccess;
+  final _deniedViews = <Tag4Perspective>{};
+  Future<Map<String, dynamic>>? _payslipRequest;
   Tag4MonthSnapshot? _liveSnapshot;
 
   // 员工视角状态
@@ -68,11 +86,10 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
 
   // 主管视角状态
   int _teamFilter = 0; // 0=全部 1=高潜激励 2=需关注
-  final Map<String, String> _decisionStates = <String, String>{};
 
   // 老板 / 主管通用搜索与聚焦状态
-  String? _selectedDeptName;
-  String? _managerDeptName;
+  int? _executiveDepartmentId;
+  int? _managerDepartmentId;
   bool _expandExecutiveAlerts = false;
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
@@ -144,61 +161,89 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive) {
-      Tag4PrivacyLockStore.lock(widget.session.userId);
-      if (mounted && !_masked) {
-        setState(() => _masked = true);
-      }
+      _lockSalary();
     }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _salaryMaskTimer?.cancel();
+    _salaryMasked.dispose();
     _searchController.dispose();
     super.dispose();
   }
 
-  Future<void> _loadMonth(String monthKey, {bool showToast = false}) async {
-    final cached = showToast ? null : _service.peekCachedMonth(monthKey);
-    if (cached != null) {
-      setState(() {
-        _monthKey = monthKey;
-        _liveSnapshot = cached;
-        _snapshotVersion++;
-        _loading = false;
-        if (!cached.access.allows(_perspective)) {
-          _perspective = cached.access.allowedPerspectives.isNotEmpty
-              ? cached.access.allowedPerspectives.first
-              : Tag4Perspective.personal;
-        }
-      });
-      return;
-    }
+  void _selectWindowDays(int days) {
+    if (_windowDays == days) return;
+    HapticFeedback.selectionClick();
+    _loadMonth(_monthKey, windowDays: days);
+  }
+
+  Widget _buildWindowChipRow() {
+    final idx = _kWindowOptions.indexOf(_windowDays);
+    return _FilterChipRow(
+      labels: _kWindowLabels,
+      selectedIndex: idx < 0 ? 0 : idx,
+      onSelect: (i) => _selectWindowDays(_kWindowOptions[i]),
+    );
+  }
+
+  Future<void> _loadMonth(
+    String monthKey, {
+    int? windowDays,
+    Tag4Perspective? perspective,
+    bool showToast = false,
+    bool forceRefresh = false,
+  }) async {
+    final targetWindow = windowDays ?? _windowDays;
+    final targetView = perspective ?? _perspective;
+    final version = ++_requestVersion;
     setState(() {
+      if (_monthKey != monthKey || showToast || forceRefresh) {
+        _deniedViews.clear();
+        _payslipRequest = null;
+      }
+      if (_monthKey != monthKey || _perspective != targetView) {
+        _liveSnapshot = null;
+      }
       _monthKey = monthKey;
-      _loading = true;
+      _windowDays = targetWindow;
+      _perspective = targetView;
+      _loading = _access.allows(targetView);
     });
+    if (!_loading) return;
     try {
       final snap = await _service.loadMonth(
         monthKey: monthKey,
-        forceRefresh: showToast,
+        windowDays: targetWindow,
+        perspective: targetView,
+        forceRefresh: showToast || forceRefresh,
       );
-      if (!mounted || _monthKey != monthKey) return;
+      if (!mounted || version != _requestVersion) return;
       setState(() {
-        _liveSnapshot = snap;
+        if (targetView == Tag4Perspective.personal) {
+          _resolvedAccess = snap.access;
+        }
+        if (!snap.access.allows(targetView)) _deniedViews.add(targetView);
+        _liveSnapshot = snap.access.allows(targetView) ? snap : null;
         _snapshotVersion++;
         _loading = false;
-        if (!snap.access.allows(_perspective)) {
-          _perspective = snap.access.allowedPerspectives.isNotEmpty
-              ? snap.access.allowedPerspectives.first
-              : Tag4Perspective.personal;
-        }
       });
+      if (!snap.access.allows(targetView)) {
+        if (snap.access.canViewPersonal) {
+          await _loadMonth(monthKey, perspective: Tag4Perspective.personal);
+        }
+        return;
+      }
       if (showToast) {
-        showDunesToast(context, '已刷新 ${snap.monthLabel} 实时数据');
+        showDunesToast(
+          context,
+          '已刷新 ${snap.monthLabel} · ${snap.windowLabel} 实时数据',
+        );
       }
     } catch (_) {
-      if (!mounted || _monthKey != monthKey) return;
+      if (!mounted || version != _requestVersion) return;
       setState(() => _loading = false);
       if (showToast) {
         showDunesToast(context, '刷新失败，请稍后重试');
@@ -278,13 +323,41 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
         companyDirectory: const <Tag4TeamMember>[],
       );
 
-  Tag4Access get _access =>
-      _liveSnapshot?.access ?? Tag4Service.resolveSessionAccess(widget.session);
+  Tag4Access get _access {
+    final access =
+        _resolvedAccess ?? Tag4Service.resolveSessionAccess(widget.session);
+    return Tag4Access(
+      canViewPersonal: access.canViewPersonal,
+      canViewManager:
+          access.canViewManager &&
+          !_deniedViews.contains(Tag4Perspective.manager),
+      canViewExecutive:
+          access.canViewExecutive &&
+          !_deniedViews.contains(Tag4Perspective.executive),
+      canViewPayrollReport: access.canViewPayrollReport,
+    );
+  }
+
+  Future<Map<String, dynamic>> _loadUnlockedPayslip(String month) {
+    if (_masked || month != _monthKey) {
+      return Future.error(StateError('请先解锁当月工资条'));
+    }
+    final existing = _payslipRequest;
+    if (existing != null) return existing;
+    late final Future<Map<String, dynamic>> request;
+    request = PayslipService(widget.session)
+        .fetchMyPayslip(month)
+        .catchError((Object error, StackTrace stack) {
+          if (identical(_payslipRequest, request)) _payslipRequest = null;
+          Error.throwWithStackTrace(error, stack);
+        });
+    return _payslipRequest = request;
+  }
 
   Future<void> _toggleMask() async {
     HapticFeedback.selectionClick();
     if (!_masked) {
-      setState(() => _masked = true);
+      _lockSalary();
       return;
     }
     final unlocked = await verifyOrSetupTag4PrivacyLock(
@@ -292,7 +365,26 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
       session: widget.session,
     );
     if (!mounted || !unlocked) return;
-    setState(() => _masked = false);
+    _showSalaryUntilLockExpires();
+  }
+
+  void _lockSalary() {
+    _salaryMaskTimer?.cancel();
+    _payslipRequest = null;
+    Tag4PrivacyLockStore.lock(widget.session.userId);
+    if (mounted && !_salaryMasked.value) {
+      setState(() => _salaryMasked.value = true);
+    }
+  }
+
+  void _showSalaryUntilLockExpires() {
+    final remaining = Tag4PrivacyLockStore.remainingUnlockTime(
+      widget.session.userId,
+    );
+    if (remaining == Duration.zero) return;
+    _salaryMaskTimer?.cancel();
+    _salaryMaskTimer = Timer(remaining, _lockSalary);
+    setState(() => _salaryMasked.value = false);
   }
 
   Future<void> _managePrivacyLock() async {
@@ -303,20 +395,39 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
       forceManage: true,
     );
     if (!mounted || !updated) return;
+    if (!_salaryMasked.value) _showSalaryUntilLockExpires();
     showDunesToast(context, '已更新薪酬安全锁');
   }
 
   void _selectPerspective(Tag4Perspective next) {
     if (_perspective == next || !_access.allows(next)) return;
     HapticFeedback.selectionClick();
-    setState(() => _perspective = next);
+    unawaited(_loadMonth(_monthKey, perspective: next));
   }
 
   Future<void> _copyExecutiveSummary(Tag4MonthSnapshot data) async {
+    final userId = widget.session.userId;
+    final version = _snapshotVersion;
+    if (!_access.canViewExecutive || _loading) return;
+    if (!Tag4PrivacyLockStore.isSessionUnlocked(userId)) {
+      final unlocked = await verifyOrSetupTag4PrivacyLock(
+        context,
+        session: widget.session,
+      );
+      if (!unlocked || !mounted) return;
+    }
+    if (!mounted ||
+        !_access.canViewExecutive ||
+        _snapshotVersion != version ||
+        _monthKey != data.monthKey ||
+        _perspective != Tag4Perspective.executive ||
+        !Tag4PrivacyLockStore.isSessionUnlocked(userId)) {
+      return;
+    }
     final text = StringBuffer()
       ..writeln('【沙丘 · 标签四月度汇报（${data.monthLabel}）】')
       ..writeln(
-        '全员 ${data.companyHeadcount} 人 | 实发薪酬 ${formatTag4Currency(data.companyTotalPayroll, masked: false)}（环比 +${data.companyPayrollMom.toStringAsFixed(1)}%）| 人效产出比 ${data.companyEfficiencyRatio}',
+        '全员 ${data.companyHeadcount} 人 | 实发薪酬 ${formatTag4Currency(data.companyTotalPayroll, masked: false)} | 公司平均绩效系数 ${data.companyEfficiencyRatio}',
       )
       ..writeln(
         '本月奖励总额 ${formatTag4Currency(data.companyRewardTotal, masked: false, showSign: true)} | 惩戒扣罚 ${formatTag4Currency(-data.companyPenaltyTotal, masked: false)}',
@@ -333,25 +444,44 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
     showDunesToast(context, '已复制月度老板汇报摘要');
   }
 
-  void _showMemberDetail(Tag4TeamMember member) {
-    final isWide = MediaQuery.sizeOf(context).width >= 640;
-    final content = _MemberDetailCard(
-      member: member,
-      masked: _masked,
-      monthLabel: _data.monthLabel,
-      avatarService: _avatarService,
-      onClose: () => Navigator.of(context).pop(),
+  void _showMemberDetail(
+    Tag4TeamMember member, {
+    List<Tag4TeamMember> members = const [],
+  }) {
+    final choices = members.any((item) => item.userId == member.userId)
+        ? members
+        : [member];
+    var index = choices.indexWhere((item) => item.userId == member.userId);
+    final monthLabel = _data.monthLabel;
+    Widget detail(BuildContext context) => StatefulBuilder(
+      builder: (context, update) => ValueListenableBuilder<bool>(
+        valueListenable: _salaryMasked,
+        builder: (context, masked, child) => _MemberDetailCard(
+          member: choices[index],
+          masked: _masked || !_access.canViewManager,
+          monthLabel: monthLabel,
+          avatarService: _avatarService,
+          onClose: () => Navigator.of(context).pop(),
+          memberPosition: choices.length > 1
+              ? '${index + 1} / ${choices.length}'
+              : '',
+          onPrevious: index > 0 ? () => update(() => index--) : null,
+          onNext: index + 1 < choices.length
+              ? () => update(() => index++)
+              : null,
+        ),
+      ),
     );
-    if (isWide) {
+    if (MediaQuery.sizeOf(context).width >= 640) {
       showDialog<void>(
         context: context,
         barrierColor: Colors.black.withValues(alpha: 0.45),
-        builder: (ctx) => Dialog(
+        builder: (context) => Dialog(
           backgroundColor: Colors.transparent,
           insetPadding: const EdgeInsets.all(24),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 460),
-            child: content,
+            constraints: const BoxConstraints(maxWidth: 540),
+            child: detail(context),
           ),
         ),
       );
@@ -361,7 +491,7 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
         isScrollControlled: true,
         useSafeArea: true,
         backgroundColor: Colors.transparent,
-        builder: (_) => content,
+        builder: detail,
       );
     }
   }
@@ -452,7 +582,9 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
-                      color: isDark ? Colors.white : DunesColors.brandPurpleDeep,
+                      color: isDark
+                          ? Colors.white
+                          : DunesColors.brandPurpleDeep,
                       fontFeatures: _kTnum,
                     ),
                   ),
@@ -510,9 +642,7 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
       ),
       const SizedBox(width: 8),
       Tooltip(
-        message: _masked
-            ? '验证显示薪资金额（长按可切换手势/安全码）'
-            : '隐藏薪资金额（长按可切换手势/安全码）',
+        message: _masked ? '验证显示薪资金额（长按可切换手势/安全码）' : '隐藏薪资金额（长按可切换手势/安全码）',
         child: InkWell(
           borderRadius: BorderRadius.circular(10),
           onTap: () => unawaited(_toggleMask()),
@@ -553,11 +683,7 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
               borderRadius: BorderRadius.circular(10),
             ),
             alignment: Alignment.center,
-            child: Icon(
-              Icons.lock_reset_rounded,
-              size: 16,
-              color: ink,
-            ),
+            child: Icon(Icons.lock_reset_rounded, size: 16, color: ink),
           ),
         ),
       ),
@@ -660,46 +786,65 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final isWide = constraints.maxWidth >= 780;
+                  final side = ((constraints.maxWidth - 960) / 2).clamp(
+                    isWide ? 24.0 : 16.0,
+                    double.infinity,
+                  );
+                  final sections = !_access.canViewPersonal
+                      ? <Widget>[const Center(child: Text('当前账号未开通标签四'))]
+                      : _liveSnapshot == null
+                      ? <Widget>[
+                          if (!_loading)
+                            Center(
+                              child: TextButton(
+                                onPressed: () =>
+                                    _loadMonth(_monthKey, showToast: true),
+                                child: const Text('加载失败，点击重试'),
+                              ),
+                            ),
+                        ]
+                      : switch (_perspective) {
+                          Tag4Perspective.personal => _buildPersonalView(
+                            data,
+                            isWide: isWide,
+                          ),
+                          Tag4Perspective.manager => _buildManagerView(
+                            data,
+                            isWide: isWide,
+                          ),
+                          Tag4Perspective.executive => _buildExecutiveView(
+                            data,
+                            isWide: isWide,
+                          ),
+                        };
+                  final slivers = <Widget>[];
+                  var boxes = <Widget>[];
+                  for (final section in sections) {
+                    if (section is _Tag4SliverCard) {
+                      if (boxes.isNotEmpty) {
+                        slivers.add(SliverList.list(children: boxes));
+                        boxes = [];
+                      }
+                      slivers.add(section);
+                    } else {
+                      boxes.add(section);
+                    }
+                  }
+                  if (boxes.isNotEmpty) {
+                    slivers.add(SliverList.list(children: boxes));
+                  }
                   return RefreshIndicator(
                     color: DunesColors.brandPurple,
                     onRefresh: () => _loadMonth(_monthKey, showToast: true),
-                    child: SingleChildScrollView(
+                    child: CustomScrollView(
+                      key: PageStorageKey((_perspective, _monthKey)),
                       physics: const AlwaysScrollableScrollPhysics(),
-                      padding: EdgeInsets.fromLTRB(
-                        isWide ? 24 : 16,
-                        16,
-                        isWide ? 24 : 16,
-                        36,
-                      ),
-                      child: Center(
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 960),
-                          child: AnimatedSwitcher(
-                            duration: const Duration(milliseconds: 240),
-                            switchInCurve: Curves.easeOutCubic,
-                            switchOutCurve: Curves.easeInCubic,
-                            child: KeyedSubtree(
-                              key: ValueKey<String>(
-                                '${(_access.allows(_perspective) ? _perspective : Tag4Perspective.personal).name}-$_monthKey',
-                              ),
-                              child: switch (_access.allows(_perspective)
-                                  ? _perspective
-                                  : Tag4Perspective.personal) {
-                                Tag4Perspective.personal => _buildPersonalView(
-                                  data,
-                                  isWide: isWide,
-                                ),
-                                Tag4Perspective.manager => _buildManagerView(
-                                  data,
-                                  isWide: isWide,
-                                ),
-                                Tag4Perspective.executive =>
-                                  _buildExecutiveView(data, isWide: isWide),
-                              },
-                            ),
-                          ),
+                      slivers: [
+                        SliverPadding(
+                          padding: EdgeInsets.fromLTRB(side, 16, side, 36),
+                          sliver: SliverMainAxisGroup(slivers: slivers),
                         ),
-                      ),
+                      ],
                     ),
                   );
                 },
@@ -714,7 +859,10 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
   // ═══════════════════════════════════════════════════════════════════════════
   // 视角一：员工本人视角
   // ═══════════════════════════════════════════════════════════════════════════
-  Widget _buildPersonalView(Tag4MonthSnapshot data, {required bool isWide}) {
+  List<Widget> _buildPersonalView(
+    Tag4MonthSnapshot data, {
+    required bool isWide,
+  }) {
     final hero = _PersonalHeroCard(
       data: data,
       masked: _masked,
@@ -722,13 +870,22 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
       avatarService: _avatarService,
       onToggleMask: () => unawaited(_toggleMask()),
     );
-    final dimensions = _DimensionsCard(dimensions: data.dimensions);
+    final dimensions = _DimensionsCard(
+      dimensions: data.dimensions,
+      scoringProfile: data.scoringProfile,
+      windowLabel: data.windowLabel,
+      windowSelector: _buildWindowChipRow(),
+      session: widget.session,
+      onRefreshAfterMcp: () =>
+          unawaited(_loadMonth(_monthKey, forceRefresh: true)),
+    );
     final salary = PayslipCard(
       key: ValueKey('payslip-$_monthKey-$_snapshotVersion'),
       session: widget.session,
       month: _monthKey,
       masked: _masked,
       onRequestUnlock: () => unawaited(_toggleMask()),
+      loadAmounts: _loadUnlockedPayslip,
     );
     final rewards = _RewardPenaltyTimelineCard(
       records: data.rewardPenaltyRecords,
@@ -753,713 +910,493 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
       masked: _masked,
     );
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Tag4StaggerReveal(index: 0, child: hero),
+    return <Widget>[
+      Tag4StaggerReveal(index: 0, child: hero),
+      const SizedBox(height: 14),
+      Tag4StaggerReveal(index: 1, child: salary),
+      const SizedBox(height: 14),
+      Tag4StaggerReveal(index: 2, child: gantt),
+      const SizedBox(height: 14),
+      if (isWide)
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Expanded(child: Tag4StaggerReveal(index: 3, child: dimensions)),
+            const SizedBox(width: 14),
+            Expanded(child: Tag4StaggerReveal(index: 4, child: rewards)),
+          ],
+        )
+      else ...<Widget>[
+        Tag4StaggerReveal(index: 3, child: dimensions),
         const SizedBox(height: 14),
-        Tag4StaggerReveal(index: 1, child: salary),
-        const SizedBox(height: 14),
-        Tag4StaggerReveal(index: 2, child: gantt),
-        const SizedBox(height: 14),
-        if (isWide)
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Expanded(child: Tag4StaggerReveal(index: 3, child: dimensions)),
-              const SizedBox(width: 14),
-              Expanded(child: Tag4StaggerReveal(index: 4, child: rewards)),
-            ],
-          )
-        else ...<Widget>[
-          Tag4StaggerReveal(index: 3, child: dimensions),
-          const SizedBox(height: 14),
-          Tag4StaggerReveal(index: 4, child: rewards),
-        ],
+        Tag4StaggerReveal(index: 4, child: rewards),
       ],
-    );
+    ];
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
   // 视角二：主管团队视角（老板权限下按部门分组展示，可下钻任意部门）
   // ═══════════════════════════════════════════════════════════════════════════
-  Widget _buildManagerView(Tag4MonthSnapshot data, {required bool isWide}) {
-    final isBossScope = _access.canViewExecutive;
-    final allBaseMembers = isBossScope && data.companyDirectory.isNotEmpty
-        ? data.companyDirectory
-        : data.teamMembers;
-    final activeDept = isBossScope ? _managerDeptName : null;
-
-    final scopedMembers = activeDept == null
-        ? allBaseMembers
-        : allBaseMembers
-              .where(
-                (m) =>
-                    (m.department.trim().isEmpty ? '未分配部门' : m.department.trim()) ==
-                    activeDept,
-              )
-              .toList(growable: false);
-    final scopedOwnerNames = scopedMembers.map((m) => m.name).toSet();
-
+  List<Widget> _buildManagerView(
+    Tag4MonthSnapshot data, {
+    required bool isWide,
+  }) {
+    final scope = _Tag4DepartmentScope(data, data.teamMembers);
+    final activeId = scope.resolve(_managerDepartmentId);
+    final activeDept = scope.names[activeId];
+    final scopedMembers = scope.membersAt(activeId);
+    final scopedOwnerIds = scopedMembers.map((m) => m.userId).toSet();
     final q = _searchQuery.trim().toLowerCase();
     final avgCoef = scopedMembers.isEmpty
         ? 0.0
         : scopedMembers.fold<double>(0, (s, m) => s + m.coefficient) /
               scopedMembers.length;
+    final paidMembers = scopedMembers
+        .where((member) => member.hasPayroll)
+        .toList();
+    final payout = paidMembers.fold<double>(
+      0,
+      (sum, member) => sum + member.netSalary,
+    );
     final teamRpNet = scopedMembers.fold<double>(
       0,
-      (s, m) => s + m.rewardPenaltyNet,
+      (sum, member) => sum + member.rewardPenaltyNet,
     );
     final filteredMembers = scopedMembers
         .where((m) {
-          if (_teamFilter == 1 && m.coefficient < 1.15) return false;
-          if (_teamFilter == 2 && !m.needsAttention) return false;
-          if (q.isNotEmpty) {
-            final hay =
-                '${m.name} ${m.role} ${m.department} ${m.grade} ${m.tags.join(' ')}'
-                    .toLowerCase();
-            if (!hay.contains(q)) return false;
+          if (_teamFilter == 1 && m.grade != 'S' && m.grade != 'A+') {
+            return false;
           }
-          return true;
+          if (_teamFilter == 2 && !m.needsAttention) return false;
+          return _matchesMember(m, q);
         })
         .toList(growable: false);
+    final filteredIds = filteredMembers.map((m) => m.userId).toSet();
+    final filteredGantt = data.teamGantt
+        .where(
+          (item) =>
+              scopedOwnerIds.contains(item.ownerUserId) &&
+              (q.isEmpty ||
+                  filteredIds.contains(item.ownerUserId) ||
+                  '${item.title} ${item.detail}'.toLowerCase().contains(q)),
+        )
+        .toList(growable: false);
+    final scopedPendingDecisions = data.pendingDecisions
+        .where((decision) => scopedOwnerIds.contains(decision.userId))
+        .toList(growable: false);
 
-    final deptGantt = activeDept == null
-        ? data.teamGantt
-        : data.teamGantt
-              .where(
-                (g) =>
-                    g.department == activeDept ||
-                    scopedOwnerNames.contains(g.ownerLabel),
-              )
-              .toList(growable: false);
-    final filteredGantt = q.isEmpty
-        ? deptGantt
-        : deptGantt
-              .where((g) {
-                final hay = '${g.title} ${g.ownerLabel} ${g.detail}'
-                    .toLowerCase();
-                return hay.contains(q);
-              })
-              .toList(growable: false);
-
-    final scopedPendingDecisions = activeDept == null
-        ? data.pendingDecisions
-        : data.pendingDecisions
-              .where((d) => scopedOwnerNames.contains(d.memberName))
-              .toList(growable: false);
-
-    // 按部门分组（仅老板视角且未选中单部门时展示）
-    final groupedByDept = <String, List<Tag4TeamMember>>{};
-    if (isBossScope && activeDept == null) {
-      for (final d in data.departments) {
-        groupedByDept[d.name] = <Tag4TeamMember>[];
-      }
-      for (final m in filteredMembers) {
-        final deptName = m.department.trim().isEmpty
-            ? '未分配部门'
-            : m.department.trim();
-        groupedByDept.putIfAbsent(deptName, () => <Tag4TeamMember>[]).add(m);
-      }
-      groupedByDept.removeWhere((_, list) => list.isEmpty);
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        // 高阶检索栏：老板视角支持直接按部门胶囊筛选，留在主管团队内下钻
-        Tag4StaggerReveal(
-          index: 0,
-          child: _Tag4SpotlightSearchBar(
-            controller: _searchController,
-            query: _searchQuery,
-            placeholder: isBossScope
-                ? '搜索部门、成员姓名、岗位或标签，点击部门胶囊切换条线...'
-                : '搜索团队成员姓名、岗位或标签...',
-            departments: isBossScope
-                ? data.departments
-                : const <Tag4DepartmentSummary>[],
-            allMembers: allBaseMembers,
-            selectedDeptName: activeDept,
-            masked: _masked,
-            avatarService: _avatarService,
-            showDepartmentChips: isBossScope,
-            onQueryChanged: (v) => setState(() => _searchQuery = v),
-            onSelectDept: (name) {
-              if (!isBossScope) return;
-              setState(() => _managerDeptName = name);
-            },
-            onSelectMember: _showMemberDetail,
-          ),
+    return <Widget>[
+      if (scope.names.isNotEmpty) ...[
+        _OrganizationNavigator(
+          scope: scope,
+          activeId: activeId,
+          onSelect: (id) => setState(() => _managerDepartmentId = id),
         ),
         const SizedBox(height: 14),
-        if (isBossScope && activeDept != null) ...[
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            decoration: BoxDecoration(
-              color: DunesColors.brandPurple.withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: DunesColors.brandPurple.withValues(alpha: 0.22),
-              ),
+      ],
+      Tag4StaggerReveal(
+        index: 0,
+        child: _Tag4SpotlightSearchBar(
+          controller: _searchController,
+          query: _searchQuery,
+          placeholder: '搜索团队部门、成员、岗位或标签…',
+          departments: scope.searchCategories,
+          allMembers: scopedMembers,
+          selectedDeptId: activeId,
+          masked: _masked,
+          avatarService: _avatarService,
+          showDepartmentChips: false,
+          onQueryChanged: (value) => setState(() => _searchQuery = value),
+          onSelectDept: (id) => setState(() => _managerDepartmentId = id),
+          onSelectMember: (member) =>
+              _showMemberDetail(member, members: scopedMembers),
+        ),
+      ),
+      const SizedBox(height: 14),
+      // 团队 KPI 四格
+      Tag4StaggerReveal(
+        index: 0,
+        child: _KpiStrip(
+          isWide: isWide,
+          items: <_KpiTileData>[
+            _KpiTileData(
+              label: '团队人数',
+              value: '${scopedMembers.length} 人',
+              sub: activeDept ?? data.teamName,
+              accent: DunesColors.brandPurple,
             ),
-            child: Row(
-              children: <Widget>[
-                const Icon(
-                  Icons.apartment_rounded,
-                  size: 18,
-                  color: DunesColors.brandPurple,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    '当前部门：$activeDept（${scopedMembers.length} 人）',
-                    style: const TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w800,
-                      color: DunesColors.brandPurple,
-                    ),
+            _KpiTileData(
+              label: '平均绩效系数',
+              value: avgCoef.toStringAsFixed(2),
+              sub:
+                  '高潜占比 ${scopedMembers.isEmpty ? 0 : ((scopedMembers.where((m) => (m.grade == 'S' || m.grade == 'A+')).length * 100) / scopedMembers.length).round()}%',
+              accent: const Color(0xFF3B6E96),
+            ),
+            _KpiTileData(
+              label: '实发薪酬',
+              value: paidMembers.isEmpty
+                  ? '—'
+                  : formatTag4Currency(payout, masked: _masked),
+              sub: paidMembers.isEmpty
+                  ? '暂无工资条'
+                  : '已同步 ${paidMembers.length} 人工资条',
+              accent: const Color(0xFF2F8F7E),
+            ),
+            _KpiTileData(
+              label: '团队奖惩净额',
+              value: formatTag4Currency(
+                teamRpNet,
+                masked: _masked,
+                showSign: true,
+              ),
+              sub:
+                  '正向 ${scopedMembers.where((m) => m.rewardPenaltyNet > 0).length} 人 · 涉及 ${scopedMembers.where((m) => m.rewardPenaltyNet != 0).length} 人',
+              accent: const Color(0xFFB07A2B),
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 16),
+      // 团队排期与负荷甘特图
+      Tag4StaggerReveal(
+        index: 1,
+        child: Tag4GanttChart(
+          title: activeDept != null
+              ? '$activeDept · 排期与负荷甘特图'
+              : (q.isEmpty
+                    ? '团队排期与负荷甘特图'
+                    : '团队排期甘特图 · 已筛选 "${_searchQuery.trim()}"'),
+          subtitle: data.hasScopedTaskSource
+              ? '按成员展示当月任务排期与实际进度，点击甘特条查看任务详情'
+              : '千机任务源暂不可用',
+          items: filteredGantt,
+          limitInitialRows: true,
+          totalDays: data.totalDays,
+          todayDay: data.todayDay,
+          masked: _masked,
+        ),
+      ),
+      const SizedBox(height: 16),
+      // 待主管确认的奖惩提报
+      _Tag4SliverCard(
+        title: activeDept != null ? '$activeDept · 待处理绩效提报' : '待处理绩效提报',
+        subtitle: '本区同步 HR 绩效待处理提报，审批在绩效流程中完成',
+        trailing: _CountBadge(count: scopedPendingDecisions.length),
+        sliver: scopedPendingDecisions.isEmpty
+            ? const SliverToBoxAdapter(
+                child: _Tag4EmptyRows(text: '当前范围暂无待处理的绩效提报'),
+              )
+            : SliverList.builder(
+                itemCount: scopedPendingDecisions.length,
+                itemBuilder: (context, i) => Padding(
+                  padding: EdgeInsets.only(top: i == 0 ? 0 : 10),
+                  child: _PendingDecisionRow(
+                    item: scopedPendingDecisions[i],
+                    masked: _masked,
                   ),
                 ),
-                TextButton.icon(
-                  onPressed: () => setState(() => _managerDeptName = null),
-                  icon: const Icon(Icons.layers_outlined, size: 16),
-                  label: const Text('返回全部部门'),
-                ),
+              ),
+      ),
+      const SizedBox(height: 16),
+      _Tag4SliverCard(
+        title: activeDept != null ? '$activeDept · 成员标签与奖惩画像' : '成员标签与奖惩画像',
+        subtitle: '四维评分口径：${data.windowLabel} · 点击任意成员查看雷达、工资与奖惩详情',
+        trailing: Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            _buildWindowChipRow(),
+            _FilterChipRow(
+              labels: const ['全部', '高潜激励', '需关注'],
+              selectedIndex: _teamFilter,
+              onSelect: (v) => setState(() => _teamFilter = v),
+            ),
+          ],
+        ),
+        sliver: _PaginatedMemberDirectory(
+          key: ValueKey((activeId, _teamFilter, q)),
+          members: filteredMembers,
+          masked: _masked,
+          isWide: isWide,
+          avatarService: _avatarService,
+          emptyText: '暂无符合条件的团队成员',
+          onTapMember: (member) =>
+              _showMemberDetail(member, members: filteredMembers),
+        ),
+      ),
+    ];
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // 视角三：老板 / HR 全局视角
+  // ═══════════════════════════════════════════════════════════════════════════
+  List<Widget> _buildExecutiveView(
+    Tag4MonthSnapshot data, {
+    required bool isWide,
+  }) {
+    final scope = _Tag4DepartmentScope(data, data.companyDirectory);
+    final selectedId = scope.resolve(_executiveDepartmentId);
+    final selectedDept = selectedId == null ? null : scope.summary(selectedId);
+    final departmentCards = scope
+        .children(selectedId)
+        .map(scope.summary)
+        .toList();
+    if (departmentCards.isEmpty && selectedDept != null) {
+      departmentCards.add(selectedDept);
+    }
+    final maxDeptPayroll = departmentCards.fold<double>(
+      1,
+      (max, department) =>
+          department.totalPayroll > max ? department.totalPayroll : max,
+    );
+    final q = _searchQuery.trim().toLowerCase();
+    final organizationMembers = scope.membersAt(selectedId);
+    final organizationUserIds = organizationMembers
+        .map((member) => member.userId)
+        .toSet();
+    final scopedMembers = organizationMembers
+        .where((member) => _matchesMember(member, q))
+        .toList(growable: false);
+    final buckets = [
+      for (final grade in data.gradeDistribution)
+        Tag4GradeBucket(
+          grade: grade.grade,
+          count: organizationMembers
+              .where((member) => member.grade == grade.grade)
+              .length,
+          ratio: organizationMembers.isEmpty
+              ? 0
+              : organizationMembers
+                        .where((member) => member.grade == grade.grade)
+                        .length /
+                    organizationMembers.length,
+          color: grade.color,
+        ),
+    ];
+    final selectedDepartmentIds = scope.descendants(selectedId);
+    final scopedGantt = [
+      for (final item in data.companyGantt)
+        if (selectedId == null ||
+            organizationUserIds.contains(item.ownerUserId) ||
+            (item.ownerUserId == null &&
+                selectedDepartmentIds.contains(item.departmentId)))
+          item,
+    ];
+
+    return <Widget>[
+      if (scope.names.isNotEmpty) ...[
+        _OrganizationNavigator(
+          scope: scope,
+          activeId: selectedId,
+          onSelect: (id) => setState(() => _executiveDepartmentId = id),
+        ),
+        const SizedBox(height: 14),
+      ],
+      Tag4StaggerReveal(
+        index: 0,
+        child: _Tag4SpotlightSearchBar(
+          controller: _searchController,
+          query: _searchQuery,
+          placeholder: '搜索任意部门或员工姓名、岗位、绩效档位...',
+          departments: scope.searchCategories,
+          allMembers: organizationMembers,
+          selectedDeptId: selectedId,
+          masked: _masked,
+          avatarService: _avatarService,
+          showDepartmentChips: false,
+          onQueryChanged: (v) => setState(() => _searchQuery = v),
+          onSelectDept: (id) => setState(() => _executiveDepartmentId = id),
+          onSelectMember: (member) =>
+              _showMemberDetail(member, members: organizationMembers),
+        ),
+      ),
+      const SizedBox(height: 14),
+      if (selectedDept != null) ...[
+        _DepartmentFocusBanner(
+          dept: selectedDept,
+          masked: _masked,
+          onClear: () => setState(() => _executiveDepartmentId = null),
+        ),
+        const SizedBox(height: 14),
+      ],
+      Tag4StaggerReveal(
+        index: 1,
+        child: _ExecutiveHeroCard(
+          data: data,
+          selectedDept: selectedDept,
+          masked: _masked,
+          onCopySummary: () => _copyExecutiveSummary(data),
+        ),
+      ),
+      const SizedBox(height: 16),
+      // 公司级奖惩通报与风险预警（置顶展示并支持按部门过滤）
+      Builder(
+        builder: (context) {
+          final scopedAlerts = selectedDept == null
+              ? data.companyAlerts
+              : data.companyAlerts
+                    .where(
+                      (alert) => organizationUserIds.contains(alert.userId),
+                    )
+                    .toList(growable: false);
+          final visibleAlerts =
+              _expandExecutiveAlerts || scopedAlerts.length <= 3
+              ? scopedAlerts
+              : scopedAlerts.take(3).toList(growable: false);
+          return _SectionCard(
+            title: selectedDept == null
+                ? '奖惩通报与风险预警'
+                : '${selectedDept.name} · 奖惩通报与预警',
+            subtitle: '查看当月绩效预警以及高绩效成员汇总',
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                _CountBadge(count: scopedAlerts.length),
+                if (scopedAlerts.length > 3) ...[
+                  const SizedBox(width: 6),
+                  TextButton(
+                    onPressed: () => setState(
+                      () => _expandExecutiveAlerts = !_expandExecutiveAlerts,
+                    ),
+                    child: Text(
+                      _expandExecutiveAlerts
+                          ? '收起'
+                          : '展开全部 (${scopedAlerts.length})',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+                ],
               ],
             ),
-          ),
-          const SizedBox(height: 14),
-        ],
-        // 团队 KPI 四格
-        Tag4StaggerReveal(
-          index: 0,
-          child: _KpiStrip(
-            isWide: isWide,
-            items: <_KpiTileData>[
-              _KpiTileData(
-                label: activeDept == null && isBossScope ? '覆盖人数' : '团队人数',
-                value: '${scopedMembers.length} 人',
-                sub: activeDept ??
-                    (isBossScope
-                        ? '共 ${groupedByDept.length} 个部门'
-                        : data.teamName),
-                accent: DunesColors.brandPurple,
-              ),
-              _KpiTileData(
-                label: '平均绩效系数',
-                value: avgCoef.toStringAsFixed(2),
-                sub: '高潜占比 ${scopedMembers.isEmpty ? 0 : ((scopedMembers.where((m) => m.coefficient >= 1.15).length * 100) / scopedMembers.length).round()}%',
-                accent: const Color(0xFF3B6E96),
-              ),
-              _KpiTileData(
-                label: '薪酬预算执行',
-                value: '${(data.teamBudgetUsage * 100).toStringAsFixed(1)}%',
-                sub: data.teamBudgetUsage <= 1.0
-                    ? '余 ${(100 - data.teamBudgetUsage * 100).clamp(0, 100).toStringAsFixed(0)}% 可调配'
-                    : '超预算 ${(data.teamBudgetUsage * 100 - 100).toStringAsFixed(1)}%',
-                accent: data.teamBudgetUsage <= 1.0
-                    ? const Color(0xFF2F8F7E)
-                    : const Color(0xFFC2453A),
-              ),
-              _KpiTileData(
-                label: '团队奖惩净额',
-                value: formatTag4Currency(
-                  teamRpNet,
-                  masked: _masked,
-                  showSign: true,
-                ),
-                sub:
-                    '正向 ${scopedMembers.where((m) => m.rewardPenaltyNet > 0).length} 人 · 涉及 ${scopedMembers.where((m) => m.rewardPenaltyNet != 0).length} 人',
-                accent: const Color(0xFFB07A2B),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 16),
-        // 团队排期与负荷甘特图
-        Tag4StaggerReveal(
-          index: 1,
-          child: Tag4GanttChart(
-            title: activeDept != null
-                ? '$activeDept · 排期与负荷甘特图'
-                : (q.isEmpty
-                      ? '团队排期与负荷甘特图'
-                      : '团队排期甘特图 · 已筛选 "${_searchQuery.trim()}"'),
-            subtitle: '按成员并行展示当月主线任务、负荷率与奖惩节点，点击甘特条弹窗查看详情',
-            items: filteredGantt.isEmpty && activeDept == null
-                ? data.teamGantt
-                : filteredGantt,
-            totalDays: data.totalDays,
-            todayDay: data.todayDay,
-            masked: _masked,
-          ),
-        ),
-        const SizedBox(height: 16),
-        // 待主管确认的奖惩提报
-        Tag4StaggerReveal(
-          index: 2,
-          child: _SectionCard(
-            title: activeDept != null
-                ? '$activeDept · 待主管确认奖惩'
-                : '待主管确认 · 奖惩提报',
-            subtitle: '审批通过后自动计入当月标签四薪酬核算',
-            trailing: _CountBadge(count: scopedPendingDecisions.length),
-            child: scopedPendingDecisions.isEmpty
+            child: scopedAlerts.isEmpty
                 ? const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 14),
+                    padding: EdgeInsets.symmetric(vertical: 12),
                     child: Center(
                       child: Text(
-                        '当前范围暂无待确认的奖惩提报',
+                        '当前范围暂无异常预警或奖惩通报',
                         style: TextStyle(fontSize: 12.5, color: Colors.grey),
                       ),
                     ),
                   )
                 : Column(
                     children: <Widget>[
-                      for (var i = 0;
-                          i < scopedPendingDecisions.length;
-                          i++) ...[
+                      for (var i = 0; i < visibleAlerts.length; i++) ...[
                         if (i > 0) const SizedBox(height: 10),
-                        _PendingDecisionRow(
-                          item: scopedPendingDecisions[i],
-                          masked: _masked,
-                          decisionState:
-                              _decisionStates[scopedPendingDecisions[i].id],
-                          onApprove: () {
-                            HapticFeedback.selectionClick();
-                            setState(
-                              () =>
-                                  _decisionStates[scopedPendingDecisions[i].id] =
-                                      'approved',
-                            );
-                            showDunesToast(
-                              context,
-                              '已同意「${scopedPendingDecisions[i].memberName}」的奖惩提报',
-                            );
-                          },
-                          onReject: () {
-                            HapticFeedback.selectionClick();
-                            setState(
-                              () =>
-                                  _decisionStates[scopedPendingDecisions[i].id] =
-                                      'rejected',
-                            );
-                            showDunesToast(
-                              context,
-                              '已驳回「${scopedPendingDecisions[i].memberName}」的提报',
-                            );
-                          },
-                        ),
+                        _CompanyAlertRow(alert: visibleAlerts[i]),
                       ],
                     ],
                   ),
+          );
+        },
+      ),
+      const SizedBox(height: 16),
+      if (departmentCards.isNotEmpty) ...[
+        _DepartmentEfficiencyMatrixCard(
+          departments: departmentCards,
+          selectedId: selectedId,
+          masked: _masked,
+          onSelect: (id) => setState(
+            () => _executiveDepartmentId = selectedId == id ? null : id,
           ),
         ),
         const SizedBox(height: 16),
-        // 成员标签与奖惩画像（老板全部部门模式下按部门分组展示）
-        if (isBossScope && activeDept == null)
-          Tag4StaggerReveal(
-            index: 3,
-            child: _SectionCard(
-              title: '各部门团队画像（按部门分组）',
-              subtitle: '点击部门右侧「聚焦部门」下钻该部门甘特图与明细，或点击成员查看详情',
-              trailing: _FilterChipRow(
-                labels: const <String>['全部', '高潜激励', '需关注'],
-                selectedIndex: _teamFilter,
-                onSelect: (v) => setState(() => _teamFilter = v),
-              ),
-              child: groupedByDept.isEmpty
-                  ? const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 20),
-                      child: Center(
-                        child: Text(
-                          '暂无符合条件的部门或成员',
-                          style: TextStyle(fontSize: 12.5, color: Colors.grey),
-                        ),
-                      ),
-                    )
-                  : Column(
-                      children: <Widget>[
-                        for (final entry in groupedByDept.entries) ...[
-                          _buildManagerDepartmentBlock(
-                            deptName: entry.key,
-                            members: entry.value,
-                            isWide: isWide,
-                          ),
-                          const SizedBox(height: 14),
-                        ],
-                      ],
-                    ),
-            ),
-          )
-        else
-          Tag4StaggerReveal(
-            index: 3,
-            child: _SectionCard(
-              title: activeDept != null
-                  ? '$activeDept · 成员标签与奖惩画像'
-                  : '成员标签与奖惩画像',
-              subtitle: '点击任意成员查看四维雷达、工资与奖惩详情',
-              trailing: _FilterChipRow(
-                labels: const <String>['全部', '高潜激励', '需关注'],
-                selectedIndex: _teamFilter,
-                onSelect: (v) => setState(() => _teamFilter = v),
-              ),
-              child: _PaginatedMemberDirectory(
-                members: filteredMembers,
-                masked: _masked,
-                isWide: isWide,
-                avatarService: _avatarService,
-                emptyText: '暂无符合条件的团队成员',
-                onTapMember: _showMemberDetail,
-              ),
-            ),
-          ),
       ],
-    );
-  }
-
-  Widget _buildManagerDepartmentBlock({
-    required String deptName,
-    required List<Tag4TeamMember> members,
-    required bool isWide,
-    VoidCallback? onFocusDept,
-  }) {
-    final deptAvgCoef = members.isEmpty
-        ? 0.0
-        : members.fold<double>(0, (s, m) => s + m.coefficient) / members.length;
-    final deptRpNet = members.fold<double>(0, (s, m) => s + m.rewardPenaltyNet);
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFAF9FD),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: DunesColors.brandPurple.withValues(alpha: 0.14),
+      Tag4StaggerReveal(
+        index: 2,
+        child: Tag4GanttChart(
+          title: selectedDept == null
+              ? '全公司战略、部门交付与薪酬结算全景甘特图'
+              : '${selectedDept.name} · 专项与交付甘特图',
+          subtitle: data.hasScopedTaskSource
+              ? '按经营战略、部门交付与薪酬结算查看月度进度'
+              : '千机任务源暂不可用 · 当前展示绩效与工资同步进度',
+          items: scopedGantt,
+          limitInitialRows: true,
+          totalDays: data.totalDays,
+          todayDay: data.todayDay,
+          masked: _masked,
+          enableCategoryFilter: true,
         ),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Wrap(
-            spacing: 10,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            alignment: WrapAlignment.spaceBetween,
-            children: <Widget>[
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: <Widget>[
-                  const Icon(
-                    Icons.apartment_rounded,
-                    size: 16,
-                    color: DunesColors.brandPurple,
-                  ),
-                  Text(
-                    deptName,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  _CountBadge(count: members.length),
-                  Text(
-                    '均系数 ${deptAvgCoef.toStringAsFixed(2)} · 奖惩 ${formatTag4Currency(deptRpNet, masked: _masked, showSign: true)}',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: Color(0xFF666480),
-                    ),
-                  ),
-                ],
+      const SizedBox(height: 16),
+      if (isWide)
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Expanded(
+              flex: 6,
+              child: _DepartmentPayrollCard(
+                departments: departmentCards,
+                maxPayroll: maxDeptPayroll,
+                selectedId: selectedId,
+                masked: _masked,
+                onSelect: (id) => setState(
+                  () => _executiveDepartmentId = selectedId == id ? null : id,
+                ),
               ),
-              TextButton.icon(
-                onPressed:
-                    onFocusDept ??
-                    () => setState(() => _managerDeptName = deptName),
-                icon: const Icon(Icons.filter_center_focus_rounded, size: 15),
-                label: const Text('聚焦该部门'),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              flex: 5,
+              child: _GradeDistributionCard(
+                buckets: buckets,
+                selectedDept: selectedDept,
+                masked: _masked,
               ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          _PaginatedMemberDirectory(
-            members: members,
-            masked: _masked,
-            isWide: isWide,
-            avatarService: _avatarService,
-            emptyText: '暂无成员',
-            onTapMember: _showMemberDetail,
-          ),
-        ],
-      ),
-    );
-  }
-
-  // ═══════════════════════════════════════════════════════════════════════════
-  // 视角三：老板 / HR 全局视角
-  // ═══════════════════════════════════════════════════════════════════════════
-  Widget _buildExecutiveView(Tag4MonthSnapshot data, {required bool isWide}) {
-    final maxDeptPayroll = data.departments.fold<double>(
-      1,
-      (m, d) => d.totalPayroll > m ? d.totalPayroll : m,
-    );
-    final selectedDept = _selectedDeptName == null
-        ? null
-        : data.departments
-              .where((d) => d.name == _selectedDeptName)
-              .firstOrNull;
-    final q = _searchQuery.trim().toLowerCase();
-    final scopedMembers = data.companyDirectory
-        .where((m) {
-          if (selectedDept != null && m.department != selectedDept.name) {
-            return false;
-          }
-          if (q.isNotEmpty) {
-            final hay =
-                '${m.name} ${m.role} ${m.department} ${m.grade} ${m.tags.join(' ')}'
-                    .toLowerCase();
-            if (!hay.contains(q)) return false;
-          }
-          return true;
-        })
-        .toList(growable: false);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        // 老板 / HR 组织全局搜索与部门聚焦栏
-        Tag4StaggerReveal(
-          index: 0,
-          child: _Tag4SpotlightSearchBar(
-            controller: _searchController,
-            query: _searchQuery,
-            placeholder: '搜索任意部门或员工姓名、岗位、绩效档位...',
-            departments: data.departments,
-            allMembers: data.companyDirectory,
-            selectedDeptName: _selectedDeptName,
-            masked: _masked,
-            avatarService: _avatarService,
-            showDepartmentChips: true,
-            onQueryChanged: (v) => setState(() => _searchQuery = v),
-            onSelectDept: (name) => setState(() => _selectedDeptName = name),
-            onSelectMember: _showMemberDetail,
+            ),
+          ],
+        )
+      else ...[
+        _DepartmentPayrollCard(
+          departments: departmentCards,
+          maxPayroll: maxDeptPayroll,
+          selectedId: selectedId,
+          masked: _masked,
+          onSelect: (id) => setState(
+            () => _executiveDepartmentId = selectedId == id ? null : id,
           ),
         ),
         const SizedBox(height: 14),
-        if (selectedDept != null) ...[
-          _DepartmentFocusBanner(
-            dept: selectedDept,
-            masked: _masked,
-            onClear: () => setState(() => _selectedDeptName = null),
-          ),
-          const SizedBox(height: 14),
-        ],
-        Tag4StaggerReveal(
-          index: 1,
-          child: _ExecutiveHeroCard(
-            data: data,
-            selectedDept: selectedDept,
-            masked: _masked,
-            onCopySummary: () => _copyExecutiveSummary(data),
-          ),
+        _GradeDistributionCard(
+          buckets: buckets,
+          selectedDept: selectedDept,
+          masked: _masked,
         ),
-        const SizedBox(height: 16),
-        // 公司级奖惩通报与风险预警（置顶展示并支持按部门过滤）
-        Builder(
-          builder: (context) {
-            final scopedAlerts = selectedDept == null
-                ? data.companyAlerts
-                : data.companyAlerts
-                      .where(
-                        (a) =>
-                            a.department == selectedDept.name ||
-                            a.department == '全公司',
-                      )
-                      .toList(growable: false);
-            final visibleAlerts =
-                _expandExecutiveAlerts || scopedAlerts.length <= 3
-                ? scopedAlerts
-                : scopedAlerts.take(3).toList(growable: false);
-            return _SectionCard(
-              title: selectedDept == null
-                  ? '奖惩通报与风险预警'
-                  : '${selectedDept.name} · 奖惩通报与预警',
-              subtitle: '汇总本月重大现金嘉奖、流程红线扣罚与高潜调薪池',
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  _CountBadge(count: scopedAlerts.length),
-                  if (scopedAlerts.length > 3) ...[
-                    const SizedBox(width: 6),
-                    TextButton(
-                      onPressed: () => setState(
-                        () => _expandExecutiveAlerts = !_expandExecutiveAlerts,
-                      ),
-                      child: Text(
-                        _expandExecutiveAlerts
-                            ? '收起'
-                            : '展开全部 (${scopedAlerts.length})',
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-              child: scopedAlerts.isEmpty
-                  ? const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 12),
-                      child: Center(
-                        child: Text(
-                          '当前范围暂无异常预警或奖惩通报',
-                          style: TextStyle(fontSize: 12.5, color: Colors.grey),
-                        ),
-                      ),
-                    )
-                  : Column(
-                      children: <Widget>[
-                        for (var i = 0; i < visibleAlerts.length; i++) ...[
-                          if (i > 0) const SizedBox(height: 10),
-                          _CompanyAlertRow(alert: visibleAlerts[i]),
-                        ],
-                      ],
-                    ),
-            );
-          },
-        ),
-        const SizedBox(height: 16),
-        if (data.departments.isNotEmpty) ...[
-          _DepartmentEfficiencyMatrixCard(
-            departments: data.departments,
-            selectedName: _selectedDeptName,
-            masked: _masked,
-            onSelect: (name) => setState(
-              () => _selectedDeptName = _selectedDeptName == name ? null : name,
-            ),
-          ),
-          const SizedBox(height: 16),
-        ],
-        Tag4StaggerReveal(
-          index: 2,
-          child: Tag4GanttChart(
-            title: selectedDept == null
-                ? '全公司战略、部门交付与薪酬结算全景甘特图'
-                : '${selectedDept.name} · 专项与交付甘特图',
-            subtitle: '按「经营战略 / 部门交付 / 薪酬结算」多维泳道全景监控公司执行进度、奖惩节点与发薪节奏',
-            items: data.companyGantt,
-            totalDays: data.totalDays,
-            todayDay: data.todayDay,
-            masked: _masked,
-            enableCategoryFilter: true,
-            focusDepartment: _selectedDeptName,
-          ),
-        ),
-        const SizedBox(height: 16),
-        if (isWide)
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Expanded(
-                  flex: 6,
-                  child: _DepartmentPayrollCard(
-                    departments: data.departments,
-                    maxPayroll: maxDeptPayroll,
-                    selectedName: _selectedDeptName,
-                    masked: _masked,
-                    onSelect: (name) => setState(
-                      () => _selectedDeptName = _selectedDeptName == name
-                          ? null
-                          : name,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  flex: 5,
-                  child: _GradeDistributionCard(
-                    buckets: data.gradeDistribution,
-                    selectedDept: selectedDept,
-                    masked: _masked,
-                  ),
-                ),
-              ],
-            ),
-          )
-        else ...[
-          _DepartmentPayrollCard(
-            departments: data.departments,
-            maxPayroll: maxDeptPayroll,
-            selectedName: _selectedDeptName,
-            masked: _masked,
-            onSelect: (name) => setState(
-              () => _selectedDeptName = _selectedDeptName == name ? null : name,
-            ),
-          ),
-          const SizedBox(height: 14),
-          _GradeDistributionCard(
-            buckets: data.gradeDistribution,
-            selectedDept: selectedDept,
-            masked: _masked,
-          ),
-        ],
-        const SizedBox(height: 16),
-        if (selectedDept == null && q.isEmpty && data.departments.isNotEmpty)
-          _SectionCard(
-            title: '组织成员标签与薪酬速查（按部门分组）',
-            subtitle: '点击部门右侧「聚焦该部门」查看专项明细，或点击成员查看个人档案',
-            trailing: _CountBadge(count: scopedMembers.length, suffix: '人'),
-            child: Column(
-              children: <Widget>[
-                for (final dept in data.departments) ...[
-                  Builder(
-                    builder: (context) {
-                      final deptMembers = scopedMembers
-                          .where(
-                            (m) =>
-                                (m.department.trim().isEmpty
-                                    ? '未分配部门'
-                                    : m.department.trim()) ==
-                                dept.name,
-                          )
-                          .toList(growable: false);
-                      if (deptMembers.isEmpty) return const SizedBox.shrink();
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 14),
-                        child: _buildManagerDepartmentBlock(
-                          deptName: dept.name,
-                          members: deptMembers,
-                          isWide: isWide,
-                          onFocusDept: () =>
-                              setState(() => _selectedDeptName = dept.name),
-                        ),
-                      );
-                    },
-                  ),
-                ],
-              ],
-            ),
-          )
-        else
-          _SectionCard(
-            title: selectedDept == null
-                ? '组织成员标签与薪酬速查'
-                : '${selectedDept.name} · 成员标签与薪酬明细',
-            subtitle: '点击任意成员查看四维雷达画像、本月实发与奖惩明细',
-            trailing: _CountBadge(count: scopedMembers.length, suffix: '人'),
-            child: _PaginatedMemberDirectory(
-              members: scopedMembers,
-              masked: _masked,
-              isWide: isWide,
-              avatarService: _avatarService,
-              emptyText: '未找到匹配的成员，请尝试更换部门或关键词',
-              onTapMember: _showMemberDetail,
-            ),
-          ),
       ],
-    );
+      const SizedBox(height: 16),
+      _Tag4SliverCard(
+        title: selectedDept == null
+            ? '组织成员标签与薪酬速查'
+            : '${selectedDept.name} · 成员标签与薪酬明细',
+        subtitle: '四维评分口径：${data.windowLabel} · 点击任意成员查看四维雷达画像、本月实发与奖惩明细',
+        trailing: Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            _buildWindowChipRow(),
+            _CountBadge(count: scopedMembers.length, suffix: '人'),
+          ],
+        ),
+        sliver: _PaginatedMemberDirectory(
+          key: ValueKey((selectedId, q)),
+          members: scopedMembers,
+          masked: _masked,
+          isWide: isWide,
+          avatarService: _avatarService,
+          emptyText: '未找到匹配的成员，请尝试更换部门或关键词',
+          onTapMember: (member) =>
+              _showMemberDetail(member, members: scopedMembers),
+          departments: selectedId == null && q.isEmpty
+              ? departmentCards
+              : const [],
+          departmentMembers: scope.membersAt,
+          onFocusDepartment: (id) =>
+              setState(() => _executiveDepartmentId = id),
+        ),
+      ),
+    ];
   }
 }
 
@@ -1734,7 +1671,12 @@ class _PersonalHeroCard extends StatelessWidget {
                         ),
                   valueColor: rpColor,
                 ),
-                _HeroStat(label: '任务按期率', value: '${data.taskOnTimeRate}%'),
+                _HeroStat(
+                  label: '任务按期率',
+                  value: data.hasTaskOnTimeData
+                      ? '${data.taskOnTimeRate}%'
+                      : '—',
+                ),
               ],
             ),
           ),
@@ -1856,87 +1798,176 @@ class _HeroStat extends StatelessWidget {
   }
 }
 
-class _DimensionsCard extends StatelessWidget {
-  const _DimensionsCard({required this.dimensions});
+class _DimensionsCard extends StatefulWidget {
+  const _DimensionsCard({
+    required this.dimensions,
+    required this.scoringProfile,
+    this.windowLabel = '近 30 天',
+    this.windowSelector,
+    this.session,
+    this.onRefreshAfterMcp,
+  });
 
   final List<Tag4DimensionScore> dimensions;
+  final String scoringProfile;
+  final String windowLabel;
+  final Widget? windowSelector;
+  final AuthSession? session;
+  final VoidCallback? onRefreshAfterMcp;
+
+  @override
+  State<_DimensionsCard> createState() => _DimensionsCardState();
+}
+
+class _DimensionsCardState extends State<_DimensionsCard> {
+  int _selectedIndex = 0;
+
+  @override
+  void didUpdateWidget(covariant _DimensionsCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_selectedIndex >= widget.dimensions.length) {
+      _selectedIndex = 0;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final ink = isDark ? Colors.white : const Color(0xFF1D1B29);
-    final sub = isDark
-        ? Colors.white.withValues(alpha: 0.6)
-        : const Color(0xFF6B6680);
+    final dims = widget.dimensions;
+    final safeIdx = dims.isEmpty ? 0 : _selectedIndex.clamp(0, dims.length - 1);
+    final selected = dims.isEmpty ? null : dims[safeIdx];
 
     return _SectionCard(
       title: '沙丘四维标签画像',
-      subtitle: '按业务记录计算的参考指标 · 无数据不评分',
+      subtitle: widget.scoringProfile.isEmpty
+          ? '${widget.windowLabel} 滚动统计 · 点击雷达维度切换详情'
+          : '${widget.windowLabel} 滚动统计 · 岗位口径 ${widget.scoringProfile}',
+      trailing: widget.windowSelector,
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Center(child: Tag4RadarChart(dimensions: dimensions, size: 196)),
-          const SizedBox(height: 16),
-          for (var i = 0; i < dimensions.length; i++) ...[
-            if (i > 0) const SizedBox(height: 12),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Text(
-                      dimensions[i].name,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: ink,
+          Center(
+            child: Tag4RadarChart(
+              dimensions: dims,
+              size: 196,
+              selectedIndex: safeIdx,
+              showSelectedBanner: false,
+              onSelectDimension: (i) => setState(() => _selectedIndex = i),
+            ),
+          ),
+          if (selected != null) ...<Widget>[
+            const SizedBox(height: 14),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 220),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              child: Container(
+                key: ValueKey<String>(
+                  'dim-$safeIdx-${selected.name}-${selected.score}-${selected.status}',
+                ),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: selected.color.withValues(alpha: isDark ? 0.12 : 0.06),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: selected.color.withValues(alpha: 0.24),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: selected.color,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            selected.name,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                              color: ink,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          selected.hasData
+                              ? '${selected.score} 分${selected.status == 'partial' ? ' · 部分数据' : ''}'
+                              : selected.statusLabel,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                            color: selected.color,
+                            fontFeatures: _kTnum,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(99),
+                      child: TweenAnimationBuilder<double>(
+                        tween: Tween<double>(
+                          begin: 0,
+                          end: selected.hasData
+                              ? (selected.score / 100).clamp(0.0, 1.0)
+                              : 0,
+                        ),
+                        duration: const Duration(milliseconds: 420),
+                        curve: Curves.easeOutCubic,
+                        builder: (context, v, _) {
+                          return LinearProgressIndicator(
+                            value: v,
+                            minHeight: 7,
+                            backgroundColor: selected.color.withValues(
+                              alpha: isDark ? 0.22 : 0.14,
+                            ),
+                            valueColor: AlwaysStoppedAnimation<Color>(
+                              selected.color,
+                            ),
+                          );
+                        },
                       ),
                     ),
-                    const Spacer(),
-                    Text(
-                      dimensions[i].hasData
-                          ? '${dimensions[i].score} 分'
-                          : '暂无数据',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: dimensions[i].color,
-                        fontFeatures: _kTnum,
-                      ),
+                    const SizedBox(height: 8),
+                    _DimensionEvidenceTile(
+                      dimension: selected,
+                      showTitle: false,
+                      extraAction:
+                          selected.kind == Tag4DimensionKind.ai &&
+                              widget.session != null
+                          ? TextButton.icon(
+                              onPressed: () => showTag4LocalAIMcpDialog(
+                                context,
+                                session: widget.session!,
+                                onUpdated: widget.onRefreshAfterMcp,
+                              ),
+                              icon: const Icon(Icons.hub_rounded, size: 15),
+                              label: const Text('接入本地 AI'),
+                              style: TextButton.styleFrom(
+                                foregroundColor: DunesColors.brandPurple,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                ),
+                                textStyle: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            )
+                          : null,
                     ),
                   ],
                 ),
-                const SizedBox(height: 6),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(99),
-                  child: TweenAnimationBuilder<double>(
-                    tween: Tween<double>(
-                      begin: 0,
-                      end: dimensions[i].hasData
-                          ? (dimensions[i].score / 100).clamp(0.0, 1.0)
-                          : 0,
-                    ),
-                    duration: Duration(milliseconds: 480 + i * 70),
-                    curve: Curves.easeOutCubic,
-                    builder: (context, v, _) {
-                      return LinearProgressIndicator(
-                        value: v,
-                        minHeight: 7,
-                        backgroundColor: dimensions[i].color.withValues(
-                          alpha: isDark ? 0.18 : 0.12,
-                        ),
-                        valueColor: AlwaysStoppedAnimation<Color>(
-                          dimensions[i].color,
-                        ),
-                      );
-                    },
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  dimensions[i].hint,
-                  style: TextStyle(fontSize: 11.5, color: sub),
-                ),
-              ],
+              ),
             ),
           ],
         ],
@@ -2129,19 +2160,10 @@ class _RewardPenaltyTimelineCard extends StatelessWidget {
 // 主管视角组件
 // ═════════════════════════════════════════════════════════════════════════════
 class _PendingDecisionRow extends StatelessWidget {
-  const _PendingDecisionRow({
-    required this.item,
-    required this.masked,
-    required this.decisionState,
-    required this.onApprove,
-    required this.onReject,
-  });
+  const _PendingDecisionRow({required this.item, required this.masked});
 
   final Tag4PendingDecision item;
   final bool masked;
-  final String? decisionState;
-  final VoidCallback onApprove;
-  final VoidCallback onReject;
 
   @override
   Widget build(BuildContext context) {
@@ -2193,19 +2215,20 @@ class _PendingDecisionRow extends StatelessWidget {
                   ),
                 ),
               ),
-              Text(
-                formatTag4Currency(
-                  isReward ? item.amount : -item.amount,
-                  masked: masked,
-                  showSign: true,
+              if (item.hasAmount)
+                Text(
+                  formatTag4Currency(
+                    isReward ? item.amount : -item.amount,
+                    masked: masked,
+                    showSign: true,
+                  ),
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: accent,
+                    fontFeatures: _kTnum,
+                  ),
                 ),
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
-                  color: accent,
-                  fontFeatures: _kTnum,
-                ),
-              ),
             ],
           ),
           const SizedBox(height: 6),
@@ -2221,46 +2244,7 @@ class _PendingDecisionRow extends StatelessWidget {
                 style: TextStyle(fontSize: 11, color: sub),
               ),
               const Spacer(),
-              if (decisionState == 'approved')
-                const _StatusPill(label: '已同意提报', color: Color(0xFF22A06B))
-              else if (decisionState == 'rejected')
-                const _StatusPill(label: '已驳回', color: Color(0xFFC2453A))
-              else ...[
-                OutlinedButton(
-                  onPressed: onReject,
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: sub,
-                    side: BorderSide(color: sub.withValues(alpha: 0.3)),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 4,
-                    ),
-                    minimumSize: const Size(0, 30),
-                    textStyle: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  child: const Text('驳回'),
-                ),
-                const SizedBox(width: 8),
-                FilledButton(
-                  onPressed: onApprove,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: DunesColors.brandPurple,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 4,
-                    ),
-                    minimumSize: const Size(0, 30),
-                    textStyle: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  child: const Text('同意提报'),
-                ),
-              ],
+              const _StatusPill(label: '待处理', color: Color(0xFFB07A2B)),
             ],
           ),
         ],
@@ -2433,6 +2417,9 @@ class _MemberDetailCard extends StatelessWidget {
     required this.monthLabel,
     required this.avatarService,
     required this.onClose,
+    required this.memberPosition,
+    this.onPrevious,
+    this.onNext,
   });
 
   final Tag4TeamMember member;
@@ -2440,6 +2427,9 @@ class _MemberDetailCard extends StatelessWidget {
   final String monthLabel;
   final ConversationService avatarService;
   final VoidCallback onClose;
+  final String memberPosition;
+  final VoidCallback? onPrevious;
+  final VoidCallback? onNext;
 
   @override
   Widget build(BuildContext context) {
@@ -2503,28 +2493,47 @@ class _MemberDetailCard extends StatelessWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 12),
-            Center(
-              child: Tag4RadarChart(
-                size: 164,
-                dimensions: member.dimensions.isNotEmpty
-                    ? member.dimensions
-                    : [
-                        for (final dimension in [
-                          '任务交付力',
-                          '协同响应力',
-                          '知识沉淀力',
-                          'AI 提效力',
-                        ])
-                          Tag4DimensionScore(
-                            name: dimension,
-                            score: 0,
-                            hasData: false,
-                            hint: '暂无数据',
-                            color: DunesColors.brandPurple,
-                          ),
-                      ],
+            if (memberPosition.isNotEmpty)
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  IconButton(
+                    onPressed: onPrevious,
+                    tooltip: '上一位成员',
+                    icon: const Icon(Icons.chevron_left_rounded),
+                  ),
+                  Text(
+                    memberPosition,
+                    style: const TextStyle(fontFeatures: _kTnum),
+                  ),
+                  IconButton(
+                    onPressed: onNext,
+                    tooltip: '下一位成员',
+                    icon: const Icon(Icons.chevron_right_rounded),
+                  ),
+                ],
               ),
+            const SizedBox(height: 12),
+            _MemberDimensionsSection(
+              dimensions: member.dimensions.isNotEmpty
+                  ? member.dimensions
+                  : [
+                      for (final dimension in [
+                        '任务交付力',
+                        '协同响应力',
+                        '知识沉淀力',
+                        'AI 提效力',
+                      ])
+                        Tag4DimensionScore(
+                          name: dimension,
+                          score: 0,
+                          hasData: false,
+                          hint: '暂无数据',
+                          color: DunesColors.brandPurple,
+                        ),
+                    ],
+              scoringProfile: member.scoringProfile,
+              subColor: sub,
             ),
             const SizedBox(height: 14),
             Row(
@@ -2540,12 +2549,17 @@ class _MemberDetailCard extends StatelessWidget {
                 Expanded(
                   child: _MiniBox(
                     label: '本月实发',
-                    value: formatTag4Currency(member.netSalary, masked: masked),
+                    value: member.hasPayroll
+                        ? formatTag4Currency(member.netSalary, masked: masked)
+                        : '—',
                   ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: _MiniBox(label: '按期率', value: '${member.onTimeRate}%'),
+                  child: _MiniBox(
+                    label: '按期率',
+                    value: member.hasOnTimeData ? '${member.onTimeRate}%' : '—',
+                  ),
                 ),
               ],
             ),
@@ -2575,6 +2589,414 @@ class _MemberDetailCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+bool _matchesMember(Tag4TeamMember member, String query) =>
+    query.isEmpty ||
+    '${member.name} ${member.role} ${member.department} ${member.grade} ${member.tags.join(' ')}'
+        .toLowerCase()
+        .contains(query);
+
+class _Tag4DepartmentScope {
+  _Tag4DepartmentScope(Tag4MonthSnapshot data, this.members) {
+    final parentsById = {
+      for (final department in data.organization) department.id: department,
+    };
+    for (final member in members) {
+      names.putIfAbsent(member.departmentId, () => member.department);
+      final seen = <int>{};
+      int? id = member.departmentId;
+      while (id != null && seen.add(id)) {
+        final department = parentsById[id];
+        if (department == null) break;
+        names[id] = department.name;
+        parents[id] = department.parentId;
+        id = department.parentId;
+      }
+    }
+  }
+
+  final List<Tag4TeamMember> members;
+  final names = <int, String>{};
+  final parents = <int, int?>{};
+
+  int? resolve(int? id) => names.containsKey(id) ? id : null;
+
+  List<int> path(int? id) {
+    final path = <int>[];
+    final seen = <int>{};
+    while (id != null && names.containsKey(id) && seen.add(id)) {
+      path.add(id);
+      id = parents[id];
+    }
+    return path.reversed.toList(growable: false);
+  }
+
+  List<int> children(int? id) {
+    final children = names.keys
+        .where((child) => child != id && resolve(parents[child]) == id)
+        .toList();
+    return children..sort((a, b) => names[a]!.compareTo(names[b]!));
+  }
+
+  Set<int> descendants(int? id) {
+    if (id == null) return names.keys.toSet();
+    final included = <int>{id};
+    final pending = <int>[id];
+    while (pending.isNotEmpty) {
+      final next = pending.removeLast();
+      for (final child in children(next)) {
+        if (included.add(child)) pending.add(child);
+      }
+    }
+    return included;
+  }
+
+  List<Tag4TeamMember> membersAt(int? id) {
+    if (id == null) return members;
+    final departments = descendants(id);
+    return members
+        .where((member) => departments.contains(member.departmentId))
+        .toList(growable: false);
+  }
+
+  List<Tag4DepartmentSummary> get searchCategories =>
+      names.keys.map(summary).toList(growable: false);
+
+  Tag4DepartmentSummary summary(int id) {
+    final scoped = membersAt(id);
+    const colors = [
+      Color(0xFF7B5CD8),
+      Color(0xFF3B6E96),
+      Color(0xFF2F8F7E),
+      Color(0xFFB07A2B),
+      Color(0xFF5A458F),
+    ];
+    return Tag4DepartmentSummary(
+      id: id,
+      name: names[id] ?? '未分配部门',
+      headcount: scoped.length,
+      totalPayroll: scoped.fold(
+        0.0,
+        (total, member) => total + member.netSalary,
+      ),
+      avgCoefficient: scoped.isEmpty
+          ? 0
+          : scoped.fold<double>(
+                  0,
+                  (total, member) => total + member.coefficient,
+                ) /
+                scoped.length,
+      rewardTotal: scoped.fold(
+        0.0,
+        (total, member) => total + member.rewardTotal,
+      ),
+      penaltyTotal: scoped.fold(
+        0.0,
+        (total, member) => total + member.penaltyTotal,
+      ),
+      topTag: scoped.expand((member) => member.tags).firstOrNull ?? '组织成员',
+      color: colors[id % colors.length],
+    );
+  }
+}
+
+class _OrganizationNavigator extends StatelessWidget {
+  const _OrganizationNavigator({
+    required this.scope,
+    required this.activeId,
+    required this.onSelect,
+  });
+
+  final _Tag4DepartmentScope scope;
+  final int? activeId;
+  final ValueChanged<int?> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final ancestors = scope.path(activeId);
+    final children = scope.children(activeId);
+    final ink = DunesColors.resolve(
+      context,
+      const Color(0xFF5A458F),
+      role: DunesColorRole.foreground,
+    );
+    return _SectionCard(
+      title: '组织架构',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 3,
+            children: [
+              TextButton(
+                onPressed: activeId == null ? null : () => onSelect(null),
+                child: const Text('全部部门'),
+              ),
+              for (final id in ancestors) ...[
+                Icon(Icons.chevron_right_rounded, size: 18, color: ink),
+                TextButton(
+                  onPressed: id == activeId ? null : () => onSelect(id),
+                  child: Text(scope.names[id]!),
+                ),
+              ],
+            ],
+          ),
+          if (children.isNotEmpty)
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                for (final id in children)
+                  ActionChip(
+                    onPressed: () => onSelect(id),
+                    avatar: const Icon(Icons.apartment_rounded, size: 15),
+                    label: Text(
+                      '${scope.names[id]} · ${scope.membersAt(id).length} 人',
+                    ),
+                    side: BorderSide(
+                      color: DunesColors.brandPurple.withValues(alpha: 0.22),
+                    ),
+                    shape: const StadiumBorder(),
+                  ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MemberDimensionsSection extends StatefulWidget {
+  const _MemberDimensionsSection({
+    required this.dimensions,
+    required this.scoringProfile,
+    required this.subColor,
+  });
+
+  final List<Tag4DimensionScore> dimensions;
+  final String scoringProfile;
+  final Color subColor;
+
+  @override
+  State<_MemberDimensionsSection> createState() =>
+      _MemberDimensionsSectionState();
+}
+
+class _MemberDimensionsSectionState extends State<_MemberDimensionsSection> {
+  int _selectedIndex = 0;
+
+  @override
+  void didUpdateWidget(covariant _MemberDimensionsSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_selectedIndex >= widget.dimensions.length) {
+      _selectedIndex = 0;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dims = widget.dimensions;
+    final safeIdx = dims.isEmpty ? 0 : _selectedIndex.clamp(0, dims.length - 1);
+    final selected = dims.isEmpty ? null : dims[safeIdx];
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Center(
+          child: Tag4RadarChart(
+            size: 164,
+            dimensions: dims,
+            selectedIndex: safeIdx,
+            showSelectedBanner: false,
+            onSelectDimension: (i) => setState(() => _selectedIndex = i),
+          ),
+        ),
+        if (widget.scoringProfile.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Text(
+            '岗位口径 · ${widget.scoringProfile} · 点击上方维度切换明细',
+            style: TextStyle(fontSize: 12, color: widget.subColor),
+          ),
+        ],
+        if (selected != null) ...[
+          const SizedBox(height: 10),
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 200),
+            child: Container(
+              key: ValueKey<String>(
+                'member-dim-$safeIdx-${selected.name}-${selected.score}',
+              ),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: selected.color.withValues(alpha: isDark ? 0.12 : 0.06),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: selected.color.withValues(alpha: 0.22),
+                ),
+              ),
+              child: _DimensionEvidenceTile(dimension: selected),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _DimensionEvidenceTile extends StatelessWidget {
+  const _DimensionEvidenceTile({
+    required this.dimension,
+    this.showTitle = true,
+    this.extraAction,
+  });
+
+  final Tag4DimensionScore dimension;
+  final bool showTitle;
+  final Widget? extraAction;
+
+  String _format(num? value) {
+    if (value == null) return '—';
+    return value == value.round()
+        ? value.toInt().toString()
+        : value.toStringAsFixed(1);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sub = Theme.of(context).colorScheme.onSurfaceVariant;
+    final summary = dimension.hasData
+        ? '${dimension.score} 分${dimension.status == 'partial' ? ' · 部分数据' : ''}'
+        : dimension.statusLabel;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (showTitle)
+          Text(
+            '${dimension.name} · $summary',
+            style: TextStyle(
+              color: dimension.color,
+              fontWeight: FontWeight.w700,
+              fontFeatures: _kTnum,
+            ),
+          ),
+        if (dimension.hint.isNotEmpty)
+          Text(dimension.hint, style: TextStyle(fontSize: 11.5, color: sub)),
+        if (dimension.evidence.isNotEmpty ||
+            dimension.kind != null ||
+            extraAction != null)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: _buildEvidence(sub)),
+              ?extraAction,
+              if (dimension.kind != null)
+                Tag4DimensionHelpButton(dimension: dimension),
+            ],
+          ),
+        if (showTitle) const SizedBox(height: 6),
+      ],
+    );
+  }
+
+  Widget _buildEvidence(Color color) {
+    if (dimension.evidence.isEmpty) return const SizedBox.shrink();
+    return _Tag4EvidenceCollapsible(
+      key: ValueKey<String>(
+        'evidence-${dimension.name}-${dimension.evidence.length}',
+      ),
+      title: '查看计算依据 · ${dimension.evidence.length} 项',
+      color: color,
+      lines: [
+        for (final evidence in dimension.evidence)
+          '${evidence.source} · ${evidence.label}  ${_format(evidence.numerator)}'
+              '${(evidence.denominator ?? 0) > 0 ? ' / ${_format(evidence.denominator)}' : ''}'
+              '${(evidence.weight ?? 0) > 0 ? ' · 权重 ${evidence.weight}%' : ''}',
+      ],
+    );
+  }
+}
+
+class _Tag4EvidenceCollapsible extends StatefulWidget {
+  const _Tag4EvidenceCollapsible({
+    super.key,
+    required this.title,
+    required this.color,
+    required this.lines,
+  });
+
+  final String title;
+  final Color color;
+  final List<String> lines;
+
+  @override
+  State<_Tag4EvidenceCollapsible> createState() =>
+      _Tag4EvidenceCollapsibleState();
+}
+
+class _Tag4EvidenceCollapsibleState extends State<_Tag4EvidenceCollapsible> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => setState(() => _expanded = !_expanded),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    widget.title,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                AnimatedRotation(
+                  turns: _expanded ? 0.5 : 0,
+                  duration: const Duration(milliseconds: 180),
+                  child: Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    size: 18,
+                    color: widget.color,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (_expanded)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final line in widget.lines)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      line,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: widget.color,
+                        fontFeatures: _kTnum,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+      ],
     );
   }
 }
@@ -2644,9 +3066,7 @@ class _ExecutiveHeroCard extends StatelessWidget {
     final headcount = dept?.headcount ?? data.companyHeadcount;
     final totalPayroll = dept?.totalPayroll ?? data.companyTotalPayroll;
     final avgPayroll = headcount > 0 ? totalPayroll / headcount : 0.0;
-    final title = dept == null
-        ? '全公司薪酬与奖惩全景'
-        : '${dept.name} · 薪酬与奖惩全景';
+    final title = dept == null ? '全公司薪酬与奖惩全景' : '${dept.name} · 薪酬与奖惩全景';
     final subtitle = dept == null
         ? '公司视角 · 人效、薪酬盘子与组织奖惩分布'
         : '部门视角 · 已同步切换为 ${dept.name} 口径数据';
@@ -2747,7 +3167,7 @@ class _ExecutiveHeroCard extends StatelessWidget {
                 valueColor: const Color(0xFFF6D596),
               ),
               _HeroStat(
-                label: dept == null ? '人效产出比' : '部门平均系数',
+                label: dept == null ? '公司平均绩效系数' : '部门平均绩效系数',
                 value: dept == null
                     ? data.companyEfficiencyRatio
                     : dept.avgCoefficient.toStringAsFixed(2),
@@ -2775,15 +3195,15 @@ class _ExecutiveHeroCard extends StatelessWidget {
 class _DepartmentEfficiencyMatrixCard extends StatelessWidget {
   const _DepartmentEfficiencyMatrixCard({
     required this.departments,
-    required this.selectedName,
+    required this.selectedId,
     required this.masked,
     required this.onSelect,
   });
 
   final List<Tag4DepartmentSummary> departments;
-  final String? selectedName;
+  final int? selectedId;
   final bool masked;
-  final ValueChanged<String> onSelect;
+  final ValueChanged<int> onSelect;
 
   @override
   Widget build(BuildContext context) {
@@ -2798,11 +3218,12 @@ class _DepartmentEfficiencyMatrixCard extends StatelessWidget {
             Builder(
               builder: (context) {
                 final d = departments[i];
-                final isSelected = selectedName == d.name;
-                final perCapita =
-                    d.headcount > 0 ? d.totalPayroll / d.headcount : 0.0;
+                final isSelected = selectedId == d.id;
+                final perCapita = d.headcount > 0
+                    ? d.totalPayroll / d.headcount
+                    : 0.0;
                 return InkWell(
-                  onTap: () => onSelect(d.name),
+                  onTap: () => onSelect(d.id),
                   borderRadius: BorderRadius.circular(12),
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 160),
@@ -2920,16 +3341,16 @@ class _DepartmentPayrollCard extends StatefulWidget {
   const _DepartmentPayrollCard({
     required this.departments,
     required this.maxPayroll,
-    required this.selectedName,
+    required this.selectedId,
     required this.masked,
     required this.onSelect,
   });
 
   final List<Tag4DepartmentSummary> departments;
   final double maxPayroll;
-  final String? selectedName;
+  final int? selectedId;
   final bool masked;
-  final ValueChanged<String> onSelect;
+  final ValueChanged<int> onSelect;
 
   @override
   State<_DepartmentPayrollCard> createState() => _DepartmentPayrollCardState();
@@ -2942,7 +3363,7 @@ class _DepartmentPayrollCardState extends State<_DepartmentPayrollCard> {
   Widget build(BuildContext context) {
     final departments = widget.departments;
     final maxPayroll = widget.maxPayroll;
-    final selectedName = widget.selectedName;
+    final selectedId = widget.selectedId;
     final masked = widget.masked;
     final onSelect = widget.onSelect;
     final visible = _expanded || departments.length <= 5
@@ -2977,17 +3398,17 @@ class _DepartmentPayrollCardState extends State<_DepartmentPayrollCard> {
             if (i > 0) const SizedBox(height: 10),
             InkWell(
               borderRadius: BorderRadius.circular(12),
-              onTap: () => onSelect(visible[i].name),
+              onTap: () => onSelect(visible[i].id),
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 160),
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: selectedName == visible[i].name
+                  color: selectedId == visible[i].id
                       ? visible[i].color.withValues(alpha: 0.12)
                       : Colors.transparent,
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(
-                    color: selectedName == visible[i].name
+                    color: selectedId == visible[i].id
                         ? visible[i].color.withValues(alpha: 0.45)
                         : Colors.transparent,
                   ),
@@ -3033,10 +3454,12 @@ class _DepartmentPayrollCardState extends State<_DepartmentPayrollCard> {
                     ClipRRect(
                       borderRadius: BorderRadius.circular(99),
                       child: LinearProgressIndicator(
-                        value: (visible[i].totalPayroll / maxPayroll).clamp(
-                          0.05,
-                          1.0,
-                        ),
+                        value: masked
+                            ? 0
+                            : (visible[i].totalPayroll / maxPayroll).clamp(
+                                0.0,
+                                1.0,
+                              ),
                         minHeight: 7,
                         backgroundColor: visible[i].color.withValues(
                           alpha: 0.12,
@@ -3264,93 +3687,105 @@ class _SectionCard extends StatelessWidget {
   final Widget? trailing;
   final Widget child;
 
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+  static BoxDecoration decoration(bool isDark) {
     final bg = isDark ? const Color(0xFF1E1B2B) : Colors.white;
     final border = isDark
         ? Colors.white.withValues(alpha: 0.08)
         : const Color(0xFFE9E3F5);
+    return BoxDecoration(
+      color: bg,
+      borderRadius: BorderRadius.circular(20),
+      border: Border.all(color: border, width: 0.85),
+      boxShadow: isDark
+          ? null
+          : const <BoxShadow>[
+              BoxShadow(
+                color: Color(0x0A1D1B29),
+                blurRadius: 16,
+                offset: Offset(0, 6),
+              ),
+            ],
+    );
+  }
+
+  static Widget header(
+    BuildContext context,
+    String title,
+    String? subtitle,
+    Widget? trailing,
+  ) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final ink = isDark ? Colors.white : const Color(0xFF1D1B29);
     final sub = isDark
         ? Colors.white.withValues(alpha: 0.6)
         : const Color(0xFF6B6680);
-
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: border, width: 0.85),
-        boxShadow: isDark
-            ? null
-            : const <BoxShadow>[
-                BoxShadow(
-                  color: Color(0x0A1D1B29),
-                  blurRadius: 16,
-                  offset: Offset(0, 6),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final stackTrailing =
+            trailing is _FilterChipRow && constraints.maxWidth < 540;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 3.5,
+                  height: 16,
+                  margin: const EdgeInsets.only(top: 2, right: 8),
+                  decoration: BoxDecoration(
+                    color: DunesColors.brandPurple,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
                 ),
-              ],
-      ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final stackTrailing =
-              trailing is _FilterChipRow && constraints.maxWidth < 540;
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    width: 3.5,
-                    height: 16,
-                    margin: const EdgeInsets.only(top: 2, right: 8),
-                    decoration: BoxDecoration(
-                      color: DunesColors.brandPurple,
-                      borderRadius: BorderRadius.circular(99),
-                    ),
-                  ),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          title,
-                          style: TextStyle(
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w700,
-                            color: ink,
-                          ),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w700,
+                          color: ink,
                         ),
-                        if (subtitle != null) ...[
-                          const SizedBox(height: 2),
-                          Text(
-                            subtitle!,
-                            style: TextStyle(fontSize: 11.5, color: sub),
-                          ),
-                        ],
+                      ),
+                      if (subtitle != null) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          subtitle,
+                          style: TextStyle(fontSize: 11.5, color: sub),
+                        ),
                       ],
-                    ),
+                    ],
                   ),
-                  if (trailing != null && !stackTrailing) ...[
-                    const SizedBox(width: 8),
-                    Flexible(child: trailing!),
-                  ],
+                ),
+                if (trailing != null && !stackTrailing) ...[
+                  const SizedBox(width: 8),
+                  Flexible(child: trailing),
                 ],
-              ),
-              if (trailing != null && stackTrailing) ...[
-                const SizedBox(height: 10),
-                SizedBox(width: double.infinity, child: trailing!),
               ],
-              const SizedBox(height: 14),
-              child,
+            ),
+            if (trailing != null && stackTrailing) ...[
+              const SizedBox(height: 10),
+              SizedBox(width: double.infinity, child: trailing),
             ],
-          );
-        },
-      ),
+            const SizedBox(height: 14),
+          ],
+        );
+      },
     );
   }
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(16),
+    decoration: decoration(Theme.of(context).brightness == Brightness.dark),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [header(context, title, subtitle, trailing), child],
+    ),
+  );
 }
 
 class _KpiTileData {
@@ -3602,7 +4037,7 @@ class _Tag4SpotlightSearchBar extends StatelessWidget {
     required this.placeholder,
     required this.departments,
     required this.allMembers,
-    required this.selectedDeptName,
+    required this.selectedDeptId,
     required this.masked,
     required this.avatarService,
     required this.showDepartmentChips,
@@ -3616,12 +4051,12 @@ class _Tag4SpotlightSearchBar extends StatelessWidget {
   final String placeholder;
   final List<Tag4DepartmentSummary> departments;
   final List<Tag4TeamMember> allMembers;
-  final String? selectedDeptName;
+  final int? selectedDeptId;
   final bool masked;
   final ConversationService avatarService;
   final bool showDepartmentChips;
   final ValueChanged<String> onQueryChanged;
-  final ValueChanged<String?> onSelectDept;
+  final ValueChanged<int?> onSelectDept;
   final ValueChanged<Tag4TeamMember> onSelectMember;
 
   @override
@@ -3755,16 +4190,16 @@ class _Tag4SpotlightSearchBar extends StatelessWidget {
                   children: <Widget>[
                     _DeptFilterPill(
                       label: '全部部门',
-                      selected: selectedDeptName == null,
+                      selected: selectedDeptId == null,
                       onTap: () => onSelectDept(null),
                     ),
                     for (final dept in departments) ...[
                       const SizedBox(width: 7),
                       _DeptFilterPill(
                         label: '${dept.name} (${dept.headcount})',
-                        selected: selectedDeptName == dept.name,
+                        selected: selectedDeptId == dept.id,
                         onTap: () => onSelectDept(
-                          selectedDeptName == dept.name ? null : dept.name,
+                          selectedDeptId == dept.id ? null : dept.id,
                         ),
                       ),
                     ],
@@ -3825,7 +4260,7 @@ class _Tag4SpotlightSearchBar extends StatelessWidget {
                                         fontWeight: FontWeight.w600,
                                       ),
                                     ),
-                                    onPressed: () => onSelectDept(d.name),
+                                    onPressed: () => onSelectDept(d.id),
                                   ),
                               ],
                             ),
@@ -3942,10 +4377,12 @@ class _Tag4SpotlightSearchBar extends StatelessWidget {
                                       ),
                                       const SizedBox(width: 8),
                                       Text(
-                                        formatTag4Currency(
-                                          matchedMembers[i].netSalary,
-                                          masked: masked,
-                                        ),
+                                        matchedMembers[i].hasPayroll
+                                            ? formatTag4Currency(
+                                                matchedMembers[i].netSalary,
+                                                masked: masked,
+                                              )
+                                            : '—',
                                         style: TextStyle(
                                           fontSize: 12.5,
                                           fontWeight: FontWeight.w700,
@@ -4089,14 +4526,68 @@ class _DepartmentFocusBanner extends StatelessWidget {
 
 /// 分页紧凑成员名录：宽屏自动 2 列卡片网格（每页 8 人、仅 4 行高），窄屏每页 6 人，
 /// 彻底避免数十人列表无限拉长页面，同时全部展示真实通讯录头像。
+class _Tag4SliverCard extends StatelessWidget {
+  const _Tag4SliverCard({
+    required this.title,
+    required this.subtitle,
+    required this.trailing,
+    required this.sliver,
+  });
+
+  final String title;
+  final String subtitle;
+  final Widget trailing;
+  final Widget sliver;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return DecoratedSliver(
+      decoration: _SectionCard.decoration(dark),
+      sliver: SliverMainAxisGroup(
+        slivers: [
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+              child: _SectionCard.header(context, title, subtitle, trailing),
+            ),
+          ),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            sliver: sliver,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Tag4EmptyRows extends StatelessWidget {
+  const _Tag4EmptyRows({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 14),
+    child: Center(
+      child: Text(text, style: Theme.of(context).textTheme.bodySmall),
+    ),
+  );
+}
+
 class _PaginatedMemberDirectory extends StatefulWidget {
   const _PaginatedMemberDirectory({
+    super.key,
     required this.members,
     required this.masked,
     required this.isWide,
     required this.avatarService,
     required this.emptyText,
     required this.onTapMember,
+    this.departments = const [],
+    this.departmentMembers,
+    this.onFocusDepartment,
   });
 
   final List<Tag4TeamMember> members;
@@ -4105,6 +4596,9 @@ class _PaginatedMemberDirectory extends StatefulWidget {
   final ConversationService avatarService;
   final String emptyText;
   final ValueChanged<Tag4TeamMember> onTapMember;
+  final List<Tag4DepartmentSummary> departments;
+  final List<Tag4TeamMember> Function(int id)? departmentMembers;
+  final ValueChanged<int>? onFocusDepartment;
 
   @override
   State<_PaginatedMemberDirectory> createState() =>
@@ -4112,224 +4606,139 @@ class _PaginatedMemberDirectory extends StatefulWidget {
 }
 
 class _PaginatedMemberDirectoryState extends State<_PaginatedMemberDirectory> {
-  int _page = 0;
+  static const _batch = 12;
+  int _limit = _batch;
 
-  int get _pageSize => widget.isWide ? 8 : 6;
-
-  @override
-  void didUpdateWidget(covariant _PaginatedMemberDirectory oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    final totalPages = _totalPages;
-    if (_page >= totalPages) {
-      _page = totalPages > 0 ? totalPages - 1 : 0;
-    }
-  }
-
-  int get _totalPages => widget.members.isEmpty
-      ? 1
-      : ((widget.members.length - 1) ~/ _pageSize) + 1;
+  void _loadMore() => setState(() => _limit += _batch);
 
   @override
   Widget build(BuildContext context) {
-    if (widget.members.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 20),
-        child: Center(
-          child: Text(
-            widget.emptyText,
-            style: const TextStyle(fontSize: 12.5, color: Color(0xFF6B6680)),
-          ),
-        ),
-      );
+    final total = widget.members.length;
+    if (total == 0) {
+      return SliverToBoxAdapter(child: _Tag4EmptyRows(text: widget.emptyText));
     }
-
-    final totalPages = _totalPages;
-    final safePage = _page.clamp(0, totalPages - 1);
-    final start = safePage * _pageSize;
-    final end = (start + _pageSize).clamp(0, widget.members.length);
-    final slice = widget.members.sublist(start, end);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final sub = isDark
-        ? Colors.white.withValues(alpha: 0.62)
-        : const Color(0xFF6B6680);
-
-    Widget grid;
-    if (widget.isWide && slice.length > 1) {
-      final rows = <Widget>[];
-      for (var i = 0; i < slice.length; i += 2) {
-        if (i > 0) rows.add(const SizedBox(height: 10));
-        final left = slice[i];
-        final right = i + 1 < slice.length ? slice[i + 1] : null;
+    final shown = _limit.clamp(0, total);
+    final columns = widget.isWide ? 2 : 1;
+    final rows = <WidgetBuilder>[];
+    var remaining = shown;
+    final included = <int>{};
+    void addRows(
+      Iterable<Tag4TeamMember> members, [
+      Tag4DepartmentSummary? dept,
+    ]) {
+      final batch = members
+          .where((m) => included.add(m.userId))
+          .take(remaining)
+          .toList();
+      if (batch.isEmpty) return;
+      remaining -= batch.length;
+      if (dept != null) {
         rows.add(
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Expanded(
-                child: _TeamMemberRow(
-                  member: left,
-                  masked: widget.masked,
-                  avatarService: widget.avatarService,
-                  onTap: () => widget.onTapMember(left),
-                ),
+          (context) => Wrap(
+            spacing: 10,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              const Icon(
+                Icons.apartment_rounded,
+                size: 16,
+                color: DunesColors.brandPurple,
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: right == null
-                    ? const SizedBox.shrink()
-                    : _TeamMemberRow(
-                        member: right,
-                        masked: widget.masked,
-                        avatarService: widget.avatarService,
-                        onTap: () => widget.onTapMember(right),
-                      ),
+              Text(dept.name, style: Theme.of(context).textTheme.titleSmall),
+              _CountBadge(count: dept.headcount),
+              Text(
+                '均系数 ${dept.avgCoefficient.toStringAsFixed(2)} · 奖惩 '
+                '${formatTag4Currency(dept.netRewardPenalty, masked: widget.masked, showSign: true)}',
+                style: const TextStyle(fontFeatures: _kTnum),
+              ),
+              TextButton.icon(
+                onPressed: () => widget.onFocusDepartment?.call(dept.id),
+                icon: const Icon(Icons.filter_center_focus_rounded, size: 15),
+                label: const Text('聚焦该部门'),
               ),
             ],
           ),
         );
       }
-      grid = Column(children: rows);
-    } else {
-      grid = Column(
-        children: <Widget>[
-          for (var i = 0; i < slice.length; i++) ...[
-            if (i > 0) const SizedBox(height: 10),
-            _TeamMemberRow(
-              member: slice[i],
-              masked: widget.masked,
-              avatarService: widget.avatarService,
-              onTap: () => widget.onTapMember(slice[i]),
-            ),
-          ],
-        ],
-      );
+      for (var i = 0; i < batch.length; i += columns) {
+        final left = batch[i];
+        final right = columns == 2 && i + 1 < batch.length
+            ? batch[i + 1]
+            : null;
+        rows.add(
+          (context) => columns == 1
+              ? _member(left)
+              : Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: _member(left)),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: right == null
+                          ? const SizedBox.shrink()
+                          : _member(right),
+                    ),
+                  ],
+                ),
+        );
+      }
     }
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        AnimatedSwitcher(
-          duration: const Duration(milliseconds: 180),
-          child: KeyedSubtree(
-            key: ValueKey<String>('page-$safePage-${slice.length}'),
-            child: grid,
+    for (final dept in widget.departments) {
+      if (remaining == 0) break;
+      addRows(widget.departmentMembers!(dept.id), dept);
+    }
+    if (remaining > 0) addRows(widget.members);
+
+    return SliverMainAxisGroup(
+      slivers: [
+        SliverList.builder(
+          itemCount: rows.length,
+          itemBuilder: (context, index) => Padding(
+            padding: EdgeInsets.only(top: index == 0 ? 0 : 10),
+            child: rows[index](context),
           ),
         ),
-        if (totalPages > 1) ...[
-          const SizedBox(height: 14),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: isDark
-                  ? Colors.white.withValues(alpha: 0.04)
-                  : const Color(0xFFF6F3FC),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Row(
-              children: <Widget>[
-                Expanded(
+        if (shown < total)
+          SliverLayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.remainingPaintExtent > 0 &&
+                  constraints.scrollOffset < 48) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted && _limit == shown) _loadMore();
+                });
+              }
+              return SliverToBoxAdapter(
+                child: TextButton(
+                  onPressed: _loadMore,
                   child: Text(
-                    widget.isWide
-                        ? '第 ${start + 1}–$end 人 · 共 ${widget.members.length} 人'
-                        : '${start + 1}–$end / 共 ${widget.members.length} 人',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: sub,
-                      fontFeatures: _kTnum,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                    '已展示 $shown / $total 人 · 点击或下滑继续加载',
+                    style: const TextStyle(fontFeatures: _kTnum),
                   ),
                 ),
-                const SizedBox(width: 8),
-                _PageNavButton(
-                  icon: Icons.chevron_left_rounded,
-                  label: widget.isWide ? '上一页' : '',
-                  enabled: safePage > 0,
-                  onTap: () {
-                    HapticFeedback.selectionClick();
-                    setState(() => _page = safePage - 1);
-                  },
+              );
+            },
+          )
+        else if (total > _batch)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Center(
+                child: Text(
+                  '已展示 $shown / $total 人',
+                  style: const TextStyle(fontFeatures: _kTnum),
                 ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Text(
-                    '${safePage + 1} / $totalPages',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w800,
-                      color: DunesColors.brandPurple,
-                      fontFeatures: _kTnum,
-                    ),
-                  ),
-                ),
-                _PageNavButton(
-                  icon: Icons.chevron_right_rounded,
-                  label: widget.isWide ? '下一页' : '',
-                  iconAfter: true,
-                  enabled: safePage < totalPages - 1,
-                  onTap: () {
-                    HapticFeedback.selectionClick();
-                    setState(() => _page = safePage + 1);
-                  },
-                ),
-              ],
+              ),
             ),
           ),
-        ],
       ],
     );
   }
-}
 
-class _PageNavButton extends StatelessWidget {
-  const _PageNavButton({
-    required this.icon,
-    required this.label,
-    required this.enabled,
-    required this.onTap,
-    this.iconAfter = false,
-  });
-
-  final IconData icon;
-  final String label;
-  final bool enabled;
-  final VoidCallback onTap;
-  final bool iconAfter;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = enabled
-        ? DunesColors.brandPurple
-        : const Color(0xFF6B6680).withValues(alpha: 0.38);
-    return InkWell(
-      borderRadius: BorderRadius.circular(8),
-      onTap: enabled ? onTap : null,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(
-          color: enabled
-              ? DunesColors.brandPurple.withValues(alpha: 0.10)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            if (!iconAfter) Icon(icon, size: 16, color: color),
-            if (label.isNotEmpty)
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
-                  color: color,
-                ),
-              ),
-            if (iconAfter) Icon(icon, size: 16, color: color),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget _member(Tag4TeamMember member) => _TeamMemberRow(
+    member: member,
+    masked: widget.masked,
+    avatarService: widget.avatarService,
+    onTap: () => widget.onTapMember(member),
+  );
 }

@@ -123,12 +123,18 @@ class PayslipService {
     return Map<String, dynamic>.from(data as Map);
   }
 
-  Future<Map<String, dynamic>> scopedPayroll(String month) async {
+  Future<Map<String, dynamic>> scopedPayroll(
+    String month, {
+    String? scopeView,
+  }) async {
+    final query = Uri(
+      queryParameters: {
+        'yearmo': month.replaceAll('-', ''),
+        if (scopeView != null) 'scopeView': scopeView,
+      },
+    ).query;
     final data = _unwrap(
-      await dunesHttpGet(
-        session,
-        '/tag4/scoped-payroll?yearmo=${month.replaceAll('-', '')}',
-      ),
+      await dunesHttpGet(session, '/tag4/scoped-payroll?$query'),
     );
     return Map<String, dynamic>.from(data as Map);
   }

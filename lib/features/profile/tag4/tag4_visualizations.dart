@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -95,10 +96,20 @@ class Tag4StaggerReveal extends StatelessWidget {
 
 /// 动态四维能力雷达图（切换月份时多边形平滑形变，点击顶点可高亮查看维度详情）。
 class Tag4RadarChart extends StatefulWidget {
-  const Tag4RadarChart({super.key, required this.dimensions, this.size = 212});
+  const Tag4RadarChart({
+    super.key,
+    required this.dimensions,
+    this.size = 212,
+    this.selectedIndex,
+    this.onSelectDimension,
+    this.showSelectedBanner = true,
+  });
 
   final List<Tag4DimensionScore> dimensions;
   final double size;
+  final int? selectedIndex;
+  final ValueChanged<int>? onSelectDimension;
+  final bool showSelectedBanner;
 
   @override
   State<Tag4RadarChart> createState() => _Tag4RadarChartState();
@@ -106,6 +117,9 @@ class Tag4RadarChart extends StatefulWidget {
 
 class _Tag4RadarChartState extends State<Tag4RadarChart>
     with SingleTickerProviderStateMixin {
+  static const double _sideLabelWidth = 88;
+  static const double _sideLabelGap = 12;
+
   late final AnimationController _controller;
   late List<double> _fromScores;
   late List<double> _toScores;
@@ -114,12 +128,18 @@ class _Tag4RadarChartState extends State<Tag4RadarChart>
   @override
   void initState() {
     super.initState();
+    _selectedIndex = _clampIndex(widget.selectedIndex ?? 0);
     _toScores = _extractScores(widget.dimensions);
     _fromScores = List<double>.filled(_toScores.length, 0);
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 620),
     )..forward();
+  }
+
+  int _clampIndex(int raw) {
+    if (widget.dimensions.isEmpty) return 0;
+    return raw.clamp(0, widget.dimensions.length - 1);
   }
 
   @override
@@ -133,7 +153,9 @@ class _Tag4RadarChartState extends State<Tag4RadarChart>
         ..reset()
         ..forward();
     }
-    if (_selectedIndex >= widget.dimensions.length) {
+    if (widget.selectedIndex != null) {
+      _selectedIndex = _clampIndex(widget.selectedIndex!);
+    } else if (_selectedIndex >= widget.dimensions.length) {
       _selectedIndex = 0;
     }
   }
@@ -182,7 +204,11 @@ class _Tag4RadarChartState extends State<Tag4RadarChart>
         FittedBox(
           fit: BoxFit.scaleDown,
           child: SizedBox(
-            width: widget.size + 84,
+            width:
+                2 *
+                (widget.size * _RadarPainter.radiusFactor +
+                    _sideLabelGap +
+                    _sideLabelWidth),
             height: widget.size + 46,
             child: AnimatedBuilder(
               animation: _controller,
@@ -259,44 +285,46 @@ class _Tag4RadarChartState extends State<Tag4RadarChart>
             ),
           ),
         ),
-        const SizedBox(height: 6),
-        AnimatedContainer(
-          duration: const Duration(milliseconds: 220),
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-          decoration: BoxDecoration(
-            color: selected.color.withValues(alpha: 0.08),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: selected.color.withValues(alpha: 0.22)),
-          ),
-          child: Row(
-            children: <Widget>[
-              Container(
-                width: 8,
-                height: 8,
-                decoration: BoxDecoration(
-                  color: selected.color,
-                  shape: BoxShape.circle,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  selected.hasData
-                      ? '${selected.name} ${selected.score} 分 · ${selected.hint}'
-                      : '${selected.name} · 暂无数据',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: _kTag4Ink,
+        if (widget.showSelectedBanner) ...<Widget>[
+          const SizedBox(height: 6),
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 220),
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              color: selected.color.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: selected.color.withValues(alpha: 0.22)),
+            ),
+            child: Row(
+              children: <Widget>[
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: selected.color,
+                    shape: BoxShape.circle,
                   ),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
                 ),
-              ),
-            ],
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    selected.hasData
+                        ? '${selected.name} ${selected.score} 分${selected.status == 'partial' ? ' · 部分数据' : ''}'
+                        : '${selected.name} · ${selected.statusLabel}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: _kTag4Ink,
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
+        ],
       ],
     );
   }
@@ -312,54 +340,68 @@ class _Tag4RadarChartState extends State<Tag4RadarChart>
     return List<Widget>.generate(math.min(dims.length, 4), (i) {
       final d = dims[i];
       final isSelected = i == _selectedIndex;
-      return Align(
-        alignment: alignments[i],
-        child: GestureDetector(
-          onTap: () {
-            HapticFeedback.selectionClick();
-            setState(() => _selectedIndex = i);
-          },
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: BoxDecoration(
+      final label = GestureDetector(
+        onTap: () {
+          HapticFeedback.selectionClick();
+          setState(() => _selectedIndex = i);
+          widget.onSelectDimension?.call(i);
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: isSelected
+                ? d.color.withValues(alpha: 0.14)
+                : Colors.white.withValues(alpha: 0.9),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
               color: isSelected
-                  ? d.color.withValues(alpha: 0.14)
-                  : Colors.white.withValues(alpha: 0.9),
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(
-                color: isSelected
-                    ? d.color.withValues(alpha: 0.45)
-                    : DunesColors.border,
-              ),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Text(
-                  d.name.replaceAll('力', ''),
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-                    color: isSelected ? d.color : _kTag4Ink,
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  d.hasData ? '${d.score}' : '—',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
-                    color: d.color,
-                    fontFeatures: const <FontFeature>[
-                      FontFeature.tabularFigures(),
-                    ],
-                  ),
-                ),
-              ],
+                  ? d.color.withValues(alpha: 0.45)
+                  : DunesColors.border,
             ),
           ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Text(
+                d.name.replaceAll('力', ''),
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                  color: isSelected ? d.color : _kTag4Ink,
+                ),
+              ),
+              const SizedBox(width: 4),
+              Text(
+                d.hasData ? '${d.score}' : '—',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  color: d.color,
+                  fontFeatures: const <FontFeature>[
+                    FontFeature.tabularFigures(),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
+      );
+      final isSideLabel = i == 1 || i == 3;
+      return Align(
+        alignment: alignments[i],
+        child: isSideLabel
+            ? SizedBox(
+                width: _sideLabelWidth,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: i == 1
+                      ? Alignment.centerLeft
+                      : Alignment.centerRight,
+                  child: label,
+                ),
+              )
+            : label,
       );
     });
   }
@@ -372,6 +414,8 @@ class _RadarPainter extends CustomPainter {
     required this.selectedIndex,
   });
 
+  static const double radiusFactor = 0.37;
+
   final List<double> scores;
   final List<Color> colors;
   final int selectedIndex;
@@ -381,7 +425,7 @@ class _RadarPainter extends CustomPainter {
     final count = scores.length;
     if (count < 3) return;
     final center = Offset(size.width / 2, size.height / 2);
-    final radius = math.min(size.width, size.height) * 0.37;
+    final radius = math.min(size.width, size.height) * radiusFactor;
 
     final gridPaint = Paint()
       ..color = const Color(0xFF7B5CD8).withValues(alpha: 0.13)
@@ -484,6 +528,7 @@ class Tag4GanttChart extends StatefulWidget {
     required this.todayDay,
     required this.masked,
     this.enableCategoryFilter = false,
+    this.limitInitialRows = false,
     this.focusDepartment,
   });
 
@@ -494,6 +539,7 @@ class Tag4GanttChart extends StatefulWidget {
   final int todayDay;
   final bool masked;
   final bool enableCategoryFilter;
+  final bool limitInitialRows;
   final String? focusDepartment;
 
   @override
@@ -506,6 +552,8 @@ class _Tag4GanttChartState extends State<Tag4GanttChart> {
   String? _selectedId;
   String? _hoveredId;
   String _selectedCategory = '全部';
+  int _rowLimit = 12;
+  List<Tag4GanttItem>? _cachedItems;
 
   @override
   void dispose() {
@@ -516,6 +564,15 @@ class _Tag4GanttChartState extends State<Tag4GanttChart> {
   @override
   void didUpdateWidget(covariant Tag4GanttChart oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!listEquals(oldWidget.items, widget.items) ||
+        oldWidget.focusDepartment != widget.focusDepartment ||
+        oldWidget.enableCategoryFilter != widget.enableCategoryFilter ||
+        oldWidget.limitInitialRows != widget.limitInitialRows ||
+        oldWidget.todayDay != widget.todayDay) {
+      _cachedItems = null;
+      _rowLimit = 12;
+      if (!_categories.contains(_selectedCategory)) _selectedCategory = '全部';
+    }
     if (_selectedId != null &&
         !widget.items.any((item) => item.id == _selectedId)) {
       _selectedId = null;
@@ -532,7 +589,7 @@ class _Tag4GanttChartState extends State<Tag4GanttChart> {
     return seen;
   }
 
-  List<Tag4GanttItem> get _visibleItems {
+  List<Tag4GanttItem> _filterItems() {
     return widget.items
         .where((item) {
           if (widget.focusDepartment != null &&
@@ -551,9 +608,50 @@ class _Tag4GanttChartState extends State<Tag4GanttChart> {
         .toList(growable: false);
   }
 
+  List<Tag4GanttItem> _orderedItems() {
+    final items = _filterItems();
+    if (!widget.limitInitialRows || items.length <= _rowLimit) return items;
+    // 首屏最多置顶 2 条风险预警，避免历史月逾期任务霸屏，其余优先展示推进中与已完成任务。
+    final delayed = <Tag4GanttItem>[];
+    final active = <Tag4GanttItem>[];
+    final completed = <Tag4GanttItem>[];
+    for (final item in items) {
+      switch (item.status) {
+        case Tag4GanttStatus.delayed:
+          delayed.add(item);
+        case Tag4GanttStatus.inProgress:
+        case Tag4GanttStatus.upcoming:
+          active.add(item);
+        case Tag4GanttStatus.completed:
+          completed.add(item);
+      }
+    }
+    int byTime(Tag4GanttItem a, Tag4GanttItem b) {
+      final start = a.startDay.compareTo(b.startDay);
+      if (start != 0) return start;
+      return a.endDay.compareTo(b.endDay);
+    }
+
+    delayed.sort(byTime);
+    active.sort(byTime);
+    completed.sort(byTime);
+    final topDelayed = delayed.take(2).toList(growable: false);
+    final restDelayed = delayed.skip(2).toList(growable: false);
+    return <Tag4GanttItem>[
+      ...active,
+      ...topDelayed,
+      ...completed,
+      ...restDelayed,
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
-    final visibleItems = _visibleItems;
+    final visibleItems = _cachedItems ??= _orderedItems();
+    final renderedItems = widget.limitInitialRows
+        ? visibleItems.take(_rowLimit).toList(growable: false)
+        : visibleItems;
+    final remaining = visibleItems.length - renderedItems.length;
     final ticks = <int>[1, 5, 10, 15, 20, 25, widget.totalDays];
     final categories = _categories;
     final completedCount = visibleItems
@@ -762,9 +860,9 @@ class _Tag4GanttChartState extends State<Tag4GanttChart> {
                         else
                           Column(
                             children: List<Widget>.generate(
-                              visibleItems.length,
+                              renderedItems.length,
                               (index) => _buildGanttRow(
-                                item: visibleItems[index],
+                                item: renderedItems[index],
                                 index: index,
                                 labelWidth: labelWidth,
                                 trackWidth: trackWidth,
@@ -822,6 +920,19 @@ class _Tag4GanttChartState extends State<Tag4GanttChart> {
               );
             },
           ),
+          if (remaining > 0)
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: () => setState(() => _rowLimit += 15),
+                child: Text(
+                  '已展示 ${renderedItems.length} / ${visibleItems.length} 条 · 再加载 ${math.min(15, remaining)} 条',
+                  style: const TextStyle(
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.only(top: 10),
             child: Row(
@@ -882,7 +993,11 @@ class _Tag4GanttChartState extends State<Tag4GanttChart> {
     return GestureDetector(
       onTap: () {
         HapticFeedback.selectionClick();
-        setState(() => _selectedCategory = category);
+        setState(() {
+          _selectedCategory = category;
+          _rowLimit = 12;
+          _cachedItems = null;
+        });
       },
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
@@ -1430,8 +1545,10 @@ class _Tag4GanttChartState extends State<Tag4GanttChart> {
                           ),
                           decoration: BoxDecoration(
                             color: milestone.isReward
-                                ? const Color(0xFF2F8F7E).withValues(alpha: 0.14)
-                                : const Color(0xFFC2453A).withValues(alpha: 0.14),
+                                ? const Color(0xFF2F8F7E)
+                                      .withValues(alpha: 0.14)
+                                : const Color(0xFFC2453A)
+                                      .withValues(alpha: 0.14),
                             borderRadius: BorderRadius.circular(999),
                           ),
                           child: Text(
@@ -1486,7 +1603,11 @@ class _Tag4GanttChartState extends State<Tag4GanttChart> {
       ),
       child: Text(
         text,
-        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: ink),
+        style: TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w700,
+          color: ink,
+        ),
       ),
     );
   }

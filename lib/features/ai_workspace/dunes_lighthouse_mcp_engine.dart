@@ -1,12 +1,12 @@
 import 'dart:convert';
 
-import 'package:Kelivo/embedded/embedded_view.dart' show InMemoryMcpEngine;
+import 'package:Kelivo/embedded/host_inmemory_mcp.dart' show InMemoryMcpEngine;
 import 'package:http/http.dart' as http;
 
 import '../../core/http/session_http.dart';
 import '../auth/auth_session.dart';
 import '../auth/auth_session_coordinator.dart';
-import 'kelivo_host.dart' show turtleSessionMatches;
+import 'kelivo_host_export.dart' show turtleSessionMatches;
 
 /// Read-only Lighthouse access; authorization and filtering are server-side.
 class DunesLighthouseMcpEngine implements InMemoryMcpEngine {

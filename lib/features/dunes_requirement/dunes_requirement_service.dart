@@ -18,6 +18,7 @@ const List<DunesReqOption> kDunesReqStatusOptions = [
   DunesReqOption('pending', '待处理', Color(0xFFD97706)),
   DunesReqOption('planned', '已排期', Color(0xFF2563EB)),
   DunesReqOption('in_progress', '开发中', Color(0xFF7C3AED)),
+  DunesReqOption('in_review', '待审阅', Color(0xFF0891B2)),
   DunesReqOption('done', '已完成', Color(0xFF059669)),
   DunesReqOption('rejected', '已驳回', Color(0xFF6B7280)),
 ];

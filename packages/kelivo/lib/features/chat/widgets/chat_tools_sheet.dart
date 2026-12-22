@@ -27,6 +27,7 @@ import 'package:Kelivo/theme/app_font_weights.dart';
 import 'package:Kelivo/theme/app_semantic_colors.dart';
 
 import 'tools_sheet_row.dart';
+import '../../mcp/widgets/mcp_selection_guide.dart';
 import '../../mcp/widgets/mcp_server_avatar.dart';
 import '../../mcp/widgets/mcp_tool_connection_status.dart';
 import '../../mcp/utils/mcp_tool_groups.dart';
@@ -572,6 +573,13 @@ class _McpGroup extends StatelessWidget {
               ),
             ),
           ),
+        if (expanded && servers.isNotEmpty && selectedCount == 0)
+          const SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.only(bottom: 8),
+              child: McpAllOffGuideCard(),
+            ),
+          ),
         if (expanded)
           SliverList.builder(
             addRepaintBoundaries: false,
@@ -617,6 +625,8 @@ class _McpGroup extends StatelessWidget {
                         status: status == McpStatus.connected ? null : status,
                       ),
                       label: server.name,
+                      subtitle: mcpGuidanceSubtitle(context, mcp, server),
+                      subtitleMaxLines: 2,
                       selected: selected.contains(server.id),
                       detail: status == McpStatus.onDemand
                           ? l10n.mcpStatusOnDemand

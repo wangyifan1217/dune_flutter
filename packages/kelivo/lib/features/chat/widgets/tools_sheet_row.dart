@@ -56,16 +56,21 @@ class ToolsSheetRow extends StatelessWidget {
     final subtitleScale = hasSubtitle && subtitleMaxLines > 1
         ? MediaQuery.textScalerOf(context).scale(13) / 13
         : 1.0;
-    return SizedBox(
-      height:
-          (hasSubtitle ? 56.0 : 48.0) * (subtitleScale > 1 ? subtitleScale : 1),
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        minHeight:
+            (hasSubtitle ? 56.0 : 48.0) * (subtitleScale > 1 ? subtitleScale : 1),
+      ),
       child: IosCardPress(
         borderRadius: BorderRadius.circular(14),
         baseColor: sheetTileColor(context),
         duration: const Duration(milliseconds: 260),
         onTap: onTap,
         onLongPress: onLongPress,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
+        padding: EdgeInsets.symmetric(
+          horizontal: 12,
+          vertical: hasSubtitle ? 8 : 0,
+        ),
         child: Row(
           children: [
             leading ?? Icon(icon, size: 20, color: onColor),

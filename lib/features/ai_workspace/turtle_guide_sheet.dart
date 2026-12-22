@@ -373,6 +373,13 @@ class _TurtleGuideSurface extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         _FaqItem(
+                          q: '什么是 MCP？全部关闭时怎么选？',
+                          a: 'MCP 可以理解为帮 AI 连接沙丘业务系统的「扩展插件」。全部关闭时也能正常聊天；需要查知识库、会议、待办或数据时，点输入框下方的工具菜单查看每个开关的用途和推荐场景，按需打开即可，随时可关。',
+                          titleColor: titleColor,
+                          subColor: subColor,
+                        ),
+                        const SizedBox(height: 10),
+                        _FaqItem(
                           q: '为什么查不到别人的知识库或灯塔数据？',
                           a: '所有数据查询均严格沿用你在沙丘的原有权限，无权访问的数据服务端会自动拦截。',
                           titleColor: titleColor,

@@ -428,6 +428,8 @@ class McpProvider extends ChangeNotifier {
   static const String presentationKey = 'mcp_presentation_v1';
   McpPresentation _presentation = McpPresentation();
   final Map<String, List<Map<String, dynamic>>> _declaredIcons = {};
+  final Map<String, ({String? description, String? recommendedFor})>
+  _declaredMeta = {};
 
   final BusinessPreferences preferences;
   final DateTime Function() _now;
@@ -1081,6 +1083,7 @@ class McpProvider extends ChangeNotifier {
       _servers = committed;
       _connections.clear();
       _declaredIcons.clear();
+      _declaredMeta.clear();
       for (final server in _servers) {
         _connections[server.id] = _ServerConnection();
       }
@@ -1199,7 +1202,10 @@ class McpProvider extends ChangeNotifier {
       final resourceChanged =
           !_isRemoteTransport(updated.transport) ||
           updated.url.trim() != previous.url.trim();
-      if (resourceChanged) _declaredIcons.remove(updated.id);
+      if (resourceChanged) {
+        _declaredIcons.remove(updated.id);
+        _declaredMeta.remove(updated.id);
+      }
       final oauthSettingsChanged =
           replaceOAuthSettings && !_sameOAuthSettings(updated, previous);
       final effectiveUpdated = resourceChanged
@@ -1261,6 +1267,7 @@ class McpProvider extends ChangeNotifier {
       _servers = next;
       _connections.remove(id);
       _declaredIcons.remove(id);
+      _declaredMeta.remove(id);
       _notify();
     });
     final committedConnection = detached;
@@ -1275,6 +1282,32 @@ class McpProvider extends ChangeNotifier {
   bool groupCollapsed(String id) => _presentation.collapsed.contains(id);
   List<Map<String, dynamic>> declaredIconsFor(String id) =>
       List.unmodifiable(_declaredIcons[id] ?? const []);
+
+  HostInMemoryMcpServer? _hostSpecFor(String id) {
+    for (final host in hostMcpServers) {
+      if (host.id == id) return host;
+    }
+    return null;
+  }
+
+  /// Plain-language purpose for a server, preferring host-supplied guidance
+  /// and falling back to metadata declared via MCP `serverInfo`.
+  String? descriptionFor(String id) {
+    final hostDesc = _hostSpecFor(id)?.description?.trim();
+    if (hostDesc != null && hostDesc.isNotEmpty) return hostDesc;
+    final declared = _declaredMeta[id]?.description?.trim();
+    if (declared != null && declared.isNotEmpty) return declared;
+    return null;
+  }
+
+  /// Short recommendation for when to enable a server, if provided.
+  String? recommendedFor(String id) {
+    final hostRec = _hostSpecFor(id)?.recommendedFor?.trim();
+    if (hostRec != null && hostRec.isNotEmpty) return hostRec;
+    final declared = _declaredMeta[id]?.recommendedFor?.trim();
+    if (declared != null && declared.isNotEmpty) return declared;
+    return null;
+  }
 
   Future<void> _updatePresentation(
     McpPresentation Function(McpPresentation current) update,
@@ -2091,6 +2124,22 @@ class McpProvider extends ChangeNotifier {
                   Map<String, dynamic>.from(icon),
             ]
           : const [];
+      final rawDescription = connectedClient.serverInfo?['description'];
+      final description = rawDescription is String ? rawDescription.trim() : '';
+      final rawRecommended = connectedClient.serverInfo?['recommendedFor'];
+      final recommended = rawRecommended is String ? rawRecommended.trim() : '';
+      if ((description.isNotEmpty && description != 'DUNES MCP runtime') ||
+          recommended.isNotEmpty) {
+        _declaredMeta[id] = (
+          description:
+              description.isNotEmpty && description != 'DUNES MCP runtime'
+              ? description
+              : null,
+          recommendedFor: recommended.isNotEmpty ? recommended : null,
+        );
+      } else {
+        _declaredMeta.remove(id);
+      }
       state.status = McpStatus.connected;
       state.error = null;
       _finishScopeUpgrade(state, 'connect');

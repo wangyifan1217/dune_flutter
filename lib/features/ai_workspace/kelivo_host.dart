@@ -34,6 +34,7 @@ import 'turtle_session_store.dart';
 import 'turtle_entry_card.dart';
 import 'turtle_guide_sheet.dart';
 import 'turtle_im_share_card.dart';
+import 'turtle_mac_file_actions.dart';
 import 'turtle_nudge_strip.dart';
 
 bool turtleSessionMatches(AuthSession original, AuthSession? current) {
@@ -344,7 +345,9 @@ class _KelivoHostPageState extends State<KelivoHostPage>
           final workspace = (!snapshot.hasData || !_workspaceMountReady)
               ? const SizedBox.shrink()
               : KelivoEmbeddedView(
-                  key: ValueKey(session.canDrawWithTurtle),
+                  key: ValueKey(
+                    '${session.canDrawWithTurtle}:${session.canUseTurtleCodex}:${session.canUseTurtleAntigravity}',
+                  ),
                   dataDirectory: snapshot.data!,
                   onReturn:
                       widget.onReturn ?? () => Navigator.of(context).maybePop(),
@@ -354,53 +357,82 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                   onWorkingStateChanged: widget.onWorkingStateChanged,
                   onTaskCompleted: widget.onTaskCompleted,
                   focusConversationRequest: widget.focusConversationRequest,
-                  // 忽略历史回复的内部引用，避免交给系统浏览器。
-                  onHostUriTap: (uri) => uri.isScheme('dunes'),
+                  // 拦截 Turtle 隔离模型生成文件链接（下载到本地 / 存入微盘）及历史内部引用。
+                  onHostUriTap: (uri) {
+                    if (handleTurtleMacFileUri(context, session, uri)) {
+                      return true;
+                    }
+                    return uri.isScheme('dunes');
+                  },
                   promptRequest: _embeddedPromptNotifier,
                   onPromptConsumed: _handlePromptConsumed,
                   syncedSessions: TurtleBridge.instance.syncedInlineSessions,
                   onAssistantsChanged: (assistants) {
                     TurtleBridge.instance.workspaceAssistants.value = assistants;
                   },
-                  assistantFooterActionsBuilder: (ctx, messageText) => [
-                    if (TurtleBridge.instance.canFillBack)
+                  assistantFooterActionsBuilder: (ctx, messageText) {
+                    final macFiles = parseTurtleMacFilesFromMessage(
+                      messageText,
+                    );
+                    return [
+                      if (macFiles.isNotEmpty) ...[
+                        _TurtleReplyActionPill(
+                          icon: Icons.download_rounded,
+                          label: macFiles.length == 1
+                              ? '下载生成文件'
+                              : '下载全部文件(${macFiles.length})',
+                          onTap: () => unawaited(
+                            saveTurtleMacFilesLocally(ctx, session, macFiles),
+                          ),
+                        ),
+                        _TurtleReplyActionPill(
+                          icon: Icons.drive_folder_upload_rounded,
+                          label: '文件存微盘',
+                          onTap: () => unawaited(
+                            saveTurtleMacFilesToDrive(ctx, session, macFiles),
+                          ),
+                        ),
+                      ],
+                      if (TurtleBridge.instance.canFillBack)
+                        _TurtleReplyActionPill(
+                          icon: Icons.reply_rounded,
+                          label: '回填沙丘',
+                          onTap: () {
+                            final ok = TurtleBridge.instance.fillBackToDunes(
+                              messageText.trim(),
+                            );
+                            if (ok) {
+                              showDunesToast(ctx, '已回填到沙丘输入框');
+                            }
+                          },
+                        ),
                       _TurtleReplyActionPill(
-                        icon: Icons.reply_rounded,
-                        label: '回填沙丘',
-                        onTap: () {
-                          final ok = TurtleBridge.instance.fillBackToDunes(
-                            messageText.trim(),
-                          );
-                          if (ok) {
-                            showDunesToast(ctx, '已回填到沙丘输入框');
-                          }
-                        },
-                      ),
-                    _TurtleReplyActionPill(
-                      icon: Icons.forward_to_inbox_rounded,
-                      label: '转发 IM',
-                      onTap: () => unawaited(
-                        forwardTurtleReplyToIm(
-                          ctx,
-                          session: session,
-                          content: messageText,
-                          assistantName: 'Turtle 工作台',
+                        icon: Icons.forward_to_inbox_rounded,
+                        label: '转发 IM',
+                        onTap: () => unawaited(
+                          forwardTurtleReplyToIm(
+                            ctx,
+                            session: session,
+                            content: messageText,
+                            assistantName: 'Turtle 工作台',
+                          ),
                         ),
                       ),
-                    ),
-                    _TurtleReplyActionPill(
-                      icon: Icons.menu_book_outlined,
-                      label: '存知识库',
-                      onTap: () =>
-                          TurtleBridge.instance.queueSaveReplyToKb(messageText),
-                    ),
-                    _TurtleReplyActionPill(
-                      icon: Icons.cloud_upload_outlined,
-                      label: '存微盘',
-                      onTap: () => TurtleBridge.instance
-                          .queueSaveReplyToDrive(messageText),
-                    ),
-                  ],
+                      _TurtleReplyActionPill(
+                        icon: Icons.menu_book_outlined,
+                        label: '存知识库',
+                        onTap: () => TurtleBridge.instance.queueSaveReplyToKb(
+                          messageText,
+                        ),
+                      ),
+                      _TurtleReplyActionPill(
+                        icon: Icons.cloud_upload_outlined,
+                        label: '存微盘',
+                        onTap: () => TurtleBridge.instance
+                            .queueSaveReplyToDrive(messageText),
+                      ),
+                    ];
+                  },
                   hostModel: () {
                     final base = session.apiBase.trim().replaceAll(
                       RegExp(r'/+$'),
@@ -412,7 +444,12 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                       enabled: true,
                       apiKey: session.token,
                       baseUrl: '$base/conversations/turtle/v1',
-                      models: const ['turtle-1.0-telos'],
+                      models: [
+                        'turtle-1.0-telos',
+                        if (session.canUseTurtleCodex) 'turtle-codex',
+                        if (session.canUseTurtleAntigravity)
+                          'turtle-antigravity',
+                      ],
                       modelOverrides: {
                         'turtle-1.0-telos': {
                           'type': 'chat',
@@ -433,6 +470,26 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                           'contextWindow': 200000,
                           'maxOutput': 16384,
                         },
+                        if (session.canUseTurtleCodex)
+                          'turtle-codex': {
+                            'name': 'Codex (gpt-6.1-terra)',
+                            'displayName': 'Codex (gpt-6.1-terra)',
+                            'type': 'chat',
+                            'input': ['text'],
+                            'output': ['text'],
+                            'contextWindow': 200000,
+                            'maxOutput': 16384,
+                          },
+                        if (session.canUseTurtleAntigravity)
+                          'turtle-antigravity': {
+                            'name': '反重力 (gemini-helium-medium)',
+                            'displayName': '反重力 (gemini-helium-medium)',
+                            'type': 'chat',
+                            'input': ['text'],
+                            'output': ['text'],
+                            'contextWindow': 200000,
+                            'maxOutput': 16384,
+                          },
                       },
                     );
                   },

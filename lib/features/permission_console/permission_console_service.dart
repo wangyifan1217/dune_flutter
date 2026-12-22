@@ -360,6 +360,20 @@ const List<PermissionDef> kPermissionDefs = [
     description: '允许在 Turtle 中生成图片。普通对话和识图对内部用户开放。',
   ),
   PermissionDef(
+    key: 'turtleCodexAccess',
+    domainId: 'ai',
+    label: 'Turtle Codex',
+    description: '授权在 Turtle 中调用本机隔离执行的 Codex 模型（生成文字与临时交付文件，默认关闭）。',
+    isHighRisk: true,
+  ),
+  PermissionDef(
+    key: 'turtleAntigravityAccess',
+    domainId: 'ai',
+    label: 'Turtle 反重力',
+    description: '授权在 Turtle 中调用本机隔离执行的 Antigravity（反重力）模型（生成文字与临时交付文件，默认关闭）。',
+    isHighRisk: true,
+  ),
+  PermissionDef(
     key: 'computeMonitorAccess',
     domainId: 'ai',
     label: '算力监控',

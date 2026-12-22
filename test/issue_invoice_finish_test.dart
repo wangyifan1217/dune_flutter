@@ -49,7 +49,7 @@ class InvoiceService extends XflowService {
     required Uint8List bytes,
     required String fileName,
     void Function(int)? onProgress,
-  }) async => {'objectKey': 'new-file'};
+  }) async => {'objectKey': 'new-file-$fileName'};
   @override
   Future<Map<String, dynamic>> recognizeInvoice({
     required Uint8List bytes,
@@ -61,7 +61,7 @@ class InvoiceService extends XflowService {
   }) async => {
     'invoice': {
       'recordId': 7,
-      'invoiceNo': 'new-1',
+      'invoiceNo': 'new-$fileName',
       'total': redInvoice ? -100 : 100,
     },
   };
@@ -360,6 +360,75 @@ void main() {
     await tester.pumpAndSettle();
     expect(service.finishCalls, 1);
     expect(find.text('完结待办'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+  });
+
+  testWidgets('issuing accepts more than six PDF invoices in one batch', (
+    tester,
+  ) async {
+    final service = InvoiceService();
+    await openInvoice(tester, service);
+    expect(find.text('选传 · PDF · 单张 20MB'), findsOneWidget);
+    expect(find.textContaining('最多 6 张'), findsNothing);
+    final files = <DropItemFile>[];
+    for (var i = 1; i <= 8; i++) {
+      final file = File(
+        '${Directory.systemTemp.path}/codex-invoice-batch-$i-${DateTime.now().microsecondsSinceEpoch}.pdf',
+      );
+      file.writeAsBytesSync([0x25, 0x50, 0x44, 0x46]);
+      addTearDown(file.deleteSync);
+      files.add(DropItemFile(file.path, name: 'inv-$i.pdf'));
+    }
+    final target = tester.widget<DropTarget>(find.byType(DropTarget).first);
+    await tester.runAsync(() async {
+      target.onDragDone!(
+        DropDoneDetails(
+          files: files,
+          localPosition: Offset.zero,
+          globalPosition: Offset.zero,
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('本次 8 张，合计 ¥800.00'), findsOneWidget);
+    for (var i = 1; i <= 8; i++) {
+      expect(find.text('inv-$i.pdf'), findsOneWidget);
+    }
+    await tester.pump(const Duration(seconds: 4));
+  });
+
+  testWidgets('reversal still limits upload to one red PDF invoice', (
+    tester,
+  ) async {
+    final service = InvoiceService()..redInvoice = true;
+    await openInvoice(tester, service);
+    await tester.tap(find.text('红冲'));
+    await tester.pumpAndSettle();
+    final files = <DropItemFile>[];
+    for (var i = 1; i <= 2; i++) {
+      final file = File(
+        '${Directory.systemTemp.path}/codex-invoice-red-$i-${DateTime.now().microsecondsSinceEpoch}.pdf',
+      );
+      file.writeAsBytesSync([0x25, 0x50, 0x44, 0x46]);
+      addTearDown(file.deleteSync);
+      files.add(DropItemFile(file.path, name: 'red-$i.pdf'));
+    }
+    final target = tester.widget<DropTarget>(find.byType(DropTarget).first);
+    await tester.runAsync(() async {
+      target.onDragDone!(
+        DropDoneDetails(
+          files: files,
+          localPosition: Offset.zero,
+          globalPosition: Offset.zero,
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('red-1.pdf'), findsOneWidget);
+    expect(find.text('red-2.pdf'), findsNothing);
+    expect(find.text('一次最多 1 张，已截取前 1 张'), findsOneWidget);
     await tester.pump(const Duration(seconds: 4));
   });
 }

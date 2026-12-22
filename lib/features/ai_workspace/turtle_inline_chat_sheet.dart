@@ -260,6 +260,8 @@ class TurtleInlineChatViewState extends State<TurtleInlineChatView> {
   final _jobs = TurtleJobs.instance;
   String _jobId = '';
   bool _watching = false;
+  bool _interruptedWaiting = false;
+  bool _checkingResume = false;
   void _onJobsChanged() {
     if (!mounted ||
         !_watching ||
@@ -269,7 +271,130 @@ class TurtleInlineChatViewState extends State<TurtleInlineChatView> {
     if (row == null || row.pending || row.jobId != _jobId) return;
     _watching = false;
     _sending = false;
+    _interruptedWaiting = false;
+    final failed = row.messages.isNotEmpty && row.messages.last.isError;
     _restoreSession(row);
+    showDunesToast(
+      context,
+      failed ? '执行失败，请重试' : '已恢复执行并完成',
+      kind: failed ? DunesToastKind.error : DunesToastKind.normal,
+    );
+  }
+
+  static bool _isInterruptedErrorText(String text) {
+    final lower = text.toLowerCase();
+    return text.contains('中断') ||
+        text.contains('超时') ||
+        text.contains('未完成') ||
+        text.contains('恢复') ||
+        text.contains('连接') ||
+        lower.contains('timeout') ||
+        lower.contains('eof');
+  }
+
+  Future<void> _resumeOrRetryTurn(
+    String prompt, {
+    bool initial = false,
+    String? displayUserText,
+    bool isInterrupted = false,
+  }) async {
+    final rawText = prompt.trim();
+    if (rawText.isEmpty || _checkingResume) return;
+    if (_sending && !_interruptedWaiting) return;
+    if (_jobId.isNotEmpty && (isInterrupted || _interruptedWaiting)) {
+      _checkingResume = true;
+      final sessionId = _activeSessionId;
+      final jobId = _jobId;
+      final api = TurtleJobApi(widget.session, jobId);
+      try {
+        final ev = await api.status();
+        if (!mounted) return;
+        if (ev != null && ev['state'] == 'running') {
+          setState(() {
+            _watching = true;
+            _sending = true;
+            _interruptedWaiting = false;
+            if (_messages.isNotEmpty && _messages.last.role == 'assistant') {
+              _messages[_messages.length - 1] = _messages.last.copyWith(
+                statusText: '已恢复执行，正在同步后台结果…',
+                isStreaming: true,
+                isError: false,
+              );
+            }
+          });
+          _jobs.visible(sessionId, true);
+          unawaited(_jobs.resume());
+          showDunesToast(context, '已恢复执行');
+          return;
+        }
+        if (ev != null && ev['state'] == 'done') {
+          final base = _assistant;
+          final spec = TurtleAssistantRegistry.forTurn(
+            base,
+            rawText,
+            source: widget.source,
+            batch: initial && widget.request?.batchTasks == true,
+          );
+          final allowedDrafts = spec.allowedToolNames
+              .where((n) => n.endsWith('_draft'))
+              .toList();
+          final answer = await _service.acceptJob(ev, spec, allowedDrafts);
+          await _jobs.finish(api, sessionId, answer, seen: true);
+          if (!mounted) return;
+          setState(() {
+            _watching = false;
+            _sending = false;
+            _interruptedWaiting = false;
+            if (_messages.isNotEmpty && _messages.last.role == 'assistant') {
+              _messages[_messages.length - 1] = _messages.last.copyWith(
+                content: answer,
+                statusText: '',
+                isStreaming: false,
+                isError: false,
+              );
+            }
+          });
+          final persisted = buildCurrentPersistedSession().copyWith(
+            pending: false,
+            unread: false,
+          );
+          await TurtleSessionStore.instance.upsert(_userKey, persisted);
+          _service.restoreHistory(
+            persisted.messages
+                .where((m) => !m.isError)
+                .map((m) => {'role': m.role, 'content': m.content})
+                .toList(growable: false),
+            assistant: spec,
+            pinnedContext: _attachedContextPrompt.trim(),
+          );
+          final saved = TurtleSessionStore.instance.getById(sessionId);
+          if (saved != null && _jobs.current(widget.session)) {
+            TurtleBridge.instance.publishSyncedInlineSession(saved);
+          }
+          if (!mounted) return;
+          showDunesToast(context, '已恢复执行并获取结果');
+          _scrollToBottom();
+          return;
+        }
+      } catch (_) {
+        // 状态查询失败时回退到重新恢复执行，避免界面卡死。
+      } finally {
+        _checkingResume = false;
+      }
+      if (!mounted) return;
+    }
+    setState(() {
+      _watching = false;
+      _sending = false;
+      _interruptedWaiting = false;
+    });
+    await sendPrompt(
+      rawText,
+      displayUserText: displayUserText,
+      initial: initial,
+      refresh: true,
+      resuming: true,
+    );
   }
 
   Future<void> _stopJob() async {
@@ -399,10 +524,22 @@ class TurtleInlineChatViewState extends State<TurtleInlineChatView> {
     _jobs.visible(s.id, s.pending);
     _watching = s.pending;
     _sending = s.pending;
+    _interruptedWaiting = false;
     _jobId = s.jobId;
     unawaited(_jobs.read(widget.session, s));
     _contextAttached = _attachedContextPrompt.isNotEmpty;
-    _lastUserPrompt = '';
+    String restoredPrompt = '';
+    if (s.messages.isNotEmpty && s.messages.last.role == 'assistant') {
+      for (int i = s.messages.length - 2; i >= 0; i--) {
+        final candidate = s.messages[i];
+        if (candidate.role == 'user' && candidate.content.trim().isNotEmpty) {
+          restoredPrompt = candidate.content.trim();
+          break;
+        }
+      }
+    }
+    _lastUserPrompt = restoredPrompt;
+    _lastDisplayUserText = restoredPrompt.isNotEmpty ? restoredPrompt : null;
     _coverage = '';
     final spec = _resolveAssistantById(s.assistantId);
     final restoredPin = s.pinnedContext.trim().isNotEmpty
@@ -475,11 +612,13 @@ class TurtleInlineChatViewState extends State<TurtleInlineChatView> {
     String? displayUserText,
     bool initial = false,
     bool refresh = false,
+    bool resuming = false,
   }) async {
     final rawText = prompt.trim();
     if (rawText.isEmpty || _sending) return;
     _follow = true;
     _stopped = false;
+    _interruptedWaiting = false;
     _lastWasInitial = initial;
     final attach = _contextAttached;
     final sendText = initial
@@ -505,7 +644,9 @@ class TurtleInlineChatViewState extends State<TurtleInlineChatView> {
       id: assistantId,
       role: 'assistant',
       content: '',
-      statusText: initial && widget.request?.unreadContext != null
+      statusText: resuming
+          ? '已恢复执行，正在继续…'
+          : initial && widget.request?.unreadContext != null
           ? '正在读取未读消息…'
           : _assistant.usesTools
           ? '${_assistant.name}正在分析…'
@@ -513,12 +654,16 @@ class TurtleInlineChatViewState extends State<TurtleInlineChatView> {
       isStreaming: true,
     );
 
+    if (resuming && mounted) {
+      showDunesToast(context, '已恢复执行');
+    }
+
     setState(() {
       _sending = true;
       _showHistory = false;
       if (refresh &&
           _messages.length >= 2 &&
-          _messages.last.isError &&
+          (_messages.last.isError || _messages.last.isStreaming) &&
           _messages[_messages.length - 2].role == 'user') {
         final failed = _messages.removeLast();
         _stepsByMsgId.remove(failed.id);
@@ -626,7 +771,20 @@ class TurtleInlineChatViewState extends State<TurtleInlineChatView> {
     } catch (e) {
       if (e is TimeoutException && e.message == '稍后恢复后台分析') {
         _watching = mounted;
-        if (mounted) _jobs.visible(sessionId, true);
+        _interruptedWaiting = mounted;
+        if (mounted) {
+          _jobs.visible(sessionId, true);
+          final idx = _messages.indexWhere((m) => m.id == assistantId);
+          if (idx >= 0) {
+            setState(
+              () => _messages[idx] = _messages[idx].copyWith(
+                statusText: '连接等待超时，仍在后台尝试恢复，可点击「继续」立即同步',
+                isStreaming: true,
+              ),
+            );
+          }
+          showDunesToast(context, '连接等待超时，正在后台尝试恢复，也可点击继续');
+        }
         return;
       }
       _contextAttached = attach;
@@ -634,19 +792,25 @@ class TurtleInlineChatViewState extends State<TurtleInlineChatView> {
       final error = stopped
           ? '已停止生成'
           : e is TimeoutException
-          ? '资料读取超时，请重试'
+          ? '资料读取超时，请点击继续或重试'
           : '请求失败：${TurtleContextSanitizer.sanitize(e.toString().replaceFirst("Exception: ", ""), maxChars: 150).text}';
       if (useServerJob) {
         await _jobs.finish(api, sessionId, error, error: true, seen: seen());
       }
       if (!mounted) return;
+      if (!stopped) {
+        showDunesToast(context, '执行失败，请重试', kind: DunesToastKind.error);
+      }
       final idx = _messages.indexWhere((m) => m.id == assistantId);
       if (idx >= 0) {
         final existing = _messages[idx].content.trim();
         final keepPartial = stopped && existing.isNotEmpty;
+        final displayError = !stopped && existing.isNotEmpty && !existing.contains(error)
+            ? '$existing\n\n> $error'
+            : error;
         setState(
           () => _messages[idx] = _messages[idx].copyWith(
-            content: keepPartial ? _messages[idx].content : error,
+            content: keepPartial ? _messages[idx].content : displayError,
             statusText: '',
             isStreaming: false,
             isError: !keepPartial,
@@ -691,7 +855,27 @@ class TurtleInlineChatViewState extends State<TurtleInlineChatView> {
 
   void _handleInputSubmit() {
     final text = _inputCtrl.text.trim();
-    if (text.isEmpty || _sending) return;
+    if (text.isEmpty) return;
+    if ((text == '继续' || text == '继续执行') &&
+        _messages.length >= 2 &&
+        (_messages.last.isError || _interruptedWaiting) &&
+        _messages[_messages.length - 2].role == 'user' &&
+        (!_sending || _interruptedWaiting)) {
+      _inputCtrl.clear();
+      final retryPrompt = _lastUserPrompt.isNotEmpty
+          ? _lastUserPrompt
+          : _messages[_messages.length - 2].content;
+      unawaited(
+        _resumeOrRetryTurn(
+          retryPrompt,
+          initial: _lastWasInitial,
+          displayUserText: _lastDisplayUserText ?? retryPrompt,
+          isInterrupted: true,
+        ),
+      );
+      return;
+    }
+    if (_sending) return;
     _inputCtrl.clear();
     unawaited(sendPrompt(text));
   }
@@ -1859,7 +2043,6 @@ class TurtleInlineChatViewState extends State<TurtleInlineChatView> {
                                           if (msg.isStreaming &&
                                                   msg.statusText.isNotEmpty ||
                                               (!msg.isStreaming &&
-                                                  !msg.isError &&
                                                   (_stepsByMsgId[msg.id]
                                                           ?.isNotEmpty ??
                                                       false)))
@@ -1870,6 +2053,45 @@ class TurtleInlineChatViewState extends State<TurtleInlineChatView> {
                                               muted: muted,
                                               border: border,
                                             ),
+                                          if (index == _messages.length - 1 &&
+                                              msg.isStreaming &&
+                                              _interruptedWaiting &&
+                                              !_checkingResume) ...[
+                                            const SizedBox(height: 8),
+                                            Builder(
+                                              builder: (_) {
+                                                final resumePrompt =
+                                                    _lastUserPrompt.isNotEmpty
+                                                    ? _lastUserPrompt
+                                                    : (index > 0 &&
+                                                              _messages[index -
+                                                                          1]
+                                                                      .role ==
+                                                                  'user'
+                                                          ? _messages[index - 1]
+                                                                .content
+                                                          : '');
+                                                if (resumePrompt.isEmpty) {
+                                                  return const SizedBox.shrink();
+                                                }
+                                                return _InlineActionPill(
+                                                  icon: Icons.play_arrow_rounded,
+                                                  label: '继续',
+                                                  primary: true,
+                                                  onTap: () => unawaited(
+                                                    _resumeOrRetryTurn(
+                                                      resumePrompt,
+                                                      initial: _lastWasInitial,
+                                                      displayUserText:
+                                                          _lastDisplayUserText ??
+                                                          resumePrompt,
+                                                      isInterrupted: true,
+                                                    ),
+                                                  ),
+                                                );
+                                              },
+                                            ),
+                                          ],
                                           if (msg.content.isNotEmpty)
                                             msg.isError
                                                 ? Column(
@@ -1890,28 +2112,63 @@ class TurtleInlineChatViewState extends State<TurtleInlineChatView> {
                                                       if (index ==
                                                               _messages.length -
                                                                   1 &&
-                                                          _lastUserPrompt
-                                                              .isNotEmpty &&
-                                                          !_sending) ...[
-                                                        const SizedBox(
-                                                          height: 8,
+                                                          !_sending)
+                                                        Builder(
+                                                          builder: (_) {
+                                                            final retryPrompt =
+                                                                _lastUserPrompt
+                                                                    .isNotEmpty
+                                                                ? _lastUserPrompt
+                                                                : (index > 0 &&
+                                                                          _messages[index -
+                                                                                      1]
+                                                                                  .role ==
+                                                                              'user'
+                                                                      ? _messages[index -
+                                                                                1]
+                                                                            .content
+                                                                      : '');
+                                                            if (retryPrompt
+                                                                .isEmpty) {
+                                                              return const SizedBox.shrink();
+                                                            }
+                                                            final isInterrupted =
+                                                                _isInterruptedErrorText(
+                                                                  msg.content,
+                                                                );
+                                                            return Padding(
+                                                              padding:
+                                                                  const EdgeInsets.only(
+                                                                    top: 8,
+                                                                  ),
+                                                              child: _InlineActionPill(
+                                                                icon: isInterrupted
+                                                                    ? Icons
+                                                                          .play_arrow_rounded
+                                                                    : Icons
+                                                                          .refresh_rounded,
+                                                                label:
+                                                                    isInterrupted
+                                                                    ? '继续'
+                                                                    : '重试',
+                                                                primary:
+                                                                    isInterrupted,
+                                                                onTap: () => unawaited(
+                                                                  _resumeOrRetryTurn(
+                                                                    retryPrompt,
+                                                                    initial:
+                                                                        _lastWasInitial,
+                                                                    displayUserText:
+                                                                        _lastDisplayUserText ??
+                                                                        retryPrompt,
+                                                                    isInterrupted:
+                                                                        isInterrupted,
+                                                                  ),
+                                                                ),
+                                                              ),
+                                                            );
+                                                          },
                                                         ),
-                                                        _InlineActionPill(
-                                                          icon: Icons
-                                                              .refresh_rounded,
-                                                          label: '重试',
-                                                          onTap: () => unawaited(
-                                                            sendPrompt(
-                                                              _lastUserPrompt,
-                                                              initial:
-                                                                  _lastWasInitial,
-                                                              refresh: true,
-                                                              displayUserText:
-                                                                  _lastDisplayUserText,
-                                                            ),
-                                                          ),
-                                                        ),
-                                                      ],
                                                     ],
                                                   )
                                                 : _TurtleInlineMarkdownBody(

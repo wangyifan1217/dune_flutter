@@ -437,21 +437,36 @@ class TurtleInlineChatService {
       if (res is Map &&
           res['result'] is Map &&
           res['result']['content'] is List) {
-        if (res['result']['isError'] == true) throw StateError('tool failed');
-        if (name.endsWith('_draft')) usedDraft = true;
         final parts = <String>[];
         for (final item in res['result']['content'] as List) {
           if (item is Map && item['text'] != null) {
             parts.add('${item['text']}');
           }
         }
+        final text = parts.join('\n').trim();
+        if (res['result']['isError'] == true) {
+          throw StateError(text.isNotEmpty ? text : '工具执行失败，请重试');
+        }
+        if (name.endsWith('_draft')) usedDraft = true;
         return parts.join('\n');
       }
       if (res is Map && res['error'] is Map) {
-        throw StateError('tool response error');
+        final msg = '${res['error']['message'] ?? ''}'.trim();
+        throw StateError(msg.isNotEmpty ? msg : '工具返回异常，请重试');
       }
       throw StateError('invalid tool response');
+    } on TimeoutException {
+      throw TimeoutException('工具调用超时，请重试');
     } catch (e) {
+      if (e is StateError) {
+        final safe = TurtleContextSanitizer.sanitize(
+          e.message,
+          maxChars: 120,
+        ).text.trim();
+        if (safe.isNotEmpty && safe != 'invalid tool response') {
+          throw Exception(safe);
+        }
+      }
       throw Exception('工具请求失败，请检查权限或重试');
     }
   }
@@ -768,8 +783,13 @@ class TurtleInlineChatService {
     List<String> allowed,
   ) async {
     if (result['state'] == 'cancelled') throw const TurtleStopped();
-    if (result['state'] != 'done')
-      throw const TurtleJobUnavailable('后台分析未完成，请检查资料后重试');
+    if (result['state'] != 'done') {
+      final rawErr = '${result['error'] ?? ''}'.trim();
+      final msg = rawErr.isNotEmpty
+          ? TurtleContextSanitizer.sanitize(rawErr, maxChars: 120).text
+          : '后台分析未完成，请检查资料后重试';
+      throw TurtleJobUnavailable(msg);
+    }
     coverage = result['coverage']?.toString() ?? '';
     final draft = result['draft'];
     if (draft is Map) {
@@ -844,6 +864,7 @@ class TurtleInlineChatService {
             .toLowerCase();
 
         if (contentType.contains('text/event-stream')) {
+          var sawStreamTerminal = false;
           final lines = streamed.stream
               .timeout(const Duration(seconds: 90))
               .transform(utf8.decoder)
@@ -852,7 +873,10 @@ class TurtleInlineChatService {
             final trimmed = line.trim();
             if (!trimmed.startsWith('data:')) continue;
             final payload = trimmed.substring(5).trim();
-            if (payload == '[DONE]') break;
+            if (payload == '[DONE]') {
+              sawStreamTerminal = true;
+              break;
+            }
             if (payload.isEmpty) continue;
             Map<String, dynamic>? chunk;
             try {
@@ -863,11 +887,21 @@ class TurtleInlineChatService {
             }
             if (chunk == null) continue;
             if (chunk['error'] != null) {
-              throw Exception('分析流中断，请重试');
+              final errObj = chunk['error'];
+              final errMsg = errObj is Map
+                  ? '${errObj['message'] ?? ''}'.trim()
+                  : '$errObj'.trim();
+              throw Exception(errMsg.isNotEmpty ? errMsg : '分析流中断，请重试');
             }
             final choices = chunk['choices'];
             if (choices is! List || choices.isEmpty) continue;
-            final delta = choices.first is Map ? choices.first['delta'] : null;
+            final firstChoice = choices.first;
+            if (firstChoice is Map &&
+                firstChoice['finish_reason'] is String &&
+                (firstChoice['finish_reason'] as String).trim().isNotEmpty) {
+              sawStreamTerminal = true;
+            }
+            final delta = firstChoice is Map ? firstChoice['delta'] : null;
             if (delta is! Map) continue;
 
             final reasoningDelta =
@@ -927,6 +961,9 @@ class TurtleInlineChatService {
                 }
               }
             }
+          }
+          if (!_cancelled && !sawStreamTerminal) {
+            throw Exception('连接已中断，请点击继续或重试');
           }
         } else {
           // 兼容非流式 JSON 响应
@@ -1082,7 +1119,7 @@ class TurtleInlineChatService {
               rethrow;
             } catch (e) {
               final msg = e is TimeoutException
-                  ? '查询超时（超过 26 秒），请告知用户该数据源暂未响应，切勿编造数据。'
+                  ? '查询超时，请告知用户该数据源暂未响应，切勿编造数据。'
                   : '工具调用失败：${e.toString().replaceFirst('Exception: ', '')}。请告知用户该项暂未获取到，不要编造。';
               return {
                 'role': 'tool',

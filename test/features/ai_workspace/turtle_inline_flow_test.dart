@@ -339,4 +339,192 @@ void main() {
       }),
     );
   });
+  test('SSE 流中途断流（无 DONE 与 finish_reason）时明确报错且不污染历史', () async {
+    var calls = 0;
+    await http.runWithClient(
+      () async {
+        final s = TurtleInlineChatService(session: user);
+        try {
+          await expectLater(
+            s.send(userText: '帮我查数据', assistant: im, onDelta: (_, _) {}),
+            throwsA(predicate((e) => e.toString().contains('连接已中断'))),
+          );
+          final second = await s.send(
+            userText: '继续重试',
+            assistant: im,
+            onDelta: (_, _) {},
+          );
+          expect(second, '恢复成功');
+        } finally {
+          s.dispose();
+        }
+      },
+      () => MockClient((r) async {
+        calls++;
+        if (calls == 1) {
+          return http.Response(
+            'data: {"choices":[{"delta":{"content":"半截"}}]}\n\n',
+            200,
+            headers: {'content-type': 'text/event-stream'},
+          );
+        }
+        expect(r.body, isNot(contains('帮我查数据')));
+        return http.Response(
+          'data: {"choices":[{"delta":{"content":"恢复成功"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+          200,
+          headers: {'content-type': 'text/event-stream'},
+        );
+      }),
+    );
+  });
+  test('acceptJob 透传服务端失败原因', () async {
+    final s = TurtleInlineChatService(session: user);
+    try {
+      await expectLater(
+        s.acceptJob(
+          {'state': 'failed', 'error': '分析超时中断，请点击继续或重试'},
+          im,
+          const [],
+        ),
+        throwsA(predicate((e) => e.toString().contains('分析超时中断'))),
+      );
+    } finally {
+      s.dispose();
+    }
+  });
+  testWidgets('恢复中断会话保留提问并点击继续取回已完成结果', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final jobs = TurtleJobs.instance;
+    final jobId = TurtleJobApi.newId();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final interrupted = TurtlePersistedSession(
+      id: 'interrupted_1',
+      assistantId: TurtleAssistantRegistry.imDigestId,
+      source: 'im',
+      sourceTag: 'IM',
+      contextKey: 'im:resume_ok',
+      title: '中断会话',
+      createdAtMs: now,
+      updatedAtMs: now,
+      jobId: jobId,
+      messages: [
+        TurtlePersistedMessage(
+          id: 'u1',
+          role: 'user',
+          content: '帮我总结今天的纪要',
+          createdAtMs: now,
+        ),
+        TurtlePersistedMessage(
+          id: 'a1',
+          role: 'assistant',
+          content: '请求失败：连接已中断，请点击继续或重试',
+          createdAtMs: now,
+          isError: true,
+        ),
+      ],
+    );
+    await jobs.store.upsert(jobs.key(user), interrupted);
+    final methods = <String>[];
+    await http.runWithClient(
+      () async {
+        jobs.attach(user);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: TurtleInlineChatView(
+                session: user,
+                source: 'im',
+                contextKey: 'im:resume_ok',
+                resumeSession: interrupted,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('继续'), findsOneWidget);
+        await tester.tap(find.text('继续'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(methods, ['GET']);
+        expect(find.textContaining('已恢复的完整结果'), findsOneWidget);
+        expect(find.textContaining('已恢复执行并获取结果'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 4));
+        jobs.detach();
+      },
+      () => MockClient((r) async {
+        methods.add(r.method);
+        return http.Response('{"state":"done","answer":"已恢复的完整结果"}', 200);
+      }),
+    );
+  });
+  testWidgets('点击继续时若原任务已失败则重新发起并反馈状态', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final jobs = TurtleJobs.instance;
+    final jobId = TurtleJobApi.newId();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final failed = TurtlePersistedSession(
+      id: 'interrupted_2',
+      assistantId: TurtleAssistantRegistry.imDigestId,
+      source: 'im',
+      sourceTag: 'IM',
+      contextKey: 'im:resume_retry',
+      title: '失败会话',
+      createdAtMs: now,
+      updatedAtMs: now,
+      jobId: jobId,
+      messages: [
+        TurtlePersistedMessage(
+          id: 'u2',
+          role: 'user',
+          content: '继续整理风险清单',
+          createdAtMs: now,
+        ),
+        TurtlePersistedMessage(
+          id: 'a2',
+          role: 'assistant',
+          content: '请求失败：工具调用超时',
+          createdAtMs: now,
+          isError: true,
+        ),
+      ],
+    );
+    await jobs.store.upsert(jobs.key(user), failed);
+    final methods = <String>[];
+    await http.runWithClient(
+      () async {
+        jobs.attach(user);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: TurtleInlineChatView(
+                session: user,
+                source: 'im',
+                contextKey: 'im:resume_retry',
+                resumeSession: failed,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('继续'), findsOneWidget);
+        await tester.tap(find.text('继续'));
+        await tester.pump();
+        for (int i = 0; i < 20 && methods.length < 2; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(methods, ['GET', 'POST']);
+        expect(find.textContaining('重跑后的完整答案'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 4));
+        jobs.detach();
+      },
+      () => MockClient((r) async {
+        methods.add(r.method);
+        if (r.method == 'GET') {
+          return http.Response('{"state":"failed","error":"分析超时中断"}', 200);
+        }
+        return http.Response('{"state":"done","answer":"重跑后的完整答案"}\n', 200);
+      }),
+    );
+  });
 }

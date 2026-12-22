@@ -17,7 +17,7 @@ void main() {
     token: 'test-token',
     apiBase: 'https://test.invalid',
     lighthouseAccess: true,
-    mcpPermissions: {'shushang': true, 'bpstudio': true},
+    mcpPermissions: {'shushang': true, 'shushang-verify': true, 'bpstudio': true},
   );
 
   test('通用助手跳过无关远端 MCP tools/list 并按当前问题裁剪工具上下文', () async {
@@ -58,6 +58,7 @@ void main() {
     );
 
     expect(paths.any((p) => p.contains('/shushang/mcp')), isFalse);
+    expect(paths.any((p) => p.contains('/shushang-verify/mcp')), isFalse);
     expect(paths.any((p) => p.contains('/bpstudio/mcp')), isFalse);
 
     final names = sentTools

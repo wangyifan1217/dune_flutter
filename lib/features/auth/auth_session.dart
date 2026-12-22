@@ -205,6 +205,7 @@ class AuthSession {
   }
 
   bool get effectiveShushangMcpAccess => hasMcpAccess('shushang');
+  bool get effectiveShushangVerifyMcpAccess => hasMcpAccess('shushang-verify');
   bool get effectiveBpStudioMcpAccess => hasMcpAccess('bpstudio');
 
   String get effectiveTag4Scope {

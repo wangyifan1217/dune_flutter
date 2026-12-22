@@ -87,6 +87,8 @@ String hrAssessmentActionLabel(HrPerformanceRecord record, String action) =>
     ? '退回自评'
     : action == 'return_hr' && record.skipsExecutiveCalibration
     ? '退回初评'
+    : action == 'exempt'
+    ? '标记免考核'
     : hrActionLabels[action] ?? action;
 
 String? hrAssessmentActionImpact(HrPerformanceRecord record, String action) =>
@@ -422,13 +424,32 @@ class _HrPerformanceDetailState extends State<HrPerformanceDetail> {
             positions: hrMaps(_options!['positions']),
           );
         case 'exempt':
+          final allReasons = (config['exemptionReasons'] as List)
+              .map((x) => '$x')
+              .where((x) => x.isNotEmpty)
+              .toList();
+          final filteredReasons = _record.exemptionEligible
+              ? allReasons
+              : allReasons.where((x) => x != '入职不满整月').toList();
+          final targets = filteredReasons.isEmpty
+              ? allReasons
+              : filteredReasons;
           data = await showHrReasonSheet(
             context,
-            title: '免考核',
-            message: '免考核人员保留在名单，不产生等级与系数；以后周期暂停生成。HR 可在本条考核表中撤销误操作。',
-            targets: (config['exemptionReasons'] as List)
-                .map((x) => '$x')
-                .toList(),
+            title: '标记免考核',
+            targetLabel: '免考核原因',
+            submitLabel: '确认免考核',
+            message: '免考核人员将自动进入独立的「免考核列表」，不产生等级与系数；以后周期暂停生成。HR 可在免考核列表中撤销误操作。',
+            targets: targets,
+            scopePreview: (_) => _record.missingTemplate
+                ? '${_record.name}（未配置考核模板）'
+                : _record.name,
+            validate: (v) {
+              if (hrText(v['target']) == '其他' && hrText(v['reason']).isEmpty) {
+                return '选择其他须填写说明';
+              }
+              return null;
+            },
           );
         case 'resign':
           data = await hrFormSheet(
@@ -990,18 +1011,22 @@ class _HrPerformanceDetailState extends State<HrPerformanceDetail> {
                             for (final a in visibleActions.where(
                               (a) =>
                                   primaryActions.contains(a) ||
-                                  a == 'hr_edit_scores',
+                                  a == 'hr_edit_scores' ||
+                                  (a == 'exempt' && r.missingTemplate),
                             ))
                               _HrActionButton(
                                 key: ValueKey('hr-action-$a'),
                                 label: _actionLabel(a),
-                                primary: primaryActions.contains(a),
+                                primary:
+                                    primaryActions.contains(a) ||
+                                    (a == 'exempt' && r.missingTemplate),
                                 onPressed: _busy ? null : () => _perform(a),
                               ),
                             for (final a in visibleActions.where(
                               (a) =>
                                   !primaryActions.contains(a) &&
-                                  a != 'hr_edit_scores',
+                                  a != 'hr_edit_scores' &&
+                                  !(a == 'exempt' && r.missingTemplate),
                             ))
                               _HrActionButton(
                                 key: ValueKey('hr-action-$a'),

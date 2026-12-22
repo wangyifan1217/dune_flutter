@@ -122,6 +122,11 @@ class HrPerformanceRecord {
             '郑咏熹',
           }.contains('${snapshot['directSupervisorName'] ?? ''}'.trim()));
   bool get exemptionEligible => snapshot['exemptionEligible'] == true;
+  bool get missingTemplate =>
+      ('${snapshot['templateId'] ?? ''}'.trim().isEmpty && lines.isEmpty) ||
+      blockers.contains('待匹配考核表');
+  String get exemptionReason => '${workflow['exemptionReason'] ?? ''}'.trim();
+  String get exemptionNote => '${workflow['exemptionNote'] ?? ''}'.trim();
   List<String> get blockers =>
       (snapshot['blockers'] as List? ?? const []).map((v) => '$v').toList();
   List<Map<String, dynamic>> get evidence => _maps(snapshot['evidence']);

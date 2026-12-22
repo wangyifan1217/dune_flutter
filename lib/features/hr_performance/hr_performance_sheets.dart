@@ -418,9 +418,11 @@ Future<Map<String, dynamic>?> showHrReasonSheet(
   required String title,
   String? message,
   List<String>? targets,
+  String targetLabel = '处理方式',
   int minLength = 0,
   String submitLabel = '确认',
   String Function(String target)? scopePreview,
+  String? Function(Map<String, dynamic> values)? validate,
 }) {
   final values = {'reason': '', 'target': targets?.firstOrNull};
   final reasonCtrl = TextEditingController();
@@ -440,17 +442,19 @@ Future<Map<String, dynamic>?> showHrReasonSheet(
         : () {
             final target = hrText(values['target']);
             return [
-              '目标阶段：${hrPerformanceStageLabels[target] ?? target}',
+              if (targets != null)
+                '$targetLabel：${hrPerformanceStageLabels[target] ?? target}',
               scopePreview(target),
               ?message,
-              '原因：${hrText(values['reason'])}',
+              if (hrText(values['reason']).isNotEmpty)
+                '原因：${hrText(values['reason'])}',
             ].join('\n');
           },
     fields: (v, update) => [
       if (targets != null)
         HrSelect<String>(
           initialValue: hrText(v['target']),
-          decoration: const InputDecoration(labelText: '处理方式'),
+          decoration: InputDecoration(labelText: targetLabel),
           items: targets
               .map(
                 (x) => DropdownMenuItem(
@@ -507,6 +511,10 @@ Future<Map<String, dynamic>?> showHrReasonSheet(
     submit: (v) {
       if (hrText(v['reason']).runes.length < minLength) {
         throw FormatException('说明至少 $minLength 个字');
+      }
+      final validationError = validate?.call(v);
+      if (validationError != null && validationError.isNotEmpty) {
+        throw FormatException(validationError);
       }
       return {
         'reason': hrText(v['reason']),

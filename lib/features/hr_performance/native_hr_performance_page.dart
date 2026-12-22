@@ -38,7 +38,7 @@ const _hrStageFlow = [
   'result',
   'interview',
 ];
-const _hrStageAside = ['archived', 'exempt'];
+const _hrStageAside = ['archived'];
 const _hrStageShort = <String, String>{
   'opening': '待补配',
   'self': '自评',
@@ -154,6 +154,7 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
   bool _filtersCollapsed = false;
   String? _grade;
   String _scope = 'mine';
+  bool _exemptView = false;
   bool _initialScopeResolved = false;
   final _tableHorizontalController = ScrollController();
 
@@ -169,6 +170,7 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
   String? _stage;
   String? _department;
   String? _tag;
+  String? _exemptionReason;
   String? _error;
   bool _loading = true;
   bool _monthStarted = true;
@@ -262,9 +264,19 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
           )
           .toList();
       final requestedRecordId = _pendingSelectId;
+      final requestedExempt =
+          requestedRecordId != null &&
+          rows.any((r) => r.id == requestedRecordId && r.stage == 'exempt');
+      final nextExemptView = scope == 'mine'
+          ? false
+          : (requestedExempt ? true : _exemptView);
+      final viewRows = nextExemptView
+          ? rows.where((r) => r.stage == 'exempt').toList()
+          : rows.where((r) => r.stage != 'exempt').toList();
       setState(() {
         _access = access;
         _scope = scope;
+        _exemptView = nextExemptView;
         _monthStarted = started ?? true;
         _monthStatusKnown = started != null;
         _canStartMonth = canStart;
@@ -274,9 +286,9 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
         _selectedIds.removeWhere((id) => !rows.any((r) => r.id == id));
         final preferred = _pendingSelectId ?? _selected?.id;
         _pendingSelectId = null;
-        final matches = rows.where((r) => r.id == preferred);
+        final matches = viewRows.where((r) => r.id == preferred);
         _selected = matches.isEmpty
-            ? (rows.isEmpty ? null : rows.first)
+            ? (viewRows.isEmpty ? null : viewRows.first)
             : matches.first;
         _loading = false;
       });
@@ -415,6 +427,7 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
       _department = null;
       _stage = null;
       _tag = null;
+      _exemptionReason = null;
       _grade = null;
       _selectedIds.clear();
     });
@@ -442,27 +455,50 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
       _stageChipKeys.putIfAbsent(id, GlobalKey.new);
 
   Color get _purple => DunesColors.resolve(context, DunesColors.brandPurple);
-  bool _matchesStagePool(HrPerformanceRecord r) =>
-      (!_onlyTodo || r.todoGroups.isNotEmpty) &&
-      (_supervisor == null ||
-          r.snapshot['directSupervisorName'] == _supervisor ||
-          r.snapshot['divisionSupervisorName'] == _supervisor) &&
-      (_query.isEmpty ||
-          '${r.name} ${r.department} ${r.position}'.contains(_query)) &&
-      (_grade == null || (r.scoresVisible && r.snapshot['grade'] == _grade)) &&
-      (_department == null || r.department == _department) &&
-      (_tag == null ||
-          (_tag == 'probation' && r.probation) ||
-          (_tag == 'eligible' && r.exemptionEligible) ||
-          (_tag == 'blocked' && r.blockers.isNotEmpty));
+  List<HrPerformanceRecord> get _exemptRecordsList =>
+      _records.where((r) => r.stage == 'exempt').toList();
+  List<HrPerformanceRecord> get _activeRecordsList =>
+      _records.where((r) => r.stage != 'exempt').toList();
+  List<HrPerformanceRecord> get _viewRecords =>
+      _exemptView ? _exemptRecordsList : _activeRecordsList;
+  List<HrPerformanceRecord> get _missingTemplateExemptable => _activeRecordsList
+      .where((r) => r.missingTemplate && r.actions.contains('exempt'))
+      .toList();
+
+  bool _matchesStagePool(HrPerformanceRecord r) {
+    if (_exemptView) {
+      return (_supervisor == null ||
+              r.snapshot['directSupervisorName'] == _supervisor ||
+              r.snapshot['divisionSupervisorName'] == _supervisor) &&
+          (_query.isEmpty ||
+              '${r.name} ${r.department} ${r.position} ${r.exemptionReason} ${r.exemptionNote}'
+                  .contains(_query)) &&
+          (_department == null || r.department == _department) &&
+          (_exemptionReason == null || r.exemptionReason == _exemptionReason);
+    }
+    return (!_onlyTodo || r.todoGroups.isNotEmpty) &&
+        (_supervisor == null ||
+            r.snapshot['directSupervisorName'] == _supervisor ||
+            r.snapshot['divisionSupervisorName'] == _supervisor) &&
+        (_query.isEmpty ||
+            '${r.name} ${r.department} ${r.position}'.contains(_query)) &&
+        (_grade == null || (r.scoresVisible && r.snapshot['grade'] == _grade)) &&
+        (_department == null || r.department == _department) &&
+        (_tag == null ||
+            (_tag == 'probation' && r.probation) ||
+            (_tag == 'eligible' && r.exemptionEligible) ||
+            (_tag == 'blocked' && r.blockers.isNotEmpty) ||
+            (_tag == 'no_template' && r.missingTemplate));
+  }
   List<HrPerformanceRecord> get _stagePool =>
-      _records.where(_matchesStagePool).toList();
-  List<HrPerformanceRecord> get _visible =>
-      _stagePool.where((r) => _stage == null || r.stage == _stage).toList();
+      _viewRecords.where(_matchesStagePool).toList();
+  List<HrPerformanceRecord> get _visible => _exemptView
+      ? _stagePool
+      : _stagePool.where((r) => _stage == null || r.stage == _stage).toList();
 
   List<HrPerformanceRecord> get _operationRows => _selectedIds.isEmpty
       ? _visible
-      : _records.where((r) => _selectedIds.contains(r.id)).toList();
+      : _viewRecords.where((r) => _selectedIds.contains(r.id)).toList();
 
   Set<int> get _visibleIds => _visible.map((r) => r.id).toSet();
 
@@ -512,13 +548,14 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
   String _batchPreview(
     List<HrPerformanceRecord> candidates,
     Map<HrPerformanceRecord, String> skipped,
-    Set<int> visible,
-  ) {
+    Set<int> visible, {
+    String? scopeLabel,
+  }) {
     final eligible = candidates.where((r) => !skipped.containsKey(r)).toList();
     final hidden = candidates.where((r) => !visible.contains(r.id)).length;
     return [
-      '范围：${_selectedIds.isEmpty ? '当前筛选结果' : '已勾选人员'}'
-          '${hidden == 0 ? '' : '（含筛选外 $hidden 人）'}',
+      '范围：${scopeLabel ?? (_selectedIds.isEmpty ? '当前筛选结果' : '已勾选人员')}'
+          '${scopeLabel == null && hidden > 0 ? '（含筛选外 $hidden 人）' : ''}',
       '将处理 ${eligible.length} 人'
           '${eligible.isEmpty ? '' : '：${eligible.map((r) => r.name).join('、')}'}',
       if (skipped.isNotEmpty)
@@ -682,17 +719,24 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
     final contact = _orgPeople[r.userId];
     final indent = item.depth.clamp(0, 5) * 10.0;
     final initial = r.name.trim().isEmpty ? '?' : r.name.trim().substring(0, 1);
-    final subtitle = [
-      _recordStartLabel(r),
-      r.stageLabel,
-      if (_assignees(r) != '—' && _assignees(r).isNotEmpty) _assignees(r),
-      if (r.blockers.isNotEmpty) r.blockers.first,
-      if (r.stage != 'self' &&
-          _supervisorInPresidentOffice(r.directSupervisorId))
-        '启动后先自评',
-      if (r.position.isNotEmpty) r.position,
-      if (r.probation) '试用期',
-    ].join(' · ');
+    final subtitle = r.stage == 'exempt'
+        ? [
+            '免考核',
+            if (r.exemptionReason.isNotEmpty) r.exemptionReason,
+            if (r.exemptionNote.isNotEmpty) r.exemptionNote,
+            if (r.position.isNotEmpty) r.position,
+          ].join(' · ')
+        : [
+            _recordStartLabel(r),
+            r.stageLabel,
+            if (_assignees(r) != '—' && _assignees(r).isNotEmpty) _assignees(r),
+            if (r.blockers.isNotEmpty) r.blockers.first,
+            if (r.stage != 'self' &&
+                _supervisorInPresidentOffice(r.directSupervisorId))
+              '启动后先自评',
+            if (r.position.isNotEmpty) r.position,
+            if (r.probation) '试用期',
+          ].join(' · ');
     final secondary = DunesColors.resolve(context, DunesColors.text3);
     return Padding(
       padding: EdgeInsets.only(left: indent, bottom: 4),
@@ -802,6 +846,26 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
                   ),
                 ),
                 const SizedBox(width: 4),
+                if (!_exemptView &&
+                    _access.hr &&
+                    r.missingTemplate &&
+                    r.actions.contains('exempt'))
+                  TextButton(
+                    key: ValueKey('hr-mobile-quick-exempt-${r.id}'),
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      minimumSize: const Size(0, 28),
+                      foregroundColor: _purple,
+                    ),
+                    onPressed: _busy
+                        ? null
+                        : () => _exemptRecords(
+                            [r],
+                            scopeLabel: r.name,
+                          ),
+                    child: const Text('标记免考核', style: TextStyle(fontSize: 11)),
+                  ),
                 Icon(
                   Icons.chevron_right_rounded,
                   size: 18,
@@ -983,51 +1047,80 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
       runSpacing: 8,
       alignment: WrapAlignment.end,
       crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        OutlinedButton(
-          onPressed: _busy ? null : () => _batch('urge'),
-          style: actionStyle.copyWith(
-            foregroundColor: WidgetStatePropertyAll(purple),
-            side: WidgetStatePropertyAll(BorderSide(color: border)),
-          ),
-          child: const Text('批量督办'),
-        ),
-        if (_operationRows.any((r) => r.actions.contains('approve_hr')))
-          FilledButton.tonal(
-            onPressed: _busy ? null : () => _batch('approve_hr'),
-            style: actionStyle.copyWith(
-              backgroundColor: WidgetStatePropertyAll(
-                purple.withValues(alpha: 0.12),
+      children: _exemptView
+          ? [
+              if (_access.hr &&
+                  _operationRows.any((r) => r.actions.contains('undo_exempt')))
+                OutlinedButton(
+                  key: const ValueKey('hr-batch-undo-exempt'),
+                  onPressed: _busy
+                      ? null
+                      : () => _undoExemptRecords(_operationRows),
+                  style: actionStyle.copyWith(
+                    foregroundColor: WidgetStatePropertyAll(purple),
+                    side: WidgetStatePropertyAll(BorderSide(color: border)),
+                  ),
+                  child: const Text('批量撤销免考核'),
+                ),
+            ]
+          : [
+              OutlinedButton(
+                onPressed: _busy ? null : () => _batch('urge'),
+                style: actionStyle.copyWith(
+                  foregroundColor: WidgetStatePropertyAll(purple),
+                  side: WidgetStatePropertyAll(BorderSide(color: border)),
+                ),
+                child: const Text('批量督办'),
               ),
-              foregroundColor: WidgetStatePropertyAll(purple),
-            ),
-            child: const Text('批量复核'),
-          ),
-        if (_operationRows.any((r) => r.actions.contains('reject_final')))
-          OutlinedButton(
-            onPressed: _busy ? null : () => _batch('reject_final'),
-            style: actionStyle.copyWith(
-              foregroundColor: WidgetStatePropertyAll(
-                DunesColors.resolve(context, DunesColors.coral),
-              ),
-              side: WidgetStatePropertyAll(BorderSide(color: border)),
-            ),
-            child: const Text('驳回选中人员'),
-          ),
-        if (_access.hr)
-          FilledButton(
-            onPressed: _busy || _loading ? null : _startSelected,
-            style: actionStyle.copyWith(
-              backgroundColor: WidgetStateProperty.resolveWith(
-                (states) => states.contains(WidgetState.disabled)
-                    ? purple.withValues(alpha: 0.35)
-                    : purple,
-              ),
-              foregroundColor: const WidgetStatePropertyAll(Colors.white),
-            ),
-            child: const Text('批量考核'),
-          ),
-      ],
+              if (_access.hr &&
+                  _operationRows.any((r) => r.actions.contains('exempt')))
+                OutlinedButton(
+                  key: const ValueKey('hr-batch-exempt'),
+                  onPressed: _busy
+                      ? null
+                      : () => _exemptRecords(_operationRows),
+                  style: actionStyle.copyWith(
+                    foregroundColor: WidgetStatePropertyAll(purple),
+                    side: WidgetStatePropertyAll(BorderSide(color: border)),
+                  ),
+                  child: const Text('批量标记免考核'),
+                ),
+              if (_operationRows.any((r) => r.actions.contains('approve_hr')))
+                FilledButton.tonal(
+                  onPressed: _busy ? null : () => _batch('approve_hr'),
+                  style: actionStyle.copyWith(
+                    backgroundColor: WidgetStatePropertyAll(
+                      purple.withValues(alpha: 0.12),
+                    ),
+                    foregroundColor: WidgetStatePropertyAll(purple),
+                  ),
+                  child: const Text('批量复核'),
+                ),
+              if (_operationRows.any((r) => r.actions.contains('reject_final')))
+                OutlinedButton(
+                  onPressed: _busy ? null : () => _batch('reject_final'),
+                  style: actionStyle.copyWith(
+                    foregroundColor: WidgetStatePropertyAll(
+                      DunesColors.resolve(context, DunesColors.coral),
+                    ),
+                    side: WidgetStatePropertyAll(BorderSide(color: border)),
+                  ),
+                  child: const Text('驳回选中人员'),
+                ),
+              if (_access.hr)
+                FilledButton(
+                  onPressed: _busy || _loading ? null : _startSelected,
+                  style: actionStyle.copyWith(
+                    backgroundColor: WidgetStateProperty.resolveWith(
+                      (states) => states.contains(WidgetState.disabled)
+                          ? purple.withValues(alpha: 0.35)
+                          : purple,
+                    ),
+                    foregroundColor: const WidgetStatePropertyAll(Colors.white),
+                  ),
+                  child: const Text('批量考核'),
+                ),
+            ],
     );
     return Container(
       key: const ValueKey('hr-batch-actions'),
@@ -1789,6 +1882,252 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
     }
   }
 
+  Future<void> _exemptRecords(
+    List<HrPerformanceRecord> candidates, {
+    String? scopeLabel,
+  }) async {
+    if (!_access.hr || _busy || candidates.isEmpty) return;
+    final visible = _visibleIds;
+    final skipped = <HrPerformanceRecord, String>{
+      for (final r in candidates)
+        if (!r.actions.contains('exempt')) r: _unavailableReason(r),
+    };
+    final eligible = candidates.where((r) => !skipped.containsKey(r)).toList();
+    if (eligible.isEmpty) {
+      await _showBatchUnavailable(
+        _batchPreview(candidates, skipped, visible, scopeLabel: scopeLabel),
+      );
+      return;
+    }
+    List<String> allReasons;
+    try {
+      final options = await _service.options(eligible.first.id);
+      if (!mounted) return;
+      final config = options['config'] is Map
+          ? Map<String, dynamic>.from(options['config'] as Map)
+          : const <String, dynamic>{};
+      allReasons = (config['exemptionReasons'] as List? ?? const [])
+          .map((x) => '$x'.trim())
+          .where((x) => x.isNotEmpty)
+          .toList();
+    } catch (e) {
+      if (mounted) {
+        showDunesToast(context, '免考核原因加载失败：$e', kind: DunesToastKind.error);
+      }
+      return;
+    }
+    if (allReasons.isEmpty) {
+      if (mounted) {
+        showDunesToast(context, '当前周期未配置免考核原因', kind: DunesToastKind.error);
+      }
+      return;
+    }
+    final anyEligibleForNewHire = eligible.any((r) => r.exemptionEligible);
+    final filtered = anyEligibleForNewHire
+        ? allReasons
+        : allReasons.where((x) => x != '入职不满整月').toList();
+    final targets = filtered.isEmpty ? allReasons : filtered;
+    Map<HrPerformanceRecord, String> skippedFor(String target) => {
+      ...skipped,
+      for (final r in eligible)
+        if (target == '入职不满整月' && !r.exemptionEligible)
+          r: '不符合入职不满整月条件',
+    };
+    final values = await showHrReasonSheet(
+      context,
+      title: eligible.length == 1
+          ? '标记免考核 · ${eligible.first.name}'
+          : '批量标记免考核',
+      targetLabel: '免考核原因',
+      submitLabel: '确认免考核',
+      targets: targets,
+      minLength: 0,
+      message: '免考核人员将自动进入独立的「免考核列表」，不产生等级与系数；以后周期暂停生成。HR 可在免考核列表中撤销误操作。',
+      scopePreview: (target) => _batchPreview(
+        candidates,
+        skippedFor(target),
+        visible,
+        scopeLabel: scopeLabel,
+      ),
+      validate: (v) {
+        final target = hrText(v['target']);
+        if (target == '其他' && hrText(v['reason']).isEmpty) {
+          return '选择其他须填写说明';
+        }
+        final blocked = skippedFor(target);
+        if (eligible.every((r) => blocked.containsKey(r))) {
+          return '当前免考核原因没有符合条件的人员';
+        }
+        return null;
+      },
+    );
+    if (values == null || !mounted) return;
+    final target = hrText(values['target']);
+    final reason = hrText(values['reason']);
+    final blocked = skippedFor(target);
+    final records = eligible.where((r) => !blocked.containsKey(r)).toList();
+    if (records.isEmpty) return;
+    setState(() => _busy = true);
+    try {
+      if (records.length == 1) {
+        final person = records.first;
+        await _service.action(person, {
+          'action': 'exempt',
+          'target': target,
+          'reason': reason,
+        });
+        if (!mounted) return;
+        _selectedIds.remove(person.id);
+        showDunesToast(context, '已将 ${person.name} 标记为免考核，并移入免考核列表');
+      } else {
+        final result = await _service.batchManaged(
+          records,
+          'exempt',
+          reason,
+          values: {'target': target},
+        );
+        if (!mounted) return;
+        final failures = result.where((v) => v['success'] != true).toList();
+        final succeededIds = result
+            .where((v) => v['success'] == true && v['id'] is num)
+            .map((v) => (v['id'] as num).toInt())
+            .toSet();
+        _selectedIds.removeAll(succeededIds);
+        final names = {for (final r in records) r.id: r.name};
+        if (failures.isEmpty) {
+          showDunesToast(
+            context,
+            '已将 ${result.length} 人标记为免考核，并移入免考核列表',
+          );
+        } else {
+          await showDialog<void>(
+            context: context,
+            builder: (context) => AlertDialog(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+              ),
+              title: Text(
+                '成功 ${result.length - failures.length} 人 · 失败 ${failures.length} 人',
+              ),
+              content: SingleChildScrollView(
+                child: Text(
+                  failures
+                      .map((v) => '${names[v['id']] ?? v['id']}：${v['message']}')
+                      .join('\n'),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('关闭'),
+                ),
+              ],
+            ),
+          );
+        }
+      }
+      await _load();
+    } catch (e) {
+      if (mounted) showDunesToast(context, '$e', kind: DunesToastKind.error);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _undoExemptRecords(
+    List<HrPerformanceRecord> candidates, {
+    String? scopeLabel,
+  }) async {
+    if (!_access.hr || _busy || candidates.isEmpty) return;
+    final visible = _visibleIds;
+    final skipped = <HrPerformanceRecord, String>{
+      for (final r in candidates)
+        if (!r.actions.contains('undo_exempt')) r: _unavailableReason(r),
+    };
+    final eligible = candidates.where((r) => !skipped.containsKey(r)).toList();
+    final preview = _batchPreview(
+      candidates,
+      skipped,
+      visible,
+      scopeLabel: scopeLabel,
+    );
+    if (eligible.isEmpty) {
+      await _showBatchUnavailable(preview);
+      return;
+    }
+    final values = await showHrReasonSheet(
+      context,
+      title: eligible.length == 1
+          ? '撤销免考核 · ${eligible.first.name}'
+          : '批量撤销免考核',
+      submitLabel: '确认撤销',
+      minLength: 1,
+      message: '$preview\n将恢复本月免考核前的考核内容和节点，并取消本次免考核造成的后续暂停；原有截止时间保持不变。',
+    );
+    if (values == null || !mounted) return;
+    final reason = hrText(values['reason']);
+    setState(() => _busy = true);
+    try {
+      if (eligible.length == 1) {
+        final person = eligible.first;
+        await _service.action(person, {
+          'action': 'undo_exempt',
+          'reason': reason,
+        });
+        if (!mounted) return;
+        _selectedIds.remove(person.id);
+        showDunesToast(context, '已撤销 ${person.name} 的免考核，已移回考核列表');
+      } else {
+        final result = await _service.batchManaged(
+          eligible,
+          'undo_exempt',
+          reason,
+        );
+        if (!mounted) return;
+        final failures = result.where((v) => v['success'] != true).toList();
+        final succeededIds = result
+            .where((v) => v['success'] == true && v['id'] is num)
+            .map((v) => (v['id'] as num).toInt())
+            .toSet();
+        _selectedIds.removeAll(succeededIds);
+        final names = {for (final r in eligible) r.id: r.name};
+        if (failures.isEmpty) {
+          showDunesToast(context, '已撤销 ${result.length} 人的免考核，已移回考核列表');
+        } else {
+          await showDialog<void>(
+            context: context,
+            builder: (context) => AlertDialog(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+              ),
+              title: Text(
+                '成功 ${result.length - failures.length} 人 · 失败 ${failures.length} 人',
+              ),
+              content: SingleChildScrollView(
+                child: Text(
+                  failures
+                      .map((v) => '${names[v['id']] ?? v['id']}：${v['message']}')
+                      .join('\n'),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('关闭'),
+                ),
+              ],
+            ),
+          );
+        }
+      }
+      await _load();
+    } catch (e) {
+      if (mounted) showDunesToast(context, '$e', kind: DunesToastKind.error);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _showAssessmentActions(HrPerformanceRecord record) async {
     final actions = hrAssessmentActions(record);
     final selection = await showDialog<String>(
@@ -1842,6 +2181,10 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
     if (!mounted || selection == null) return;
     if (selection == 'export') {
       await _exportAssessment(person: record);
+    } else if (selection == 'exempt') {
+      await _exemptRecords([record], scopeLabel: record.name);
+    } else if (selection == 'undo_exempt') {
+      await _undoExemptRecords([record], scopeLabel: record.name);
     } else {
       await _openAssessment(
         record,
@@ -1955,24 +2298,40 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
   }
 
   Widget _assessmentTable(List<HrPerformanceRecord> records) {
-    const columns = [
-      ('得分', 64.0, true),
-      ('绩效等级', 82.0, true),
-      ('绩效系数', 82.0, true),
-      ('部门', 120.0, false),
-      ('岗位', 146.0, false),
-      ('发起状态', 84.0, true),
-      ('当前节点', 104.0, true),
-      ('当前处理人', 128.0, true),
-      ('待处理事项', 200.0, false),
-      ('直属主管', 96.0, true),
-      ('分管主管', 96.0, true),
-      ('节点截止', 142.0, true),
-    ];
+    final exemptTable = _exemptView;
+    final columns = exemptTable
+        ? const [
+            ('部门', 128.0, false),
+            ('岗位', 146.0, false),
+            ('考核模板', 140.0, false),
+            ('免考核原因', 132.0, true),
+            ('免考核说明', 240.0, false),
+            ('直属主管', 96.0, true),
+            ('分管主管', 96.0, true),
+            ('标记时间', 142.0, true),
+          ]
+        : const [
+            ('得分', 64.0, true),
+            ('绩效等级', 82.0, true),
+            ('绩效系数', 82.0, true),
+            ('部门', 120.0, false),
+            ('岗位', 146.0, false),
+            ('发起状态', 84.0, true),
+            ('当前节点', 104.0, true),
+            ('当前处理人', 128.0, true),
+            ('待处理事项', 200.0, false),
+            ('直属主管', 96.0, true),
+            ('分管主管', 96.0, true),
+            ('节点截止', 142.0, true),
+          ];
+    final hasQuickExempt =
+        !exemptTable &&
+        _access.hr &&
+        records.any((r) => r.missingTemplate && r.actions.contains('exempt'));
     const checkWidth = 40.0;
     const nameWidth = 112.0;
     const leadingWidth = checkWidth + nameWidth;
-    const actionWidth = 100.0;
+    final actionWidth = hasQuickExempt ? 184.0 : 100.0;
     const rowHeight = 42.0;
     const scrollGutter = 12.0;
     final tableWidth = columns.fold(
@@ -2172,35 +2531,57 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
                       ),
                       Expanded(
                         child: ListView.builder(
-                          key: PageStorageKey('hr-table-$_monthKey-$_scope'),
+                          key: PageStorageKey(
+                            'hr-table-$_monthKey-$_scope-${exemptTable ? 'exempt' : 'active'}',
+                          ),
                           primary: false,
                           itemExtent: rowHeight,
                           itemCount: records.length,
                           itemBuilder: (context, index) {
                             final r = records[index];
-                            final values = [
-                              r.scoresVisible && r.snapshot['total'] != null
-                                  ? '${r.snapshot['total']}'
-                                  : '—',
-                              r.scoresVisible
-                                  ? hrText(r.snapshot['grade']).isEmpty
+                            final values = exemptTable
+                                ? [
+                                    r.department,
+                                    r.position,
+                                    hrText(r.snapshot['templateName']).isEmpty
+                                        ? '未配置'
+                                        : hrText(r.snapshot['templateName']),
+                                    r.exemptionReason,
+                                    r.exemptionNote,
+                                    hrText(r.snapshot['directSupervisorName']),
+                                    hrText(
+                                      r.snapshot['divisionSupervisorName'],
+                                    ),
+                                    hrDate(r.workflow['archivedAt']),
+                                  ]
+                                : [
+                                    r.scoresVisible &&
+                                            r.snapshot['total'] != null
+                                        ? '${r.snapshot['total']}'
+                                        : '—',
+                                    r.scoresVisible
+                                        ? hrText(r.snapshot['grade']).isEmpty
+                                              ? '—'
+                                              : hrText(r.snapshot['grade'])
+                                        : '—',
+                                    r.scoresVisible &&
+                                            r.snapshot['coefficient'] is num
+                                        ? '${r.snapshot['coefficient']}'
+                                        : '—',
+                                    r.department,
+                                    r.position,
+                                    _recordStartLabel(r),
+                                    r.stageLabel,
+                                    _assignees(r),
+                                    r.blockers.isEmpty
                                         ? '—'
-                                        : hrText(r.snapshot['grade'])
-                                  : '—',
-                              r.scoresVisible &&
-                                      r.snapshot['coefficient'] is num
-                                  ? '${r.snapshot['coefficient']}'
-                                  : '—',
-                              r.department,
-                              r.position,
-                              _recordStartLabel(r),
-                              r.stageLabel,
-                              _assignees(r),
-                              r.blockers.isEmpty ? '—' : r.blockers.join('；'),
-                              hrText(r.snapshot['directSupervisorName']),
-                              hrText(r.snapshot['divisionSupervisorName']),
-                              hrDate(r.workflow['dueAt']),
-                            ];
+                                        : r.blockers.join('；'),
+                                    hrText(r.snapshot['directSupervisorName']),
+                                    hrText(
+                                      r.snapshot['divisionSupervisorName'],
+                                    ),
+                                    hrDate(r.workflow['dueAt']),
+                                  ];
                             final rowColor = surface(
                               _selectedIds.contains(r.id)
                                   ? DunesColors.brandPurpleSoft
@@ -2225,7 +2606,9 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
                                             columns[i].$2,
                                             centered: columns[i].$3,
                                             emphasize:
-                                                i == 0 && values[i] != '—',
+                                                !exemptTable &&
+                                                i == 0 &&
+                                                values[i] != '—',
                                           ),
                                       ],
                                     ),
@@ -2304,6 +2687,25 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
                                         mainAxisAlignment:
                                             MainAxisAlignment.center,
                                         children: [
+                                          if (!exemptTable &&
+                                              _access.hr &&
+                                              r.missingTemplate &&
+                                              r.actions.contains('exempt')) ...[
+                                            TextButton(
+                                              key: ValueKey(
+                                                'hr-quick-exempt-${r.id}',
+                                              ),
+                                              style: actionStyle,
+                                              onPressed: _busy
+                                                  ? null
+                                                  : () => _exemptRecords(
+                                                      [r],
+                                                      scopeLabel: r.name,
+                                                    ),
+                                              child: const Text('标记免考核'),
+                                            ),
+                                            const SizedBox(width: 2),
+                                          ],
                                           TextButton(
                                             style: actionStyle,
                                             onPressed: () => _openAssessment(r),
@@ -2481,7 +2883,7 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
 
   List<(String?, String)> get _departmentOptions => [
     (null, '全部部门'),
-    ..._records
+    ..._viewRecords
         .map((r) => r.department)
         .toSet()
         .map((d) => (d, d.isEmpty ? '未分配' : d)),
@@ -2491,10 +2893,19 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
     ('probation', '试用期'),
     ('eligible', '可免考核'),
     ('blocked', '待补配'),
+    ('no_template', '未配模板'),
+  ];
+  List<(String?, String)> get _exemptionReasonOptions => [
+    (null, '全部原因'),
+    ..._exemptRecordsList
+        .map((r) => r.exemptionReason)
+        .where((r) => r.isNotEmpty)
+        .toSet()
+        .map((r) => (r, r)),
   ];
   List<(String?, String)> get _gradeOptions => [
     (null, '全部等级'),
-    ..._records
+    ..._viewRecords
         .where(
           (r) =>
               r.scoresVisible &&
@@ -2508,7 +2919,7 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
 
   Widget _filters({bool expanded = false}) {
     final supervisors = {
-      for (final r in _records) ...[
+      for (final r in _viewRecords) ...[
         hrText(r.snapshot['directSupervisorName']),
         hrText(r.snapshot['divisionSupervisorName']),
       ],
@@ -2526,19 +2937,28 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
         expanded: expanded,
         onChanged: (v) => setState(() => _department = v),
       ),
-      _HrFilterMenu(
-        value: _tag,
-        items: _tagOptions,
-        expanded: expanded,
-        onChanged: (v) => setState(() => _tag = v),
-      ),
-      if (_records.any((r) => r.scoresVisible))
+      if (_exemptView)
         _HrFilterMenu(
-          value: _grade,
-          items: _gradeOptions,
+          value: _exemptionReason,
+          items: _exemptionReasonOptions,
           expanded: expanded,
-          onChanged: (v) => setState(() => _grade = v),
+          onChanged: (v) => setState(() => _exemptionReason = v),
+        )
+      else ...[
+        _HrFilterMenu(
+          value: _tag,
+          items: _tagOptions,
+          expanded: expanded,
+          onChanged: (v) => setState(() => _tag = v),
         ),
+        if (_viewRecords.any((r) => r.scoresVisible))
+          _HrFilterMenu(
+            value: _grade,
+            items: _gradeOptions,
+            expanded: expanded,
+            onChanged: (v) => setState(() => _grade = v),
+          ),
+      ],
     ];
     if (expanded) {
       return Column(
@@ -2622,18 +3042,76 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
     );
   }
 
-  void _selectScope(String scope) {
+  void _selectScope(String scope, {bool exemptView = false}) {
     setState(() {
       _scope = scope;
+      _exemptView = scope == 'mine' ? false : exemptView;
       _records = [];
       _selected = null;
       _department = null;
       _stage = null;
       _tag = null;
+      _exemptionReason = null;
       _grade = null;
       _selectedIds.clear();
     });
     _load();
+  }
+
+  Widget _exemptReasonStrip({required bool wrap}) {
+    final all = _exemptRecordsList;
+    final counts = <String, int>{};
+    for (final row in all) {
+      final reason = row.exemptionReason.isEmpty ? '未填写原因' : row.exemptionReason;
+      counts[reason] = (counts[reason] ?? 0) + 1;
+    }
+    final reasons = counts.keys.toList()..sort();
+    final chips = [
+      Padding(
+        padding: EdgeInsets.only(right: wrap ? 0 : 8),
+        child: _HrStageChip(
+          key: const ValueKey('hr-exempt-reason-all'),
+          compact: wrap,
+          label: '全部免考核',
+          count: all.length,
+          selected: _exemptionReason == null,
+          onTap: () => setState(() => _exemptionReason = null),
+        ),
+      ),
+      for (final reason in reasons)
+        if (reason != '未填写原因')
+          Padding(
+            padding: EdgeInsets.only(right: wrap ? 0 : 8),
+            child: _HrStageChip(
+              key: ValueKey('hr-exempt-reason-$reason'),
+              compact: wrap,
+              label: reason,
+              count: counts[reason] ?? 0,
+              color: const Color(0xFFA08A62),
+              selected: _exemptionReason == reason,
+              onTap: () => setState(
+                () => _exemptionReason =
+                    _exemptionReason == reason ? null : reason,
+              ),
+            ),
+          ),
+    ];
+    if (wrap) {
+      return Wrap(
+        key: const ValueKey('hr-exempt-strip'),
+        spacing: 6,
+        runSpacing: 6,
+        children: chips,
+      );
+    }
+    return SizedBox(
+      height: 36,
+      child: SingleChildScrollView(
+        key: const ValueKey('hr-exempt-strip'),
+        scrollDirection: Axis.horizontal,
+        child: Row(children: chips),
+      ),
+    );
   }
 
   Widget _stageStrip({required bool wrap}) {
@@ -2752,14 +3230,22 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
                     (n, r) => n + (r.snapshot['total'] as num).toDouble(),
                   ) /
                   scored.length;
-        final stats = [
-          '当前 ${rows.length} 人',
-          if (average != null) '均分 ${average.toStringAsFixed(1)}',
-          for (final e in grades.entries) '${e.key} ${e.value}',
-        ].join(' · ');
+        final exemptCount = _exemptRecordsList.length;
+        final missingTemplateExemptable = _missingTemplateExemptable;
+        final stats = _exemptView
+            ? (_visible.length == exemptCount
+                  ? '免考核 $exemptCount 人'
+                  : '当前 ${rows.length} / 共 $exemptCount 人')
+            : [
+                '当前 ${rows.length} 人',
+                if (average != null) '均分 ${average.toStringAsFixed(1)}',
+                for (final e in grades.entries) '${e.key} ${e.value}',
+                if (exemptCount > 0) '免考核 $exemptCount 人',
+              ].join(' · ');
         final scopes = <MapEntry<String, String>>[
           const MapEntry('mine', '我的'),
           if (_access.allowed) const MapEntry('list', '考核列表'),
+          if (_access.allowed) const MapEntry('exempt', '免考核列表'),
         ];
         final actions = <_HrAction>[
           _HrAction(
@@ -2772,7 +3258,7 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
             label: _access.hr ? '导出考核表' : '导出',
             onTap: _busy ? null : _export,
           ),
-          if (_access.allowed && !mine)
+          if (_access.allowed && !mine && !_exemptView)
             _HrAction(
               icon: Icons.notifications_active_outlined,
               label: '督办',
@@ -2783,19 +3269,19 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
             label: '刷新',
             onTap: _loading ? null : _load,
           ),
-          if (_access.hr && !mine && _canStartMonth)
+          if (_access.hr && !mine && !_exemptView && _canStartMonth)
             _HrAction(
               icon: Icons.play_circle_outline,
               label: '开始考核',
               onTap: _busy || _loading ? null : _startMonth,
             ),
-          if (_access.hr && !mine)
+          if (_access.hr && !mine && !_exemptView)
             _HrAction(
               icon: Icons.schedule,
               label: '设置节点截止',
               onTap: _busy || _loading ? null : _setMonthDeadline,
             ),
-          if (_access.hr && !mine)
+          if (_access.hr && !mine && !_exemptView)
             _HrAction(
               icon: Icons.send_outlined,
               label: '发送部门终审',
@@ -2873,16 +3359,55 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
                           alignment: Alignment.centerLeft,
                           child: scopes.length > 1
                               ? _HrScopeTabs(
-                                  value: mine ? 'mine' : 'list',
+                                  value: mine
+                                      ? 'mine'
+                                      : (_exemptView ? 'exempt' : 'list'),
                                   expand: !wide && scopes.length > 1,
                                   options: scopes,
                                   onChanged: _loading
                                       ? null
-                                      : (scope) => _selectScope(
-                                          scope == 'list'
-                                              ? (_access.all ? 'all' : 'team')
-                                              : scope,
-                                        ),
+                                      : (scope) {
+                                          if (scope == 'mine') {
+                                            _selectScope('mine');
+                                          } else if (scope == 'exempt') {
+                                            if (_scope == 'mine') {
+                                              _selectScope(
+                                                _access.all ? 'all' : 'team',
+                                                exemptView: true,
+                                              );
+                                            } else {
+                                              setState(() {
+                                                _exemptView = true;
+                                                _onlyTodo = false;
+                                                _stage = null;
+                                                _tag = null;
+                                                _grade = null;
+                                                _selectedIds.clear();
+                                                final pool = _visible;
+                                                _selected = pool.isEmpty
+                                                    ? null
+                                                    : pool.first;
+                                              });
+                                            }
+                                          } else {
+                                            if (_scope == 'mine') {
+                                              _selectScope(
+                                                _access.all ? 'all' : 'team',
+                                              );
+                                            } else {
+                                              setState(() {
+                                                _exemptView = false;
+                                                _exemptionReason = null;
+                                                _stage = null;
+                                                _selectedIds.clear();
+                                                final pool = _visible;
+                                                _selected = pool.isEmpty
+                                                    ? null
+                                                    : pool.first;
+                                              });
+                                            }
+                                          }
+                                        },
                                 )
                               : const SizedBox.shrink(),
                         ),
@@ -2918,39 +3443,40 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
                       runSpacing: 6,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        SegmentedButton<bool>(
-                          style: ButtonStyle(
-                            backgroundColor: WidgetStateProperty.resolveWith(
-                              (states) => states.contains(WidgetState.selected)
-                                  ? _purple
-                                  : Colors.transparent,
-                            ),
-                            foregroundColor: WidgetStateProperty.resolveWith(
-                              (states) => states.contains(WidgetState.selected)
-                                  ? Colors.white
-                                  : DunesColors.resolve(
-                                      context,
-                                      DunesColors.text2,
-                                    ),
-                            ),
-                            side: WidgetStatePropertyAll(
-                              BorderSide(
-                                color: DunesColors.resolve(
-                                  context,
-                                  DunesColors.brandPurpleLine,
+                        if (!_exemptView)
+                          SegmentedButton<bool>(
+                            style: ButtonStyle(
+                              backgroundColor: WidgetStateProperty.resolveWith(
+                                (states) => states.contains(WidgetState.selected)
+                                    ? _purple
+                                    : Colors.transparent,
+                              ),
+                              foregroundColor: WidgetStateProperty.resolveWith(
+                                (states) => states.contains(WidgetState.selected)
+                                    ? Colors.white
+                                    : DunesColors.resolve(
+                                        context,
+                                        DunesColors.text2,
+                                      ),
+                              ),
+                              side: WidgetStatePropertyAll(
+                                BorderSide(
+                                  color: DunesColors.resolve(
+                                    context,
+                                    DunesColors.brandPurpleLine,
+                                  ),
                                 ),
                               ),
+                              visualDensity: VisualDensity.compact,
                             ),
-                            visualDensity: VisualDensity.compact,
+                            segments: const [
+                              ButtonSegment(value: false, label: Text('全部')),
+                              ButtonSegment(value: true, label: Text('待我处理')),
+                            ],
+                            selected: {_onlyTodo},
+                            onSelectionChanged: (s) =>
+                                setState(() => _onlyTodo = s.first),
                           ),
-                          segments: const [
-                            ButtonSegment(value: false, label: Text('全部')),
-                            ButtonSegment(value: true, label: Text('待我处理')),
-                          ],
-                          selected: {_onlyTodo},
-                          onSelectionChanged: (s) =>
-                              setState(() => _onlyTodo = s.first),
-                        ),
                         if (_access.team && !_access.all)
                           const Chip(label: Text('我的团队')),
                         if (_access.all && _access.team)
@@ -2959,9 +3485,14 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
                             selected: _scope == 'team',
                             onSelected: _loading
                                 ? null
-                                : (b) => _selectScope(b ? 'team' : 'all'),
+                                : (b) => _selectScope(
+                                    b ? 'team' : 'all',
+                                    exemptView: _exemptView,
+                                  ),
                           ),
-                        if (_access.hr && _selectedIds.isNotEmpty) ...[
+                        if (_access.hr &&
+                            !_exemptView &&
+                            _selectedIds.isNotEmpty) ...[
                           TextButton(
                             onPressed: _busy
                                 ? null
@@ -3026,14 +3557,98 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
                   ),
                 if (!mine) ...[
                   const SizedBox(height: 8),
-                  _stageStrip(wrap: wide),
+                  _exemptView
+                      ? _exemptReasonStrip(wrap: wide)
+                      : _stageStrip(wrap: wide),
                 ],
+                if (!mine &&
+                    !_exemptView &&
+                    _access.hr &&
+                    missingTemplateExemptable.isNotEmpty)
+                  Container(
+                    key: const ValueKey('hr-missing-template-banner'),
+                    margin: const EdgeInsets.only(top: 8),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: DunesColors.resolve(
+                        context,
+                        const Color(0xFFFFF8EE),
+                        role: DunesColorRole.surface,
+                      ),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: DunesColors.resolve(
+                          context,
+                          const Color(0xFFF0E2C8),
+                          role: DunesColorRole.border,
+                        ),
+                      ),
+                    ),
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          '当前有 ${missingTemplateExemptable.length} 人未配置考核模板，可一键标记为免考核。',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: DunesColors.resolve(
+                              context,
+                              DunesColors.text,
+                            ),
+                          ),
+                        ),
+                        TextButton(
+                          key: const ValueKey('hr-filter-no-template'),
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            minimumSize: const Size(0, 28),
+                          ),
+                          onPressed: () => setState(
+                            () => _tag = _tag == 'no_template'
+                                ? null
+                                : 'no_template',
+                          ),
+                          child: Text(
+                            _tag == 'no_template' ? '取消筛选' : '查看未配模板',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                        FilledButton.tonal(
+                          key: const ValueKey('hr-one-click-exempt'),
+                          style: FilledButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            minimumSize: const Size(0, 28),
+                            backgroundColor: _purple.withValues(alpha: 0.14),
+                            foregroundColor: _purple,
+                          ),
+                          onPressed: _busy
+                              ? null
+                              : () => _exemptRecords(
+                                  missingTemplateExemptable,
+                                  scopeLabel: '未配置考核模板的 ${missingTemplateExemptable.length} 人',
+                                ),
+                          child: const Text(
+                            '一键标记免考核',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 if (!mine &&
                     wide &&
                     _filtersCollapsed &&
                     (_query.isNotEmpty ||
                         _department != null ||
                         _tag != null ||
+                        _exemptionReason != null ||
                         _grade != null ||
                         _stage != null))
                   Padding(
@@ -3096,7 +3711,11 @@ class _NativeHrPerformancePageState extends State<NativeHrPerformancePage> {
                             _loading
                                 ? '加载中…'
                                 : _error == null
-                                ? (mine ? '本月暂无您的考核表' : '本月暂无符合条件的考核表')
+                                ? (mine
+                                      ? '本月暂无您的考核表'
+                                      : (_exemptView
+                                            ? '本月暂无免考核人员'
+                                            : '本月暂无符合条件的考核表'))
                                 : '加载失败，请重试',
                             style: TextStyle(
                               fontSize: 13,

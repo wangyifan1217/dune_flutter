@@ -384,12 +384,20 @@ class MessageGenerationService {
       afterNewSection: addedWorkspace || addedSkills,
     );
 
+    String? latestUserText;
+    for (var i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role == 'user') {
+        latestUserText = messages[i].content;
+        break;
+      }
+    }
     final mcpRouteSnapshot = await generationController.captureMcpToolRoutes(
       assistant,
       conversationId: currentConversation?.id,
       discoverWorkspaceTools:
           discoverWorkspaceTools &&
           ModelSpecResolver.instance.spec(cfg, modelId).supportsTool,
+      latestUserText: latestUserText,
     );
     final rawToolDefs = generationController.buildToolDefinitions(
       settings,

@@ -28,6 +28,7 @@ import '../../../core/services/media/media_generation_runner.dart';
 import '../../../core/services/media/media_models.dart';
 import '../../../core/services/chat/chat_service.dart';
 import '../../../core/services/browser/browser_tools_service.dart';
+import '../../../core/services/mcp/mcp_mention_parser.dart';
 import '../../../core/services/mcp/mcp_tool_service.dart';
 import '../../../core/services/memory/memory_pipeline.dart';
 import '../../../core/services/memory/memory_tools.dart';
@@ -270,6 +271,7 @@ class ToolHandlerService {
     Assistant? assistant, {
     String? conversationId,
     bool discoverWorkspaceTools = false,
+    String? latestUserText,
   }) async {
     final service = contextProvider.read<McpToolService>();
     final provider = contextProvider.read<McpProvider>();
@@ -277,6 +279,13 @@ class ToolHandlerService {
     final conversation = conversationId == null
         ? null
         : contextProvider.read<ChatService>().getConversation(conversationId);
+    final mentionedServerIds = extractMentionedMcpServerIds(
+      latestUserText,
+      provider.servers,
+    );
+    final overrideServerIds = mentionedServerIds.isEmpty
+        ? null
+        : mentionedServerIds;
     if (discoverWorkspaceTools) {
       return service.prepareRoutesForAssistant(
         provider,
@@ -284,6 +293,7 @@ class ToolHandlerService {
         assistantId: assistant?.id,
         conversation: conversation,
         reservedNames: BuiltInToolNames.all,
+        overrideServerIds: overrideServerIds,
       );
     }
     return service.captureRoutesForAssistant(
@@ -292,6 +302,7 @@ class ToolHandlerService {
       assistantId: assistant?.id,
       conversation: conversation,
       reservedNames: BuiltInToolNames.all,
+      overrideServerIds: overrideServerIds,
     );
   }
 

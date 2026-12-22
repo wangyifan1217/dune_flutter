@@ -16,6 +16,7 @@ dependencies:
   Kelivo:
     path: packages/kelivo
   crypto: ^3.0.3
+  archive: ^4.0.0
   cupertino_icons: ^1.0.8
   lucide_icons_flutter: ^3.1.21
   http: ^1.6.0

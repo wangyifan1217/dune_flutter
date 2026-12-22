@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:mime/mime.dart';
@@ -133,11 +135,14 @@ class ExternalShareService {
       _handlerInstalled = true;
       _channel.setMethodCallHandler((call) async {
         if (call.method == 'onSharedIncoming' && call.arguments is Map) {
-          final payload = SharedIncomingPayload.fromMap(
+          final raw = SharedIncomingPayload.fromMap(
             call.arguments as Map<Object?, Object?>,
           );
-          if (!payload.isEmpty) {
-            _incomingController.add(payload);
+          if (!raw.isEmpty) {
+            final normalized = await normalizeIncomingPayload(raw);
+            if (!normalized.isEmpty) {
+              _incomingController.add(normalized);
+            }
           }
         }
       });
@@ -146,10 +151,210 @@ class ExternalShareService {
       final raw = await _channel.invokeMethod<dynamic>('consumePendingShared');
       if (raw is Map) {
         final payload = SharedIncomingPayload.fromMap(raw);
-        if (!payload.isEmpty) return payload;
+        if (!payload.isEmpty) {
+          return await normalizeIncomingPayload(payload);
+        }
       }
     } catch (_) {
       // 平台未注册或热重载期间静默忽略。
+    }
+    return null;
+  }
+
+  /// 对外部传入载荷做自动规范化：
+  /// 识别微信多选/转发导出的 `聊天记录_xxx.zip`（内含 `聊天记录.txt` 与
+  /// `聊天记录内的图片、视频和文件/`），自动拆包还原为真实的图片/GIF/文档与有效聊天文本；
+  /// 普通 `.zip` 压缩包保持原样不动。
+  @visibleForTesting
+  static Future<SharedIncomingPayload> normalizeIncomingPayload(
+    SharedIncomingPayload payload, {
+    Directory? extractBaseDir,
+  }) async {
+    if (payload.files.isEmpty) return payload;
+    final outFiles = <SharedIncomingFile>[];
+    final extraTexts = <String>[];
+    var changed = false;
+
+    for (final f in payload.files) {
+      final unpacked = await _tryUnpackWeChatExportZip(
+        f,
+        extractBaseDir: extractBaseDir,
+      );
+      if (unpacked == null) {
+        outFiles.add(f);
+      } else {
+        changed = true;
+        outFiles.addAll(unpacked.files);
+        if (unpacked.text.isNotEmpty) {
+          extraTexts.add(unpacked.text);
+        }
+      }
+    }
+
+    if (!changed) return payload;
+    final mergedText = <String>[
+      if (payload.text.trim().isNotEmpty) payload.text.trim(),
+      ...extraTexts,
+    ].join('\n\n').trim();
+    return SharedIncomingPayload(
+      files: List<SharedIncomingFile>.unmodifiable(outFiles),
+      text: mergedText,
+      subject: payload.subject,
+    );
+  }
+
+  static Future<({List<SharedIncomingFile> files, String text})?>
+  _tryUnpackWeChatExportZip(
+    SharedIncomingFile file, {
+    Directory? extractBaseDir,
+  }) async {
+    final lowerName = file.name.toLowerCase();
+    if (!lowerName.endsWith('.zip') &&
+        file.mimeType.toLowerCase() != 'application/zip') {
+      return null;
+    }
+    final diskFile = File(file.path);
+    if (!await diskFile.exists()) return null;
+
+    Archive archive;
+    try {
+      final bytes = await diskFile.readAsBytes();
+      archive = ZipDecoder().decodeBytes(bytes);
+    } catch (_) {
+      return null;
+    }
+
+    // 仅当 ZIP 符合微信「聊天记录」导出包特征时才自动拆包，普通压缩包绝不误拆。
+    var hasChatTxt = false;
+    var hasMediaDir = false;
+    for (final entry in archive) {
+      final norm = entry.name.replaceAll('\\', '/');
+      if (norm == '聊天记录.txt' || norm.endsWith('/聊天记录.txt')) {
+        hasChatTxt = true;
+      }
+      if (norm.contains('聊天记录内的图片、视频和文件/')) {
+        hasMediaDir = true;
+      }
+    }
+    if (!hasChatTxt && !hasMediaDir) return null;
+
+    final baseDir = extractBaseDir ?? await getTemporaryDirectory();
+    final outDir = Directory(
+      '${baseDir.path}${Platform.pathSeparator}wechat_unpack_${DateTime.now().microsecondsSinceEpoch}',
+    );
+    await outDir.create(recursive: true);
+
+    final extractedFiles = <SharedIncomingFile>[];
+    String chatLogRaw = '';
+    var idx = 0;
+
+    for (final entry in archive) {
+      if (!entry.isFile) continue;
+      final norm = entry.name.replaceAll('\\', '/');
+      if (norm.startsWith('__MACOSX/') ||
+          norm.contains('/.DS_Store') ||
+          norm.endsWith('.DS_Store')) {
+        continue;
+      }
+      final rawBytes = entry.content;
+      if (rawBytes is! List<int> || rawBytes.isEmpty) continue;
+      final data = rawBytes is Uint8List
+          ? rawBytes
+          : Uint8List.fromList(rawBytes);
+
+      if (norm == '聊天记录.txt' || norm.endsWith('/聊天记录.txt')) {
+        chatLogRaw = utf8.decode(data, allowMalformed: true).trim();
+        continue;
+      }
+
+      idx++;
+      final rawLeaf = norm.split('/').last.trim();
+      var safeName = rawLeaf
+          .replaceAll(RegExp(r'[\\/:*?"<>|\r\n]'), '_')
+          .trim();
+      if (safeName.isEmpty || safeName == '.' || safeName == '..') {
+        safeName = 'wechat_file_$idx';
+      }
+      // 若压缩包内文件无扩展名，按魔数补齐真实后缀（GIF/PNG/JPG/WEBP/PDF 等）。
+      if (!safeName.contains('.')) {
+        final ext = _guessExtFromMagic(data);
+        if (ext != null) safeName = '$safeName.$ext';
+      }
+      var dest = File('${outDir.path}${Platform.pathSeparator}$safeName');
+      if (await dest.exists()) {
+        dest = File('${outDir.path}${Platform.pathSeparator}${idx}_$safeName');
+      }
+      await dest.writeAsBytes(data, flush: true);
+      final mime = lookupMimeType(safeName) ?? 'application/octet-stream';
+      extractedFiles.add(
+        SharedIncomingFile(
+          path: dest.path,
+          name: safeName,
+          mimeType: mime,
+          size: data.length,
+        ),
+      );
+    }
+
+    // 如果已提取出真实媒体/文件，且 聊天记录.txt 里只有 “[图片] / [动画表情] / [文件]” 占位符，
+    // 则不再附带无意义的纯占位文本。
+    final effectiveText = _filterWeChatPlaceholderText(
+      chatLogRaw,
+      hasExtractedFiles: extractedFiles.isNotEmpty,
+    );
+
+    if (extractedFiles.isEmpty && effectiveText.isEmpty) {
+      return null;
+    }
+    return (files: extractedFiles, text: effectiveText);
+  }
+
+  static String _filterWeChatPlaceholderText(
+    String raw, {
+    required bool hasExtractedFiles,
+  }) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    if (!hasExtractedFiles) return trimmed;
+    final lines = trimmed
+        .split(RegExp(r'\r?\n'))
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .toList();
+    final placeholderRe = RegExp(
+      r'^(\[?(图片|动画表情|表情|视频|文件|语音)\]?|[-—\s]*|\d{4}[-/]\d{1,2}[-/]\d{1,2}.*)$',
+    );
+    final hasMeaningful = lines.any((line) {
+      // 去掉 "姓名 2026-12-21 20:00:00:" 前缀后看正文是否只是占位符
+      final body = line.replaceFirst(RegExp(r'^.+[:：]\s*'), '').trim();
+      if (body.isEmpty) return false;
+      return !placeholderRe.hasMatch(body);
+    });
+    return hasMeaningful ? trimmed : '';
+  }
+
+  static String? _guessExtFromMagic(Uint8List b) {
+    if (b.length < 4) return null;
+    if (b[0] == 0x47 && b[1] == 0x49 && b[2] == 0x46 && b[3] == 0x38) {
+      return 'gif';
+    }
+    if (b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47) {
+      return 'png';
+    }
+    if (b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF) return 'jpg';
+    if (b[0] == 0x25 && b[1] == 0x50 && b[2] == 0x44 && b[3] == 0x46) {
+      return 'pdf';
+    }
+    if (b.length >= 12 &&
+        b[0] == 0x52 &&
+        b[1] == 0x49 &&
+        b[2] == 0x46 &&
+        b[3] == 0x46 &&
+        b[8] == 0x57 &&
+        b[9] == 0x45 &&
+        b[10] == 0x42 &&
+        b[11] == 0x50) {
+      return 'webp';
     }
     return null;
   }

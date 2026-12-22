@@ -43,6 +43,106 @@ void main() {
   HttpOverrides.global = null;
 
   test(
+    'overrideServerIds exclusively pins MCP tools for one turn without mutating settings',
+    () async {
+      final provider = _RecordingMcpProvider([
+        McpServerConfig(
+          id: 'default',
+          name: '默认服务',
+          enabled: true,
+          transport: McpTransportType.http,
+          tools: [McpToolConfig(name: 'default_tool', enabled: true)],
+        ),
+        McpServerConfig(
+          id: 'lighthouse',
+          name: '灯塔',
+          enabled: true,
+          transport: McpTransportType.http,
+          tools: [McpToolConfig(name: 'lighthouse_query', enabled: true)],
+        ),
+      ]);
+      final assistants = AssistantProvider(
+        preferences: createBusinessTestPreferences(),
+      );
+      final service = McpToolService();
+      addTearDown(provider.dispose);
+      addTearDown(assistants.dispose);
+      addTearDown(service.dispose);
+      await assistants.loaded;
+      final id = await assistants.addAssistant(name: 'MCP');
+      await assistants.updateAssistant(
+        assistants.getById(id)!.copyWith(mcpServerIds: ['default']),
+      );
+      final chat = Conversation(title: 'Chat', assistantId: id);
+
+      // Turn with @灯塔 override: ONLY lighthouse_query is exposed and callable.
+      final overrideRoutes = service.captureRoutesForAssistant(
+        provider,
+        assistants,
+        assistantId: id,
+        conversation: chat,
+        overrideServerIds: const {'lighthouse'},
+      );
+      expect(
+        service
+            .listAvailableToolsForAssistant(
+              provider,
+              assistants,
+              id,
+              conversation: chat,
+              routeSnapshot: overrideRoutes,
+            )
+            .map((t) => t.name)
+            .toList(),
+        ['lighthouse_query'],
+      );
+      expect(
+        service.isToolEnabledForAssistant(
+          provider,
+          assistants,
+          assistantId: id,
+          conversation: chat,
+          toolName: 'lighthouse_query',
+          routeSnapshot: overrideRoutes,
+        ),
+        isTrue,
+      );
+      expect(
+        await service.callToolTextForAssistant(
+          provider,
+          assistants,
+          assistantId: id,
+          conversation: chat,
+          toolName: 'lighthouse_query',
+          routeSnapshot: overrideRoutes,
+        ),
+        'lighthouse:lighthouse_query',
+      );
+
+      // Next turn without @ mention: cleanly reverts to assistant's default MCP.
+      final normalRoutes = service.captureRoutesForAssistant(
+        provider,
+        assistants,
+        assistantId: id,
+        conversation: chat,
+      );
+      expect(
+        service
+            .listAvailableToolsForAssistant(
+              provider,
+              assistants,
+              id,
+              conversation: chat,
+              routeSnapshot: normalRoutes,
+            )
+            .map((t) => t.name)
+            .toList(),
+        ['default_tool'],
+      );
+    },
+  );
+
+  test(
     'conversation MCP routes keep schema, approval and execution in the same scope',
     () async {
       final provider = _RecordingMcpProvider([

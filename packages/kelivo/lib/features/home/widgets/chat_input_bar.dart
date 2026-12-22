@@ -45,8 +45,10 @@ import '../../../core/services/api/reasoning/reasoning_level_options.dart';
 import '../../chat/widgets/reasoning_level_sheet.dart';
 import '../../../utils/clipboard_images.dart';
 import '../../../core/providers/asr_provider.dart';
+import '../../../core/providers/mcp_provider.dart';
 import '../../../core/providers/settings_provider.dart';
 import '../../../core/providers/assistant_provider.dart';
+import '../../../core/services/mcp/mcp_mention_parser.dart';
 import '../../../core/services/search/search_service.dart';
 import '../../../core/services/api/builtin_tools.dart';
 import '../../../core/services/api/native_input_attachments.dart';
@@ -1065,7 +1067,64 @@ class _ChatInputBarState extends State<ChatInputBar>
   }
 
   // Instance method for onChanged to avoid recreating the callback on every build
-  void _onTextChanged(String _) => setState(() {});
+  void _onTextChanged(String _) {
+    _onMcpMentionCursorChanged();
+    setState(() {});
+  }
+
+  McpMentionQuery? _activeMcpMention;
+  int _mcpMentionSelectedIndex = 0;
+  int? _dismissedMcpMentionStart;
+
+  void _onMcpMentionCursorChanged() {
+    final value = _controller.value;
+    final selection = value.selection;
+    McpMentionQuery? next;
+    if (selection.isValid && selection.isCollapsed) {
+      next = findActiveMcpMention(value.text, selection.baseOffset);
+    }
+    if (next == null) {
+      _dismissedMcpMentionStart = null;
+    } else if (_dismissedMcpMentionStart == next.start) {
+      next = null;
+    }
+    if (next != _activeMcpMention) {
+      _activeMcpMention = next;
+      _mcpMentionSelectedIndex = 0;
+      if (mounted) setState(() {});
+    }
+  }
+
+  List<McpServerConfig> _currentMcpMentionCandidates(BuildContext context) {
+    final mention = _activeMcpMention;
+    if (mention == null || _composerLocked || _ownsVoiceSession) {
+      return const [];
+    }
+    McpProvider? mcp;
+    try {
+      mcp = Provider.of<McpProvider?>(context, listen: false);
+    } catch (_) {
+      mcp = null;
+    }
+    if (mcp == null) return const [];
+    return filterMentionServers(mcp.servers, mention.query);
+  }
+
+  void _selectMcpMention(McpServerConfig server) {
+    final mention = _activeMcpMention;
+    if (mention == null) return;
+    final nextValue = applyMcpMentionSelection(
+      _controller.value,
+      mention,
+      server,
+    );
+    _activeMcpMention = null;
+    _mcpMentionSelectedIndex = 0;
+    _dismissedMcpMentionStart = null;
+    _controller.value = nextValue;
+    widget.focusNode?.requestFocus();
+    if (mounted) setState(() {});
+  }
 
   AppLocalizations? _usageLocalizations;
   String? _usageDraftConversationId;
@@ -1586,6 +1645,7 @@ class _ChatInputBarState extends State<ChatInputBar>
     _controller = widget.controller ?? QuoteEditingController();
     _controller.addListener(_syncUsageDraft);
     _controller.addListener(_onQuoteEdits);
+    _controller.addListener(_onMcpMentionCursorChanged);
     widget.mediaController?._bind(this);
     if (widget.mediaController == null) _ownedNativeMedia._bind(this);
     widget.asrProvider?.addListener(_handleAsrChanged);
@@ -1639,6 +1699,7 @@ class _ChatInputBarState extends State<ChatInputBar>
     _nativeOwner?.removeListener(_onNativeOwnerChanged);
     _controller.removeListener(_syncUsageDraft);
     _controller.removeListener(_onQuoteEdits);
+    _controller.removeListener(_onMcpMentionCursorChanged);
     WidgetsBinding.instance.removeObserver(this);
     _stopVoiceLevelSampling();
     final asr = widget.asrProvider;
@@ -2759,6 +2820,50 @@ class _ChatInputBarState extends State<ChatInputBar>
     final imeComposing =
         _controller.value.composing.isValid &&
         !_controller.value.composing.isCollapsed;
+    if (!imeComposing && _activeMcpMention != null) {
+      final candidates = _currentMcpMentionCandidates(node.context!);
+      if (candidates.isNotEmpty) {
+        final isDownOrRepeat = isDown || event is KeyRepeatEvent;
+        if (key == LogicalKeyboardKey.arrowDown) {
+          if (isDownOrRepeat) {
+            setState(() {
+              _mcpMentionSelectedIndex =
+                  (_mcpMentionSelectedIndex + 1) % candidates.length;
+            });
+          }
+          return KeyEventResult.handled;
+        }
+        if (key == LogicalKeyboardKey.arrowUp) {
+          if (isDownOrRepeat) {
+            setState(() {
+              _mcpMentionSelectedIndex =
+                  (_mcpMentionSelectedIndex - 1 + candidates.length) %
+                  candidates.length;
+            });
+          }
+          return KeyEventResult.handled;
+        }
+        if (isEnter || key == LogicalKeyboardKey.tab) {
+          if (isDown) {
+            final idx = _mcpMentionSelectedIndex.clamp(
+              0,
+              candidates.length - 1,
+            );
+            _selectMcpMention(candidates[idx]);
+          }
+          return KeyEventResult.handled;
+        }
+        if (key == LogicalKeyboardKey.escape) {
+          if (isDown) {
+            setState(() {
+              _dismissedMcpMentionStart = _activeMcpMention?.start;
+              _activeMcpMention = null;
+            });
+          }
+          return KeyEventResult.handled;
+        }
+      }
+    }
     if (key == LogicalKeyboardKey.escape && _isExpanded && !imeComposing) {
       if (isDown) _setExpanded(false);
       return KeyEventResult.handled;
@@ -4694,6 +4799,39 @@ class _ChatInputBarState extends State<ChatInputBar>
                 ),
                 const SizedBox(height: AppSpacing.xs),
               ],
+              if (_activeMcpMention != null &&
+                  !_composerLocked &&
+                  !_ownsVoiceSession)
+                Builder(
+                  builder: (ctx) {
+                    final mcp = ctx.watch<McpProvider?>();
+                    if (mcp == null) return const SizedBox.shrink();
+                    final candidates = filterMentionServers(
+                      mcp.servers,
+                      _activeMcpMention!.query,
+                    );
+                    if (candidates.isEmpty) return const SizedBox.shrink();
+                    final selectedIdx = _mcpMentionSelectedIndex.clamp(
+                      0,
+                      candidates.length - 1,
+                    );
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                      child: _McpMentionPopup(
+                        servers: candidates,
+                        selectedIndex: selectedIdx,
+                        mcpProvider: mcp,
+                        showKeyboardHint: !isMobileLayout,
+                        onSelect: _selectMcpMention,
+                        onHover: (idx) {
+                          if (_mcpMentionSelectedIndex != idx) {
+                            setState(() => _mcpMentionSelectedIndex = idx);
+                          }
+                        },
+                      ),
+                    );
+                  },
+                ),
               Flexible(
                 child: Stack(
                   clipBehavior: Clip.none,
@@ -5854,4 +5992,188 @@ class _DraftImageTapTargetState extends State<_DraftImageTapTarget> {
       ),
     ),
   );
+}
+
+class _McpMentionPopup extends StatelessWidget {
+  const _McpMentionPopup({
+    required this.servers,
+    required this.selectedIndex,
+    required this.mcpProvider,
+    required this.showKeyboardHint,
+    required this.onSelect,
+    required this.onHover,
+  });
+
+  final List<McpServerConfig> servers;
+  final int selectedIndex;
+  final McpProvider mcpProvider;
+  final bool showKeyboardHint;
+  final ValueChanged<McpServerConfig> onSelect;
+  final ValueChanged<int> onHover;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final bgColor = isDark
+        ? theme.colorScheme.surfaceContainerHigh
+        : theme.colorScheme.surface;
+    final borderColor = theme.colorScheme.outlineVariant.withValues(
+      alpha: isDark ? 0.45 : 0.65,
+    );
+
+    return Material(
+      color: Colors.transparent,
+      child: Container(
+        decoration: BoxDecoration(
+          color: bgColor,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: borderColor, width: 0.9),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.08),
+              blurRadius: 16,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.extension_outlined,
+                    size: 14,
+                    color: theme.colorScheme.primary,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '指定本轮调用的 MCP 服务',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  if (showKeyboardHint)
+                    Text(
+                      '↑↓ 切换 · Enter 选择',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant.withValues(
+                          alpha: 0.72,
+                        ),
+                        fontSize: 11,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            Divider(
+              height: 1,
+              thickness: 0.6,
+              color: borderColor.withValues(alpha: 0.6),
+            ),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 220),
+              child: ListView.builder(
+                shrinkWrap: true,
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                itemCount: servers.length,
+                itemBuilder: (context, index) {
+                  final server = servers[index];
+                  final selected = index == selectedIndex;
+                  final connected = mcpProvider.isConnected(server.id);
+                  final status = mcpProvider.statusFor(server.id);
+                  final toolCount = server.declaredTools
+                      .where((t) => t.enabled)
+                      .length;
+                  final dotColor = connected
+                      ? Colors.green
+                      : (status == McpStatus.connecting
+                            ? Colors.amber
+                            : theme.colorScheme.outline);
+                  final badgeText = toolCount > 0
+                      ? '$toolCount 个工具'
+                      : (connected ? '已连接' : '按需连接');
+
+                  return MouseRegion(
+                    onEnter: (_) => onHover(index),
+                    cursor: SystemMouseCursors.click,
+                    child: InkWell(
+                      onTap: () => onSelect(server),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        color: selected
+                            ? theme.colorScheme.primaryContainer.withValues(
+                                alpha: isDark ? 0.42 : 0.62,
+                              )
+                            : Colors.transparent,
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 7,
+                              height: 7,
+                              decoration: BoxDecoration(
+                                color: dotColor,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                '@${server.name.trim()}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  fontSize: 13.5,
+                                  fontWeight: selected
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
+                                  color: selected
+                                      ? theme.colorScheme.onPrimaryContainer
+                                      : theme.colorScheme.onSurface,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: theme.colorScheme.surfaceContainerHighest
+                                    .withValues(alpha: isDark ? 0.65 : 0.8),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                badgeText,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  fontSize: 11,
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

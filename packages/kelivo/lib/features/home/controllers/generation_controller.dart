@@ -99,11 +99,13 @@ class GenerationController {
     Assistant? assistant, {
     String? conversationId,
     bool discoverWorkspaceTools = false,
+    String? latestUserText,
   }) {
     return toolHandlerService.captureMcpToolRoutes(
       assistant,
       conversationId: conversationId,
       discoverWorkspaceTools: discoverWorkspaceTools,
+      latestUserText: latestUserText,
     );
   }
 

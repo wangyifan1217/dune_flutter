@@ -976,6 +976,7 @@ class MyApp extends StatelessWidget {
     this.hostPromptRequest,
     this.onHostPromptConsumed,
     this.assistantFooterActionsBuilder,
+    this.assistantAttachmentsBuilder,
   });
 
   final SafeChatStart? safeChat;
@@ -991,6 +992,8 @@ class MyApp extends StatelessWidget {
   final ValueChanged<String>? onHostPromptConsumed;
   final List<Widget> Function(BuildContext context, String messageText)?
   assistantFooterActionsBuilder;
+  final Widget? Function(BuildContext context, String rawMessageContent)?
+  assistantAttachmentsBuilder;
   bool get embedded => onReturnToHost != null;
   final ChatDatabaseLease databaseLease;
   final ChatService chatService;
@@ -1602,6 +1605,8 @@ class MyApp extends StatelessWidget {
                                     onPromptConsumed: onHostPromptConsumed,
                                     assistantFooterActionsBuilder:
                                         assistantFooterActionsBuilder,
+                                    assistantAttachmentsBuilder:
+                                        assistantAttachmentsBuilder,
                                     child: PlatformUtils.isMobile
                                         ? SafeLaunchHost(child: child!)
                                         : child ?? const SizedBox.shrink(),

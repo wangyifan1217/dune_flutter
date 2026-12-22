@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../auth/auth_session_coordinator.dart';
+import '../chat/file_download.dart';
 import '../dunes_requirement/dunes_requirement_service.dart';
 import '../shell/dunes_toast.dart';
 import 'turtle_bridge.dart';
@@ -20,6 +21,7 @@ class TurtlePendingActionDock extends StatefulWidget {
 
 class _TurtlePendingActionDockState extends State<TurtlePendingActionDock> {
   final Set<String> _runningIds = <String>{};
+  final Set<String> _downloadingIds = <String>{};
   final Set<String> _uploadingIds = <String>{};
   final Map<String, Set<String>> _batchSelections = <String, Set<String>>{};
   final Map<String, List<({DunesReqImage image, Uint8List previewBytes})>>
@@ -117,6 +119,38 @@ class _TurtlePendingActionDockState extends State<TurtlePendingActionDock> {
     } finally {
       if (mounted) {
         setState(() => _runningIds.remove(action.id));
+      }
+    }
+  }
+
+  Future<void> _downloadLocally(TurtlePendingAction action) async {
+    final fileName = action.downloadFileName?.trim() ?? '';
+    final bytes = action.downloadBytes;
+    if (fileName.isEmpty || bytes == null || bytes.isEmpty) return;
+    if (_downloadingIds.contains(action.id)) return;
+    setState(() => _downloadingIds.add(action.id));
+    try {
+      final savedPath = await saveBytesAsFile(bytes, fileName);
+      if (!mounted) return;
+      if (savedPath != null && savedPath.isNotEmpty) {
+        showDunesToast(context, '已下载 $fileName');
+        try {
+          await openLocalFile(savedPath);
+        } catch (_) {
+          // File is already saved even if system open fails.
+        }
+      } else {
+        showDunesToast(context, '已开始下载 $fileName');
+      }
+    } catch (e) {
+      if (!mounted) return;
+      showDunesToast(
+        context,
+        '下载失败：${e.toString().replaceFirst('Exception: ', '')}',
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _downloadingIds.remove(action.id));
       }
     }
   }
@@ -458,6 +492,38 @@ class _TurtlePendingActionDockState extends State<TurtlePendingActionDock> {
                               },
                         child: const Text('取消'),
                       ),
+                      if (action.canDownloadLocally) ...[
+                        const SizedBox(width: 6),
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: kTurtleBridgePurple,
+                            side: BorderSide(
+                              color: kTurtleBridgePurple.withValues(alpha: 0.45),
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          onPressed:
+                              (running || _downloadingIds.contains(action.id))
+                              ? null
+                              : () => _downloadLocally(action),
+                          icon: _downloadingIds.contains(action.id)
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.download_rounded, size: 16),
+                          label: Text(
+                            _downloadingIds.contains(action.id)
+                                ? '下载中...'
+                                : '下载到本地',
+                          ),
+                        ),
+                      ],
                       const SizedBox(width: 8),
                       FilledButton.icon(
                         style: FilledButton.styleFrom(
@@ -480,7 +546,11 @@ class _TurtlePendingActionDockState extends State<TurtlePendingActionDock> {
                         label: Text(
                           running
                               ? '执行中...'
-                              : (action.isBatch ? '确认批量执行' : '确认执行'),
+                              : (action.isBatch
+                                    ? '确认批量执行'
+                                    : (action.kind == 'save_drive'
+                                          ? '存入微盘'
+                                          : '确认执行')),
                         ),
                       ),
                     ],

@@ -3422,6 +3422,22 @@ class McpProvider extends ChangeNotifier {
     return true;
   }
 
+  Duration _toolCallTimeoutFor(String serverId, String toolName) {
+    final s = serverId.trim().toLowerCase();
+    final t = toolName.trim().toLowerCase();
+    // Long-running heavy MCPs (multi-section full-KB research / external data pipelines)
+    if (s == 'shushang' || s == 'shushang-verify') {
+      return const Duration(seconds: 180);
+    }
+    if (s == 'bpstudio' || t.startsWith('bp_')) {
+      return const Duration(seconds: 120);
+    }
+    if (s == 'dunes_kb' || t.contains('deep_research')) {
+      return const Duration(seconds: 60);
+    }
+    return const Duration(seconds: 30);
+  }
+
   Future<mcp.CallToolResult?> callTool(
     String serverId,
     String toolName,
@@ -3456,15 +3472,16 @@ class McpProvider extends ChangeNotifier {
       serverId,
     )?.tools.where((tool) => tool.name == toolName).firstOrNull;
     final normalized = _normalizeArgsForTool(tool, toolName, args);
+    final callTimeout = _toolCallTimeoutFor(serverId, toolName);
     try {
       final result = await client
           .callTool(toolName, normalized)
-          .timeout(const Duration(seconds: 25));
+          .timeout(callTimeout);
       _finishScopeUpgrade(state, scopeOperation);
       return result;
     } on TimeoutException {
       return _toolError(
-        '工具 $toolName 查询超时（超过 25 秒），请告知用户该数据源暂未响应，切勿编造数据。',
+        '工具 $toolName 查询超时（超过 ${callTimeout.inSeconds} 秒），请告知用户该数据源暂未响应，切勿编造数据。',
       );
     } catch (error) {
       if (error is mcp.McpError && error.code == -32602) {

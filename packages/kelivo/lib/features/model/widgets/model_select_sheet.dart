@@ -252,6 +252,9 @@ Future<void> showModelSelectSheet(
   if (sel == null) return;
 
   if (!perChat) {
+    if (settings.hasManagedModel) {
+      await settings.setCurrentModel(sel.providerKey, sel.modelId);
+    }
     if (assistant == null) return;
     await assistantProvider.updateAssistant(
       assistant.copyWith(

@@ -4198,6 +4198,28 @@ class _ChatMessageWidgetState extends State<ChatMessageWidget> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             buildMessageContent(),
+            if (!widget.message.isStreaming &&
+                widget.message.content.trim().isNotEmpty)
+              Builder(
+                builder: (ctx) {
+                  final card = EmbeddedNavigationScope.maybeOf(
+                    ctx,
+                  )?.assistantAttachmentsBuilder?.call(
+                    ctx,
+                    widget.message.content,
+                  );
+                  if (card == null) return const SizedBox.shrink();
+                  return Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      assistantMessageHorizontalPadding,
+                      10,
+                      assistantMessageHorizontalPadding,
+                      2,
+                    ),
+                    child: card,
+                  );
+                },
+              ),
             // Action buttons (hidden while generating)
             AnimatedSwitcher(
               // Completion previously remounted the row at its final height.

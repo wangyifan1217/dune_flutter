@@ -1,0 +1,256 @@
+/* ==========================================================================
+   上海卓悦优泰 · 港股上市公司并购 BP 统一视觉规范 (Design System)
+   继承《上海卓悦业务介绍.pptx》核心视觉基因（卓悦红 + 叠层方块母题 + 极简商务白）
+   升级为港股投行并购级视觉体系（深曜石黑锚定 + 严谨网格 + 高对比层级）
+   标准画布：1280px × 720px (16:9 宽屏，1:1 适配 PPTX 转换)
+   ========================================================================== */
+
+:root {
+  /* 品牌核心色（源自上海卓悦原PPT #CA0906 / #D30007，压深 3% 更显投行沉稳） */
+  --zy-red: #C40008;
+  --zy-red-bright: #D60C14;
+  --zy-red-deep: #8A0006;
+  --zy-red-tint: rgba(196, 0, 8, 0.08);
+  --zy-red-motif: rgba(196, 0, 8, 0.16);
+
+  /* 投行中性色系 */
+  --zy-obsidian: #11151E;
+  --zy-obsidian-2: #1A202E;
+  --zy-ink: #161A23;
+  --zy-ink-secondary: #374151;
+  --zy-muted: #6B7280;
+  --zy-silver: #CBD5E1;
+  --zy-surface: #F5F6F8;
+  --zy-surface-alt: #ECEFF3;
+  --zy-border: #E2E6EC;
+  --zy-white: #FFFFFF;
+
+  /* 字体体系（原生兼容 Windows / macOS / 离线导出 PPT） */
+  --font-sans: "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Helvetica Neue", Arial, sans-serif;
+  --font-num: "Arial", "Helvetica Neue", "Microsoft YaHei", sans-serif;
+
+  /* 统一画布尺寸与安全边距 */
+  --slide-w: 1280px;
+  --slide-h: 720px;
+  --pad-x: 64px;
+  --pad-y: 44px;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  background: #0B0D12;
+  color: var(--zy-ink);
+}
+
+/* 浏览器预览容器：自动居中缩放，保持 16:9 无畸变 */
+.deck-viewport {
+  width: 100vw;
+  height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 20px;
+}
+
+.slide-canvas {
+  width: var(--slide-w);
+  height: var(--slide-h);
+  position: relative;
+  overflow: hidden;
+  background: var(--zy-white);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
+  transform-origin: center center;
+  flex-shrink: 0;
+}
+
+/* ==========================================================================
+   标志性品牌母题：叠层半透明红方块（直接还原上海卓悦原PPT左上角视觉基因）
+   用于封面 Kicker 锚点 & 后续所有内页标题徽标
+   ========================================================================== */
+.zy-motif-squares {
+  position: relative;
+  display: inline-block;
+  width: 28px;
+  height: 22px;
+  flex-shrink: 0;
+}
+
+.zy-motif-squares span {
+  position: absolute;
+  width: 18px;
+  height: 14px;
+  background: var(--zy-red);
+}
+
+.zy-motif-squares span:nth-child(1) {
+  top: 0;
+  left: 0;
+  opacity: 1;
+  z-index: 4;
+}
+.zy-motif-squares span:nth-child(2) {
+  top: 3px;
+  left: 3.5px;
+  opacity: 0.32;
+  z-index: 3;
+}
+.zy-motif-squares span:nth-child(3) {
+  top: 6px;
+  left: 7px;
+  opacity: 0.18;
+  z-index: 2;
+}
+.zy-motif-squares span:nth-child(4) {
+  top: 8.5px;
+  left: 10px;
+  opacity: 0.10;
+  z-index: 1;
+}
+
+/* 深色背景下的叠层红方块变体（略提亮半透明层，确保暗底清晰层次） */
+.zy-motif-squares--dark span:nth-child(1) {
+  background: #E01018;
+  opacity: 1;
+}
+.zy-motif-squares--dark span:nth-child(2) {
+  background: #E01018;
+  opacity: 0.45;
+}
+.zy-motif-squares--dark span:nth-child(3) {
+  background: #E01018;
+  opacity: 0.25;
+}
+.zy-motif-squares--dark span:nth-child(4) {
+  background: #FFFFFF;
+  opacity: 0.14;
+}
+
+/* ==========================================================================
+   内页通用顶栏与底栏规范（为 P02–P20 预置统一骨架，保证整套 BP 衔接一致）
+   ========================================================================== */
+.slide-content-page {
+  background: var(--zy-white);
+  display: flex;
+  flex-direction: column;
+  padding: 36px 56px 28px 56px;
+}
+
+.slide-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--zy-border);
+  margin-bottom: 22px;
+}
+
+.slide-header-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.slide-kicker {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  color: var(--zy-muted);
+  text-transform: uppercase;
+  margin-bottom: 2px;
+}
+
+.slide-title {
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--zy-ink);
+  letter-spacing: 0.3px;
+}
+
+.slide-title .accent {
+  color: var(--zy-red);
+}
+
+.slide-header-logo {
+  height: 30px;
+  width: auto;
+  display: block;
+}
+
+.slide-footer {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--zy-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--zy-muted);
+}
+
+.slide-page-num {
+  font-family: var(--font-num);
+  font-weight: 700;
+  color: var(--zy-ink);
+}
+
+/* 表格通用规范（呼应原 PPT 第8页红头浅灰底表格） */
+.zy-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.zy-table th {
+  background: var(--zy-red);
+  color: var(--zy-white);
+  font-weight: 700;
+  padding: 10px 14px;
+  text-align: left;
+  border-right: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+.zy-table td {
+  background: var(--zy-surface);
+  color: var(--zy-ink-secondary);
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--zy-white);
+  border-right: 1px solid var(--zy-white);
+}
+
+.tabular-nums {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 打印 / 导出 PDF / 转 PPTX 精确 1:1 规则 */
+@media print {
+  @page {
+    size: 1280px 720px;
+    margin: 0;
+  }
+  html, body {
+    width: 1280px;
+    height: 720px;
+    background: none;
+  }
+  .deck-viewport {
+    width: 1280px;
+    height: 720px;
+    padding: 0;
+  }
+  .slide-canvas {
+    box-shadow: none;
+    transform: none !important;
+  }
+}

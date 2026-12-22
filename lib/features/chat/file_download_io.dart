@@ -548,26 +548,26 @@ Future<void> openLocalFileImpl(String path) async {
     return;
   }
   if (Platform.isWindows) {
-    // explorer 对中文/空格路径比 `cmd /c start` 稳，避免打开失败却只看到兜底文案。
-    final explored = await Process.run('explorer.exe', <String>[path]);
-    if (explored.exitCode == 0) return;
+    final normalized = path.replaceAll('/', '\\');
+    final lower = normalized.toLowerCase();
+    // HTML 文件优先用 url.dll,FileProtocolHandler 调起系统默认浏览器，比 explorer.exe 更稳。
+    if (lower.endsWith('.html') || lower.endsWith('.htm')) {
+      final opened = await Process.run('rundll32.exe', <String>[
+        'url.dll,FileProtocolHandler',
+        normalized,
+      ]);
+      if (opened.exitCode == 0) return;
+    }
     final started = await Process.run('cmd', <String>[
       '/c',
       'start',
       '',
-      path,
+      normalized,
     ], runInShell: false);
     if (started.exitCode == 0) return;
-    try {
-      await Process.start(
-        path,
-        const <String>[],
-        mode: ProcessStartMode.detached,
-        runInShell: true,
-      );
-      return;
-    } catch (_) {}
-    throw Exception('无法用系统应用打开该文件');
+    // explorer 对中文/空格路径兜底；注意 explorer.exe 成功时也常返回 1。
+    await Process.run('explorer.exe', <String>[normalized]);
+    return;
   }
   if (Platform.isLinux) {
     final result = await Process.run('xdg-open', [path]);

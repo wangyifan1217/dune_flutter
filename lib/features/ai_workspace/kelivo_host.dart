@@ -36,6 +36,7 @@ import 'turtle_entry_card.dart';
 import 'turtle_guide_sheet.dart';
 import 'turtle_im_share_card.dart';
 import 'turtle_mac_file_actions.dart';
+import 'turtle_mac_file_card.dart';
 import 'turtle_nudge_strip.dart';
 
 bool turtleSessionMatches(AuthSession original, AuthSession? current) {
@@ -371,29 +372,15 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                   onAssistantsChanged: (assistants) {
                     TurtleBridge.instance.workspaceAssistants.value = assistants;
                   },
-                  assistantFooterActionsBuilder: (ctx, messageText) {
-                    final macFiles = parseTurtleMacFilesFromMessage(
-                      messageText,
+                  assistantAttachmentsBuilder: (ctx, rawMessageContent) {
+                    return TurtleGeneratedFilesCard.maybeBuild(
+                      ctx,
+                      session: session,
+                      rawMessageContent: rawMessageContent,
                     );
+                  },
+                  assistantFooterActionsBuilder: (ctx, messageText) {
                     return [
-                      if (macFiles.isNotEmpty) ...[
-                        _TurtleReplyActionPill(
-                          icon: Icons.download_rounded,
-                          label: macFiles.length == 1
-                              ? '下载生成文件'
-                              : '下载全部文件(${macFiles.length})',
-                          onTap: () => unawaited(
-                            saveTurtleMacFilesLocally(ctx, session, macFiles),
-                          ),
-                        ),
-                        _TurtleReplyActionPill(
-                          icon: Icons.drive_folder_upload_rounded,
-                          label: '文件存微盘',
-                          onTap: () => unawaited(
-                            saveTurtleMacFilesToDrive(ctx, session, macFiles),
-                          ),
-                        ),
-                      ],
                       if (TurtleBridge.instance.canFillBack)
                         _TurtleReplyActionPill(
                           icon: Icons.reply_rounded,

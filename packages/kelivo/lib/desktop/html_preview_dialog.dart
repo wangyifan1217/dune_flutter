@@ -86,7 +86,10 @@ class _HtmlPreviewDialogState extends State<_HtmlPreviewDialog> {
         } catch (_) {}
       });
       _ready = true;
-      if (mounted) setState(() {});
+      if (mounted) {
+        setState(() {});
+        await _loadWithTheme();
+      }
     } else {
       final c = WebViewController()
         ..setJavaScriptMode(JavaScriptMode.unrestricted)
@@ -108,7 +111,10 @@ class _HtmlPreviewDialogState extends State<_HtmlPreviewDialog> {
         );
       _flutterCtrl = c;
       _ready = true;
-      if (mounted) setState(() {});
+      if (mounted) {
+        setState(() {});
+        await _loadWithTheme();
+      }
     }
   }
 

@@ -52,9 +52,20 @@ class ModelDisplayInfo {
   Assistant? assistant,
 }) {
   if (settings.hasManagedModel) {
+    final provider = settings.getProviderConfig('Turtle');
+    final allowed = provider.models;
+    for (final modelId in [
+      if (settings.perChatModelEnabled) conversation?.chatModelId,
+      assistant?.chatModelId,
+      settings.currentModelId,
+    ]) {
+      if (modelId != null && allowed.contains(modelId)) {
+        return (providerKey: 'Turtle', modelId: modelId);
+      }
+    }
     return (
-      providerKey: settings.currentModelProvider,
-      modelId: settings.currentModelId,
+      providerKey: 'Turtle',
+      modelId: allowed.isNotEmpty ? allowed.first : settings.currentModelId,
     );
   }
   final pinned = settings.perChatModelEnabled ? conversation : null;

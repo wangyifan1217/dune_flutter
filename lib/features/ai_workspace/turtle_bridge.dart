@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:Kelivo/embedded/host_bridge.dart'
@@ -101,6 +102,8 @@ class TurtlePendingAction {
     this.batchExecutor,
     this.supportsImageUpload = false,
     this.imageExecutor,
+    this.downloadFileName,
+    this.downloadBytes,
   });
 
   final String id;
@@ -114,8 +117,13 @@ class TurtlePendingAction {
   final bool supportsImageUpload;
   final Future<String> Function(List<Map<String, String>> uploadedImages)?
   imageExecutor;
+  final String? downloadFileName;
+  final Uint8List? downloadBytes;
 
   bool get isBatch => batchItems.isNotEmpty && batchExecutor != null;
+  bool get canDownloadLocally =>
+      (downloadFileName ?? '').trim().isNotEmpty &&
+      (downloadBytes?.isNotEmpty ?? false);
 }
 
 /// 沙丘 ⇄ Turtle 双向互通核心总线（单进程零延迟）。
@@ -512,12 +520,15 @@ class TurtleBridge extends ChangeNotifier {
                       : firstLine))
             .trim();
     final fileName = '$safeName.md';
+    final rawBytes = Uint8List.fromList(utf8.encode(trimmed));
     enqueuePendingAction(
       TurtlePendingAction(
         id: 'reply_drive_${DateTime.now().microsecondsSinceEpoch}',
         kind: 'save_drive',
         title: '保存到企业微盘',
         summary: fileName,
+        downloadFileName: fileName,
+        downloadBytes: rawBytes,
         details: {
           '文件名': fileName,
           '内容预览': trimmed.length > 120
@@ -535,7 +546,7 @@ class TurtleBridge extends ChangeNotifier {
           );
           await drive.uploadBytes(
             spaceId: targetSpace.id,
-            bytes: utf8.encode(trimmed),
+            bytes: rawBytes,
             fileName: fileName,
             mimeType: 'text/markdown',
           );

@@ -4382,16 +4382,39 @@ class SettingsProvider extends ChangeNotifier {
   // Selected model for chat
   String? _currentModelProvider;
   String? _currentModelId;
+  List<String> get _managedModelIds =>
+      managedModel?.call().models ?? const <String>[];
+  String get _defaultManagedModelId {
+    final ids = _managedModelIds;
+    return ids.isNotEmpty ? ids.first : 'turtle-1.0-telos';
+  }
+
   String? get currentModelProvider =>
       managedModel != null ? 'Turtle' : _currentModelProvider;
-  String? get currentModelId =>
-      managedModel != null ? 'turtle-1.0-telos' : _currentModelId;
+  String? get currentModelId {
+    if (managedModel == null) return _currentModelId;
+    final allowed = _managedModelIds;
+    if (_currentModelId != null && allowed.contains(_currentModelId)) {
+      return _currentModelId;
+    }
+    return _defaultManagedModelId;
+  }
+
   String? get currentModelKey =>
       (currentModelProvider != null && currentModelId != null)
       ? '${currentModelProvider!}::${currentModelId!}'
       : null;
   Future<void> setCurrentModel(String providerKey, String modelId) async {
-    if (managedModel != null) return;
+    if (managedModel != null) {
+      if (providerKey != 'Turtle' || !_managedModelIds.contains(modelId)) {
+        return;
+      }
+      _currentModelProvider = 'Turtle';
+      _currentModelId = modelId;
+      notifyListeners();
+      await _preferences.setString(_selectedModelKey, 'Turtle::$modelId');
+      return;
+    }
     _currentModelProvider = providerKey;
     _currentModelId = modelId;
     notifyListeners();

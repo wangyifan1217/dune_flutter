@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:Kelivo/embedded/host_inmemory_mcp.dart' show InMemoryMcpEngine;
 import 'package:http/http.dart' as http;
@@ -801,19 +802,30 @@ class DunesWorkbenchMcpEngine implements InMemoryMcpEngine {
     });
   }
 
-  /// 安全写操作 3：生成「保存到企业微盘」确认卡片，用户点确认后将 Markdown 文本上传至个人空间。
+  /// 安全写操作 3：生成「保存到企业微盘」确认卡片，支持 Markdown / HTML / TXT / JSON / CSV 等文本或网页文件上传至微盘。
   Future<Map<String, dynamic>> _draftSaveDriveNote(
     AuthSession session,
     Map<String, dynamic> args,
   ) async {
     var fileName = (args['file_name'] ?? '').toString().trim();
     final content = (args['content'] ?? '').toString().trim();
+    final spaceNameHint = (args['space_name'] ?? '').toString().trim();
     if (fileName.isEmpty || content.isEmpty) {
       return _error('请提供文件名 file_name 和文档内容 content。');
     }
+    final lowerContent = content.toLowerCase();
+    final looksLikeHtml =
+        lowerContent.startsWith('<!doctype html') ||
+        lowerContent.startsWith('<html') ||
+        (lowerContent.contains('<html') && lowerContent.contains('</html>'));
     if (!fileName.contains('.')) {
-      fileName = '$fileName.md';
+      fileName = looksLikeHtml ? '$fileName.html' : '$fileName.md';
     }
+    final mimeType = _inferDriveTextMimeType(fileName, looksLikeHtml: looksLikeHtml);
+    final rawBytes = Uint8List.fromList(utf8.encode(content));
+    final sizeLabel = rawBytes.length < 1024
+        ? '${rawBytes.length} B'
+        : '${(rawBytes.length / 1024).toStringAsFixed(1)} KB';
 
     final actionId = 'drive_${DateTime.now().microsecondsSinceEpoch}';
     TurtleBridge.instance.enqueuePendingAction(
@@ -822,8 +834,13 @@ class DunesWorkbenchMcpEngine implements InMemoryMcpEngine {
         kind: 'save_drive',
         title: '保存到企业微盘',
         summary: fileName,
+        downloadFileName: fileName,
+        downloadBytes: rawBytes,
         details: {
           '文件名': fileName,
+          '文件类型': mimeType.startsWith('text/html') ? 'HTML 交互网页' : mimeType,
+          '大小': sizeLabel,
+          if (spaceNameHint.isNotEmpty) '目标空间': spaceNameHint,
           '内容预览': content.length > 120 ? '${content.substring(0, 120)}…' : content,
         },
         executor: () async {
@@ -833,15 +850,25 @@ class DunesWorkbenchMcpEngine implements InMemoryMcpEngine {
           if (spaces.isEmpty) {
             throw Exception('未找到可用的微盘空间');
           }
-          final targetSpace = spaces.firstWhere(
-            (s) => s.kind.toUpperCase() == 'PERSONAL',
-            orElse: () => spaces.first,
-          );
+          final editable = spaces.where((s) => s.canEdit).toList(growable: false);
+          final pool = editable.isNotEmpty ? editable : spaces;
+          final targetSpace = spaceNameHint.isNotEmpty
+              ? pool.firstWhere(
+                  (s) => s.name.toLowerCase().contains(spaceNameHint.toLowerCase()),
+                  orElse: () => pool.firstWhere(
+                    (s) => s.kind.toUpperCase() == 'PERSONAL',
+                    orElse: () => pool.first,
+                  ),
+                )
+              : pool.firstWhere(
+                  (s) => s.kind.toUpperCase() == 'PERSONAL',
+                  orElse: () => pool.first,
+                );
           await drive.uploadBytes(
             spaceId: targetSpace.id,
-            bytes: utf8.encode(content),
+            bytes: rawBytes,
             fileName: fileName,
-            mimeType: 'text/markdown',
+            mimeType: mimeType,
           );
           return '已保存「$fileName」到企业微盘（${targetSpace.name}）';
         },
@@ -851,8 +878,31 @@ class DunesWorkbenchMcpEngine implements InMemoryMcpEngine {
     return _okJson({
       'status': 'pending_confirmation',
       'actionId': actionId,
+      'file_name': fileName,
+      'mime_type': mimeType,
       'message': '已在页面底部生成「保存到企业微盘」确认卡片，请提醒用户核对后点击「确认执行」。',
     });
+  }
+
+  static String _inferDriveTextMimeType(
+    String fileName, {
+    bool looksLikeHtml = false,
+  }) {
+    final lower = fileName.trim().toLowerCase();
+    if (lower.endsWith('.html') || lower.endsWith('.htm')) {
+      return 'text/html; charset=utf-8';
+    }
+    if (lower.endsWith('.md') || lower.endsWith('.markdown')) {
+      return 'text/markdown; charset=utf-8';
+    }
+    if (lower.endsWith('.json')) return 'application/json; charset=utf-8';
+    if (lower.endsWith('.csv')) return 'text/csv; charset=utf-8';
+    if (lower.endsWith('.svg')) return 'image/svg+xml';
+    if (lower.endsWith('.xml')) return 'application/xml; charset=utf-8';
+    if (lower.endsWith('.txt')) return 'text/plain; charset=utf-8';
+    return looksLikeHtml
+        ? 'text/html; charset=utf-8'
+        : 'text/markdown; charset=utf-8';
   }
 
   /// 安全写操作 4：将调研结论 / 方案 / 共识决策清单直接沉淀到沙丘知识库。
@@ -1200,12 +1250,13 @@ class DunesWorkbenchMcpEngine implements InMemoryMcpEngine {
     },
     {
       'name': 'dunes_drive_save_note_draft',
-      'description': '将生成的总结、方案或报告保存为 Markdown 文档到沙丘企业微盘（安全写操作：生成确认卡片，用户确认后上传）。',
+      'description': '将生成的文档、HTML 交互网页、方案、报告或数据文件（支持 .html / .md / .txt / .json / .csv / .svg）保存到沙丘企业微盘（安全写操作：生成确认卡片，用户确认后上传）。',
       'inputSchema': {
         'type': 'object',
         'properties': {
-          'file_name': {'type': 'string', 'description': '文件名，如 会议纪要总结.md'},
-          'content': {'type': 'string', 'description': '文档正文（Markdown 格式）'},
+          'file_name': {'type': 'string', 'description': '文件名（含扩展名），如 路演报告.html、会议纪要总结.md、数据表.csv'},
+          'content': {'type': 'string', 'description': '文件完整正文（支持 HTML 源码、Markdown、JSON、CSV、纯文本等）'},
+          'space_name': {'type': 'string', 'description': '可选：指定目标微盘空间名称，默认存入个人微盘'},
         },
         'required': ['file_name', 'content'],
       },

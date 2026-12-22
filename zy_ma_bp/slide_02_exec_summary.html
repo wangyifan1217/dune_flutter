@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>P02 项目执行摘要｜上海卓悦优泰 · 港股上市公司并购商业计划书</title>
+  <link rel="stylesheet" href="./theme.css" />
+  <style>
+    /* P02 执行摘要（精修完整版）：精确适配 1280x720 */
+    .slide-content-page {
+      padding: 26px 52px 20px 52px;
+    }
+
+    .slide-header {
+      padding-bottom: 10px;
+      margin-bottom: 12px;
+    }
+
+    .slide-title {
+      font-size: 22px;
+    }
+
+    .exec-banner {
+      background: linear-gradient(100deg, #11151E 0%, #1B2232 72%, #29141A 100%);
+      color: var(--zy-white);
+      padding: 11px 18px;
+      border-left: 5px solid var(--zy-red);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      margin-bottom: 11px;
+    }
+
+    .exec-banner-label {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 1.6px;
+      color: #FF5960;
+      text-transform: uppercase;
+      margin-bottom: 3px;
+      font-family: var(--font-num);
+    }
+
+    .exec-banner-text {
+      font-size: 13.5px;
+      font-weight: 500;
+      line-height: 1.42;
+      color: rgba(255, 255, 255, 0.94);
+    }
+
+    .exec-banner-text strong {
+      color: #FFFFFF;
+      font-weight: 700;
+    }
+
+    .exec-banner-badge {
+      flex-shrink: 0;
+      padding: 6px 14px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      text-align: right;
+    }
+
+    .exec-banner-badge .b-top {
+      font-size: 10px;
+      color: rgba(255, 255, 255, 0.65);
+      margin-bottom: 2px;
+    }
+
+    .exec-banner-badge .b-val {
+      font-size: 13px;
+      font-weight: 700;
+      color: #FFFFFF;
+      letter-spacing: 0.4px;
+    }
+
+    /* 6宫格核心经营数据 */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin-bottom: 11px;
+    }
+
+    .kpi-card {
+      background: var(--zy-surface);
+      border: 1px solid var(--zy-border);
+      border-top: 3px solid var(--zy-red);
+      padding: 10px 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .kpi-card--placeholder {
+      background: #FFF9F9;
+      border-top-color: #9CA3AF;
+      border-style: dashed;
+      border-top-style: solid;
+    }
+
+    .kpi-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      margin-bottom: 3px;
+    }
+
+    .kpi-num {
+      font-size: 24px;
+      font-weight: 800;
+      color: var(--zy-ink);
+      line-height: 1.1;
+    }
+
+    .kpi-num .unit {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--zy-red);
+      margin-left: 2px;
+    }
+
+    .kpi-num--tbd {
+      font-size: 16.5px;
+      color: var(--zy-red);
+    }
+
+    .kpi-tag {
+      font-size: 9.5px;
+      font-weight: 700;
+      color: var(--zy-red);
+      background: var(--zy-red-tint);
+      padding: 2px 7px;
+      letter-spacing: 0.4px;
+      white-space: nowrap;
+    }
+
+    .kpi-tag--muted {
+      color: var(--zy-muted);
+      background: #E5E7EB;
+    }
+
+    .kpi-title {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--zy-ink);
+      margin-bottom: 2px;
+    }
+
+    .kpi-desc {
+      font-size: 11px;
+      color: var(--zy-ink-secondary);
+      line-height: 1.38;
+    }
+
+    /* 下部双栏：并购逻辑 & Why Now */
+    .exec-bottom-grid {
+      display: grid;
+      grid-template-columns: 1.05fr 1fr;
+      gap: 14px;
+      flex: 1;
+      margin-bottom: 10px;
+    }
+
+    .exec-panel {
+      background: var(--zy-white);
+      border: 1px solid var(--zy-border);
+      padding: 11px 15px;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .exec-panel-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding-bottom: 6px;
+      margin-bottom: 7px;
+      border-bottom: 1px solid var(--zy-border);
+    }
+
+    .exec-panel-dot {
+      width: 7px;
+      height: 7px;
+      background: var(--zy-red);
+      flex-shrink: 0;
+    }
+
+    .exec-panel-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--zy-ink);
+    }
+
+    .exec-panel-sub {
+      font-size: 10px;
+      color: var(--zy-muted);
+      font-family: var(--font-num);
+      margin-left: auto;
+      letter-spacing: 0.6px;
+    }
+
+    .exec-panel-lead {
+      font-size: 11px;
+      color: var(--zy-muted);
+      line-height: 1.38;
+      margin-bottom: 7px;
+      padding: 5px 8px;
+      background: var(--zy-surface);
+      border-left: 2px solid var(--zy-red);
+    }
+
+    .exec-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .exec-list li {
+      font-size: 11.5px;
+      line-height: 1.4;
+      color: var(--zy-ink-secondary);
+      padding-left: 13px;
+      position: relative;
+    }
+
+    .exec-list li::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 6px;
+      width: 5px;
+      height: 5px;
+      background: var(--zy-red);
+      opacity: 0.8;
+    }
+
+    .exec-list li strong {
+      color: var(--zy-ink);
+      font-weight: 700;
+    }
+
+    /* 页面收口结论条 */
+    .exec-closing {
+      background: #11151E;
+      color: #FFFFFF;
+      padding: 9px 16px;
+      border-left: 4px solid var(--zy-red);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 8px;
+    }
+
+    .exec-closing-main {
+      font-size: 12px;
+      font-weight: 600;
+      color: #FFFFFF;
+      line-height: 1.35;
+    }
+
+    .exec-closing-main strong {
+      color: #FF6B71;
+    }
+
+    .exec-closing-sub {
+      font-size: 10.5px;
+      color: rgba(255, 255, 255, 0.70);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .slide-footer {
+      padding-top: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="deck-viewport">
+    <main class="slide-canvas slide-content-page" id="slideCanvas" aria-label="P02 项目执行摘要">
+      <!-- 顶部通用 Header -->
+      <header class="slide-header">
+        <div class="slide-header-left">
+          <span class="zy-motif-squares" aria-hidden="true">
+            <span></span><span></span><span></span><span></span>
+          </span>
+          <div>
+            <div class="slide-kicker">01 项目概览 · EXECUTIVE SUMMARY</div>
+            <h1 class="slide-title">项目执行摘要：<span class="accent">稀缺央企能源数字入口</span>，具备并表贡献与战略协同价值</h1>
+          </div>
+        </div>
+        <img src="./assets/logo_color.png" alt="He! Heyue DIGITAL" class="slide-header-logo" />
+      </header>
+
+      <!-- 一句话定位横幅 -->
+      <section class="exec-banner">
+        <div>
+          <div class="exec-banner-label">TARGET POSITIONING · 标的定位</div>
+          <div class="exec-banner-text">
+            公司是中国领先的<strong>央企能源数字权益与异业渠道聚合科技平台</strong>，依托“数商＋数营”系统底座，打通中石油全国网络与高价值车主流量入口，并具备从 C 端消费券向 B 端企业福利、差旅采购及代理发行延伸的增长基础。
+          </div>
+        </div>
+        <div class="exec-banner-badge">
+          <div class="b-top">拟议交易定位</div>
+          <div class="b-val">控股权收购 / 战略并购并表</div>
+        </div>
+      </section>
+
+      <!-- 6宫格核心经营数据 -->
+      <section class="kpi-grid" aria-label="核心经营数据">
+        <div class="kpi-card">
+          <div class="kpi-top">
+            <div class="kpi-num tabular-nums">25–27<span class="unit">省</span></div>
+            <span class="kpi-tag">上游准入壁垒</span>
+          </div>
+          <div class="kpi-title">中石油全国深度覆盖</div>
+          <div class="kpi-desc">已覆盖全国约 90% 的中石油加油站点，并拓展中石化 5 个省份，形成可复制的拓展、对接、商务和运营交付能力。</div>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-top">
+            <div class="kpi-num tabular-nums">37<span class="unit">亿+</span></div>
+            <span class="kpi-tag">交易规模验证</span>
+          </div>
+          <div class="kpi-title">四大核心渠道累计 GMV（统计周期待补）</div>
+          <div class="kpi-desc">金融（平安17–20亿+、银联5亿+）、运营商、高德（7亿+）及商用车累计 GMV 37 亿+，将与净额法收入及净返利分别列示。</div>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-top">
+            <div class="kpi-num tabular-nums">150<span class="unit">万+</span></div>
+            <span class="kpi-tag">订阅用户留存</span>
+          </div>
+          <div class="kpi-title">中国移动连续订阅服务用户</div>
+          <div class="kpi-desc">截至 2025 年 8 月业务已覆盖 20 个省份；话费连续包月等订阅模式有助于锁定长期复购，提升收入可预测性。</div>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-top">
+            <div class="kpi-num tabular-nums">60–65<span class="unit">%</span></div>
+            <span class="kpi-tag">高比例新客获取</span>
+          </div>
+          <div class="kpi-title">高德地图引流新客占比</div>
+          <div class="kpi-desc">高德渠道上线 10 个省份；湖北样板带动 57 万单、1.4 亿元交易并转化会员 21.3 万人，验证能源权益对车主的强拉新能力。</div>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-top">
+            <div class="kpi-num tabular-nums">1,100<span class="unit">+</span></div>
+            <span class="kpi-tag">权益生态壁垒</span>
+          </div>
+          <div class="kpi-title">跨界消费与生活权益品牌</div>
+          <div class="kpi-desc">整合商超便利、餐饮、影音娱乐等 1,100+ 权益品牌，支撑“油＋非油”积分闭环，为买方提供会员促活、兑换与场景营销。</div>
+        </div>
+
+        <div class="kpi-card kpi-card--placeholder">
+          <div class="kpi-top">
+            <div class="kpi-num kpi-num--tbd tabular-nums">[待补：净额法营收 / 净利润]</div>
+            <span class="kpi-tag kpi-tag--muted">审计口径</span>
+          </div>
+          <div class="kpi-title">近一年经审计或管理层财务表现</div>
+          <div class="kpi-desc">港股核数倾向按净额法确认收入；应单独列示技术服务费、抽佣、净返利、营收、毛利率、净利及现金流，并附 GMV 调节关系。</div>
+        </div>
+      </section>
+
+      <!-- 下部双栏：并购逻辑 & Why Now -->
+      <section class="exec-bottom-grid">
+        <div class="exec-panel">
+          <div class="exec-panel-head">
+            <span class="exec-panel-dot"></span>
+            <h2 class="exec-panel-title">买方核心诉求匹配：标的能够解决什么问题？</h2>
+            <span class="exec-panel-sub">WHAT TO SOLVE</span>
+          </div>
+          <div class="exec-panel-lead">
+            面向金融科技、零售消费、能源车后、企服及运营商买方，提供高频车主权益、全国能源网络、订阅收入、合规清算及 B 端采购能力。
+          </div>
+          <ul class="exec-list">
+            <li><strong>可交割的全国通路资产：</strong>已形成中石油报备、系统对接、商务谈判及标准化 BD/运维团队；买方自建需 3–5 年，能力已沉淀为系统、流程与合同资产，不依赖单一个人关系。</li>
+            <li><strong>即期增厚 EPS 与现金流：</strong>以固定技术服务费、阶梯抽佣、订阅收费及上游返利为主要收入，轻资产、现金流可预测，具备支撑三年业绩承诺、并表整合及盈利贡献的基础。</li>
+            <li><strong>跨行业高频权益基础设施：</strong>帮助买方接入高价值车主权益，实现低成本获客、存量会员促活、交易转化和会员变现。</li>
+          </ul>
+        </div>
+
+        <div class="exec-panel">
+          <div class="exec-panel-head">
+            <span class="exec-panel-dot"></span>
+            <h2 class="exec-panel-title">战略并购窗口期：为什么是现在？</h2>
+            <span class="exec-panel-sub">WHY NOW</span>
+          </div>
+          <ul class="exec-list" style="margin-top:4px; gap:10px;">
+            <li><strong>中石油“加管 3.0”全面切换：</strong>2025 年起电子礼品卡券逐步替代旧版不记名油卡和充值卡，行业资源加速向具备合规清算、系统对接、全国交付与持续运营能力的头部服务商集中。</li>
+            <li><strong>企业福利与代理发行打开新曲线：</strong>依托加管 3.0“好客卡”及全国跨区清算能力，业务正从 C 端优惠券向 B 端企业采购、员工福利、差旅管理和代理发行市场延伸。</li>
+            <li><strong>收入结构由一次性售券转向持续订阅：</strong>已从单次交易拓展至话费连续包月、合约会员和多层渠道布局，单一渠道依赖逐步降低，收入稳定性、客户留存与可预测性持续增强。</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- 页面收口结论 -->
+      <div class="exec-closing">
+        <div class="exec-closing-main">
+          <strong>页面收口结论：</strong>标的并非单一优惠券分销商，而是已具备央企准入、全国网络、高频流量、订阅收入、合规清算和 B 端增量场景的能源数字权益基础设施。
+        </div>
+        <div class="exec-closing-sub">* 按买方画像定制的协同路径与量化收益详见“并购协同价值”章节</div>
+      </div>
+
+      <!-- 底部通用 Footer -->
+      <footer class="slide-footer">
+        <span>上海卓悦优泰新能源科技有限公司 · 港股上市公司战略并购商业计划书</span>
+        <span>STRICTLY CONFIDENTIAL | 高度机密</span>
+        <span class="slide-page-num">02 / 21</span>
+      </footer>
+    </main>
+  </div>
+
+  <script>
+    (function fitSlide() {
+      const viewport = document.querySelector('.deck-viewport');
+      const canvas = document.getElementById('slideCanvas');
+      function resize() {
+        const exact = (window.innerWidth === 1280 && window.innerHeight === 720);
+        if (exact) {
+          viewport.style.padding = '0';
+          canvas.style.transform = 'none';
+          canvas.style.boxShadow = 'none';
+          return;
+        }
+        viewport.style.padding = '20px';
+        const vw = window.innerWidth - 40;
+        const vh = window.innerHeight - 40;
+        const scale = Math.min(vw / 1280, vh / 720, 1.35);
+        canvas.style.transform = 'scale(' + Math.max(scale, 0.3) + ')';
+      }
+      window.addEventListener('resize', resize);
+      resize();
+    })();
+  </script>
+</body>
+</html>

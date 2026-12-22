@@ -388,7 +388,7 @@ class _TurtleGuideSurface extends StatelessWidget {
                         const SizedBox(height: 10),
                         _FaqItem(
                           q: '不想让某个内置工具生效怎么关闭？',
-                          a: '点击输入框下方的工具菜单（或进入助手设置），取消勾选对应 MCP 即可，系统会记住你的选择。',
+                          a: '默认全部关闭，不会自动加载。点击输入框下方的工具菜单（或进入助手设置），按需勾选对应 MCP 即可，系统会记住你的选择。',
                           titleColor: titleColor,
                           subColor: subColor,
                         ),

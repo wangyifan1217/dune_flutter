@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../icons/lucide_adapter.dart';
@@ -109,6 +111,12 @@ class _ConversationMcpSheet extends StatelessWidget {
                   if (servers.isNotEmpty) ...[
                     TextButton.icon(
                       onPressed: () async {
+                        for (final server in servers) {
+                          if (!server.followConversationWorkspace &&
+                              !mcp.isConnected(server.id)) {
+                            unawaited(mcp.connect(server.id));
+                          }
+                        }
                         final ids = servers
                             .map((e) => e.id)
                             .toList(growable: false);
@@ -195,6 +203,11 @@ class _ConversationMcpSheet extends StatelessWidget {
                                 borderRadius: BorderRadius.circular(14),
                               ),
                               onTap: () {
+                                if (!isSelected &&
+                                    !s.followConversationWorkspace &&
+                                    !mcp.isConnected(s.id)) {
+                                  unawaited(mcp.connect(s.id));
+                                }
                                 context
                                     .read<ChatService>()
                                     .toggleConversationMcpServer(
@@ -323,6 +336,11 @@ class _ConversationMcpSheet extends StatelessWidget {
                                       IosSwitch(
                                         value: isSelected,
                                         onChanged: (v) {
+                                          if (v &&
+                                              !s.followConversationWorkspace &&
+                                              !mcp.isConnected(s.id)) {
+                                            unawaited(mcp.connect(s.id));
+                                          }
                                           context
                                               .read<ChatService>()
                                               .toggleConversationMcpServer(

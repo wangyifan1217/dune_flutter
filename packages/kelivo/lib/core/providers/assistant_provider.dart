@@ -24,9 +24,11 @@ class AssistantProvider extends ChangeNotifier {
   static const String _orphanedAssistantKey =
       'orphaned_conversations_assistant_id_v1';
   static const String _autoBoundHostMcpKey = 'host_mcp_auto_bound_ids_v1';
+  static const String _optInHostMcpMigratedKey = 'host_mcp_opt_in_migrated_v1';
 
   final BusinessPreferences preferences;
   final List<String> defaultMcpServerIds;
+  final bool clearLegacyAutoBoundHostMcp;
   final List<Assistant> _assistants = <Assistant>[];
   String? _currentAssistantId;
   String? _orphanedAssistantId;
@@ -48,6 +50,7 @@ class AssistantProvider extends ChangeNotifier {
     required this.preferences,
     this.chatService,
     this.defaultMcpServerIds = const <String>[],
+    this.clearLegacyAutoBoundHostMcp = false,
   }) {
     loaded = _load();
   }
@@ -119,9 +122,36 @@ class AssistantProvider extends ChangeNotifier {
     if (_currentAssistantId != null && savedValue != _currentAssistantId) {
       await preferences.setString(_currentAssistantKey, _currentAssistantId!);
     }
+    await _clearLegacyAutoBoundHostMcpBindings();
     await _applyDefaultHostMcpBindings();
     _isLoaded = true;
     notifyListeners();
+  }
+
+  /// 一次性清理旧版本自动勾选的宿主内置 MCP，保留用户后续手动开启的选择和自定义 MCP。
+  Future<void> _clearLegacyAutoBoundHostMcpBindings() async {
+    if (!clearLegacyAutoBoundHostMcp) return;
+    if (preferences.getBool(_optInHostMcpMigratedKey) == true) return;
+    final autoBound =
+        (preferences.getStringList(_autoBoundHostMcpKey) ?? const []).toSet();
+    if (autoBound.isNotEmpty && _assistants.isNotEmpty) {
+      var changed = false;
+      for (var i = 0; i < _assistants.length; i++) {
+        final assistant = _assistants[i];
+        if (assistant.mcpServerIds.isEmpty) continue;
+        final filtered = assistant.mcpServerIds
+            .where((id) => !autoBound.contains(id))
+            .toList(growable: false);
+        if (filtered.length != assistant.mcpServerIds.length) {
+          _assistants[i] = assistant.copyWith(mcpServerIds: filtered);
+          changed = true;
+        }
+      }
+      if (changed) {
+        await _persist();
+      }
+    }
+    await preferences.setBool(_optInHostMcpMigratedKey, true);
   }
 
   /// 首次发现新的宿主内置 MCP（如沙丘灯塔/会议/知识库）时，自动绑定到默认助手；

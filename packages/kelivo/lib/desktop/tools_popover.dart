@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -415,6 +416,9 @@ class _ToolsContent extends StatelessWidget {
                 set.remove(s.id);
               } else {
                 set.add(s.id);
+                if (!s.followConversationWorkspace && !mcp.isConnected(s.id)) {
+                  unawaited(mcp.connect(s.id));
+                }
               }
               await setIds(set.toList());
               // Do not close; allow multi-select

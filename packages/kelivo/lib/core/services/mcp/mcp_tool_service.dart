@@ -393,6 +393,24 @@ class McpToolService extends ChangeNotifier {
     Conversation? conversation, {
     Set<String> reservedNames = const {},
   }) async {
+    final onDemandServers = provider.servers
+        .where(
+          (s) =>
+              s.enabled &&
+              !s.followConversationWorkspace &&
+              selected.contains(s.id) &&
+              !provider.isConnected(s.id) &&
+              (provider.statusFor(s.id) == McpStatus.onDemand ||
+                  provider.statusFor(s.id) == McpStatus.connecting),
+        )
+        .toList();
+    if (onDemandServers.isNotEmpty) {
+      await Future.wait(
+        onDemandServers.map(
+          (server) => provider.ensureConnectedWithTools(server.id),
+        ),
+      );
+    }
     final catalogs = <String, _WorkspaceCatalog>{};
     if (conversation != null && provider.supportsStdioWorkspaceBinding) {
       final servers = provider.servers

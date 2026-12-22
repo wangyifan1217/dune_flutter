@@ -16,6 +16,7 @@ import 'dunes_qianji_mcp_engine.dart';
 import 'dunes_requirement_mcp_engine.dart';
 import 'dunes_bp_mcp_engine.dart';
 import 'dunes_shushang_mcp_engine.dart';
+import 'dunes_shushang_verify_mcp_engine.dart';
 import 'dunes_workbench_mcp_engine.dart';
 import 'turtle_assistant_registry.dart';
 import 'turtle_context_sanitizer.dart';
@@ -70,6 +71,9 @@ class TurtleInlineChatService {
       _shushangMcp = session.effectiveShushangMcpAccess
           ? DunesShushangMcpEngine(originalSession: session)
           : null,
+      _shushangVerifyMcp = session.effectiveShushangVerifyMcpAccess
+          ? DunesShushangVerifyMcpEngine(originalSession: session)
+          : null,
       _bpMcp = session.effectiveBpStudioMcpAccess
           ? DunesBpMcpEngine(originalSession: session)
           : null,
@@ -84,6 +88,7 @@ class TurtleInlineChatService {
   final DunesQianjiMcpEngine _qianjiMcp;
   final DunesRequirementMcpEngine? _requirementMcp;
   final DunesShushangMcpEngine? _shushangMcp;
+  final DunesShushangVerifyMcpEngine? _shushangVerifyMcp;
   final DunesBpMcpEngine? _bpMcp;
   final DunesLighthouseMcpEngine? _lighthouseMcp;
 
@@ -306,6 +311,9 @@ class TurtleInlineChatService {
     if (_shushangMcp != null) {
       unawaited(_shushangMcp.close());
     }
+    if (_shushangVerifyMcp != null) {
+      unawaited(_shushangVerifyMcp.close());
+    }
     if (_bpMcp != null) {
       unawaited(_bpMcp.close());
     }
@@ -332,6 +340,8 @@ class TurtleInlineChatService {
       if (_requirementMcp != null)
         (kind: 'requirement', engine: _requirementMcp),
       if (_shushangMcp != null) (kind: 'shushang', engine: _shushangMcp),
+      if (_shushangVerifyMcp != null)
+        (kind: 'shushang-verify', engine: _shushangVerifyMcp),
       if (_bpMcp != null) (kind: 'bpstudio', engine: _bpMcp),
       if (_lighthouseMcp != null) (kind: 'lighthouse', engine: _lighthouseMcp),
     ].where((e) => _engineMayServeAssistant(e.kind, assistant)).toList();
@@ -406,6 +416,7 @@ class TurtleInlineChatService {
     'qianji': _qianjiMcp,
     if (_requirementMcp != null) 'requirement': _requirementMcp,
     if (_shushangMcp != null) 'shushang': _shushangMcp,
+    if (_shushangVerifyMcp != null) 'shushang-verify': _shushangVerifyMcp,
     if (_bpMcp != null) 'bpstudio': _bpMcp,
     if (_lighthouseMcp != null) 'lighthouse': _lighthouseMcp,
   };

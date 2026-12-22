@@ -27,6 +27,7 @@ import 'dunes_requirement_mcp_engine.dart';
 import 'bp_template_picker_sheet.dart';
 import 'dunes_bp_mcp_engine.dart';
 import 'dunes_shushang_mcp_engine.dart';
+import 'dunes_shushang_verify_mcp_engine.dart';
 import 'dunes_workbench_mcp_engine.dart';
 import 'turtle_action_dock.dart';
 import 'turtle_bridge.dart';
@@ -512,6 +513,16 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                         description: '查询授权范围内的数商外部业务指标与报表（仅限已开通权限账号）',
                         recommendedFor: '数商专项数据核对与明细查询',
                         engineFactory: () => DunesShushangMcpEngine(
+                          originalSession: widget.session,
+                        ),
+                      ),
+                    if (session.effectiveShushangVerifyMcpAccess)
+                      HostInMemoryMcpServer(
+                        id: DunesShushangVerifyMcpEngine.serverId,
+                        name: DunesShushangVerifyMcpEngine.serverName,
+                        description: '查询授权范围内的数商核销数据与对账明细（仅限已开通权限账号）',
+                        recommendedFor: '核销数据查询、日常对账口径统一与运营分析',
+                        engineFactory: () => DunesShushangVerifyMcpEngine(
                           originalSession: widget.session,
                         ),
                       ),

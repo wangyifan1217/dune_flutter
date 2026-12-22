@@ -392,6 +392,14 @@ const List<PermissionDef> kPermissionDefs = [
     isMcpKey: true,
   ),
   PermissionDef(
+    key: 'mcpPermissions.shushang-verify',
+    domainId: 'ai',
+    label: 'MCP · 数商核销数据查询',
+    description: '授权在 Turtle 中调用数商核销数据查询 MCP（默认关闭，前后端强校验）',
+    isHighRisk: true,
+    isMcpKey: true,
+  ),
+  PermissionDef(
     key: 'mcpPermissions.bpstudio',
     domainId: 'ai',
     label: 'MCP · 专业BP制作（全量知识库）',

@@ -16,6 +16,7 @@ import 'xflow_models.dart';
 import 'xflow_service.dart';
 import 'task_todo_fields.dart';
 import 'xflow_file_open.dart';
+import 'xflow_upload_field.dart';
 
 part 'promotion_payment_todo.dart';
 
@@ -107,6 +108,83 @@ bool taskTodoNeedsInvoiceFiles(String action) {
   return key == 'ISSUE_INVOICE' || key == 'UPLOAD_INVOICE';
 }
 
+bool taskTodoIsInvoiceOcrName(String fileName) {
+  final lower = fileName.trim().toLowerCase();
+  return lower.endsWith('.pdf') ||
+      lower.endsWith('.jpg') ||
+      lower.endsWith('.jpeg') ||
+      lower.endsWith('.png');
+}
+
+const _kReturnedInvoiceTargetKeys = <String>[
+  'actualPayAmount',
+  'paymentAmount',
+  'prepaymentAmount',
+  'totalAmount',
+  'appliedAmount',
+  'applyAmount',
+  'amount',
+];
+
+double taskTodoTargetPaymentAmount(Map<String, dynamic> form) {
+  for (final key in _kReturnedInvoiceTargetKeys) {
+    var raw = form[key];
+    if (raw is Map && raw.containsKey('value')) {
+      raw = raw['value'];
+    }
+    final text = '${raw ?? ''}'.replaceAll(',', '').trim();
+    if (text.isEmpty) continue;
+    final val = double.tryParse(text);
+    if (val != null && val.isFinite && val > 0) {
+      return (val * 100).roundToDouble() / 100;
+    }
+  }
+  return 0;
+}
+
+class TaskTodoReturnedInvoiceSummary {
+  const TaskTodoReturnedInvoiceSummary({
+    required this.count,
+    required this.recognizedTotal,
+    required this.targetAmount,
+    required this.remaining,
+    required this.unrecognized,
+    required this.blocked,
+    required this.pending,
+    required this.shortfall,
+  });
+
+  final int count;
+  final double recognizedTotal;
+  final double targetAmount;
+  final double remaining;
+  final int unrecognized;
+  final int blocked;
+  final int pending;
+  final bool shortfall;
+}
+
+TaskTodoReturnedInvoiceSummary taskTodoReturnedInvoiceSummary(
+  List<Map<String, dynamic>> items, {
+  required double targetAmount,
+}) {
+  final summary = xflowInvoiceSummary(items);
+  final targetCents = (targetAmount * 100).round();
+  final recognizedCents = (summary.total * 100).round();
+  final shortfall = targetCents > 0 && recognizedCents < targetCents;
+  final remaining = shortfall ? (targetCents - recognizedCents) / 100.0 : 0.0;
+  return TaskTodoReturnedInvoiceSummary(
+    count: summary.count,
+    recognizedTotal: summary.total,
+    targetAmount: targetAmount,
+    remaining: remaining,
+    unrecognized: summary.unrecognized,
+    blocked: summary.blocked,
+    pending: summary.pending,
+    shortfall: shortfall,
+  );
+}
+
 TaskTodoConfirmCopy taskTodoConfirmCopy(
   XflowProposalItem item, {
   bool? verifyPassed,
@@ -149,7 +227,7 @@ TaskTodoConfirmCopy taskTodoConfirmCopy(
           : adminProc
           ? '提交实付金额后，按先票/先款进入核验或补票。不重审。'
           : '提交实付金额后（凭证选传），按先票/先款进入核验或补票。不重审。',
-    'UPLOAD_INVOICE' => '发票文件选传，可多张，电脑可拖拽。提交后核验人会收到「核验发票」。不重审。',
+    'UPLOAD_INVOICE' => '支持 PDF / JPG / PNG，上传后自动识别金额并与付款金额比对。累计金额 ≥ 付款金额后才流转至审核人核验；不足时暂存并继续留在待办中补传差额。',
     'URGE' => '只会提醒申请人上传发票，并保留申请人的「补传发票」待办。本条催办不办结，回票流程不会因此结束。',
     'ISSUE_INVOICE' => '已开具的发票文件可以选传或拖拽。登记后可以继续开票，全部完成后手动完结待办。',
     'SEAL' => '确认盖章后，合同用印进入「填写快递单号」。不重审。',
@@ -208,25 +286,39 @@ Future<bool> confirmAndCompleteTaskTodo({
       fieldDefs: item.requiredFieldDefs,
       loanWan: _isLoanRequestItem(item),
       service: service,
+      item: item,
+      action: action,
     ),
   );
   if (result == null) return false;
   final payload = Map<String, dynamic>.from(extra)..addAll(result.payload);
   try {
-    await service.completeTask(
+    final resp = await service.completeTask(
       todoId: todoId,
       action: item.primaryAction ?? '',
       payload: payload,
       comment: result.comment,
     );
     if (context.mounted) {
+      final isShortfall =
+          action == 'UPLOAD_INVOICE' && resp['shortfall'] == true;
+      final serverMessage = '${resp['message'] ?? ''}'.trim();
       showDunesToast(
         context,
         verifyPassed == false
             ? '已退回补票，发起人将收到「补传发票」'
             : action == 'URGE'
             ? '已提醒申请人上传发票'
-            : '已办理',
+            : isShortfall
+            ? (serverMessage.isNotEmpty
+                  ? serverMessage
+                  : '已暂存发票，金额不足付款金额，请补传差额发票')
+            : (action == 'UPLOAD_INVOICE' && serverMessage.isNotEmpty
+                  ? serverMessage
+                  : '已办理'),
+        duration: isShortfall
+            ? const Duration(milliseconds: 4500)
+            : const Duration(milliseconds: 2800),
       );
     }
     return true;
@@ -265,6 +357,69 @@ class _InvoiceFileItem {
   String objectKey = '';
   String url = '';
   String error = '';
+  Map<String, dynamic> invoice = const {};
+  Object? recordId;
+  bool recognizing = false;
+  bool blocked = false;
+  bool unrecognized = false;
+  String invoiceMessage = '';
+
+  factory _InvoiceFileItem.fromExisting(Map<String, dynamic> raw) {
+    final name = '${raw['fileName'] ?? raw['name'] ?? '发票'}'.trim();
+    final sizeRaw = raw['size'] ?? raw['sizeBytes'];
+    final size = sizeRaw is num ? sizeRaw.toInt() : int.tryParse('$sizeRaw') ?? 0;
+    final inv = raw['invoice'];
+    final invMap = inv is Map ? Map<String, dynamic>.from(inv) : const <String, dynamic>{};
+    final item = _InvoiceFileItem(
+      name: name.isEmpty ? '发票' : name,
+      size: size,
+      mimeType: '${raw['mimeType'] ?? raw['mime_type'] ?? ''}'.trim(),
+    )
+      ..status = _InvoiceFileStatus.done
+      ..objectKey = '${raw['objectKey'] ?? raw['object_key'] ?? raw['url'] ?? ''}'.trim()
+      ..url = '${raw['url'] ?? ''}'.trim()
+      ..invoice = invMap
+      ..recordId = raw['invoiceRecordId'] ?? invMap['recordId']
+      ..blocked = raw['invoiceBlocked'] == true
+      ..unrecognized = raw['invoiceUnrecognized'] == true
+      ..invoiceMessage = '${raw['invoiceMessage'] ?? ''}'.trim();
+    if (!item.unrecognized &&
+        (item.recordId == null || '${item.recordId}'.isEmpty || '${invMap['invoiceNo'] ?? ''}'.trim().isEmpty)) {
+      item.unrecognized = true;
+    }
+    return item;
+  }
+
+  Map<String, dynamic> toViewMap() => <String, dynamic>{
+    'fileName': name,
+    'status': status == _InvoiceFileStatus.uploading
+        ? 'uploading'
+        : status == _InvoiceFileStatus.error
+        ? 'error'
+        : 'done',
+    'objectKey': objectKey,
+    if (url.isNotEmpty) 'url': url,
+    'invoiceStatus': recognizing ? 'recognizing' : 'done',
+    if (invoice.isNotEmpty) 'invoice': invoice,
+    if (recordId != null) 'invoiceRecordId': recordId,
+    'invoiceBlocked': blocked,
+    'invoiceUnrecognized': unrecognized,
+    if (invoiceMessage.isNotEmpty) 'invoiceMessage': invoiceMessage,
+  };
+
+  Map<String, dynamic> toPayloadMap() => <String, dynamic>{
+    'fileName': name,
+    'objectKey': objectKey,
+    if (url.isNotEmpty) 'url': url,
+    if (mimeType.isNotEmpty) 'mimeType': mimeType,
+    if (size > 0) 'size': size,
+    'bucket': 'xflow-proposals',
+    'status': 'done',
+    if (recordId != null) 'invoiceRecordId': recordId,
+    if (invoice.isNotEmpty) 'invoice': invoice,
+    if (unrecognized) 'invoiceUnrecognized': true,
+    if (invoiceMessage.isNotEmpty) 'invoiceMessage': invoiceMessage,
+  };
 }
 
 class _TaskTodoCompleteDialog extends StatefulWidget {
@@ -275,6 +430,8 @@ class _TaskTodoCompleteDialog extends StatefulWidget {
     this.fieldDefs = const [],
     this.loanWan = false,
     this.onSave,
+    this.item,
+    this.action = '',
   });
 
   final TaskTodoConfirmCopy copy;
@@ -283,6 +440,8 @@ class _TaskTodoCompleteDialog extends StatefulWidget {
   final XflowService service;
   final bool loanWan;
   final Future<void> Function(_TaskTodoCompleteResult)? onSave;
+  final XflowProposalItem? item;
+  final String action;
 
   @override
   State<_TaskTodoCompleteDialog> createState() =>
@@ -297,6 +456,16 @@ class _TaskTodoCompleteDialogState extends State<_TaskTodoCompleteDialog> {
   bool _picking = false;
   bool _dragging = false;
   bool _saving = false;
+  bool _loadingInvoiceCtx = false;
+  bool _invoiceCtxLoaded = false;
+  bool _invoiceCtxFailed = false;
+  double _targetPaymentAmount = 0;
+
+  bool get _isUploadInvoice => widget.action.toUpperCase() == 'UPLOAD_INVOICE';
+
+  bool get _anyRecognizing => _filesByKey.values.any(
+    (list) => list.any((item) => item.recognizing),
+  );
 
   List<_InvoiceFileItem> _filesOf(String key) =>
       _filesByKey.putIfAbsent(key, () => <_InvoiceFileItem>[]);
@@ -307,6 +476,59 @@ class _TaskTodoCompleteDialogState extends State<_TaskTodoCompleteDialog> {
   bool get _supportsDesktopDrop {
     if (kIsWeb) return true;
     return Platform.isWindows || Platform.isMacOS || Platform.isLinux;
+  }
+
+  TaskTodoReturnedInvoiceSummary get _invoiceSummary =>
+      taskTodoReturnedInvoiceSummary(
+        [for (final item in _filesOf('returnedInvoice')) item.toViewMap()],
+        targetAmount: _targetPaymentAmount,
+      );
+
+  @override
+  void initState() {
+    super.initState();
+    if (_isUploadInvoice && widget.item != null) {
+      unawaited(_loadReturnedInvoiceContext());
+    }
+  }
+
+  Future<void> _loadReturnedInvoiceContext() async {
+    final proposal = widget.item;
+    if (proposal == null) return;
+    final businessId = (proposal.todoHint?.businessId ?? 0) > 0
+        ? proposal.todoHint!.businessId
+        : proposal.id;
+    if (businessId <= 0 || proposal.businessType.trim().isEmpty) return;
+    setState(() {
+      _loadingInvoiceCtx = true;
+      _invoiceCtxFailed = false;
+    });
+    try {
+      final detail = await widget.service.fetchSubmissionDetail(
+        businessType: proposal.businessType,
+        businessId: businessId,
+      );
+      if (!mounted) return;
+      final existing = normalizeUploadItems(detail.formData['returnedInvoice']);
+      final list = _filesOf('returnedInvoice');
+      setState(() {
+        _targetPaymentAmount = taskTodoTargetPaymentAmount(detail.formData);
+        for (final raw in existing) {
+          final parsed = _InvoiceFileItem.fromExisting(raw);
+          if (parsed.objectKey.isEmpty) continue;
+          if (list.any((f) => f.objectKey == parsed.objectKey)) continue;
+          list.add(parsed);
+        }
+        _loadingInvoiceCtx = false;
+        _invoiceCtxLoaded = true;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loadingInvoiceCtx = false;
+        _invoiceCtxFailed = true;
+      });
+    }
   }
 
   @override
@@ -441,19 +663,32 @@ class _TaskTodoCompleteDialogState extends State<_TaskTodoCompleteDialog> {
         fileName: name,
       );
       if (!mounted) return;
-      final key = (data['objectKey'] ?? data['url'] ?? '').toString();
+      final uploadedKey = (data['objectKey'] ?? data['url'] ?? '').toString();
       setState(() {
-        if (key.isEmpty) {
+        if (uploadedKey.isEmpty) {
           pending
             ..status = _InvoiceFileStatus.error
             ..error = '上传失败';
         } else {
           pending
             ..status = _InvoiceFileStatus.done
-            ..objectKey = key
+            ..objectKey = uploadedKey
             ..url = (data['url'] ?? '').toString();
         }
       });
+      if (_isUploadInvoice &&
+          key == 'returnedInvoice' &&
+          pending.status == _InvoiceFileStatus.done) {
+        if (taskTodoIsInvoiceOcrName(name)) {
+          await _recognizeReturnedInvoice(pending, bytes);
+        } else {
+          setState(() {
+            pending
+              ..unrecognized = true
+              ..invoiceMessage = '非 PDF/JPG/PNG 文件无法自动识别金额，不计入合计';
+          });
+        }
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -464,18 +699,66 @@ class _TaskTodoCompleteDialogState extends State<_TaskTodoCompleteDialog> {
     }
   }
 
+  Future<void> _recognizeReturnedInvoice(
+    _InvoiceFileItem pending,
+    Uint8List bytes,
+  ) async {
+    setState(() => pending.recognizing = true);
+    try {
+      final proposal = widget.item;
+      final businessId = proposal == null
+          ? ''
+          : '${(proposal.todoHint?.businessId ?? 0) > 0 ? proposal.todoHint!.businessId : proposal.id}';
+      final data = await widget.service.recognizeInvoice(
+        bytes: bytes,
+        fileName: pending.name,
+        objectKey: pending.objectKey,
+        templateKey: proposal?.templateKey ?? '',
+        businessType: proposal?.businessType ?? '',
+        businessId: businessId,
+      );
+      if (!mounted) return;
+      final invoice = data['invoice'];
+      final invMap = invoice is Map
+          ? Map<String, dynamic>.from(invoice)
+          : <String, dynamic>{};
+      final no = '${invMap['invoiceNo'] ?? ''}'.trim();
+      final dupLocal =
+          no.isNotEmpty &&
+          _filesOf('returnedInvoice').any(
+            (other) =>
+                !identical(other, pending) &&
+                '${other.invoice['invoiceNo'] ?? ''}'.trim() == no,
+          );
+      setState(() {
+        pending
+          ..recognizing = false
+          ..invoice = invMap
+          ..recordId = invMap['recordId']
+          ..blocked = dupLocal || data['blocked'] == true
+          ..unrecognized = data['unrecognized'] == true
+          ..invoiceMessage = dupLocal
+              ? '发票 $no 在当前列表中重复上传，请移除重复项'
+              : '${data['message'] ?? ''}';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        pending
+          ..recognizing = false
+          ..blocked = false
+          ..unrecognized = true
+          ..invoiceMessage =
+              '识别失败（${friendlyErrorText(e, fallback: '服务暂不可用')}），金额不计入合计，请上传清晰电子发票';
+      });
+    }
+  }
+
   List<Map<String, dynamic>> _filePayload(String key) {
     return [
       for (final item in _filesOf(key))
         if (item.status == _InvoiceFileStatus.done && item.objectKey.isNotEmpty)
-          <String, dynamic>{
-            'fileName': item.name,
-            'objectKey': item.objectKey,
-            if (item.url.isNotEmpty) 'url': item.url,
-            if (item.mimeType.isNotEmpty) 'mimeType': item.mimeType,
-            if (item.size > 0) 'size': item.size,
-            'bucket': 'xflow-proposals',
-          },
+          item.toPayloadMap(),
     ];
   }
 
@@ -483,6 +766,10 @@ class _TaskTodoCompleteDialogState extends State<_TaskTodoCompleteDialog> {
     final files = _filesOf(key);
     if (files.any((item) => item.status == _InvoiceFileStatus.uploading)) {
       showDunesToast(context, '$label还在上传，请稍候');
+      return false;
+    }
+    if (files.any((item) => item.recognizing)) {
+      showDunesToast(context, '$label还在识别金额，请稍候');
       return false;
     }
     if (files.any((item) => item.status == _InvoiceFileStatus.error)) {
@@ -493,11 +780,25 @@ class _TaskTodoCompleteDialogState extends State<_TaskTodoCompleteDialog> {
       showDunesToast(context, '$label未上传完成', kind: DunesToastKind.error);
       return false;
     }
+    if (_isUploadInvoice && key == 'returnedInvoice') {
+      if (files.any((item) => item.blocked)) {
+        showDunesToast(context, '存在重复或不可用的发票，请移除后再提交', kind: DunesToastKind.error);
+        return false;
+      }
+      final seen = <String>{};
+      for (final item in files) {
+        final no = '${item.invoice['invoiceNo'] ?? ''}'.trim();
+        if (no.isNotEmpty && !seen.add(no)) {
+          showDunesToast(context, '发票 $no 重复上传，请先移除重复项', kind: DunesToastKind.error);
+          return false;
+        }
+      }
+    }
     return true;
   }
 
   Future<void> _submit() async {
-    if (_saving || _picking) return;
+    if (_saving || _picking || _anyRecognizing || _loadingInvoiceCtx) return;
     if (widget.copy.needComment && _commentCtrl.text.trim().isEmpty) {
       showDunesToast(context, '请填写原因', kind: DunesToastKind.error);
       return;
@@ -508,14 +809,23 @@ class _TaskTodoCompleteDialogState extends State<_TaskTodoCompleteDialog> {
         return;
       }
     }
+    if (_isUploadInvoice && _filesOf('returnedInvoice').isEmpty) {
+      showDunesToast(context, '请先上传发票文件', kind: DunesToastKind.error);
+      return;
+    }
     final payload = <String, dynamic>{};
     for (final key in widget.keys) {
       if (_isUploadKey(key)) {
         final files = _filePayload(key);
-        if (files.isNotEmpty) payload[key] = files;
+        if (files.isNotEmpty || (_isUploadInvoice && key == 'returnedInvoice' && _invoiceCtxLoaded)) {
+          payload[key] = files;
+        }
       } else {
         payload[key] = _fieldValues[key] ?? '';
       }
+    }
+    if (_isUploadInvoice && _invoiceCtxLoaded) {
+      payload['replaceReturnedInvoice'] = true;
     }
     final result = _TaskTodoCompleteResult(
       payload: payload,
@@ -625,7 +935,9 @@ class _TaskTodoCompleteDialogState extends State<_TaskTodoCompleteDialog> {
             child: const Text('取消'),
           ),
           FilledButton(
-            onPressed: _saving || _picking ? null : _submit,
+            onPressed: _saving || _picking || _anyRecognizing || _loadingInvoiceCtx
+                ? null
+                : _submit,
             style: copy.danger
                 ? FilledButton.styleFrom(
                     backgroundColor: DunesColors.resolve(
@@ -635,7 +947,15 @@ class _TaskTodoCompleteDialogState extends State<_TaskTodoCompleteDialog> {
                     ),
                   )
                 : null,
-            child: Text(_saving ? '正在保存…' : copy.okText),
+            child: Text(
+              _saving
+                  ? '正在保存…'
+                  : _isUploadInvoice
+                  ? (_targetPaymentAmount > 0 && _invoiceSummary.shortfall
+                        ? '暂存欠票待补'
+                        : '提交审核')
+                  : copy.okText,
+            ),
           ),
         ],
       ),
@@ -718,24 +1038,123 @@ class _TaskTodoCompleteDialogState extends State<_TaskTodoCompleteDialog> {
         ),
       ),
     );
-    if (!_supportsDesktopDrop) return zone;
-    return DropTarget(
-      onDragEntered: (_) => setState(() {
-        _dragging = true;
-        _pickingKey = key;
-      }),
-      onDragExited: (_) => setState(() => _dragging = false),
-      onDragDone: (detail) => _onDesktopDrop(key, detail),
-      child: zone,
+    Widget content = !_supportsDesktopDrop
+        ? zone
+        : DropTarget(
+            onDragEntered: (_) => setState(() {
+              _dragging = true;
+              _pickingKey = key;
+            }),
+            onDragExited: (_) => setState(() => _dragging = false),
+            onDragDone: (detail) => _onDesktopDrop(key, detail),
+            child: zone,
+          );
+    if (_isUploadInvoice && key == 'returnedInvoice') {
+      content = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (_loadingInvoiceCtx)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 8),
+              child: LinearProgressIndicator(minHeight: 2),
+            ),
+          if (_invoiceCtxFailed)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                '暂未读取到已传发票与付款金额，提交时服务端仍会自动校验金额。',
+                style: DunesTypography.sans(
+                  fontSize: 11,
+                  color: DunesColors.resolve(context, DunesColors.text3),
+                  context: context,
+                ),
+              ),
+            ),
+          content,
+          if (_targetPaymentAmount > 0) ...[
+            const SizedBox(height: 8),
+            _invoiceCompareBanner(_invoiceSummary),
+          ],
+        ],
+      );
+    }
+    return content;
+  }
+
+  Widget _invoiceCompareBanner(TaskTodoReturnedInvoiceSummary summary) {
+    final ok = !summary.shortfall;
+    final fg = DunesColors.resolve(
+      context,
+      ok ? DunesColors.green : DunesColors.coral,
+    );
+    final bg = DunesColors.resolve(
+      context,
+      ok ? DunesColors.greenSoft : const Color(0xFFFFF1EE),
+      role: DunesColorRole.surface,
+    );
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: fg.withValues(alpha: 0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            ok
+                ? '付款金额 ¥${summary.targetAmount.toStringAsFixed(2)} · 已识别 ¥${summary.recognizedTotal.toStringAsFixed(2)} · 已满足'
+                : '付款金额 ¥${summary.targetAmount.toStringAsFixed(2)} · 已识别 ¥${summary.recognizedTotal.toStringAsFixed(2)} · 还差 ¥${summary.remaining.toStringAsFixed(2)}',
+            style: DunesTypography.sans(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: fg,
+              context: context,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            ok
+                ? '发票金额已满足付款金额，提交后将流转至审核人核验。'
+                : '发票金额不足付款金额，提交后将暂存并继续留在您的欠票待办中，需补传差额发票。${summary.unrecognized > 0 ? '（${summary.unrecognized} 张未能识别金额，不计入合计）' : ''}',
+            style: DunesTypography.sans(
+              fontSize: 11,
+              color: DunesColors.resolve(context, DunesColors.text2),
+              context: context,
+            ),
+          ),
+        ],
+      ),
     );
   }
 
   Widget _fileRow(String key, _InvoiceFileItem item) {
-    final meta = switch (item.status) {
-      _InvoiceFileStatus.uploading => '上传中',
-      _InvoiceFileStatus.error => item.error.isEmpty ? '上传失败' : item.error,
-      _InvoiceFileStatus.done => '已上传',
-    };
+    final isInvoice = _isUploadInvoice && key == 'returnedInvoice';
+    final viewMap = isInvoice ? item.toViewMap() : const <String, dynamic>{};
+    final recognizedLine = isInvoice ? xflowInvoiceLine(viewMap) : '';
+    final String meta;
+    if (item.status == _InvoiceFileStatus.uploading) {
+      meta = '上传中';
+    } else if (item.status == _InvoiceFileStatus.error) {
+      meta = item.error.isEmpty ? '上传失败' : item.error;
+    } else if (isInvoice && item.recognizing) {
+      meta = '正在识别发票…';
+    } else if (isInvoice && item.blocked) {
+      meta = xflowInvoiceProblem(viewMap);
+    } else if (isInvoice && item.unrecognized) {
+      meta = item.invoiceMessage.isNotEmpty
+          ? item.invoiceMessage
+          : '未能自动识别金额，不计入合计';
+    } else if (isInvoice && recognizedLine.isNotEmpty) {
+      meta = recognizedLine;
+    } else {
+      meta = '已上传';
+    }
+    final isErr =
+        item.status == _InvoiceFileStatus.error || (isInvoice && item.blocked);
+    final isWarn = isInvoice && !isErr && !item.recognizing && item.unrecognized;
     return Padding(
       padding: const EdgeInsets.only(top: 6),
       child: Row(
@@ -758,8 +1177,10 @@ class _TaskTodoCompleteDialogState extends State<_TaskTodoCompleteDialog> {
                   meta,
                   style: DunesTypography.sans(
                     fontSize: 11,
-                    color: item.status == _InvoiceFileStatus.error
+                    color: isErr
                         ? DunesColors.resolve(context, DunesColors.coral)
+                        : isWarn
+                        ? DunesColors.resolve(context, const Color(0xFFB4690E))
                         : DunesColors.resolve(context, DunesColors.text3),
                     context: context,
                   ),

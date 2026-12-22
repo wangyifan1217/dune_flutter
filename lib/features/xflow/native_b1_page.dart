@@ -173,6 +173,9 @@ class _NativeProposalListPageState extends State<_NativeProposalListPage> {
       widget.initialStatusFilter ??
       (widget.type == _ListType.b1 ? 'MINE' : 'ALL');
   String _templateFilter = 'ALL';
+  String _dateFilter = 'ALL';
+  DateTime? _customDateStart;
+  DateTime? _customDateEnd;
   Map<String, String> _templateTitles = const <String, String>{};
   List<XflowProposalItem> _all = const <XflowProposalItem>[];
   int? _copyingId;
@@ -205,6 +208,9 @@ class _NativeProposalListPageState extends State<_NativeProposalListPage> {
       _templateFilter = cached.templateFilter.isEmpty
           ? 'ALL'
           : cached.templateFilter;
+      _dateFilter = cached.dateFilter.isEmpty ? 'ALL' : cached.dateFilter;
+      _customDateStart = cached.customDateStart;
+      _customDateEnd = cached.customDateEnd;
       _search.text = cached.searchQuery;
       _loading = false;
       _searchListenerReady = true;
@@ -254,7 +260,9 @@ class _NativeProposalListPageState extends State<_NativeProposalListPage> {
 
   void _persistListSnapshot() {
     final keepEmpty =
-        _search.text.trim().isNotEmpty || _templateFilter != 'ALL';
+        _search.text.trim().isNotEmpty ||
+        _templateFilter != 'ALL' ||
+        _dateFilter != 'ALL';
     if (_all.isEmpty && !keepEmpty) return;
     _rememberHighlights(_all);
     ApprovalListCache.instance.put(
@@ -264,6 +272,9 @@ class _NativeProposalListPageState extends State<_NativeProposalListPage> {
       statusFilter: _statusFilter,
       searchQuery: _search.text,
       templateFilter: _templateFilter,
+      dateFilter: _dateFilter,
+      customDateStart: _customDateStart,
+      customDateEnd: _customDateEnd,
     );
   }
 
@@ -454,6 +465,15 @@ class _NativeProposalListPageState extends State<_NativeProposalListPage> {
           }
           if (_templateFilter != 'ALL' &&
               _approvalTemplateKey(it) != _templateFilter) {
+            return false;
+          }
+          if (widget.type == _ListType.b13 &&
+              !approvalTodoMatchesDateFilter(
+                it.createdAt,
+                preset: _dateFilter,
+                customStart: _customDateStart,
+                customEnd: _customDateEnd,
+              )) {
             return false;
           }
           if (q.isEmpty) return true;
@@ -700,32 +720,51 @@ class _NativeProposalListPageState extends State<_NativeProposalListPage> {
                                 onSelected: (key) =>
                                     _selectTemplateFilter(key ?? 'ALL'),
                               );
-                              final search = XflowWfListSearch(
-                                controller: _search,
-                                hint: _searchHint,
-                              );
-                              if (constraints.maxWidth >= 680) {
-                                return Row(
+                                final search = XflowWfListSearch(
+                                  controller: _search,
+                                  hint: _searchHint,
+                                );
+                                final dateField = widget.type == _ListType.b13
+                                    ? _buildDateFilterControl()
+                                    : null;
+                                if (constraints.maxWidth >= 680) {
+                                  return Row(
+                                    children: [
+                                      SizedBox(
+                                        width: 220,
+                                        child: templateField,
+                                      ),
+                                      if (dateField != null) ...[
+                                        const SizedBox(width: 8),
+                                        dateField,
+                                      ],
+                                      const SizedBox(width: 10),
+                                      Expanded(child: search),
+                                    ],
+                                  );
+                                }
+                                return Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
                                   children: [
-                                    SizedBox(
-                                      width: 260,
-                                      child: templateField,
+                                    Row(
+                                      children: [
+                                        Expanded(child: search),
+                                        const SizedBox(width: 8),
+                                        SizedBox(
+                                          width: 126,
+                                          child: templateField,
+                                        ),
+                                      ],
                                     ),
-                                    const SizedBox(width: 10),
-                                    Expanded(child: search),
+                                    if (dateField != null) ...[
+                                      const SizedBox(height: 6),
+                                      Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: dateField,
+                                      ),
+                                    ],
                                   ],
                                 );
-                              }
-                              return Row(
-                                children: [
-                                  Expanded(child: search),
-                                  const SizedBox(width: 8),
-                                  SizedBox(
-                                    width: 126,
-                                    child: templateField,
-                                  ),
-                                ],
-                              );
                             },
                           ),
                           const SizedBox(height: 8),
@@ -761,17 +800,21 @@ class _NativeProposalListPageState extends State<_NativeProposalListPage> {
                             child: visible.isEmpty
                                 ? ApprovalListEmpty(
                                     key: ValueKey<String>(
-                                      'empty|$_statusFilter|$_templateFilter',
+                                      'empty|$_statusFilter|$_templateFilter|$_dateFilter',
                                     ),
                                     filtered:
                                         _search.text.trim().isNotEmpty ||
                                         _statusFilter != 'ALL' ||
-                                        _templateFilter != 'ALL',
+                                        _templateFilter != 'ALL' ||
+                                        _dateFilter != 'ALL',
                                     onReset: () {
                                       _search.clear();
                                       setState(() {
                                         _statusFilter = 'ALL';
                                         _templateFilter = 'ALL';
+                                        _dateFilter = 'ALL';
+                                        _customDateStart = null;
+                                        _customDateEnd = null;
                                       });
                                       _persistListSnapshot();
                                       unawaited(_load(silent: true));
@@ -779,7 +822,7 @@ class _NativeProposalListPageState extends State<_NativeProposalListPage> {
                                   )
                                 : Column(
                                     key: ValueKey<String>(
-                                      'list|$_statusFilter|$_templateFilter|${visible.length}',
+                                      'list|$_statusFilter|$_templateFilter|$_dateFilter|${visible.length}',
                                     ),
                                     children: [
                                       for (final item in visible)
@@ -924,6 +967,116 @@ class _NativeProposalListPageState extends State<_NativeProposalListPage> {
     setState(() => _templateFilter = value);
     _persistListSnapshot();
     unawaited(_load(silent: true));
+  }
+
+  Future<void> _selectDateFilter(String preset) async {
+    if (preset == 'CUSTOM') {
+      final now = DateTime.now();
+      final picked = await showDateRangePicker(
+        context: context,
+        firstDate: DateTime(2020, 1, 1),
+        lastDate: DateTime(now.year + 1, 12, 31),
+        initialDateRange: _customDateStart != null && _customDateEnd != null
+            ? DateTimeRange(start: _customDateStart!, end: _customDateEnd!)
+            : DateTimeRange(
+                start: now.subtract(const Duration(days: 6)),
+                end: now,
+              ),
+        helpText: '选择待办创建时间范围',
+      );
+      if (picked == null || !mounted) return;
+      setState(() {
+        _dateFilter = 'CUSTOM';
+        _customDateStart = picked.start;
+        _customDateEnd = picked.end;
+      });
+      _persistListSnapshot();
+      return;
+    }
+    setState(() {
+      _dateFilter = preset;
+      _customDateStart = null;
+      _customDateEnd = null;
+    });
+    _persistListSnapshot();
+  }
+
+  Widget _buildDateFilterControl() {
+    final active = _dateFilter != 'ALL';
+    final label = approvalTodoDateFilterLabel(
+      _dateFilter,
+      customStart: _customDateStart,
+      customEnd: _customDateEnd,
+    );
+    final purple = DunesColors.resolve(context, DunesColors.brandPurple);
+    return PopupMenuButton<String>(
+      key: const Key('approval-todo-date-filter'),
+      tooltip: '按时间筛选',
+      onSelected: (value) => unawaited(_selectDateFilter(value)),
+      itemBuilder: (ctx) => const [
+        PopupMenuItem(value: 'ALL', child: Text('全部时间')),
+        PopupMenuItem(value: 'TODAY', child: Text('今天')),
+        PopupMenuItem(value: 'LAST_7', child: Text('近7天')),
+        PopupMenuItem(value: 'LAST_30', child: Text('近30天')),
+        PopupMenuItem(value: 'THIS_MONTH', child: Text('本月')),
+        PopupMenuItem(value: 'CUSTOM', child: Text('自定义日期范围…')),
+      ],
+      child: Container(
+        height: 40,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: active
+              ? purple.withValues(alpha: 0.10)
+              : DunesColors.resolve(
+                  context,
+                  Colors.white,
+                  role: DunesColorRole.surface,
+                ),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: active
+                ? purple.withValues(alpha: 0.45)
+                : DunesColors.resolve(
+                    context,
+                    DunesColors.border,
+                    role: DunesColorRole.border,
+                  ),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.calendar_today_outlined,
+              size: 14,
+              color: active
+                  ? purple
+                  : DunesColors.resolve(context, DunesColors.text2),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: DunesTypography.sans(
+                fontSize: 12.5,
+                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                color: active
+                    ? purple
+                    : DunesColors.resolve(context, DunesColors.text2),
+                context: context,
+              ),
+            ),
+            const SizedBox(width: 2),
+            Icon(
+              Icons.arrow_drop_down,
+              size: 18,
+              color: active
+                  ? purple
+                  : DunesColors.resolve(context, DunesColors.text3),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   List<XflowProposalItem> _withDigest(List<XflowProposalItem> rows) {

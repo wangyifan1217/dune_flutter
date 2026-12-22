@@ -339,4 +339,32 @@ void main() {
       }),
     );
   });
+
+  test('流式累积快照去重，避免前端重复拼接回复内容', () async {
+    const first = '本周核心结论：华东大区回款同比增长百分之二十，整体进展顺利。';
+    await http.runWithClient(
+      () async {
+        final s = TurtleInlineChatService(session: user);
+        try {
+          final result = await s.send(
+            userText: '总结',
+            assistant: im,
+            onDelta: (_, _) {},
+          );
+          expect(result, '$first下周继续跟进。');
+        } finally {
+          s.dispose();
+        }
+      },
+      () => MockClient(
+        (_) async => http.Response(
+          'data: {"choices":[{"delta":{"content":"$first"}}]}\n\n'
+          'data: {"choices":[{"delta":{"content":"$first下周继续跟进。"},"finish_reason":"stop"}]}\n\n'
+          'data: [DONE]\n\n',
+          200,
+          headers: {'content-type': 'text/event-stream'},
+        ),
+      ),
+    );
+  });
 }

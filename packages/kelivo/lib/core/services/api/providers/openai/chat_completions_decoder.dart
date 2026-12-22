@@ -39,6 +39,54 @@ class ChatCompletionsStreamDecoder implements StreamChunkDecoder {
   String get reasoningEcho => _reasoningEcho.toString();
   final _assistantContent = StringBuffer();
   String get assistantContent => _assistantContent.toString();
+  final _seenText = StringBuffer();
+  bool _seenTextOverflow = false;
+  static const int _snapshotMinChars = 24;
+  static const int _seenTextTrackLimit = 256 * 1024;
+
+  String _dedupeDeltaText(String incoming) {
+    if (incoming.isEmpty) return '';
+    if (!_seenTextOverflow &&
+        incoming.length >= _snapshotMinChars &&
+        _seenText.length >= _snapshotMinChars) {
+      final seen = _seenText.toString();
+      if (incoming.startsWith(seen)) {
+        return incoming.substring(seen.length);
+      }
+    }
+    return incoming;
+  }
+
+  String _dedupeMessageText(String incoming, String pendingDelta) {
+    if (incoming.isEmpty) return '';
+    if (pendingDelta.isNotEmpty) {
+      if (incoming == pendingDelta) return '';
+      if (incoming.startsWith(pendingDelta)) {
+        incoming = incoming.substring(pendingDelta.length);
+      }
+    }
+    if (incoming.isEmpty || _seenTextOverflow || _seenText.isEmpty) {
+      return incoming;
+    }
+    final combined = pendingDelta.isEmpty
+        ? _seenText.toString()
+        : '${_seenText.toString()}$pendingDelta';
+    if (incoming == combined) return '';
+    if (incoming.startsWith(combined)) {
+      return incoming.substring(combined.length);
+    }
+    return incoming;
+  }
+
+  void _recordSeenText(String text) {
+    if (text.isEmpty || _seenTextOverflow) return;
+    if (_seenText.length + text.length > _seenTextTrackLimit) {
+      _seenTextOverflow = true;
+      _seenText.clear();
+      return;
+    }
+    _seenText.write(text);
+  }
 
   /// The wire needs the unmodified assistant text only if tools actually ran.
   /// Spill large turns while streaming so Markdown images cannot accumulate
@@ -175,7 +223,7 @@ class ChatCompletionsStreamDecoder implements StreamChunkDecoder {
         final message = c0['message'];
         final delta = c0['delta'];
         if (delta is Map) {
-          final deltaContent = _extractDeltaText(delta);
+          final deltaContent = _dedupeDeltaText(_extractDeltaText(delta));
           if (deltaContent.isNotEmpty) {
             content += deltaContent;
             completionSize.add(deltaContent);
@@ -205,7 +253,10 @@ class ChatCompletionsStreamDecoder implements StreamChunkDecoder {
             reasoning ??= rcMsg;
           }
           if (message['content'] != null) {
-            final messageContent = _messageText(message['content']);
+            final messageContent = _dedupeMessageText(
+              _messageText(message['content']),
+              content,
+            );
             if (messageContent.isNotEmpty) {
               content += messageContent;
               completionSize.add(messageContent);
@@ -275,6 +326,7 @@ class ChatCompletionsStreamDecoder implements StreamChunkDecoder {
       chunks.add(ReasoningDelta(id: _ids.reasoning(), text: reasoning));
     }
     if (content.isNotEmpty) {
+      _recordSeenText(content);
       if (retainAssistantContent) _assistantContent.write(content);
       chunks.add(TextDelta(id: _ids.text(), text: content));
     }

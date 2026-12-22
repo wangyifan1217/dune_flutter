@@ -297,6 +297,7 @@ class TurtleInlineChatService {
         '如需起草聊天回复，最后单独用「## 建议回复」给出可直接发送的正文，不混入分析。'
         '${spec.usesTools ? '\n所有写操作（建任务、批量建任务、发 IM、存微盘、存知识库）必须调用对应的 *_draft 工具，生成底部确认卡片让用户人工点击确认。' : ''}'
         '\n仅用文字说明应用内页面和操作，不生成 App 内部跳转链接。'
+        '\n严禁重复输出已表达过的观点、句子、段落或套话，每段只陈述新信息；结尾简洁不复读前文。'
         '$pinnedBlock';
   }
 
@@ -825,7 +826,7 @@ class TurtleInlineChatService {
             'messages': _apiHistory,
             if (roundTools.isNotEmpty) ...{
               'tools': roundTools,
-              'temperature': 0.2,
+              'temperature': 0.3,
             },
           });
 
@@ -881,7 +882,13 @@ class TurtleInlineChatService {
 
             final textDelta = delta['content'];
             if (textDelta is String && textDelta.isNotEmpty) {
-              final cleanDelta = thinkStripper.feed(textDelta);
+              var cleanDelta = thinkStripper.feed(textDelta);
+              if (cleanDelta.length >= 24 && contentBuf.length >= 24) {
+                final seen = contentBuf.toString();
+                if (cleanDelta.startsWith(seen)) {
+                  cleanDelta = cleanDelta.substring(seen.length);
+                }
+              }
               if (cleanDelta.isEmpty &&
                   thinkStripper.inThink &&
                   contentBuf.isEmpty &&

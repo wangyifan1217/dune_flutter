@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/theme/dunes_theme.dart';
+import '../profile/work_profile_kpi.dart';
 import '../shell/dunes_toast.dart';
 import 'hr_performance_overlay.dart';
 import 'hr_performance_service.dart';
@@ -210,6 +211,7 @@ class _DepartmentFinalDialogState extends State<_DepartmentFinalDialog> {
   String? _error;
   bool _busy = true;
   bool _onlyAttention = false;
+  String? _selectedGroup;
   String _query = '';
   final TextEditingController _searchController = TextEditingController();
 
@@ -458,11 +460,60 @@ class _DepartmentFinalDialogState extends State<_DepartmentFinalDialog> {
     final soft = hrConfigSurface(context, DunesColors.brandPurpleSoft);
     final attentionCount = _rows.where((r) => _attention(r) > 0).length;
     final q = _query.trim().toLowerCase();
+    final deptLabel = widget.departmentName ?? _anchor?.department ?? '';
+    final isRdDept = deptLabel.contains('研发');
+    final allGroups = <String, List<HrPerformanceRecord>>{};
+    if (isRdDept) {
+      for (final r in _rows) {
+        final group = kpiCanonicalRdGroup(r.department);
+        allGroups.putIfAbsent(group, () => []).add(r);
+      }
+    }
+    const groupOrder = <String>[...kKpiRdGroupOrder, '资管'];
+    int groupRank(String g) {
+      final idx = groupOrder.indexOf(g);
+      if (idx >= 0) return idx;
+      if (g == '未分组') return groupOrder.length + 1;
+      return groupOrder.length;
+    }
+
+    final orderedGroupKeys = allGroups.keys.toList()
+      ..sort((a, b) {
+        final ra = groupRank(a);
+        final rb = groupRank(b);
+        if (ra != rb) return ra.compareTo(rb);
+        return a.compareTo(b);
+      });
+    final showProjectGroups = isRdDept && orderedGroupKeys.length > 1;
+    final activeGroup =
+        showProjectGroups &&
+            _selectedGroup != null &&
+            allGroups.containsKey(_selectedGroup)
+        ? _selectedGroup
+        : null;
     final filteredRows = _rows.where((r) {
       if (_onlyAttention && _attention(r) == 0) return false;
+      if (activeGroup != null &&
+          kpiCanonicalRdGroup(r.department) != activeGroup) {
+        return false;
+      }
       if (q.isNotEmpty && !r.name.toLowerCase().contains(q)) return false;
       return true;
     }).toList();
+    final groupedFilteredEntries = showProjectGroups
+        ? [
+            for (final key in orderedGroupKeys)
+              if (filteredRows.any(
+                (r) => kpiCanonicalRdGroup(r.department) == key,
+              ))
+                MapEntry(
+                  key,
+                  filteredRows
+                      .where((r) => kpiCanonicalRdGroup(r.department) == key)
+                      .toList(),
+                ),
+          ]
+        : const <MapEntry<String, List<HrPerformanceRecord>>>[];
 
     return Dialog(
       backgroundColor: Colors.transparent,
@@ -760,8 +811,42 @@ class _DepartmentFinalDialogState extends State<_DepartmentFinalDialog> {
                                             ),
                                           ),
                                         ),
-                                    ],
-                                  ),
+                                      ],
+                                    ),
+                                  if (showProjectGroups) ...[
+                                    const SizedBox(height: 8),
+                                    Wrap(
+                                      spacing: 6,
+                                      runSpacing: 6,
+                                      children: [
+                                        _filterChip(
+                                          label: '全部项目组 (${_rows.length})',
+                                          selected: activeGroup == null,
+                                          accent: accent,
+                                          subtleBg: subtleBg,
+                                          text: text,
+                                          onTap: () => setState(
+                                            () => _selectedGroup = null,
+                                          ),
+                                        ),
+                                        for (final key in orderedGroupKeys)
+                                          _filterChip(
+                                            label:
+                                                '$key (${allGroups[key]!.length})',
+                                            selected: activeGroup == key,
+                                            accent: accent,
+                                            subtleBg: subtleBg,
+                                            text: text,
+                                            onTap: () => setState(
+                                              () => _selectedGroup =
+                                                  activeGroup == key
+                                                  ? null
+                                                  : key,
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ],
                                 ],
                               ],
                             ),
@@ -783,6 +868,72 @@ class _DepartmentFinalDialogState extends State<_DepartmentFinalDialog> {
                                         color: muted,
                                       ),
                                     ),
+                                  )
+                                : showProjectGroups
+                                ? ListView(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      18,
+                                      10,
+                                      18,
+                                      12,
+                                    ),
+                                    children: [
+                                      for (var gi = 0;
+                                          gi < groupedFilteredEntries.length;
+                                          gi++) ...[
+                                        Padding(
+                                          padding: EdgeInsets.fromLTRB(
+                                            0,
+                                            gi == 0 ? 0 : 8,
+                                            0,
+                                            6,
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              Container(
+                                                width: 3,
+                                                height: 12,
+                                                decoration: BoxDecoration(
+                                                  color: accent,
+                                                  borderRadius:
+                                                      BorderRadius.circular(2),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 6),
+                                              Text(
+                                                groupedFilteredEntries[gi].key,
+                                                style: DunesTypography.sans(
+                                                  fontSize: 12.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: text,
+                                                ),
+                                              ),
+                                              const SizedBox(width: 6),
+                                              Text(
+                                                '${groupedFilteredEntries[gi].value.length} 人',
+                                                style: DunesTypography.sans(
+                                                  fontSize: 11.5,
+                                                  color: muted,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        for (final r
+                                            in groupedFilteredEntries[gi].value)
+                                          _buildPersonCard(
+                                            context,
+                                            r,
+                                            surface: surface,
+                                            subtleBg: subtleBg,
+                                            soft: soft,
+                                            border: border,
+                                            text: text,
+                                            muted: muted,
+                                            accent: accent,
+                                          ),
+                                      ],
+                                    ],
                                   )
                                 : ListView.builder(
                                     padding: const EdgeInsets.fromLTRB(

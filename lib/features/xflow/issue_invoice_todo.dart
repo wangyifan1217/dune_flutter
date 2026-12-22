@@ -14,7 +14,6 @@ import 'xflow_models.dart';
 import 'xflow_service.dart';
 import 'xflow_upload_field.dart';
 
-const _maxBatchFiles = 6;
 const _maxInvoiceBytes = 20 * 1024 * 1024;
 
 /// 发票申请「开具发票」：可分批记入，全部办理后手动完结。
@@ -115,7 +114,7 @@ class _IssueInvoiceDialogState extends State<_IssueInvoiceDialog> {
   bool get _localReversal =>
       _original != null &&
       _sourceBatch(_original!)?['registrationOnly'] == true;
-  int get _fileLimit => _reversing ? 1 : _maxBatchFiles;
+  int? get _fileLimit => _reversing ? 1 : null;
 
   Map<String, dynamic>? _sourceBatch(Map<String, dynamic> original) {
     final key = _issuedKey(original);
@@ -212,9 +211,9 @@ class _IssueInvoiceDialogState extends State<_IssueInvoiceDialog> {
 
   Future<void> _pick() async {
     if (_picking || _saving) return;
-    final remain = _fileLimit - _batch.length;
-    if (remain <= 0) {
-      showDunesToast(context, '一次最多上传 $_fileLimit 张');
+    final limit = _fileLimit;
+    if (limit != null && _batch.length >= limit) {
+      showDunesToast(context, '一次最多上传 $limit 张');
       return;
     }
     setState(() => _picking = true);
@@ -255,14 +254,17 @@ class _IssueInvoiceDialogState extends State<_IssueInvoiceDialog> {
   }
 
   Future<void> _addFiles(List<XFile> files) async {
-    final remain = _fileLimit - _batch.length;
-    if (remain <= 0) {
-      showDunesToast(context, '一次最多上传 $_fileLimit 张');
+    final limit = _fileLimit;
+    final remain = limit == null ? null : limit - _batch.length;
+    if (remain != null && remain <= 0) {
+      showDunesToast(context, '一次最多上传 $limit 张');
       return;
     }
-    final list = files.length > remain ? files.sublist(0, remain) : files;
-    if (files.length > remain) {
-      showDunesToast(context, '一次最多 $_fileLimit 张，已截取前 $remain 张');
+    final list = remain != null && files.length > remain
+        ? files.sublist(0, remain)
+        : files;
+    if (remain != null && files.length > remain) {
+      showDunesToast(context, '一次最多 $limit 张，已截取前 $remain 张');
     }
     for (final file in list) {
       if (!mounted) return;
@@ -984,7 +986,7 @@ class _IssueInvoiceDialogState extends State<_IssueInvoiceDialog> {
               Text(
                 _reversing
                     ? '红字 PDF · 单张 20MB'
-                    : '选传 · PDF · 最多 $_fileLimit 张 · 单张 20MB',
+                    : '选传 · PDF · 单张 20MB',
                 style: DunesTypography.sans(
                   fontSize: 11,
                   color: DunesColors.resolve(context, DunesColors.text3),

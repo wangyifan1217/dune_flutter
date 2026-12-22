@@ -122,4 +122,75 @@ void main() {
       isTrue,
     );
   });
+
+  test('upload invoice copy mentions OCR amount check and shortfall', () {
+    final copy = taskTodoConfirmCopy(_item('UPLOAD_INVOICE'));
+    expect(copy.body, contains('自动识别金额'));
+    expect(copy.body, contains('付款金额'));
+    expect(copy.body, contains('补传差额'));
+  });
+
+  test('target payment amount prioritizes actualPayAmount', () {
+    expect(taskTodoTargetPaymentAmount(const {}), 0);
+    expect(
+      taskTodoTargetPaymentAmount(const {
+        'totalAmount': '1,200.00',
+        'paymentAmount': '1,100.50',
+        'actualPayAmount': '1,000.25',
+      }),
+      1000.25,
+    );
+    expect(
+      taskTodoTargetPaymentAmount(const {
+        'prepaymentAmount': {'value': '800.50'},
+        'totalAmount': '900.00',
+      }),
+      800.5,
+    );
+  });
+
+  test('ocr file extension detection supports pdf and images', () {
+    expect(taskTodoIsInvoiceOcrName('inv.PDF'), isTrue);
+    expect(taskTodoIsInvoiceOcrName('a.jpg'), isTrue);
+    expect(taskTodoIsInvoiceOcrName('b.jpeg'), isTrue);
+    expect(taskTodoIsInvoiceOcrName('c.png'), isTrue);
+    expect(taskTodoIsInvoiceOcrName('d.docx'), isFalse);
+  });
+
+  test('returned invoice summary tracks shortfall and unrecognized items', () {
+    final short = taskTodoReturnedInvoiceSummary([
+      {
+        'status': 'done',
+        'invoiceRecordId': 1,
+        'invoice': {'invoiceNo': '26440000000000000001', 'total': '600.00'},
+      },
+      {
+        'status': 'done',
+        'invoiceUnrecognized': true,
+        'invoice': {'invoiceNo': '', 'total': '400.00'},
+      },
+    ], targetAmount: 1000);
+    expect(short.count, 1);
+    expect(short.unrecognized, 1);
+    expect(short.recognizedTotal, 600);
+    expect(short.shortfall, isTrue);
+    expect(short.remaining, 400);
+
+    final met = taskTodoReturnedInvoiceSummary([
+      {
+        'status': 'done',
+        'invoiceRecordId': 1,
+        'invoice': {'invoiceNo': '26440000000000000001', 'total': '600.00'},
+      },
+      {
+        'status': 'done',
+        'invoiceRecordId': 2,
+        'invoice': {'invoiceNo': '26440000000000000002', 'total': '400.00'},
+      },
+    ], targetAmount: 1000);
+    expect(met.count, 2);
+    expect(met.recognizedTotal, 1000);
+    expect(met.shortfall, isFalse);
+    expect(met.remaining, 0);
+  });
 }

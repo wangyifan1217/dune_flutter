@@ -7,12 +7,40 @@ import '../chat/user_avatar_widget.dart';
 import '../contacts/contact_models.dart';
 import '../contacts/contact_service.dart';
 import '../conversation/conversation_service.dart';
+import '../profile/work_profile_kpi.dart';
 import '../shell/dunes_toast.dart';
 import 'hr_performance_detail.dart';
 import 'hr_performance_department_final.dart';
 import 'hr_performance_overlay.dart';
 import 'hr_performance_service.dart';
 import 'hr_performance_sheets.dart';
+
+/// 李碧莲、叶睿不再作为部门负责人标记展示。
+bool hrPerformanceNonDepartmentHead(String name) {
+  switch (name.replaceAll(RegExp(r'\s'), '')) {
+    case '李碧莲':
+    case '叶睿':
+      return true;
+    default:
+      return false;
+  }
+}
+
+const _hrRdGroupExtraOrder = <String>[...kKpiRdGroupOrder, '资管'];
+
+int _hrRdGroupRank(String group) {
+  final idx = _hrRdGroupExtraOrder.indexOf(group);
+  if (idx >= 0) return idx;
+  if (group == '未分组') return _hrRdGroupExtraOrder.length + 1;
+  return _hrRdGroupExtraOrder.length;
+}
+
+int _hrCompareRdGroups(String a, String b) {
+  final ra = _hrRdGroupRank(a);
+  final rb = _hrRdGroupRank(b);
+  if (ra != rb) return ra.compareTo(rb);
+  return a.compareTo(b);
+}
 
 bool isHrPerformancePayload(Map<String, dynamic>? payload) =>
     payload?['hrPerformanceSummary'] == true ||
@@ -34,6 +62,7 @@ class HrPerformanceChatCard extends StatefulWidget {
 
 class _HrPerformanceChatCardState extends State<HrPerformanceChatCard> {
   bool _expanded = false;
+  String? _selectedProjectGroup;
   bool get _isPreview => widget.payload['preview'] == true;
   bool _loadingFinal = false;
   bool _loadedFinal = false;
@@ -192,6 +221,8 @@ class _HrPerformanceChatCardState extends State<HrPerformanceChatCard> {
     HrPerformanceRecord? current,
     NativeContact? contact,
   }) {
+    final name = '${row['name'] ?? current?.name ?? contact?.displayName ?? ''}';
+    if (hrPerformanceNonDepartmentHead(name)) return false;
     if (row['isDepartmentHead'] == true) return true;
     final pos =
         '${row['position'] ?? row['positionName'] ?? current?.position ?? contact?.title ?? ''}';
@@ -205,6 +236,72 @@ class _HrPerformanceChatCardState extends State<HrPerformanceChatCard> {
       }
     }
     return false;
+  }
+
+  bool _isRdFinalGrouped(Map<String, dynamic> p) {
+    if (p['hrPerformanceFinalSummary'] != true) return false;
+    final rawGroups = p['projectGroups'];
+    if (rawGroups is List && rawGroups.isNotEmpty) return true;
+    return '${p['department'] ?? ''}'.contains('研发');
+  }
+
+  String _rowProjectGroup(Map<String, dynamic> row) {
+    final explicit = '${row['projectGroup'] ?? ''}'.trim();
+    if (explicit.isNotEmpty) return explicit;
+    return kpiCanonicalRdGroup('${row['department'] ?? ''}');
+  }
+
+  List<MapEntry<String, List<Map<String, dynamic>>>> _groupRowsByProject(
+    List<Map<String, dynamic>> rows,
+    dynamic rawGroupMeta,
+  ) {
+    final buckets = <String, List<Map<String, dynamic>>>{};
+    for (final row in rows) {
+      buckets.putIfAbsent(_rowProjectGroup(row), () => []).add(row);
+    }
+    final metaOrder = <String>[];
+    if (rawGroupMeta is List) {
+      for (final item in rawGroupMeta) {
+        if (item is Map) {
+          final name = '${item['name'] ?? ''}'.trim();
+          if (name.isNotEmpty && !metaOrder.contains(name)) {
+            metaOrder.add(name);
+          }
+        }
+      }
+    }
+    final keys = buckets.keys.toList()
+      ..sort((a, b) {
+        final ia = metaOrder.indexOf(a);
+        final ib = metaOrder.indexOf(b);
+        if (ia >= 0 || ib >= 0) {
+          if (ia < 0) return 1;
+          if (ib < 0) return -1;
+          return ia.compareTo(ib);
+        }
+        return _hrCompareRdGroups(a, b);
+      });
+    return [for (final key in keys) MapEntry(key, buckets[key]!)];
+  }
+
+  double? _groupAverageCoefficient(List<Map<String, dynamic>> groupRows) {
+    if (groupRows.isEmpty) return null;
+    var sum = 0.0;
+    var count = 0;
+    for (final row in groupRows) {
+      final id = int.tryParse('${row['id']}') ?? 0;
+      final current = _currentFinalRows[id];
+      final rawCoef = _loadedFinal && current != null
+          ? (current.snapshot['coefficient'] ?? row['coefficient'])
+          : row['coefficient'];
+      final value = rawCoef is num
+          ? rawCoef.toDouble()
+          : double.tryParse('${rawCoef ?? ''}');
+      if (value == null) return null;
+      sum += value;
+      count++;
+    }
+    return count == groupRows.length ? sum / count : null;
   }
 
   List<Map<String, dynamic>> _orderedRows(List<Map<String, dynamic>> rawRows) {
@@ -235,6 +332,20 @@ class _HrPerformanceChatCardState extends State<HrPerformanceChatCard> {
     final departmentFinal = p['hrPerformanceFinalSummary'] == true;
     final readOnlySummary = p['hrPerformanceReadOnlySummary'] == true;
     final finalStyle = departmentFinal || readOnlySummary;
+    final isRdGrouped = _isRdFinalGrouped(p);
+    final allProjectGroups = isRdGrouped
+        ? _groupRowsByProject(rows, p['projectGroups'])
+        : const <MapEntry<String, List<Map<String, dynamic>>>>[];
+    final activeProjectGroup =
+        _selectedProjectGroup != null &&
+            allProjectGroups.any((e) => e.key == _selectedProjectGroup)
+        ? _selectedProjectGroup
+        : null;
+    final visibleProjectGroups = activeProjectGroup == null
+        ? allProjectGroups
+        : allProjectGroups
+              .where((e) => e.key == activeProjectGroup)
+              .toList(growable: false);
     final averageCoefficient = (p['averageCoefficient'] as num?)?.toDouble();
     final progress = p['progress'] is Map
         ? Map<String, dynamic>.from(p['progress'])
@@ -457,6 +568,53 @@ class _HrPerformanceChatCardState extends State<HrPerformanceChatCard> {
                   style: TextStyle(fontSize: 12, color: muted),
                 ),
               ),
+            if (isRdGrouped && allProjectGroups.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    if (allProjectGroups.length >= 2)
+                      _projectGroupChip(
+                        label: '全部 ${rows.length}',
+                        selected: activeProjectGroup == null,
+                        accent: accent,
+                        subtleBg: subtleBg,
+                        text: text,
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          final shouldExpand = !_expanded;
+                          setState(() {
+                            _selectedProjectGroup = null;
+                            _expanded = true;
+                          });
+                          if (shouldExpand) _refreshFinalRows();
+                        },
+                      ),
+                    for (final entry in allProjectGroups)
+                      _projectGroupChip(
+                        label: '${entry.key} ${entry.value.length}',
+                        selected: activeProjectGroup == entry.key,
+                        accent: accent,
+                        subtleBg: subtleBg,
+                        text: text,
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          final shouldExpand = !_expanded;
+                          setState(() {
+                            _selectedProjectGroup =
+                                activeProjectGroup == entry.key
+                                ? null
+                                : entry.key;
+                            _expanded = true;
+                          });
+                          if (shouldExpand) _refreshFinalRows();
+                        },
+                      ),
+                  ],
+                ),
+              ),
             if (progress.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
@@ -487,115 +645,154 @@ class _HrPerformanceChatCardState extends State<HrPerformanceChatCard> {
               curve: Curves.easeOutCubic,
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(14, 8, 14, 4),
-                child: Column(
-                  children: [
-                    for (var i = 0;
-                        i <
-                            (_expanded
+                child: isRdGrouped && _expanded
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (var gi = 0;
+                              gi < visibleProjectGroups.length;
+                              gi++) ...[
+                            _projectGroupHeader(
+                              name: visibleProjectGroups[gi].key,
+                              rows: visibleProjectGroups[gi].value,
+                              topPadding: gi == 0 ? 2 : 10,
+                              text: text,
+                              muted: muted,
+                              accent: accent,
+                              soft: soft,
+                            ),
+                            for (var ri = 0;
+                                ri < visibleProjectGroups[gi].value.length;
+                                ri++) ...[
+                              if (ri > 0)
+                                Divider(
+                                  height: 1,
+                                  thickness: 0.5,
+                                  color: border.withValues(alpha: 0.65),
+                                ),
+                              _finalPersonRow(
+                                visibleProjectGroups[gi].value[ri],
+                                text,
+                                muted,
+                                accent,
+                                soft,
+                              ),
+                            ],
+                          ],
+                        ],
+                      )
+                    : Column(
+                        children: [
+                          for (var i = 0;
+                              i <
+                                  (_expanded
+                                          ? rows
+                                          : finalStyle
+                                          ? const <Map<String, dynamic>>[]
+                                          : rows.take(5).toList())
+                                      .length;
+                              i++) ...[
+                            if (i > 0)
+                              Divider(
+                                height: 1,
+                                thickness: 0.5,
+                                color: border.withValues(alpha: 0.65),
+                              ),
+                            Builder(
+                              builder: (context) {
+                                final visibleRows = _expanded
                                     ? rows
                                     : finalStyle
                                     ? const <Map<String, dynamic>>[]
-                                    : rows.take(5).toList())
-                                .length;
-                        i++) ...[
-                      if (i > 0)
-                        Divider(
-                          height: 1,
-                          thickness: 0.5,
-                          color: border.withValues(alpha: 0.65),
-                        ),
-                      Builder(
-                        builder: (context) {
-                          final visibleRows = _expanded
-                              ? rows
-                              : finalStyle
-                              ? const <Map<String, dynamic>>[]
-                              : rows.take(5).toList();
-                          final row = visibleRows[i];
-                          if (finalStyle) {
-                            return _finalPersonRow(
-                              row,
-                              text,
-                              muted,
-                              accent,
-                              soft,
-                              readOnly: readOnlySummary,
-                            );
-                          }
-                          return Material(
-                            color: Colors.transparent,
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(8),
-                              onTap: () => openHrPerformanceRecord(
-                                context,
-                                widget.session,
-                                int.tryParse('${row['id']}') ?? 0,
-                              ),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 2,
-                                  vertical: 8,
-                                ),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
+                                    : rows.take(5).toList();
+                                final row = visibleRows[i];
+                                if (finalStyle) {
+                                  return _finalPersonRow(
+                                    row,
+                                    text,
+                                    muted,
+                                    accent,
+                                    soft,
+                                    readOnly: readOnlySummary,
+                                  );
+                                }
+                                return Material(
+                                  color: Colors.transparent,
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(8),
+                                    onTap: () => openHrPerformanceRecord(
+                                      context,
+                                      widget.session,
+                                      int.tryParse('${row['id']}') ?? 0,
+                                    ),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 2,
+                                        vertical: 8,
+                                      ),
+                                      child: Row(
                                         children: [
-                                          Text(
-                                            '${row['name']} · ${row['department'] ?? ''}',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: DunesTypography.sans(
-                                              fontSize: 12.5,
-                                              fontWeight: FontWeight.w600,
-                                              color: text,
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  '${row['name']} · ${row['department'] ?? ''}',
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: DunesTypography.sans(
+                                                    fontSize: 12.5,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: text,
+                                                  ),
+                                                ),
+                                                const SizedBox(height: 3),
+                                                Text(
+                                                  p['hasScores'] == true &&
+                                                          const [
+                                                            'result',
+                                                            'interview',
+                                                            'archived',
+                                                          ].contains(
+                                                            row['stage'],
+                                                          ) &&
+                                                          row['total'] != null
+                                                      ? '${row['total']} 分 · ${row['grade'] ?? '—'} · 系数 ${row['coefficient'] ?? '—'}'
+                                                      : hrPerformanceStageLabels['${row['stage']}'] ??
+                                                            '考核中',
+                                                  style: DunesTypography.sans(
+                                                    fontSize: 11.5,
+                                                    color: muted,
+                                                  ),
+                                                ),
+                                              ],
                                             ),
                                           ),
-                                          const SizedBox(height: 3),
                                           Text(
-                                            p['hasScores'] == true &&
-                                                    const [
-                                                      'result',
-                                                      'interview',
-                                                      'archived',
-                                                    ].contains(row['stage']) &&
-                                                    row['total'] != null
-                                                ? '${row['total']} 分 · ${row['grade'] ?? '—'} · 系数 ${row['coefficient'] ?? '—'}'
-                                                : hrPerformanceStageLabels['${row['stage']}'] ??
-                                                      '考核中',
+                                            '查看',
                                             style: DunesTypography.sans(
                                               fontSize: 11.5,
-                                              color: muted,
+                                              fontWeight: FontWeight.w600,
+                                              color: accent,
                                             ),
+                                          ),
+                                          Icon(
+                                            Icons.chevron_right_rounded,
+                                            size: 16,
+                                            color: accent,
                                           ),
                                         ],
                                       ),
                                     ),
-                                    Text(
-                                      '查看',
-                                      style: DunesTypography.sans(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w600,
-                                        color: accent,
-                                      ),
-                                    ),
-                                    Icon(
-                                      Icons.chevron_right_rounded,
-                                      size: 16,
-                                      color: accent,
-                                    ),
-                                  ],
-                                ),
-                              ),
+                                  ),
+                                );
+                              },
                             ),
-                          );
-                        },
+                          ],
+                        ],
                       ),
-                    ],
-                  ],
-                ),
               ),
             ),
             if (!finalStyle && rows.length > 5)
@@ -766,6 +963,108 @@ class _HrPerformanceChatCardState extends State<HrPerformanceChatCard> {
                   ],
                 ),
               ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _projectGroupChip({
+    required String label,
+    required bool selected,
+    required Color accent,
+    required Color subtleBg,
+    required Color text,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(999),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8.5, vertical: 3.5),
+        decoration: BoxDecoration(
+          color: selected ? accent.withValues(alpha: 0.14) : subtleBg,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: selected
+                ? accent.withValues(alpha: 0.45)
+                : Colors.transparent,
+            width: 0.7,
+          ),
+        ),
+        child: Text(
+          label,
+          style: DunesTypography.sans(
+            fontSize: 10.5,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            color: selected ? accent : text,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _projectGroupHeader({
+    required String name,
+    required List<Map<String, dynamic>> rows,
+    required double topPadding,
+    required Color text,
+    required Color muted,
+    required Color accent,
+    required Color soft,
+  }) {
+    final avg = _groupAverageCoefficient(rows);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(0, topPadding, 0, 4),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: soft.withValues(alpha: 0.72),
+          borderRadius: BorderRadius.circular(7),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 3,
+              height: 11,
+              decoration: BoxDecoration(
+                color: accent,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: DunesTypography.sans(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: text,
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              '${rows.length} 人',
+              style: DunesTypography.sans(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w600,
+                color: muted,
+              ),
+            ),
+            if (avg != null) ...[
+              const Spacer(),
+              Text(
+                '均值 ${avg.toStringAsFixed(2)}',
+                style: DunesTypography.sans(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
+                  color: accent,
+                ),
+              ),
+            ],
           ],
         ),
       ),

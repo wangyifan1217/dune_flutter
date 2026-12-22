@@ -1726,13 +1726,13 @@ class XflowService {
     );
   }
 
-  Future<void> completeTask({
+  Future<Map<String, dynamic>> completeTask({
     required int todoId,
     String action = '',
     Map<String, dynamic> payload = const <String, dynamic>{},
     String comment = '',
   }) async {
-    await _request(
+    return await _request(
       '/todos/$todoId/complete-task',
       method: 'POST',
       body: <String, dynamic>{

@@ -7,12 +7,18 @@ class ApprovalListSnapshot {
     required this.statusFilter,
     required this.searchQuery,
     this.templateFilter = 'ALL',
+    this.dateFilter = 'ALL',
+    this.customDateStart,
+    this.customDateEnd,
   });
 
   final List<XflowProposalItem> rows;
   final String statusFilter;
   final String searchQuery;
   final String templateFilter;
+  final String dateFilter;
+  final DateTime? customDateStart;
+  final DateTime? customDateEnd;
 }
 
 class ApprovalListCache {
@@ -35,12 +41,16 @@ class ApprovalListCache {
     final hasQuery = snap.searchQuery.trim().isNotEmpty;
     final hasTemplate =
         snap.templateFilter.isNotEmpty && snap.templateFilter != 'ALL';
-    if (snap.rows.isEmpty && !hasQuery && !hasTemplate) return null;
+    final hasDate = snap.dateFilter.isNotEmpty && snap.dateFilter != 'ALL';
+    if (snap.rows.isEmpty && !hasQuery && !hasTemplate && !hasDate) return null;
     return ApprovalListSnapshot(
       rows: List<XflowProposalItem>.unmodifiable(snap.rows),
       statusFilter: snap.statusFilter,
       searchQuery: snap.searchQuery,
       templateFilter: snap.templateFilter,
+      dateFilter: snap.dateFilter,
+      customDateStart: snap.customDateStart,
+      customDateEnd: snap.customDateEnd,
     );
   }
 
@@ -68,6 +78,9 @@ class ApprovalListCache {
     required String statusFilter,
     required String searchQuery,
     String templateFilter = 'ALL',
+    String dateFilter = 'ALL',
+    DateTime? customDateStart,
+    DateTime? customDateEnd,
   }) {
     if (userId <= 0 || listType.isEmpty) return;
     _snapshots[_key(userId, listType)] = ApprovalListSnapshot(
@@ -75,6 +88,9 @@ class ApprovalListCache {
       statusFilter: statusFilter,
       searchQuery: searchQuery,
       templateFilter: templateFilter,
+      dateFilter: dateFilter,
+      customDateStart: customDateStart,
+      customDateEnd: customDateEnd,
     );
   }
 

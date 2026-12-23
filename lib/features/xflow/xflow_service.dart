@@ -360,6 +360,9 @@ class XflowService {
           actionTitle: _trimmedOrNull(actionTitle),
           requiredFields: _taskRequiredFields(row),
           requiredFieldDefs: parseXflowTodoFieldDefs(row['requiredFieldDefs']),
+          invoiceReturnStatus: _trimmedOrNull(row['invoiceReturnStatus']),
+          invoiceReturnDetail: _trimmedOrNull(row['invoiceReturnDetail']),
+          canUrgeInvoice: row['canUrgeInvoice'] == true,
           todoHint: XflowTodoHint(
             id: todoId,
             sourceStepId: _intNullable(row['sourceStepId']),
@@ -1740,6 +1743,16 @@ class XflowService {
         'payload': payload,
         'comment': comment,
       },
+    );
+  }
+
+  Future<Map<String, dynamic>> batchUrgeInvoiceTodos({
+    required List<int> todoIds,
+  }) async {
+    return await _request(
+      '/todos/batch-urge-invoice',
+      method: 'POST',
+      body: <String, dynamic>{'todoIds': todoIds},
     );
   }
 

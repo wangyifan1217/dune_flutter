@@ -98,6 +98,40 @@ void main() {
     },
   );
 
+  test(
+    'deduplicates repeated message.content and cumulative delta snapshots',
+    () {
+      final decoder = ChatCompletionsStreamDecoder();
+      const first = '本周核心结论：华东大区回款同比增长百分之二十，整体进展顺利。';
+      final c1 = decoder.accept(
+        _event(
+          _choice(
+            delta: <String, dynamic>{'content': first},
+            message: <String, dynamic>{'content': first},
+          ),
+        ),
+      );
+      final c2 = decoder.accept(
+        _event(
+          _choice(delta: <String, dynamic>{'content': '$first下周继续跟进。'}),
+        ),
+      );
+      final c3 = decoder.accept(
+        _event(
+          _choice(
+            message: <String, dynamic>{'content': '$first下周继续跟进。'},
+            finishReason: 'stop',
+          ),
+        ),
+      );
+
+      expect(c1.chunks.whereType<TextDelta>().single.text, first);
+      expect(c2.chunks.whereType<TextDelta>().single.text, '下周继续跟进。');
+      expect(c3.chunks.whereType<TextDelta>(), isEmpty);
+      expect(decoder.assistantContent, '$first下周继续跟进。');
+    },
+  );
+
   test('accumulates indexed tool calls and XinLiu root-level tool_calls', () {
     final decoder = ChatCompletionsStreamDecoder();
     final start = decoder.accept(

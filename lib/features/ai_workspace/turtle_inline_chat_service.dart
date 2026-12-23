@@ -607,6 +607,7 @@ class TurtleInlineChatService {
     required void Function(String, String) onDelta,
     TurtleAssistantSpec? assistant,
     TurtleJobApi? job,
+    Map<String,String>? backgroundBP,
     ({int conversationId, int unread, int? until})? unreadContext,
     String? periodStart,
     String? periodEnd,
@@ -661,7 +662,10 @@ class TurtleInlineChatService {
           !refresh &&
           saved != null &&
           DateTime.now().difference(saved.time) < const Duration(minutes: 10);
-      final tools = hit
+      if (backgroundBP != null && (!session.effectiveBpStudioMcpAccess || job == null)) {
+        throw const TurtleJobUnavailable('请检查专业 BP 权限及后台服务');
+      }
+      final tools = hit || backgroundBP != null
           ? const <Map<String, dynamic>>[]
           : await _guard(_loadTools(assistant: spec));
       if (job == null &&
@@ -712,6 +716,7 @@ class TurtleInlineChatService {
                 client,
                 {
                   'messages': _apiHistory,
+                  if(backgroundBP!=null) 'backgroundBP':backgroundBP,
                   if (unreadContext != null) ...{
                     'conversationId': unreadContext.conversationId,
                     'unread': unreadContext.unread,
@@ -755,7 +760,7 @@ class TurtleInlineChatService {
         }
       }
       if (_cancelled) throw const TurtleStopped();
-      answer = turtleReplyText(answer);
+      if (backgroundBP == null) answer = turtleReplyText(answer);
       if (answer.trim().isEmpty && !usedDraft) throw Exception('未收到完整回答，请重试');
       if (key != null && !hit && answer.trim().isNotEmpty) {
         if (_cache.length >= 24) _cache.remove(_cache.keys.first);
@@ -785,6 +790,10 @@ class TurtleInlineChatService {
   ) async {
     if (result['state'] == 'cancelled') throw const TurtleStopped();
     if (result['state'] != 'done') {
+      if (result['bpError'] is String &&
+          (result['bpError'] as String).trim().isNotEmpty) {
+        throw TurtleJobUnavailable(result['bpError'] as String);
+      }
       final rawErr = '${result['error'] ?? ''}'.trim();
       final msg = rawErr.isNotEmpty
           ? TurtleContextSanitizer.sanitize(rawErr, maxChars: 120).text
@@ -809,6 +818,10 @@ class TurtleInlineChatService {
       );
     }
     final answer = turtleReplyText(result['answer'] as String);
+    final artifact = result['artifact'];
+    if (artifact is String && artifact.contains('dunes://bp-file/')) {
+      return '$answer\n\n$artifact';
+    }
     if (answer.trim().isEmpty) throw const TurtleJobUnavailable('未收到完整回答，请重试');
     return answer;
   }

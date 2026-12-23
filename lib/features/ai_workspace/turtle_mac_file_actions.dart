@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../core/http/session_http.dart';
 import '../auth/auth_session.dart';
 import '../chat/file_download.dart';
 import '../drive/native_drive_models.dart';
@@ -26,7 +27,9 @@ Future<WebViewEnvironment?> _ensureWindowsWebViewEnvironment() {
 Future<WebViewEnvironment?> _createWindowsWebViewEnvironment() async {
   try {
     final support = await getApplicationSupportDirectory();
-    final dir = Directory('${support.path}${Platform.pathSeparator}dunes_webview2');
+    final dir = Directory(
+      '${support.path}${Platform.pathSeparator}dunes_webview2',
+    );
     await dir.create(recursive: true);
     return await WebViewEnvironment.create(
       settings: WebViewEnvironmentSettings(userDataFolder: dir.path),
@@ -42,11 +45,29 @@ class TurtleMacFileRef {
     required this.taskId,
     required this.name,
     this.sizeLabel = '',
+    this.isBpStudio = false,
+    this.isDocRender = false,
+    this.version,
+    this.pendingJobId,
   });
 
+  /// For `turtle-mac-file` this is `taskId`; for `bp-file` / `doc-file` this
+  /// is `fileId` (or `jobId` while [isPendingJob] is true).
   final String taskId;
   final String name;
   final String sizeLabel;
+  final bool isBpStudio;
+  final bool isDocRender;
+  final int? version;
+  final String? pendingJobId;
+
+  bool get isServerRendered => isBpStudio || isDocRender;
+
+  String get serverApiPrefix =>
+      isDocRender ? '/qianji/docrender' : '/qianji/bpstudio';
+
+  bool get isPendingJob =>
+      pendingJobId != null && pendingJobId!.trim().isNotEmpty;
 
   String get baseName => name.split('/').last;
 
@@ -99,7 +120,9 @@ class TurtleMacFileRef {
       default:
         return ext.isEmpty
             ? 'FILE'
-            : (ext.length <= 4 ? ext.toUpperCase() : ext.substring(0, 4).toUpperCase());
+            : (ext.length <= 4
+                  ? ext.toUpperCase()
+                  : ext.substring(0, 4).toUpperCase());
     }
   }
 
@@ -152,8 +175,100 @@ final RegExp _turtleMacFileUriRe = RegExp(
   r'dunes://turtle-mac-file/download\?([^\s\)]+)',
 );
 
+final RegExp _bpFileUriRe = RegExp(r'dunes://bp-file/download\?([^\s\)]+)');
+
+final RegExp _bpJobUriRe = RegExp(r'dunes://bp-file/job\?([^\s\)]+)');
+
+final RegExp _docFileUriRe = RegExp(r'dunes://doc-file/download\?([^\s\)]+)');
+
+final RegExp _docJobUriRe = RegExp(r'dunes://doc-file/job\?([^\s\)]+)');
+
+class RenderStatusError implements Exception {
+  const RenderStatusError(this.status);
+  final int status;
+  String get message => switch (status) {
+    401 => '登录已过期，请重新登录',
+    403 => '当前账号无权访问这个文件',
+    404 || 410 => '未找到任务或文件已过期，请重新生成',
+    _ => '查询进度失败（HTTP $status）',
+  };
+}
+
+Future<void> retryRenderJob(
+  AuthSession session,
+  String jobId, {
+  required bool isDocRender,
+}) async {
+  final prefix = isDocRender ? '/qianji/docrender' : '/qianji/bpstudio';
+  final response = await dunesHttpPost(
+    session,
+    '$prefix/jobs/${Uri.encodeComponent(jobId)}',
+  ).timeout(const Duration(seconds: 15));
+  if (response.statusCode != 200) throw RenderStatusError(response.statusCode);
+}
+
+/// Polls a background BP/DocRender job status.
+Future<Map<String, dynamic>> fetchBpRenderJobStatus(
+  AuthSession session,
+  String jobId, {
+  bool isDocRender = false,
+}) async {
+  final prefix = isDocRender ? '/qianji/docrender' : '/qianji/bpstudio';
+  final resp = await dunesHttpGet(
+    session,
+    '$prefix/jobs/${Uri.encodeComponent(jobId)}',
+  ).timeout(const Duration(seconds: 15));
+  if (resp.statusCode != 200) {
+    throw RenderStatusError(resp.statusCode);
+  }
+  final decoded = jsonDecode(utf8.decode(resp.bodyBytes));
+  if (decoded is Map<String, dynamic>) {
+    final data = decoded['data'];
+    if (data is Map<String, dynamic>) return data;
+    return decoded;
+  }
+  return const <String, dynamic>{};
+}
+
+/// Cancels a pending or running background BP/DocRender job.
+Future<String> cancelBpRenderJob(
+  AuthSession session,
+  String jobId, {
+  bool isDocRender = false,
+}) async {
+  final prefix = isDocRender ? '/qianji/docrender' : '/qianji/bpstudio';
+  final response = await dunesHttpDelete(
+    session,
+    '$prefix/jobs/${Uri.encodeComponent(jobId)}',
+  ).timeout(const Duration(seconds: 15));
+  if (response.statusCode != 200) throw RenderStatusError(response.statusCode);
+  final json = jsonDecode(utf8.decode(response.bodyBytes));
+  return ((json['data'] ?? json)['status'] ?? '').toString();
+}
+
+Future<({Uint8List bytes, String contentType})> _downloadGeneratedFile(
+  AuthSession session,
+  TurtleMacFileRef ref,
+) async {
+  if (ref.isServerRendered) {
+    final resp = await dunesHttpGet(
+      session,
+      '${ref.serverApiPrefix}/files/${Uri.encodeComponent(ref.taskId)}',
+    ).timeout(const Duration(seconds: 60));
+    if (resp.statusCode != 200) {
+      throw Exception('下载失败（HTTP ${resp.statusCode}）');
+    }
+    final ct = (resp.headers['content-type'] ?? 'application/octet-stream')
+        .trim();
+    return (bytes: resp.bodyBytes, contentType: ct);
+  }
+  final downloaded = await TurtleMacModelApi(session)
+      .downloadTaskFile(taskId: ref.taskId, name: ref.name);
+  return (bytes: downloaded.bytes, contentType: downloaded.contentType);
+}
+
 /// Extracts unique generated file references embedded in an assistant message,
-/// including the optional formatted size label when present.
+/// supporting both `dunes://turtle-mac-file/...` and `dunes://bp-file/...`.
 List<TurtleMacFileRef> parseTurtleMacFilesFromMessage(String messageText) {
   final sizeByKey = <String, String>{};
   for (final match in _turtleMacFileLineRe.allMatches(messageText)) {
@@ -176,13 +291,91 @@ List<TurtleMacFileRef> parseTurtleMacFilesFromMessage(String messageText) {
     final taskId = (params['taskId'] ?? '').trim();
     final name = (params['name'] ?? '').trim();
     if (taskId.isEmpty || name.isEmpty) continue;
-    final key = '$taskId/$name';
+    final key = 'mac:$taskId/$name';
     if (seen.add(key)) {
       out.add(
         TurtleMacFileRef(
           taskId: taskId,
           name: name,
-          sizeLabel: sizeByKey[key] ?? '',
+          sizeLabel: sizeByKey['$taskId/$name'] ?? '',
+        ),
+      );
+    }
+  }
+  for (final match in _bpFileUriRe.allMatches(messageText)) {
+    final query = match.group(1) ?? '';
+    final params = Uri.splitQueryString(query);
+    final fileId = (params['fileId'] ?? '').trim();
+    final name = (params['name'] ?? '').trim();
+    final size = (params['size'] ?? '').trim();
+    if (fileId.isEmpty || name.isEmpty) continue;
+    final key = 'bp:$fileId/$name';
+    if (seen.add(key)) {
+      out.add(
+        TurtleMacFileRef(
+          taskId: fileId,
+          name: name,
+          sizeLabel: size,
+          isBpStudio: true,
+        ),
+      );
+    }
+  }
+  for (final match in _bpJobUriRe.allMatches(messageText)) {
+    final query = match.group(1) ?? '';
+    final params = Uri.splitQueryString(query);
+    final jobId = (params['jobId'] ?? '').trim();
+    final format = (params['format'] ?? 'pptx').trim().toLowerCase();
+    if (jobId.isEmpty) continue;
+    final key = 'bpjob:$jobId';
+    if (seen.add(key)) {
+      out.add(
+        TurtleMacFileRef(
+          taskId: jobId,
+          name: '生成中.$format',
+          isBpStudio: true,
+          pendingJobId: jobId,
+        ),
+      );
+    }
+  }
+  for (final match in _docFileUriRe.allMatches(messageText)) {
+    final query = match.group(1) ?? '';
+    final params = Uri.splitQueryString(query);
+    final fileId = (params['fileId'] ?? '').trim();
+    final name = (params['name'] ?? '').trim();
+    final size = (params['size'] ?? '').trim();
+    final ver = int.tryParse((params['v'] ?? '').trim());
+    if (fileId.isEmpty || name.isEmpty) continue;
+    final key = 'doc:$fileId/$name';
+    if (seen.add(key)) {
+      out.add(
+        TurtleMacFileRef(
+          taskId: fileId,
+          name: name,
+          sizeLabel: size,
+          isDocRender: true,
+          version: ver,
+        ),
+      );
+    }
+  }
+  for (final match in _docJobUriRe.allMatches(messageText)) {
+    final query = match.group(1) ?? '';
+    final params = Uri.splitQueryString(query);
+    final jobId = (params['jobId'] ?? '').trim();
+    final format = (params['format'] ?? 'pptx').trim().toLowerCase();
+    final ver = int.tryParse((params['v'] ?? '').trim());
+    if (jobId.isEmpty) continue;
+    final key = 'docjob:$jobId';
+    if (seen.add(key)) {
+      out.add(
+        TurtleMacFileRef(
+          taskId: jobId,
+          name: '生成中.$format',
+          isDocRender: true,
+          version: ver,
+          pendingJobId: jobId,
         ),
       );
     }
@@ -190,19 +383,37 @@ List<TurtleMacFileRef> parseTurtleMacFilesFromMessage(String messageText) {
   return out;
 }
 
-/// Handles tapping a `dunes://turtle-mac-file/(preview|download|drive)` link inside chat.
+/// Handles tapping a `dunes://turtle-mac-file/...`, `dunes://bp-file/...`,
+/// or `dunes://doc-file/...` link.
 bool handleTurtleMacFileUri(
   BuildContext context,
   AuthSession session,
   Uri uri,
 ) {
-  if (!uri.isScheme('dunes') || uri.host != 'turtle-mac-file') {
+  if (!uri.isScheme('dunes')) return false;
+  final isBp = uri.host == 'bp-file';
+  final isDoc = uri.host == 'doc-file';
+  if (!isBp && !isDoc && uri.host != 'turtle-mac-file') {
     return false;
   }
-  final taskId = (uri.queryParameters['taskId'] ?? '').trim();
+  final taskId =
+      (((isBp || isDoc)
+                  ? uri.queryParameters['fileId']
+                  : uri.queryParameters['taskId']) ??
+              '')
+          .trim();
   final name = (uri.queryParameters['name'] ?? '').trim();
   if (taskId.isEmpty || name.isEmpty) return true;
-  final ref = TurtleMacFileRef(taskId: taskId, name: name);
+  final size = (uri.queryParameters['size'] ?? '').trim();
+  final ver = int.tryParse((uri.queryParameters['v'] ?? '').trim());
+  final ref = TurtleMacFileRef(
+    taskId: taskId,
+    name: name,
+    sizeLabel: size,
+    isBpStudio: isBp,
+    isDocRender: isDoc,
+    version: ver,
+  );
   final action = uri.path.replaceFirst(RegExp(r'^/+'), '');
   if (action == 'preview' || (action == 'download' && ref.isHtml)) {
     unawaited(previewTurtleMacHtmlFile(context, session, ref));
@@ -276,7 +487,6 @@ Future<bool> saveTurtleMacFilesLocally(
   bool openAfterSave = true,
 }) async {
   if (files.isEmpty) return false;
-  final api = TurtleMacModelApi(session);
   try {
     showDunesToast(
       context,
@@ -286,10 +496,7 @@ Future<bool> saveTurtleMacFilesLocally(
     );
     final savedPaths = <String>[];
     for (final f in files) {
-      final downloaded = await api.downloadTaskFile(
-        taskId: f.taskId,
-        name: f.name,
-      );
+      final downloaded = await _downloadGeneratedFile(session, f);
       final savedPath = await saveBytesAsFile(downloaded.bytes, f.baseName);
       if (savedPath != null && savedPath.isNotEmpty) {
         savedPaths.add(savedPath);
@@ -327,7 +534,6 @@ Future<bool> saveTurtleMacFilesToDrive(
   List<TurtleMacFileRef> files,
 ) async {
   if (files.isEmpty) return false;
-  final api = TurtleMacModelApi(session);
   final drive = NativeDriveService(session: session);
   try {
     showDunesToast(context, '正在上传到沙丘微盘…');
@@ -351,10 +557,7 @@ Future<bool> saveTurtleMacFilesToDrive(
 
     var uploaded = 0;
     for (final f in files) {
-      final downloaded = await api.downloadTaskFile(
-        taskId: f.taskId,
-        name: f.name,
-      );
+      final downloaded = await _downloadGeneratedFile(session, f);
       final mime = f.isHtml
           ? 'text/html; charset=utf-8'
           : downloaded.contentType;
@@ -429,10 +632,9 @@ class _TurtleHtmlPreviewPageState extends State<TurtleHtmlPreviewPage> {
       _error = null;
     });
     try {
-      final api = TurtleMacModelApi(widget.session);
-      final downloaded = await api.downloadTaskFile(
-        taskId: widget.file.taskId,
-        name: widget.file.name,
+      final downloaded = await _downloadGeneratedFile(
+        widget.session,
+        widget.file,
       );
       final decoded = utf8.decode(downloaded.bytes, allowMalformed: true);
       WebViewEnvironment? winEnv;
@@ -442,7 +644,9 @@ class _TurtleHtmlPreviewPageState extends State<TurtleHtmlPreviewPage> {
         final tmpDir = await getTemporaryDirectory();
         final fileName =
             'turtle_html_${DateTime.now().millisecondsSinceEpoch}.html';
-        final tmpFile = File('${tmpDir.path}${Platform.pathSeparator}$fileName');
+        final tmpFile = File(
+          '${tmpDir.path}${Platform.pathSeparator}$fileName',
+        );
         await tmpFile.writeAsBytes(downloaded.bytes, flush: true);
         tempPath = tmpFile.path;
         final prev = _tempHtmlPath;
@@ -472,11 +676,9 @@ class _TurtleHtmlPreviewPageState extends State<TurtleHtmlPreviewPage> {
     if (_busyAction) return;
     setState(() => _busyAction = true);
     try {
-      final bytes = _rawBytes ??
-          (await TurtleMacModelApi(widget.session).downloadTaskFile(
-            taskId: widget.file.taskId,
-            name: widget.file.name,
-          )).bytes;
+      final bytes =
+          _rawBytes ??
+          (await _downloadGeneratedFile(widget.session, widget.file)).bytes;
       final savedPath = await saveBytesAsFile(bytes, widget.file.baseName);
       if (!mounted) return;
       if (savedPath != null && savedPath.isNotEmpty) {
@@ -554,10 +756,7 @@ class _TurtleHtmlPreviewPageState extends State<TurtleHtmlPreviewPage> {
                     widget.file.sizeLabel.isNotEmpty
                         ? 'HTML 交互预览 · ${widget.file.sizeLabel}'
                         : 'HTML 交互预览',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: cs.onSurfaceVariant,
-                    ),
+                    style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
                   ),
                 ],
               ),
@@ -689,4 +888,42 @@ class _TurtleHtmlPreviewPageState extends State<TurtleHtmlPreviewPage> {
       ),
     );
   }
+}
+
+typedef RecentTurtleFile = ({DateTime updated, TurtleMacFileRef file});
+
+Future<List<RecentTurtleFile>> recentTurtleFiles(
+  AuthSession session,
+  bool doc,
+) async {
+  final service = doc ? 'docrender' : 'bpstudio';
+  final response = await dunesHttpGet(
+    session,
+    '/qianji/$service/jobs/recent',
+  ).timeout(const Duration(seconds: 15));
+  if (response.statusCode != 200) throw RenderStatusError(response.statusCode);
+  final json = jsonDecode(utf8.decode(response.bodyBytes));
+  final items = (json['data'] ?? json)['items'] as List;
+  return items
+      .whereType<Map>()
+      .map((item) {
+        final job = (item['jobId'] ?? '').toString().trim();
+        final id = (item['fileId'] ?? '').toString().trim();
+        final ready = item['status'] == 'completed' && id.isNotEmpty;
+        final name = (item['fileName'] ?? '').toString().trim();
+        final format = (item['format'] ?? '').toString().toUpperCase();
+        return (
+          updated: DateTime.parse(item['updatedAt'] as String).toLocal(),
+          file: TurtleMacFileRef(
+            name: name.isNotEmpty ? name : '${doc ? '文档' : 'BP'}.$format',
+            taskId: ready ? id : job,
+            pendingJobId: ready ? null : job,
+            isDocRender: doc,
+            isBpStudio: !doc,
+            version: item['version'] as int?,
+          ),
+        );
+      })
+      .where((e) => e.file.taskId.isNotEmpty)
+      .toList();
 }

@@ -15,7 +15,7 @@ object M4aSegmentMerger {
             val file = File(path)
             if (file.exists() && file.length() > 0) path else null
         }
-        if (existing.isEmpty()) return false
+        if (existing.isEmpty() || existing.size != paths.size) return false
         if (existing.size == 1) {
             val src = existing[0]
             if (src == outputPath) return true
@@ -53,7 +53,7 @@ object M4aSegmentMerger {
                         break
                     }
                 }
-                if (audioTrack < 0 || format == null) continue
+                if (audioTrack < 0 || format == null) return false
                 extractor.selectTrack(audioTrack)
                 if (outTrack < 0) {
                     outTrack = muxer.addTrack(format)
@@ -62,7 +62,7 @@ object M4aSegmentMerger {
 
                 val buffer = java.nio.ByteBuffer.allocate(256 * 1024)
                 val info = MediaCodec.BufferInfo()
-                var segmentDurationUs = 0L
+                var segmentDurationUs = -1L
                 while (true) {
                     val sampleSize = extractor.readSampleData(buffer, 0)
                     if (sampleSize < 0) break
@@ -75,6 +75,7 @@ object M4aSegmentMerger {
                     extractor.advance()
                 }
                 // 片段之间留一点间隔，避免时间戳重叠。
+                if (segmentDurationUs < 0) return false
                 presentationUs += segmentDurationUs + 20_000L
             }
 

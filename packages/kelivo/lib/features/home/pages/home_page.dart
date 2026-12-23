@@ -1,6 +1,7 @@
 import '../../../core/database/business_preferences.dart';
 import '../../../core/database/business_repository.dart';
 import '../../../core/models/conversation.dart';
+import '../../../embedded/embedded_navigation_scope.dart';
 import '../../safe_launch/safe_launch.dart';
 import '../../safe_launch/safe_launch_page.dart';
 import '../../../core/providers/update_provider.dart';
@@ -321,7 +322,14 @@ class _TurtleWorkspaceEmptyState extends StatelessWidget {
                       color: cs.onSurfaceVariant,
                     ),
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 20),
+                  if (EmbeddedNavigationScope.maybeOf(
+                        context,
+                      )?.emptyHomeTopBuilder?.call(context, onSelectPrompt)
+                      case final customTop?) ...[
+                    customTop,
+                    const SizedBox(height: 16),
+                  ],
                   if (compact)
                     Column(
                       mainAxisSize: MainAxisSize.min,
@@ -2064,9 +2072,12 @@ class _HomePageState extends State<HomePage>
         topContentPadding: topContentPadding,
         bottomContentPadding: bottomContentPadding,
         onSelectPrompt: (prompt) {
+          final draft = _inputController.text;
+          final text = draft.trim().isEmpty ? prompt
+              : draft.endsWith(prompt) ? draft : '$draft\n\n$prompt';
           _inputController.value = TextEditingValue(
-            text: prompt,
-            selection: TextSelection.collapsed(offset: prompt.length),
+            text: text,
+            selection: TextSelection.collapsed(offset: text.length),
           );
           _inputFocus.requestFocus();
         },

@@ -28,6 +28,7 @@ class EmbeddedNavigationScope extends InheritedWidget {
     this.onPromptConsumed,
     this.assistantFooterActionsBuilder,
     this.assistantAttachmentsBuilder,
+    this.emptyHomeTopBuilder,
     required super.child,
   });
 
@@ -41,6 +42,11 @@ class EmbeddedNavigationScope extends InheritedWidget {
   assistantFooterActionsBuilder;
   final Widget? Function(BuildContext context, String rawMessageContent)?
   assistantAttachmentsBuilder;
+  final Widget? Function(
+    BuildContext context,
+    ValueChanged<String> onSelectPrompt,
+  )?
+  emptyHomeTopBuilder;
 
   static EmbeddedNavigationScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<EmbeddedNavigationScope>();
@@ -59,5 +65,6 @@ class EmbeddedNavigationScope extends InheritedWidget {
       oldWidget.onPromptConsumed != onPromptConsumed ||
       oldWidget.assistantFooterActionsBuilder !=
           assistantFooterActionsBuilder ||
-      oldWidget.assistantAttachmentsBuilder != assistantAttachmentsBuilder;
+      oldWidget.assistantAttachmentsBuilder != assistantAttachmentsBuilder ||
+      oldWidget.emptyHomeTopBuilder != emptyHomeTopBuilder;
 }

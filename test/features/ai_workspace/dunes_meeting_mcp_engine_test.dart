@@ -37,6 +37,38 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   tearDown(() => AuthSessionCoordinator.instance.clear());
 
+  test('search cursor advances only by returned evidence', () async {
+    final session = _session();
+    AuthSessionCoordinator.instance.bind(session);
+    final client = MockClient(
+      (request) async => http.Response(
+        jsonEncode({
+          'data': [
+            {'segmentId': 4, 'text': 'x' * 9500},
+            {'segmentId': 5, 'text': 'y' * 9500},
+          ],
+        }),
+        200,
+      ),
+    );
+    final engine = DunesMeetingMcpEngine(
+      originalSession: session,
+      client: client,
+    );
+    final page = _data(
+      await _call(engine, 'dunes_meetings_search', {
+        'terms': ['项目'],
+        'offset': 3,
+        'limit': 8,
+      }),
+    );
+    expect(page['returnedCount'], 1);
+    expect(page['mayHaveMore'], true);
+    expect(page['nextOffset'], 4);
+    engine.close();
+    client.close();
+  });
+
   test(
     'permission check and accessible meetings do not force mineOnly',
     () async {

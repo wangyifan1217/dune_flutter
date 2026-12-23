@@ -133,14 +133,15 @@ class _McpManagementViewState extends State<McpManagementView> {
       : showMcpServerEditSheet(context, serverId: id);
 
   List<_Row> _rows(McpProvider mcp) {
+    final visible = mcp.visibleServers;
     if (mcp.groups.isEmpty) {
       return [
-        for (final server in mcp.servers) (groupId: _other, server: server),
+        for (final server in visible) (groupId: _other, server: server),
       ];
     }
     final result = <_Row>[];
     for (final groupId in [...mcp.groups.map((g) => g.id), _other]) {
-      final servers = mcp.servers.where(
+      final servers = visible.where(
         (server) =>
             (mcp.presentationFor(server.id).groupId ?? _other) == groupId,
       );

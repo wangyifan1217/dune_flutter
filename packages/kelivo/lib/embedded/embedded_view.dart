@@ -44,6 +44,7 @@ class KelivoEmbeddedView extends StatefulWidget {
     this.onAssistantsChanged,
     this.assistantFooterActionsBuilder,
     this.assistantAttachmentsBuilder,
+    this.emptyHomeTopBuilder,
   });
 
   final Directory dataDirectory;
@@ -89,6 +90,13 @@ class KelivoEmbeddedView extends StatefulWidget {
   /// 宿主注入到每条 AI 回答正文下方的附件卡片（接收原始 Markdown，如生成文件卡片）。
   final Widget? Function(BuildContext context, String rawMessageContent)?
   assistantAttachmentsBuilder;
+
+  /// 宿主注入到空白新会话首页顶部的个性化动态卡片区（如今日优先待办、继续上次工作）。
+  final Widget? Function(
+    BuildContext context,
+    ValueChanged<String> onSelectPrompt,
+  )?
+  emptyHomeTopBuilder;
 
   @visibleForTesting
   final Future<KelivoEmbeddedRuntime> Function(Directory)? openRuntime;
@@ -563,6 +571,7 @@ class _KelivoEmbeddedViewState extends State<KelivoEmbeddedView> {
           onHostPromptConsumed: widget.onPromptConsumed,
           assistantFooterActionsBuilder: widget.assistantFooterActionsBuilder,
           assistantAttachmentsBuilder: widget.assistantAttachmentsBuilder,
+          emptyHomeTopBuilder: widget.emptyHomeTopBuilder,
         ),
       );
     },

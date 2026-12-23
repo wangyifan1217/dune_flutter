@@ -444,7 +444,7 @@ class ChatInputSection extends StatelessWidget {
             ),
           )
         : a?.mcpServerIds ?? const <String>[];
-    final servers = mcp.servers.where(
+    final servers = mcp.visibleServers.where(
       (s) => s.enabled && selected.contains(s.id),
     );
     final targetWorkspace =

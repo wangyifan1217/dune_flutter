@@ -83,6 +83,27 @@ void main() {
       }),
     );
   });
+  test('后台 BP 不丢失下载卡片，直接提交主题与模板', () async {
+    final bpUser = user.copyWith(mcpPermissions: const {'bpstudio': true});
+    const link = '[demo](dunes://bp-file/download?fileId=test)';
+    await http.runWithClient(
+      () async {
+        final service = TurtleInlineChatService(session: bpUser);
+        final answer = await service.send(
+          userText: 'BP',
+          backgroundBP: const {'style': 'ppt-master', 'topic': 'demo'},
+          job: TurtleJobApi(bpUser, TurtleJobApi.newId()),
+          onDelta: (_, _) {},
+        );
+        expect(answer, contains(link));
+        service.dispose();
+      },
+      () => MockClient((r) async {
+        expect(jsonDecode(r.body)['backgroundBP']['style'], 'ppt-master');
+        return http.Response('{"state":"done","answer":"done","artifact":"$link"}\n', 200);
+      }),
+    );
+  });
   test('回到前台立即获取结果，不等旧连接超时', () async {
     final entered = Completer<void>();
     final stream = Completer<http.Response>();

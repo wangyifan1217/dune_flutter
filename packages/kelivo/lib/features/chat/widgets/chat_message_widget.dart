@@ -787,10 +787,101 @@ String _toolTitleFor(
       final host = Uri.tryParse(url)?.host ?? '';
       return l10n.chatMessageWidgetWebFetch(host.isEmpty ? url : host);
     default:
+      final friendly = _dunesFriendlyToolTitle(name, args, isResult: isResult);
+      if (friendly != null) return UnicodeSanitizer.sanitize(friendly);
       return isResult
           ? l10n.chatMessageWidgetToolResult(UnicodeSanitizer.sanitize(name))
           : l10n.chatMessageWidgetToolCall(UnicodeSanitizer.sanitize(name));
   }
+}
+
+/// Human-friendly Chinese labels for Dunes built-in & enterprise MCP tools so
+/// users see clear progress during streaming/execution instead of raw IDs.
+String? _dunesFriendlyToolTitle(
+  String name,
+  Map<String, dynamic> args, {
+  required bool isResult,
+}) {
+  final fileName = (args['fileName'] ?? args['name'] ?? '').toString().trim();
+  final fileTag = fileName.isNotEmpty ? '「$fileName」' : '';
+  String step(String doing, String done) => isResult ? done : doing;
+
+  switch (name) {
+    case 'doc_create_file':
+      return step('正在生成文件$fileTag并渲染…', '已生成文件$fileTag');
+    case 'doc_edit_file':
+      if (args['inspect'] == true) {
+        return step('正在读取文件目录与原文…', '已读取文件目录');
+      }
+      if ('${args['exportFormat'] ?? ''}'.toLowerCase() == 'pdf') {
+        return step('正在导出高清 PDF…', '已导出高清 PDF');
+      }
+      return step('正在按意见局部修改文件…', '已完成局部修改');
+    case 'bp_render_pptx':
+      return step('正在渲染原生 PPT$fileTag…', '已生成 PPT$fileTag');
+    case 'bp_render_html':
+      return step('正在渲染交互式演示稿$fileTag…', '已生成演示稿$fileTag');
+    case 'bp_render_xlsx':
+      return step('正在生成 Excel 表格$fileTag…', '已生成表格$fileTag');
+    case 'bp_render_docx':
+      return step('正在生成 Word 文档$fileTag…', '已生成文档$fileTag');
+    case 'bp_render_submit':
+      return step('正在提交后台渲染任务…', '已提交后台渲染');
+    case 'bp_render_status':
+      return step('正在查询渲染进度…', '已获取渲染进度');
+    case 'bp_render_cancel':
+      return step('正在取消渲染任务…', '已取消渲染任务');
+    case 'bp_kb_catalog':
+      return step('正在扫描全公司知识库目录…', '已扫描全量知识库目录');
+    case 'bp_kb_deep_research':
+      return step('正在深度调研全量知识库证据…', '已完成全量知识库调研');
+    case 'bp_list_styles':
+      return step('正在加载精选视觉风格…', '已加载视觉风格');
+    case 'bp_get_style_guide':
+      return step('正在加载排版风格规范…', '已加载风格规范');
+    case 'bp_redteam_checklist':
+      return step('正在执行投行红队体检…', '已完成红队体检');
+    case 'dunes_drive_save_note_draft':
+      return step('正在准备微盘保存卡片…', '已生成微盘保存卡片');
+  }
+
+  if (name.startsWith('dunes_kb_')) {
+    return step('正在检索公司知识库…', '已检索公司知识库');
+  }
+  if (name.startsWith('dunes_meetings_')) {
+    return step('正在查询会议纪要…', '已查询会议纪要');
+  }
+  if (name.startsWith('dunes_qianji_')) {
+    return step('正在查询千机经营数据…', '已查询千机经营数据');
+  }
+  if (name.startsWith('dunes_lighthouse_')) {
+    return step('正在查询灯塔业务指标…', '已查询灯塔业务指标');
+  }
+  if (name.startsWith('dunes_todo')) {
+    return step('正在查询待办与审批…', '已查询待办与审批');
+  }
+  if (name.startsWith('dunes_task')) {
+    return step('正在查询任务与排期…', '已查询任务与排期');
+  }
+  if (name.startsWith('dunes_proposal')) {
+    return step('正在查询提案与 SLA…', '已查询提案与 SLA');
+  }
+  if (name.startsWith('dunes_im_')) {
+    return step('正在查询沙丘群聊与消息…', '已查询沙丘消息');
+  }
+  if (name.startsWith('dunes_drive_')) {
+    return step('正在查询企业微盘…', '已查询企业微盘');
+  }
+  if (name.startsWith('dunes_org_')) {
+    return step('正在查询组织通讯录…', '已查询组织通讯录');
+  }
+  if (name.startsWith('dunes_req_')) {
+    return step('正在查询产品需求池…', '已查询产品需求池');
+  }
+  if (name.contains('shushang')) {
+    return step('正在查询数商业务数据…', '已查询数商业务数据');
+  }
+  return null;
 }
 
 String _prettyToolJson(String raw) {

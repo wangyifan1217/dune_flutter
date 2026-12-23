@@ -605,13 +605,22 @@ class McpProvider extends ChangeNotifier {
     }
   }
 
+  bool isHiddenHostServer(String id) => _hostSpecFor(id)?.hidden ?? false;
+
+  List<HostInMemoryMcpServer> get autoAttachHostServers =>
+      hostMcpServers.where((h) => h.autoAttachWhenNoOverride).toList();
+
+  List<McpServerConfig> get visibleServers =>
+      _servers.where((s) => !isHiddenHostServer(s.id)).toList(growable: false);
+
   bool canSelectServer(McpServerConfig server) =>
-      statusFor(server.id) == McpStatus.connected ||
-      (server.enabled && statusFor(server.id) == McpStatus.onDemand) ||
-      (server.enabled &&
-          server.followConversationWorkspace &&
-          supportsStdioWorkspaceBinding &&
-          supportsStdio);
+      !isHiddenHostServer(server.id) &&
+      (statusFor(server.id) == McpStatus.connected ||
+          (server.enabled && statusFor(server.id) == McpStatus.onDemand) ||
+          (server.enabled &&
+              server.followConversationWorkspace &&
+              supportsStdioWorkspaceBinding &&
+              supportsStdio));
 
   String? errorFor(String id) =>
       _workspacePool
@@ -3429,7 +3438,10 @@ class McpProvider extends ChangeNotifier {
     if (s == 'shushang' || s == 'shushang-verify') {
       return const Duration(seconds: 180);
     }
-    if (s == 'bpstudio' || t.startsWith('bp_')) {
+    if (s == 'bpstudio' ||
+        t.startsWith('bp_') ||
+        s == 'docrender' ||
+        t.startsWith('doc_')) {
       return const Duration(seconds: 120);
     }
     if (s == 'dunes_kb' || t.contains('deep_research')) {

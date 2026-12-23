@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/dunes_theme.dart';
 import 'turtle_bridge.dart';
+import 'turtle_context_sanitizer.dart';
 
 class _BpStyleOption {
   const _BpStyleOption({
@@ -39,21 +40,71 @@ class _BpAudienceOption {
 
 const List<_BpStyleOption> _kBpStyles = <_BpStyleOption>[
   _BpStyleOption(
+    id: 'anthropic-editorial',
+    title: 'Anthropic 人文极简风',
+    badge: 'AI 巨头风 · 柔缓动画',
+    subtitle: '暖米纸感 + 陶土橙 + 衬线大标题，超大留白克制高级，适合战略与董事会汇报',
+    outputLabel: '16:9 交互 HTML · 柔缓淡入 · 一键导 PDF',
+    accent: Color(0xFFC96442),
+    palette: <Color>[Color(0xFFF5F2EB), Color(0xFF1C1917), Color(0xFFC96442)],
+    recommended: true,
+  ),
+  _BpStyleOption(
+    id: 'openai-monochrome',
+    title: 'OpenAI 黑白发布会风',
+    badge: 'AI 巨头风 · 巨字冲击',
+    subtitle: '纯白/纯黑深浅交替 + 单一冷青点缀 + 巨幅 KPI 数字，一页一个强观点',
+    outputLabel: '16:9 交互 HTML · 缩放揭晓 · 一键导 PDF',
+    accent: Color(0xFF0EA5E9),
+    palette: <Color>[Color(0xFF0B0B0C), Color(0xFFFFFFFF), Color(0xFF0EA5E9)],
+    recommended: false,
+  ),
+  _BpStyleOption(
+    id: 'linear-dark-launch',
+    title: 'Linear 暗夜科技风',
+    badge: 'AI 巨头风 · 玻璃微光',
+    subtitle: '深空黑底 + 1px 玻璃描边 + 紫青光晕 + 精密 Bento 网格，适合产品与技术发布',
+    outputLabel: '16:9 暗色 HTML · 微光浮入 · 一键导 PDF',
+    accent: Color(0xFF8B5CF6),
+    palette: <Color>[Color(0xFF08090A), Color(0xFF8B5CF6), Color(0xFF38BDF8)],
+    recommended: false,
+  ),
+  _BpStyleOption(
+    id: 'stripe-motion-deck',
+    title: 'Stripe 动效交互风',
+    badge: '强动效 · 数字递增',
+    subtitle: '梯度光晕 + KPI 数字滚动递增 + 卡片阶梯浮入 + 悬停高亮，路演现场抓眼球',
+    outputLabel: '强动效 16:9 HTML · Counter 动画 · 导 PDF',
+    accent: Color(0xFF635BFF),
+    palette: <Color>[Color(0xFF0A2540), Color(0xFF635BFF), Color(0xFF00D4B6)],
+    recommended: true,
+  ),
+  _BpStyleOption(
+    id: 'apple-keynote-reveal',
+    title: 'Apple Keynote 揭晓风',
+    badge: '演讲级动画 · 分步揭晓',
+    subtitle: '电影感缓动 + 空格/方向键分步揭晓 + 演讲者备注（N 键），专为登台演讲',
+    outputLabel: '演讲动效 HTML · 分步浮现 · 演讲备注',
+    accent: Color(0xFF0071E3),
+    palette: <Color>[Color(0xFF000000), Color(0xFFF5F5F7), Color(0xFF0071E3)],
+    recommended: false,
+  ),
+  _BpStyleOption(
     id: 'html-roadshow',
     title: '精装路演风',
-    badge: 'html-ppt + frontend-slides',
-    subtitle: '硅谷科技 / Bento 数据大屏，留白高级，投屏与转发微信视觉最佳',
+    badge: 'Bento 大屏 · 经典',
+    subtitle: '商务大屏数据卡 + 硅谷极简排版，平衡信息密度与视觉质感',
     outputLabel: '16:9 交互 HTML · 一键导高清 PDF',
     accent: Color(0xFF6D28D9),
     palette: <Color>[Color(0xFF09090B), Color(0xFF6D28D9), Color(0xFF10B981)],
-    recommended: true,
+    recommended: false,
   ),
   _BpStyleOption(
     id: 'ppt-master',
     title: '商务投行风',
-    badge: 'ppt-master',
-    subtitle: '麦肯锡/投行严谨版式，顶部结论句 + 财务图表 + 底部溯源脚注',
-    outputLabel: '原生可编辑 .pptx · 方便二次改字',
+    badge: '麦肯锡版式 · PPTX',
+    subtitle: '顶部结论句 + 左图右文 + 财务图表 + 底部数据溯源脚注，适合正式材料',
+    outputLabel: '原生 .pptx 脚本与结构 · 方便二次改字',
     accent: Color(0xFF2563EB),
     palette: <Color>[Color(0xFF0F172A), Color(0xFF2563EB), Color(0xFF0D9488)],
     recommended: false,
@@ -61,9 +112,9 @@ const List<_BpStyleOption> _kBpStyles = <_BpStyleOption>[
   _BpStyleOption(
     id: 'baoyu-narrative',
     title: '视觉叙事信息图风',
-    badge: 'baoyu-slide-deck',
-    subtitle: '以逻辑图示替代大段文字，把商业模式与生态飞轮画成一图看懂',
-    outputLabel: 'SVG 信息图幻灯片 · 可导 PDF / 嵌 PPT',
+    badge: 'SVG 图示 · 轻量动画',
+    subtitle: '以 SVG 逻辑架构图与生态飞轮替代大段文字，一图看懂商业闭环',
+    outputLabel: 'SVG 信息图 HTML · 可导 PDF / 嵌 PPT',
     accent: Color(0xFFEA580C),
     palette: <Color>[Color(0xFF18181B), Color(0xFF4F46E5), Color(0xFFEA580C)],
     recommended: false,
@@ -159,21 +210,26 @@ Future<void> showBpTemplatePickerSheet(
     ..writeln('3. 调用 `bp_redteam_checklist(audience: "${audience.id}")` 对内容做红队体检，严禁编造缺失数字，缺口以 `[待确认：xxx]` 列出清单；')
     ..writeln(
       result.outlineFirst
-          ? '4. **先输出 13 页逐页结论句大纲 + 真实数据溯源 + 红队追问与缺口清单，等我确认后再按 `${style.id}` 风格生成完整视觉稿。**'
-          : '4. 直接基于全量知识库真实证据，按 `${style.id}` 风格输出完整 13 页专业版视觉稿，并在末尾附上数据来源与红队补充建议。',
+          ? '4. **先输出 13 页逐页结论句大纲 + 真实数据溯源 + 红队追问与缺口清单，等我确认后再调用 `bp_render_*` 服务端直出成品。**'
+          : '4. 直接基于全量知识库真实证据，优先调用服务端 `bp_render_html`（或用户明确需要可编辑 PPT 时调 `bp_render_pptx`，表格调 `bp_render_xlsx`，文档调 `bp_render_docx`）直出成品，并在回复末尾原样附带工具返回的 `markdown` 链接以渲染文件卡片；若服务端未配置再回退输出带 `<!-- SLIDE 01 START/END -->` 锚点与 `:root` 变量的单文件 HTML 并调用 `dunes_drive_save_note_draft` 提示下载/存微盘。后续修改只输出改动区块，严禁无故重写全文。',
     );
 
   TurtleBridge.instance.ask(
     context,
     TurtleContextRequest(
       source: 'bpstudio',
+      backgroundBP: result.outlineFirst ? null : {
+        'topic': TurtleContextSanitizer.sanitize(topic,maxChars:500).text,
+        'style': style.id,
+        'audience': audience.id,
+      },
       title: '专业 BP · $topic',
       prompt: prompt.toString(),
       autoSend: true,
       startNewChat: true,
       preferDrawerOnDesktop: preferDrawerOnDesktop,
     ),
-    forceFullWorkspace: true,
+    forceFullWorkspace: result.outlineFirst,
   );
 }
 
@@ -203,7 +259,7 @@ class _BpTemplatePickerBody extends StatefulWidget {
 class _BpTemplatePickerBodyState extends State<_BpTemplatePickerBody> {
   String _selectedStyleId = _kBpStyles.first.id;
   String _selectedAudienceId = _kBpAudiences.first.id;
-  bool _outlineFirst = true;
+  bool _outlineFirst = false;
   final TextEditingController _topicCtrl = TextEditingController();
 
   @override
@@ -451,7 +507,7 @@ class _BpTemplatePickerBodyState extends State<_BpTemplatePickerBody> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              '先出 13 页大纲 + 红队拷问与数据缺口清单，确认后再出视觉稿（推荐）',
+                              '先出 13 页大纲 + 红队拷问与数据缺口清单，确认后再出视觉稿（不勾选则提交后台制作，可离开页面）',
                               style: DunesTypography.sans(
                                 context: context,
                                 fontSize: 12.5,

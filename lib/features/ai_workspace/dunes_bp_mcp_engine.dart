@@ -9,7 +9,7 @@ import '../auth/auth_session_coordinator.dart';
 import 'kelivo_host_export.dart' show turtleSessionMatches;
 
 /// 专业 BP 制作 MCP（通过沙丘后端 `dunes-mcp-go` 的 `/api/v1/qianji/bpstudio/mcp` 代理调用，
-/// 支持跨部门全量知识库深度调研与黄金 3 套 MIT 开源 BP 风格；前后端均强校验 `mcpPermissions.bpstudio`）。
+/// 支持跨部门全量知识库深度调研与 8 套精选 BP 风格；前后端均强校验 `mcpPermissions.bpstudio`）。
 class DunesBpMcpEngine implements InMemoryMcpEngine {
   DunesBpMcpEngine({required this.originalSession, http.Client? client})
     : _client = client ?? http.Client(),

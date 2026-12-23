@@ -136,9 +136,22 @@ class DunesMeetingMcpEngine implements InMemoryMcpEngine {
               )) {
             return _error('terms 需要包含 1 至 8 个非空关键词，每个不超过 80 字。');
           }
+          final mergedTerms = <String>{
+            for (final e in raw) (e as String).trim(),
+          };
+          if (args['aliases'] is List) {
+            for (final a in (args['aliases'] as List)) {
+              if (a is String) {
+                final t = a.trim();
+                if (t.isNotEmpty && t.runes.length <= 80 && mergedTerms.length < 12) {
+                  mergedTerms.add(t);
+                }
+              }
+            }
+          }
           response = await _evidence(session!, {
             'mineOnly': scope == 'mine',
-            'terms': raw.map((e) => (e as String).trim()).toList(),
+            'terms': mergedTerms.toList(),
             'offset': _number(args['offset'], 0, 0, 100000),
             'limit': _number(args['limit'], 8, 1, 20),
           });
@@ -175,8 +188,9 @@ class DunesMeetingMcpEngine implements InMemoryMcpEngine {
           ? decoded['data']
           : decoded;
       if (name == 'dunes_meetings_access') {
-        if (data is! Map || data['canViewOthers'] is! bool)
+        if (data is! Map || data['canViewOthers'] is! bool) {
           return _error('暂时无法核实会议权限。');
+        }
         return _json(
           _select(data, const ['superviseAll', 'canViewOthers', 'selfUserId']),
         );
@@ -214,7 +228,32 @@ class DunesMeetingMcpEngine implements InMemoryMcpEngine {
       }
       if (name == 'dunes_meetings_search') {
         if (data is! List) return _error('会议证据响应格式无效。');
-        return _json({'scope': scope, ..._trimSearchResults(data)});
+        final offset = _number(args['offset'], 0, 0, 100000);
+        final limit = _number(args['limit'], 8, 1, 20);
+        final page = _trimSearchResults(data);
+        final count = page['returnedCount'] as int;
+        final distinctMeetings = <String>{};
+        for (final item in (page['items'] as List? ?? const <dynamic>[])) {
+          if (item is Map && item['meetingId'] != null) {
+            distinctMeetings.add('${item['meetingId']}');
+          }
+        }
+        final more = count < data.length || data.length >= limit;
+        return _json({
+          'scope': scope,
+          ...page,
+          'distinctMeetingCount': distinctMeetings.length,
+          'offset': offset,
+          'pageCount': data.length,
+          'mayHaveMore': more,
+          if (more && count > 0 && offset + count <= 100000)
+            'nextOffset': offset + count,
+          'coverageNote':
+              '本页返回 $count 条片段，去重后涉及 ${distinctMeetings.length} 场会议（片段数不等于会议总数）。',
+          if (more)
+            'hint':
+                '当前仅为一页。需要完整覆盖时用相同关键词与 nextOffset 继续检索，按会议编号去重。若无法继续请说明覆盖范围，严禁将局部结果说成全部。',
+        });
       }
       if (data is! Map || data['allowed'] == false) {
         return _error('会议不存在或当前用户无权访问。');
@@ -297,8 +336,7 @@ class DunesMeetingMcpEngine implements InMemoryMcpEngine {
       'results': kept,
       'returnedCount': kept.length,
       'totalCount': rawResults.length,
-      if (truncated)
-        'hint': '搜索结果较多已按上下文预算截断，可缩小关键词或翻页（offset）继续查看。',
+      if (truncated) 'hint': '搜索结果较多已按上下文预算截断，可缩小关键词或翻页（offset）继续查看。',
     };
   }
 
@@ -322,6 +360,7 @@ class DunesMeetingMcpEngine implements InMemoryMcpEngine {
     }
     return (items: kept, truncated: false);
   }
+
   static int _number(dynamic value, int fallback, int min, int max) {
     final n = value is int ? value : int.tryParse('$value');
     return n == null ? fallback : n.clamp(min, max);
@@ -380,7 +419,8 @@ class DunesMeetingMcpEngine implements InMemoryMcpEngine {
     },
     {
       'name': 'dunes_meetings_search',
-      'description': '在有权限的会议标题、纪要和转写中搜索关键词，返回会议 ID、片段及时间点。',
+      'description':
+          '在有权限的会议标题、纪要和转写中搜索关键词，返回会议 ID、去重场次、片段及时间点。建议在 terms/aliases 中同时传入主词与公司简称/项目别名以提升召回率。',
       'inputSchema': {
         'type': 'object',
         'properties': {
@@ -388,6 +428,12 @@ class DunesMeetingMcpEngine implements InMemoryMcpEngine {
           'terms': {
             'type': 'array',
             'items': {'type': 'string'},
+            'description': '主检索关键词列表',
+          },
+          'aliases': {
+            'type': 'array',
+            'items': {'type': 'string'},
+            'description': '可选：公司简称、项目别名或同义词列表，自动与 terms 合并去重检索',
           },
           'offset': {'type': 'integer'},
           'limit': {'type': 'integer'},

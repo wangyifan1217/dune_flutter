@@ -26,6 +26,7 @@ import 'dunes_qianji_mcp_engine.dart';
 import 'dunes_requirement_mcp_engine.dart';
 import 'bp_template_picker_sheet.dart';
 import 'dunes_bp_mcp_engine.dart';
+import 'dunes_doc_render_mcp_engine.dart';
 import 'dunes_shushang_mcp_engine.dart';
 import 'dunes_shushang_verify_mcp_engine.dart';
 import 'dunes_workbench_mcp_engine.dart';
@@ -38,6 +39,7 @@ import 'turtle_im_share_card.dart';
 import 'turtle_mac_file_actions.dart';
 import 'turtle_mac_file_card.dart';
 import 'turtle_nudge_strip.dart';
+import 'turtle_smart_home_section.dart';
 
 bool turtleSessionMatches(AuthSession original, AuthSession? current) {
   if (current == null ||
@@ -130,7 +132,7 @@ class _KelivoHostPageState extends State<KelivoHostPage>
     with SingleTickerProviderStateMixin {
   /// 每次 App 会话仅首次进入 Turtle 时播放破壳过场动画，后续进出直接进入。
   static bool _hasShownLaunchSplash = false;
-  static const Duration _kHatchGifDuration = Duration(milliseconds: 1800);
+  static const Duration _kHatchGifDuration = Duration(milliseconds: 650);
 
   late final Future<Directory> _directoryFuture = _directory();
   late final AnimationController _revealController;
@@ -138,7 +140,6 @@ class _KelivoHostPageState extends State<KelivoHostPage>
       ValueNotifier<EmbeddedPromptPayload?>(null);
   Timer? _minSplashTimer;
   bool _runtimeReady = false;
-  bool _workspaceMountReady = false;
   bool _minSplashElapsed = false;
   bool _splashDismissed = false;
   bool _reduceMotionChecked = false;
@@ -182,18 +183,15 @@ class _KelivoHostPageState extends State<KelivoHostPage>
     _minSplashTimer?.cancel();
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     if (reduceMotion || _hasShownLaunchSplash) {
-      _workspaceMountReady = true;
       _minSplashElapsed = true;
       _splashDismissed = true;
       _revealController.value = 1.0;
     } else {
       _hasShownLaunchSplash = true;
-      _workspaceMountReady = false;
       _minSplashElapsed = false;
       _gifTimerStarted = false;
-      // 兜底定时器：若 GIF 解码异常耗时，最多 3.5 秒后自动挂载并进入
       _minSplashTimer = Timer(
-        const Duration(milliseconds: 3500),
+        const Duration(milliseconds: 1200),
         _finishGifSplash,
       );
     }
@@ -203,14 +201,12 @@ class _KelivoHostPageState extends State<KelivoHostPage>
     if (_gifTimerStarted || _minSplashElapsed || !mounted) return;
     _gifTimerStarted = true;
     _minSplashTimer?.cancel();
-    // 完整播完 1800ms 破壳动作后再挂载工作区，避免中途同步初始化卡住 GIF 最后几帧
     _minSplashTimer = Timer(_kHatchGifDuration, _finishGifSplash);
   }
 
   void _finishGifSplash() {
     if (!mounted || _minSplashElapsed) return;
     setState(() {
-      _workspaceMountReady = true;
       _minSplashElapsed = true;
     });
     _tryStartReveal();
@@ -220,7 +216,6 @@ class _KelivoHostPageState extends State<KelivoHostPage>
     _minSplashTimer?.cancel();
     // 已播放过首次过场动画后，再次进入直接直达工作区，不再重复等待。
     if (_hasShownLaunchSplash || MediaQuery.disableAnimationsOf(context)) {
-      _workspaceMountReady = true;
       _minSplashElapsed = true;
       _splashDismissed = true;
       _revealController.value = 1.0;
@@ -232,12 +227,11 @@ class _KelivoHostPageState extends State<KelivoHostPage>
     setState(() {
       _splashReplayEpoch++;
       _splashDismissed = false;
-      _workspaceMountReady = false;
       _minSplashElapsed = false;
       _gifTimerStarted = false;
     });
     _minSplashTimer = Timer(
-      const Duration(milliseconds: 3500),
+      const Duration(milliseconds: 1200),
       _finishGifSplash,
     );
   }
@@ -279,7 +273,10 @@ class _KelivoHostPageState extends State<KelivoHostPage>
 
   /// 工作台就绪后，将本地持久化的轻副驾驶历史会话一次性批量补同步进话题列表。
   Future<void> _backfillPersistedInlineSessions() async {
-    final uid = TurtleSessionStore.accountKey(widget.session.apiBase,widget.session.userId);
+    final uid = TurtleSessionStore.accountKey(
+      widget.session.apiBase,
+      widget.session.userId,
+    );
     await TurtleSessionStore.instance.ensureLoaded(uid);
     TurtleBridge.instance.publishSyncedInlineSessionsBatch(
       TurtleSessionStore.instance.list(),
@@ -343,8 +340,7 @@ class _KelivoHostPageState extends State<KelivoHostPage>
             return const Scaffold(body: Center(child: Text('无法打开 AI 工作区')));
           }
 
-          // 完整播完破壳 GIF 后再挂载重型工作区，保证动画全程不被主线程初始化卡住
-          final workspace = (!snapshot.hasData || !_workspaceMountReady)
+          final workspace = !snapshot.hasData
               ? const SizedBox.shrink()
               : KelivoEmbeddedView(
                   key: ValueKey(
@@ -370,13 +366,24 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                   onPromptConsumed: _handlePromptConsumed,
                   syncedSessions: TurtleBridge.instance.syncedInlineSessions,
                   onAssistantsChanged: (assistants) {
-                    TurtleBridge.instance.workspaceAssistants.value = assistants;
+                    TurtleBridge.instance.workspaceAssistants.value =
+                        assistants;
                   },
                   assistantAttachmentsBuilder: (ctx, rawMessageContent) {
                     return TurtleGeneratedFilesCard.maybeBuild(
                       ctx,
                       session: session,
                       rawMessageContent: rawMessageContent,
+                    );
+                  },
+                  emptyHomeTopBuilder: (ctx, onSelectPrompt) {
+                    if (session.isExternalUser ||
+                        !session.effectiveTurtleAccess) {
+                      return null;
+                    }
+                    return TurtleSmartHomeSection(
+                      session: session,
+                      onSelectPrompt: onSelectPrompt,
                     );
                   },
                   assistantFooterActionsBuilder: (ctx, messageText) {
@@ -536,9 +543,8 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                       name: DunesQianjiMcpEngine.serverName,
                       description: '只读查询资金流向、月结、差旅、员工画像与督导统计',
                       recommendedFor: '看经营汇总、查差旅报销与团队督导指标',
-                      engineFactory: () => DunesQianjiMcpEngine(
-                        originalSession: widget.session,
-                      ),
+                      engineFactory: () =>
+                          DunesQianjiMcpEngine(originalSession: widget.session),
                     ),
                     if (!session.isExternalUser)
                       HostInMemoryMcpServer(
@@ -570,21 +576,33 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                           originalSession: widget.session,
                         ),
                       ),
+                    if (!session.isExternalUser)
+                      HostInMemoryMcpServer(
+                        id: DunesDocRenderMcpEngine.serverId,
+                        name: DunesDocRenderMcpEngine.serverName,
+                        description:
+                            '服务端静默内置通用文件生成与多轮增量修改引擎（HTML/MD/PPTX/XLSX/DOCX）',
+                        hidden: true,
+                        autoAttachWhenNoOverride: true,
+                        yieldWhenActiveIds: const {DunesBpMcpEngine.serverId},
+                        engineFactory: () => DunesDocRenderMcpEngine(
+                          originalSession: widget.session,
+                        ),
+                      ),
                     if (session.effectiveBpStudioMcpAccess)
                       HostInMemoryMcpServer(
                         id: DunesBpMcpEngine.serverId,
                         name: DunesBpMcpEngine.serverName,
-                        description: '基于全公司知识库深度调研，按 3 套开源风格辅助撰写商业计划书',
+                        description: '基于全公司知识库深度调研，按 8 套精选风格辅助撰写与渲染商业计划书',
                         recommendedFor: '制作融资 BP、路演 PPT、合作方案与红队体检',
-                        engineFactory: () => DunesBpMcpEngine(
-                          originalSession: widget.session,
-                        ),
+                        engineFactory: () =>
+                            DunesBpMcpEngine(originalSession: widget.session),
                       ),
                   ],
                   hostName:
-                      (getCachedMyPageProfile(
-                            session.userId,
-                          )?.displayName.trim().isNotEmpty ??
+                      (getCachedMyPageProfile(session.userId)?.displayName
+                              .trim()
+                              .isNotEmpty ??
                           false)
                       ? getCachedMyPageProfile(session.userId)!.displayName
                       : (session.displayName?.trim().isNotEmpty ?? false)
@@ -664,6 +682,7 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                       onReturn:
                           widget.onReturn ??
                           () => Navigator.of(context).maybePop(),
+                      onRecent: () => showRecentTurtleFiles(context, session),
                       onOpenGuide: () => showTurtleGuideDialog(
                         context,
                         hasLighthouseAccess: session.effectiveLighthouseAccess,
@@ -673,17 +692,11 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                       onToggleFocusMuted: widget.onToggleFocusMuted,
                       isDrawer: widget.isDrawer,
                       onToggleExpandDrawer: widget.onToggleExpandDrawer,
-                      onTriggerRadar: () =>
-                          TurtleBridge.instance.triggerManagementRadar(
-                            context,
-                            forceFullWorkspace: true,
-                            preferDrawerOnDesktop: widget.isDrawer,
-                          ),
                       onOpenBpPicker: session.effectiveBpStudioMcpAccess
                           ? () => showBpTemplatePickerSheet(
-                                context,
-                                preferDrawerOnDesktop: widget.isDrawer,
-                              )
+                              context,
+                              preferDrawerOnDesktop: widget.isDrawer,
+                            )
                           : null,
                     ),
                     const _TurtleContextChipsBar(),
@@ -698,7 +711,8 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                               : const Color(0xFFFAF8FD),
                           border: Border(
                             bottom: BorderSide(
-                              color: Theme.of(context).brightness ==
+                              color:
+                                  Theme.of(context).brightness ==
                                       Brightness.dark
                                   ? const Color(0xFF282436)
                                   : const Color(0xFFECE6F6),
@@ -762,24 +776,24 @@ class _KelivoHostPageState extends State<KelivoHostPage>
 class _TurtleWorkspaceTopBar extends StatefulWidget {
   const _TurtleWorkspaceTopBar({
     required this.onReturn,
+    required this.onRecent,
     this.onOpenGuide,
     this.unreadBadgeCount = 0,
     this.focusMuted = false,
     this.onToggleFocusMuted,
     this.isDrawer = false,
     this.onToggleExpandDrawer,
-    this.onTriggerRadar,
     this.onOpenBpPicker,
   });
 
   final VoidCallback onReturn;
+  final VoidCallback onRecent;
   final VoidCallback? onOpenGuide;
   final int unreadBadgeCount;
   final bool focusMuted;
   final VoidCallback? onToggleFocusMuted;
   final bool isDrawer;
   final VoidCallback? onToggleExpandDrawer;
-  final VoidCallback? onTriggerRadar;
   final VoidCallback? onOpenBpPicker;
 
   @override
@@ -830,7 +844,9 @@ class _TurtleWorkspaceTopBarState extends State<_TurtleWorkspaceTopBar> {
                     height: isCompactBar ? 30 : 34,
                     decoration: BoxDecoration(
                       color: isDark ? const Color(0xFF211C38) : Colors.white,
-                      borderRadius: BorderRadius.circular(isCompactBar ? 9 : 11),
+                      borderRadius: BorderRadius.circular(
+                        isCompactBar ? 9 : 11,
+                      ),
                       border: Border.all(
                         color: DunesColors.brandPurple.withValues(
                           alpha: isDark ? 0.30 : 0.16,
@@ -889,16 +905,14 @@ class _TurtleWorkspaceTopBarState extends State<_TurtleWorkspaceTopBar> {
                             horizontal: isCompactBar ? 8 : 10,
                           ),
                           decoration: BoxDecoration(
-                            color: const Color(0xFF2563EB).withValues(
-                              alpha: isDark ? 0.22 : 0.09,
-                            ),
+                            color: const Color(0xFF2563EB)
+                                .withValues(alpha: isDark ? 0.22 : 0.09),
                             borderRadius: BorderRadius.circular(
                               isCompactBar ? 9 : 10,
                             ),
                             border: Border.all(
-                              color: const Color(0xFF2563EB).withValues(
-                                alpha: isDark ? 0.36 : 0.22,
-                              ),
+                              color: const Color(0xFF2563EB)
+                                  .withValues(alpha: isDark ? 0.36 : 0.22),
                               width: 0.8,
                             ),
                           ),
@@ -925,58 +939,6 @@ class _TurtleWorkspaceTopBarState extends State<_TurtleWorkspaceTopBar> {
                       ),
                     ),
                     SizedBox(width: isCompactBar ? 5 : 6),
-                  ],
-                  if (widget.onTriggerRadar != null) ...[
-                    Tooltip(
-                      message: '今日管理雷达（待办审批 · 超时提案 · 逾期任务 · 会议跟进）',
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(
-                          isCompactBar ? 9 : 10,
-                        ),
-                        onTap: widget.onTriggerRadar,
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 160),
-                          height: isCompactBar ? 28 : 30,
-                          padding: EdgeInsets.symmetric(
-                            horizontal: isCompactBar ? 8 : 10,
-                          ),
-                          decoration: BoxDecoration(
-                            color: DunesColors.brandPurple.withValues(
-                              alpha: isDark ? 0.22 : 0.09,
-                            ),
-                            borderRadius: BorderRadius.circular(
-                              isCompactBar ? 9 : 10,
-                            ),
-                            border: Border.all(
-                              color: DunesColors.brandPurple.withValues(
-                                alpha: isDark ? 0.34 : 0.18,
-                              ),
-                              width: 0.8,
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.radar_rounded,
-                                size: 14,
-                                color: DunesColors.brandPurple,
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                '雷达',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: DunesColors.brandPurple,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    SizedBox(width: isCompactBar ? 4 : 6),
                   ],
                   if (widget.onToggleExpandDrawer != null &&
                       screenWidth >= 1024) ...[
@@ -1016,6 +978,17 @@ class _TurtleWorkspaceTopBarState extends State<_TurtleWorkspaceTopBar> {
                     ),
                     const SizedBox(width: 4),
                   ],
+                  IconButton(
+                    tooltip: '最近生成',
+                    onPressed: widget.onRecent,
+                    icon: const Icon(Icons.folder_open_rounded, size: 19),
+                    constraints: const BoxConstraints.tightFor(
+                      width: 32,
+                      height: 34,
+                    ),
+                    padding: EdgeInsets.zero,
+                    visualDensity: VisualDensity.compact,
+                  ),
                   if (widget.onOpenGuide != null) ...[
                     Tooltip(
                       message: 'Turtle 使用指南',
@@ -1204,7 +1177,7 @@ class _TurtleLaunchSplashState extends State<_TurtleLaunchSplash>
     super.initState();
     _ambientController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1800),
+      duration: const Duration(milliseconds: 650),
     )..repeat();
     _introController = AnimationController(
       vsync: this,
@@ -1478,8 +1451,9 @@ class TurtleQuickReturnPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bg = isDark ? const Color(0xF01C1A29) : const Color(0xFAFFFFFF);
-    final textColor =
-        isDark ? const Color(0xFFF5F3FF) : const Color(0xFF1D1B29);
+    final textColor = isDark
+        ? const Color(0xFFF5F3FF)
+        : const Color(0xFF1D1B29);
     final dividerColor = isDark
         ? Colors.white.withValues(alpha: 0.14)
         : const Color(0xFFE6E1F2);
@@ -1562,20 +1536,12 @@ class TurtleQuickReturnPill extends StatelessWidget {
                 ),
               ),
             ),
-            Container(
-              width: 0.8,
-              height: 14,
-              color: dividerColor,
-            ),
+            Container(width: 0.8, height: 14, color: dividerColor),
             InkWell(
               onTap: onDismiss,
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(7, 8, 9, 8),
-                child: Icon(
-                  Icons.close_rounded,
-                  size: 14,
-                  color: closeColor,
-                ),
+                child: Icon(Icons.close_rounded, size: 14, color: closeColor),
               ),
             ),
           ],
@@ -1589,7 +1555,6 @@ class TurtleQuickReturnPill extends StatelessWidget {
     return pill;
   }
 }
-
 
 class _TurtleReplyActionPill extends StatelessWidget {
   const _TurtleReplyActionPill({
@@ -1717,9 +1682,7 @@ class _TurtleContextChipsBar extends StatelessWidget {
                         child: Icon(
                           Icons.close_rounded,
                           size: 13,
-                          color: Theme.of(context)
-                              .colorScheme
-                              .onSurface
+                          color: Theme.of(context).colorScheme.onSurface
                               .withValues(alpha: 0.45),
                         ),
                       ),

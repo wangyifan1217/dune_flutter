@@ -34,6 +34,7 @@ class TurtleContextRequest {
     this.autoSend = false,
     this.objectKey = '',
     this.batchTasks = false,
+    this.backgroundBP,
     this.periodStart,
     this.periodEnd,
     this.unreadContext,
@@ -52,6 +53,7 @@ class TurtleContextRequest {
   final bool autoSend;
   final String objectKey;
   final bool batchTasks;
+  final Map<String,String>? backgroundBP;
   final String? periodStart, periodEnd;
   final ({int conversationId, int unread, int? until})? unreadContext;
   final bool startNewChat;

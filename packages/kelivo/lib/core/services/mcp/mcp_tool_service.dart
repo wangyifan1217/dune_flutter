@@ -194,14 +194,13 @@ class McpToolService extends ChangeNotifier {
   }) async {
     Conversation? currentChat() =>
         readConversation == null ? conversation : readConversation();
-    Set<String> selection(Conversation? chat) =>
-        routeSnapshot?.overrideServerIds ??
-        ConversationMcpSettings.effectiveServerIds(
-          assistantId == null
-              ? assistants.currentAssistant
-              : assistants.getById(assistantId),
-          chat,
-        ).toSet();
+    Set<String> selection(Conversation? chat) => _effectiveSelectedServerIds(
+      mcpProvider,
+      assistants,
+      assistantId,
+      chat,
+      routeSnapshot?.overrideServerIds,
+    );
     final chat = currentChat();
     final selected = selection(chat);
     final routes =
@@ -300,15 +299,13 @@ class McpToolService extends ChangeNotifier {
     McpToolRouteSnapshot? routeSnapshot,
     Set<String> reservedNames = const {},
   }) {
-    final assistant = assistantId != null
-        ? assistants.getById(assistantId)
-        : assistants.currentAssistant;
-    final selected =
-        routeSnapshot?.overrideServerIds ??
-        ConversationMcpSettings.effectiveServerIds(
-          assistant,
-          conversation,
-        ).toSet();
+    final selected = _effectiveSelectedServerIds(
+      mcpProvider,
+      assistants,
+      assistantId,
+      conversation,
+      routeSnapshot?.overrideServerIds,
+    );
     final publishedRoute = routeSnapshot != null
         ? routeSnapshot._find(toolName)
         : _findRoute(
@@ -336,15 +333,13 @@ class McpToolService extends ChangeNotifier {
     required String toolName,
     required McpToolRouteSnapshot routeSnapshot,
   }) {
-    final assistant = assistantId != null
-        ? assistants.getById(assistantId)
-        : assistants.currentAssistant;
-    final selected =
-        routeSnapshot.overrideServerIds ??
-        ConversationMcpSettings.effectiveServerIds(
-          assistant,
-          conversation,
-        ).toSet();
+    final selected = _effectiveSelectedServerIds(
+      mcpProvider,
+      assistants,
+      assistantId,
+      conversation,
+      routeSnapshot.overrideServerIds,
+    );
     final published = routeSnapshot._find(toolName);
     return published != null &&
         _currentRouteForIdentity(
@@ -368,15 +363,13 @@ class McpToolService extends ChangeNotifier {
         overrideServerIds != null && overrideServerIds.isNotEmpty
         ? overrideServerIds
         : null;
-    final assistant = assistantId != null
-        ? assistants.getById(assistantId)
-        : assistants.currentAssistant;
-    final selected =
-        effectiveOverride ??
-        ConversationMcpSettings.effectiveServerIds(
-          assistant,
-          conversation,
-        ).toSet();
+    final selected = _effectiveSelectedServerIds(
+      mcpProvider,
+      assistants,
+      assistantId,
+      conversation,
+      effectiveOverride,
+    );
     return McpToolRouteSnapshot._(
       _toolRoutes(
         mcpProvider,
@@ -401,20 +394,53 @@ class McpToolService extends ChangeNotifier {
         overrideServerIds != null && overrideServerIds.isNotEmpty
         ? overrideServerIds
         : null;
-    final assistant = assistantId == null
-        ? assistants.currentAssistant
-        : assistants.getById(assistantId);
     return _prepareRoutes(
       provider,
-      effectiveOverride ??
-          ConversationMcpSettings.effectiveServerIds(
-            assistant,
-            conversation,
-          ).toSet(),
+      _effectiveSelectedServerIds(
+        provider,
+        assistants,
+        assistantId,
+        conversation,
+        effectiveOverride,
+      ),
       conversation,
       reservedNames: reservedNames,
       overrideServerIds: effectiveOverride,
     );
+  }
+
+  /// Computes the active MCP server set for an assistant turn.
+  ///
+  /// When [overrideServerIds] is provided (e.g. `@mcp` per-turn override),
+  /// returns it verbatim to preserve strict single-MCP exclusivity.
+  /// Otherwise, merges any silent `autoAttachWhenNoOverride` host capabilities
+  /// whose `yieldWhenActiveIds` (e.g. `bpstudio`) are NOT active in this turn.
+  Set<String> _effectiveSelectedServerIds(
+    McpProvider provider,
+    AssistantProvider assistants,
+    String? assistantId,
+    Conversation? conversation,
+    Set<String>? overrideServerIds,
+  ) {
+    if (overrideServerIds != null && overrideServerIds.isNotEmpty) {
+      return overrideServerIds;
+    }
+    final assistant = assistantId != null
+        ? assistants.getById(assistantId)
+        : assistants.currentAssistant;
+    final selected = ConversationMcpSettings.effectiveServerIds(
+      assistant,
+      conversation,
+    ).toSet();
+    final autoHosts = provider.autoAttachHostServers;
+    if (autoHosts.isEmpty) return selected;
+    for (final host in autoHosts) {
+      if (host.yieldWhenActiveIds.any(selected.contains)) {
+        continue;
+      }
+      selected.add(host.id);
+    }
+    return selected;
   }
 
   Future<McpToolRouteSnapshot> _prepareRoutes(

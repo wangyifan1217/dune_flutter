@@ -276,6 +276,7 @@ class ChatQuickActions extends StatelessWidget {
     this.onCreateTask,
     this.onAssignTask,
     this.onCloudDoc,
+    this.onQuickReply,
   });
 
   /// PC：拖动工具栏上沿调整输入区高度（deltaDy>0 为向下拖）。
@@ -283,6 +284,7 @@ class ChatQuickActions extends StatelessWidget {
   final VoidCallback? onCreateTask;
   final VoidCallback? onAssignTask;
   final VoidCallback? onCloudDoc;
+  final VoidCallback? onQuickReply;
 
   final VoidCallback onCamera;
   final VoidCallback onAlbum;
@@ -356,6 +358,13 @@ class ChatQuickActions extends StatelessWidget {
           icon: Icons.emoji_emotions_outlined,
           label: '表情',
           onTap: onEmoji!,
+        ),
+      if (onQuickReply != null)
+        _QaCell(
+          icon: Icons.bolt_rounded,
+          label: '常用语',
+          hint: wide ? '输入 / 唤起' : null,
+          onTap: onQuickReply!,
         ),
     ];
     if (wide) {
@@ -581,6 +590,7 @@ class ChatInputBar extends StatelessWidget {
     this.onPlus,
     this.plusOpen = false,
     this.onEmoji,
+    this.onQuickReply,
     this.emojiPicker,
     this.secondaryIcon,
     this.onStop,
@@ -620,6 +630,7 @@ class ChatInputBar extends StatelessWidget {
   final VoidCallback? onPlus;
   final bool plusOpen;
   final VoidCallback? onEmoji;
+  final VoidCallback? onQuickReply;
   final Widget? emojiPicker;
   final IconData? secondaryIcon;
   final VoidCallback? onStop;
@@ -879,6 +890,17 @@ class ChatInputBar extends StatelessWidget {
                             ),
                     ),
                     if (showMobileTrailing) ...[
+                      if (onQuickReply != null) ...[
+                        const SizedBox(width: 2),
+                        Padding(
+                          padding: _kMobileComposerButtonPad,
+                          child: _WeChatCircleIconBtn(
+                            icon: Icons.bolt_rounded,
+                            iconSize: 28,
+                            onTap: interactionLocked ? null : onQuickReply,
+                          ),
+                        ),
+                      ],
                       if (showEmojiControl) ...[
                         const SizedBox(width: 2),
                         if (emojiPicker != null)

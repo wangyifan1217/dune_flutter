@@ -23,7 +23,7 @@ import NetworkExtension
   private var accumulatedDurationMs: Int = 0
   private var outputPath: String?
   private var segmentPaths: [String] = []
-  private var pendingMergeSegmentPaths: [String] = []
+  private var finishingRecording = false
   private var needsCaptureRebuild = false
   private var isRecording = false
   private var isPaused = false
@@ -398,7 +398,7 @@ import NetworkExtension
     URL(fileURLWithPath: voiceRecordingDirectory()).appendingPathComponent("live_pcm.wav")
   }
 
-  private func persistLiveSession() {
+  private func persistLiveSession(minimumMs: Int = 0) {
     guard sessionTracking else { return }
     var segs = segmentPaths.filter { FileManager.default.fileExists(atPath: $0) }
     if let current = outputPath,
@@ -414,8 +414,8 @@ import NetworkExtension
     let payload: [String: Any] = [
       "title": sessionTitle,
       "startedAtMs": Int((recordStartedAt ?? Date()).timeIntervalSince1970 * 1000),
-      "durationMs": pcmExists
-        ? CrashSafeWavWriter.durationMs(path: pcmPath) : currentDurationMs(),
+      "durationMs": max(minimumMs, pcmExists
+        ? CrashSafeWavWriter.durationMs(path: pcmPath) : currentDurationMs()),
       "segments": segs,
       "pcmPath": pcmPath,
     ]
@@ -460,7 +460,7 @@ import NetworkExtension
   }
 
   private func readAbandonedSession() -> [String: Any]? {
-    if isRecording && sessionTracking { return nil }
+    if finishingRecording || (isRecording && sessionTracking) { return nil }
     if let data = try? Data(contentsOf: liveSessionURL()),
       let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     {
@@ -515,53 +515,16 @@ import NetworkExtension
       result(nil)
       return
     }
-    if let pcm = abandonedPcmPath(json) {
-      CrashSafeWavWriter.repairHeader(path: pcm)
-      let leftoverSegs = (json["segments"] as? [String]) ?? []
-      for path in leftoverSegs {
-        try? FileManager.default.removeItem(atPath: path)
-      }
-      clearLiveSessionFile()
-      result([
-        "path": pcm,
-        "durationMs": CrashSafeWavWriter.durationMs(path: pcm),
-      ])
-      return
-    }
-    let segs = ((json["segments"] as? [String]) ?? []).filter { path in
-      let attrs = try? FileManager.default.attributesOfItem(atPath: path)
-      let size = (attrs?[.size] as? NSNumber)?.intValue ?? 0
-      return size > 1024
-    }
-    guard !segs.isEmpty else {
-      discardAbandonedSession()
-      result(nil)
-      return
-    }
-    let durationMs = (json["durationMs"] as? NSNumber)?.intValue
-      ?? (json["durationMs"] as? Int)
-      ?? 0
-    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-      guard let self else {
-        DispatchQueue.main.async { result(nil) }
-        return
-      }
-      let path = self.resolveFinalRecordingPath(from: segs)
-      DispatchQueue.main.async {
-        self.clearLiveSessionFile()
-        guard let path, !path.isEmpty else {
-          result(nil)
-          return
-        }
-        result([
-          "path": path,
-          "durationMs": durationMs,
-        ])
-      }
-    }
+    let pcm = abandonedPcmPath(json)
+    let paths = (json["segments"] as? [String]) ?? []
+    let durationMs = (json["durationMs"] as? NSNumber)?.intValue ?? 0
+    let expectedMs = max(durationMs, pcm.map { CrashSafeWavWriter.durationMs(path: $0) } ?? 0)
+    finishAudio(paths, pcm: pcm, expectedMs: expectedMs, durationMs: durationMs,
+      recovering: true, result: result)
   }
 
   private func discardAbandonedSession() {
+    guard !finishingRecording else { return }
     if let json = readAbandonedSession() {
       let segs = (json["segments"] as? [String]) ?? []
       for path in segs {
@@ -733,6 +696,10 @@ import NetworkExtension
   }
 
   private func startRecord(call: FlutterMethodCall, result: @escaping FlutterResult) {
+    guard !finishingRecording else {
+      result(FlutterError(code: "AUDIO_BUSY", message: "Saving recording", details: nil))
+      return
+    }
     let args = call.arguments as? [String: Any]
     sessionTitle = ((args?["title"] as? String) ?? "")
       .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -865,52 +832,31 @@ import NetworkExtension
   }
 
   private func stopRecord(result: @escaping FlutterResult, deleteFile: Bool) {
-    let durationMs = stopInternal(deleteFile: deleteFile, mergeIfNeeded: false)
-    if deleteFile {
-      result(nil)
-      return
-    }
-    let paths = pendingMergeSegmentPaths
-    pendingMergeSegmentPaths = []
-    if paths.isEmpty {
-      guard let path = outputPath, !path.isEmpty else {
-        result(nil)
-        return
-      }
-      result([
-        "path": path,
-        "durationMs": durationMs
-      ])
-      return
-    }
+    guard !finishingRecording else { result(nil); return }
+    let tracked = sessionTracking && isRecording
+    let durationMs = stopInternal(deleteFile: deleteFile)
+    guard !deleteFile else { result(nil); return }
+    let paths = segmentPaths
+    segmentPaths.removeAll()
+    streamLock.lock()
+    let capturedMs = Int(capturedBytes / 32)
+    streamLock.unlock()
+    finishAudio(paths, pcm: tracked ? livePcmURL().path : nil,
+      expectedMs: tracked ? capturedMs : 0, durationMs: durationMs, result: result)
+  }
 
-    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-      guard let self else {
-        DispatchQueue.main.async { result(nil) }
-        return
-      }
-      var finalPath = self.resolveFinalRecordingPath(from: paths)
-      if let path = finalPath, !path.isEmpty {
-        try? FileManager.default.removeItem(at: self.livePcmURL())
-      } else {
-        let pcmPath = self.livePcmURL().path
-        let pcmSize = (try? FileManager.default.attributesOfItem(atPath: pcmPath)[.size] as? NSNumber)?
-          .intValue ?? 0
-        if pcmSize > 44 {
-          CrashSafeWavWriter.repairHeader(path: pcmPath)
-          finalPath = pcmPath
-        }
-      }
+  private func finishAudio(
+    _ paths: [String], pcm: String?, expectedMs: Int, durationMs: Int,
+    recovering: Bool = false, result: @escaping FlutterResult
+  ) {
+    finishingRecording = true
+    DispatchQueue.global(qos: .userInitiated).async {
+      let path = self.resolveFinalRecordingPath(from: paths, pcm: pcm, expectedMs: expectedMs)
       DispatchQueue.main.async {
-        self.outputPath = finalPath
-        guard let path = finalPath, !path.isEmpty else {
-          result(nil)
-          return
-        }
-        result([
-          "path": path,
-          "durationMs": durationMs
-        ])
+        self.finishingRecording = false
+        guard let path else { result(nil); return }
+        if pcm != nil || recovering { self.clearLiveSessionFile() }
+        result(["path": path, "durationMs": expectedMs > 0 ? expectedMs : durationMs])
       }
     }
   }
@@ -975,7 +921,7 @@ import NetworkExtension
   }
 
   @discardableResult
-  private func stopInternal(deleteFile: Bool, mergeIfNeeded: Bool = true) -> Int {
+  private func stopInternal(deleteFile: Bool) -> Int {
     let durationMs = currentDurationMs()
     let cancelTrackedSession = deleteFile && isRecording && sessionTracking
     let stopTrackedSession = isRecording && sessionTracking
@@ -1003,7 +949,6 @@ import NetworkExtension
         try? FileManager.default.removeItem(atPath: path)
       }
       segmentPaths.removeAll()
-      pendingMergeSegmentPaths = []
       if stopTrackedSession {
         closeCrashWav(deleteFile: true)
       }
@@ -1021,89 +966,60 @@ import NetworkExtension
     closeCrashWav(deleteFile: false)
     finalizeCurrentSegmentIfNeeded()
     if stopTrackedSession {
-      clearLiveSessionFile()
+      streamLock.lock()
+      let minimumMs = Int(capturedBytes / 32)
+      streamLock.unlock()
+      persistLiveSession(minimumMs: minimumMs)
       sessionTracking = false
       sessionTitle = ""
-    }
-    let paths = segmentPaths
-    segmentPaths.removeAll()
-    pendingMergeSegmentPaths = []
-    let pcmPath = livePcmURL().path
-    let pcmSize = (try? FileManager.default.attributesOfItem(atPath: pcmPath)[.size] as? NSNumber)?
-      .intValue ?? 0
-    let pcmOk = pcmSize > 44
-
-    guard !paths.isEmpty else {
-      if pcmOk {
-        outputPath = pcmPath
-        return CrashSafeWavWriter.durationMs(path: pcmPath)
-      }
-      outputPath = nil
-      return durationMs
-    }
-
-    if paths.count == 1 {
-      outputPath = paths[0]
-      if pcmOk {
-        try? FileManager.default.removeItem(atPath: pcmPath)
-      }
-      return durationMs
-    }
-
-    if !mergeIfNeeded {
-      pendingMergeSegmentPaths = paths
-      outputPath = pcmOk ? pcmPath : nil
-      return durationMs
-    }
-
-    outputPath = resolveFinalRecordingPath(from: paths)
-    if let out = outputPath, !out.isEmpty, pcmOk {
-      try? FileManager.default.removeItem(atPath: pcmPath)
-    } else if pcmOk {
-      outputPath = pcmPath
     }
     return durationMs
   }
 
-  private func resolveFinalRecordingPath(from paths: [String]) -> String? {
-    if paths.isEmpty { return nil }
-    if paths.count == 1 { return paths[0] }
-
-    let merged = newVoiceRecordingPath(prefix: "voice-merged")
-    if mergeAudioSegments(paths, to: merged) {
-      for path in paths where path != merged {
-        try? FileManager.default.removeItem(atPath: path)
-      }
-      return merged
-    }
-
-    // 合并失败时保留体积最大的片段，避免整段录音丢失。
-    let keep = Self.largestExistingAudioPath(paths)
-    if let keep {
-      for path in paths where path != keep {
-        try? FileManager.default.removeItem(atPath: path)
-      }
-    } else {
-      for path in paths {
-        try? FileManager.default.removeItem(atPath: path)
-      }
-    }
-    return keep
+  private func sourceDurationMs(_ url: URL) -> Int {
+    let seconds = AVURLAsset(url: url).duration.seconds
+    return seconds.isFinite && seconds > 0 ? Int(seconds * 1000) : 0
   }
 
-  private static func largestExistingAudioPath(_ paths: [String]) -> String? {
-    var best: String?
-    var bestSize: Int = -1
-    for path in paths {
-      guard FileManager.default.fileExists(atPath: path) else { continue }
-      let attrs = try? FileManager.default.attributesOfItem(atPath: path)
-      let size = (attrs?[.size] as? NSNumber)?.intValue ?? 0
-      if size > bestSize {
-        bestSize = size
-        best = path
+  private func coversAudio(_ path: String, expectedMs: Int) -> Bool {
+    let asset = AVURLAsset(url: URL(fileURLWithPath: path))
+    guard let track = asset.tracks(withMediaType: .audio).first else { return false }
+    let ms = track.timeRange.duration.seconds * 1000
+    return ms.isFinite && ms > 0 && ms + 250 >= Double(expectedMs)
+  }
+
+  // Keep every source until a complete recording is available.
+  private func resolveFinalRecordingPath(
+    from paths: [String], pcm: String?, expectedMs: Int
+  ) -> String? {
+    var selected: String?
+    if paths.count == 1, coversAudio(paths[0], expectedMs: expectedMs) {
+      selected = paths[0]
+    } else if paths.count > 1 {
+      let merged = newVoiceRecordingPath(prefix: "voice-merged")
+      if mergeAudioSegments(paths, to: merged), coversAudio(merged, expectedMs: expectedMs) {
+        selected = merged
+      } else {
+        try? FileManager.default.removeItem(atPath: merged)
       }
     }
-    return best
+    if selected == nil, let pcm {
+      let ms = CrashSafeWavWriter.durationMs(path: pcm)
+      guard ms > 0, ms >= expectedMs else { return nil }
+      CrashSafeWavWriter.repairHeader(path: pcm)
+      let saved = URL(fileURLWithPath: pcm).deletingLastPathComponent()
+        .appendingPathComponent("voice-\(UUID().uuidString).wav")
+      do {
+        try FileManager.default.moveItem(atPath: pcm, toPath: saved.path)
+        selected = saved.path
+      } catch { return nil }
+    }
+    guard let selected else { return nil }
+    for path in paths where path != selected {
+      try? FileManager.default.removeItem(atPath: path)
+    }
+    if let pcm { try? FileManager.default.removeItem(atPath: pcm) }
+    return selected
   }
 
   private func mergeAudioSegments(_ paths: [String], to outputPath: String) -> Bool {
@@ -1135,12 +1051,12 @@ import NetworkExtension
     var cursor = CMTime.zero
     for path in paths {
       let asset = AVURLAsset(url: URL(fileURLWithPath: path))
-      guard let srcTrack = asset.tracks(withMediaType: .audio).first else { continue }
-      let duration = asset.duration
-      guard duration.isValid, duration.seconds > 0 else { continue }
+      guard let srcTrack = asset.tracks(withMediaType: .audio).first else { return false }
+      let duration = srcTrack.timeRange.duration
+      guard duration.seconds.isFinite, duration.seconds > 0 else { return false }
       do {
         try compTrack.insertTimeRange(
-          CMTimeRange(start: .zero, duration: duration),
+          srcTrack.timeRange,
           of: srcTrack,
           at: cursor
         )
@@ -1181,7 +1097,7 @@ import NetworkExtension
     }
     let attrs = try? FileManager.default.attributesOfItem(atPath: outputPath)
     let size = (attrs?[.size] as? NSNumber)?.intValue ?? 0
-    return size > 0
+    return size > 0 && coversAudio(outputPath, expectedMs: Int(cursor.seconds * 1000))
   }
 
   private func consumeAudioBuffer(_ buffer: AVAudioPCMBuffer) {
@@ -1330,6 +1246,7 @@ import NetworkExtension
         return
       }
 
+      try? FileManager.default.removeItem(at: outputURL)
       // 回退：Apple 预设（码率不可控，但兼容性更好）
       let asset = AVURLAsset(url: inputURL)
       guard let export = AVAssetExportSession(
@@ -1350,7 +1267,8 @@ import NetworkExtension
       export.outputFileType = .m4a
       export.exportAsynchronously {
         DispatchQueue.main.async {
-          if export.status == .completed {
+          if export.status == .completed,
+            self.coversAudio(outputPath, expectedMs: self.sourceDurationMs(inputURL)) {
             result(outputPath)
           } else {
             result(
@@ -1434,7 +1352,7 @@ import NetworkExtension
         } else {
           writerInput.markAsFinished()
           writer.finishWriting {
-            ok = ok && writer.status == .completed
+            ok = ok && reader.status == .completed && writer.status == .completed
             group.leave()
           }
           return
@@ -1449,7 +1367,7 @@ import NetworkExtension
     }
     let attrs = try? FileManager.default.attributesOfItem(atPath: outputURL.path)
     let size = (attrs?[.size] as? NSNumber)?.intValue ?? 0
-    return size > 0
+    return size > 0 && coversAudio(outputURL.path, expectedMs: sourceDurationMs(inputURL))
   }
 
   // MARK: - FlutterStreamHandler

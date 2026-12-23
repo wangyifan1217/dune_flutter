@@ -339,8 +339,7 @@ class MainActivity : FlutterActivity() {
             json.put("startedAtMs", startedAtMs)
             json.put(
                 "durationMs",
-                if (pcmExists) CrashSafeWavWriter.durationMs(pcmPath).toLong()
-                else accumulatedDurationMs + currentSegmentDurationMs()
+                maxOf(capturedMs(), if (pcmExists) CrashSafeWavWriter.durationMs(pcmPath).toLong() else 0L)
             )
             json.put("segments", JSONArray(segs))
             json.put("pcmPath", pcmPath)
@@ -452,7 +451,7 @@ class MainActivity : FlutterActivity() {
         val segs = existingAbandonedSegments(json)
         if (pcm == null && segs.isEmpty()) return null
         val durationMs = if (pcm != null) {
-            CrashSafeWavWriter.durationMs(pcm).toLong()
+            maxOf(json.optLong("durationMs", 0L), CrashSafeWavWriter.durationMs(pcm).toLong())
         } else {
             json.optLong("durationMs", 0L)
         }
@@ -464,29 +463,28 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun recoverAbandonedSession(result: MethodChannel.Result) {
-        val json = readAbandonedSession()
+        val json = readAbandonedSession(includePending = !sessionTracking)
         if (json == null) {
             result.success(null)
             return
         }
         val pending = json.optString("pendingPath")
-        if (pending.isNotBlank()) {
-            result.success(mapOf("path" to pending, "durationMs" to json.optLong("durationMs")))
-            return
-        }
+        val expected = maxOf(json.optLong("durationMs", 0L), if (sessionTracking) capturedMs() else 0L)
         val pcm = abandonedPcmPath(json)
-        val segs = existingAbandonedSegments(json)
-        if (pcm == null && segs.isEmpty()) {
-            discardAbandonedSession()
-            result.success(null)
-            return
-        }
+        val raw = json.optJSONArray("segments") ?: JSONArray()
+        val segs = List(raw.length()) { raw.optString(it) }
         Thread {
-            if (pcm != null) {
-                if (!CrashSafeWavWriter.repairHeader(pcm)) {
-                    mainHandler.post { result.error("AUDIO_RECOVERY_FAILED", "录音文件暂时无法修复，请检查手机空间后重试保存", null) }
-                    return@Thread
+            if (pending.isNotBlank()) {
+                val valid = if (pending.endsWith(".wav", ignoreCase = true)) {
+                    validPcm(File(pending), expected)
+                } else isCompleteMeetingAudio(pending, expected)
+                mainHandler.post {
+                    if (valid) result.success(mapOf("path" to pending, "durationMs" to expected))
+                    else result.error("AUDIO_RECOVERY_FAILED", "录音完整性校验未通过，文件已保留", null)
                 }
+                return@Thread
+            }
+            if (pcm != null && validPcm(File(pcm), expected)) {
                 val recovered = try {
                     detachLivePcm(File(pcm), json.optString("title"))
                 } catch (e: Exception) {
@@ -515,32 +513,25 @@ class MainActivity : FlutterActivity() {
                 }
                 return@Thread
             }
-            val durationMs = json.optLong("durationMs", 0L)
-            val playable = segs.filter { isPlayableAudio(it) }
-            val path = when {
-                playable.isEmpty() -> null
-                playable.size == 1 -> playable[0]
-                else -> {
-                    val merged = newVoiceRecordingPath("voice-recovered")
-                    if (M4aSegmentMerger.merge(playable, merged) && isPlayableAudio(merged)) {
-                        for (item in segs) {
-                            if (item != merged) deleteQuietly(File(item))
-                        }
-                        merged
-                    } else {
-                        M4aSegmentMerger.largestExistingPath(playable)
-                    }
-                }
+            val durationMs = expected
+            val path = try {
+                completeSegments(segs, durationMs)
+            } catch (e: Exception) {
+                mainHandler.post { result.error("AUDIO_RECOVERY_FAILED", e.message, null) }
+                return@Thread
             }
             try {
-                if (!path.isNullOrBlank()) completeStoppedSession(path, durationMs, json.optString("title"))
+                if (path != null) {
+                    completeStoppedSession(path, durationMs, json.optString("title"))
+                    segs.filter { it != path }.forEach { deleteQuietly(File(it)) }
+                }
             } catch (e: Exception) {
                 mainHandler.post { result.error("AUDIO_RECOVERY_FAILED", e.message, null) }
                 return@Thread
             }
             mainHandler.post {
                 if (path.isNullOrBlank()) {
-                    result.success(null)
+                    result.error("AUDIO_RECOVERY_FAILED", "无法确认录音完整，原始分段已保留", null)
                 } else {
                     result.success(
                         mapOf(
@@ -586,6 +577,10 @@ class MainActivity : FlutterActivity() {
     private fun startRecord(call: MethodCall, result: MethodChannel.Result) {
         if (recorderCleanupPending) {
             result.error("AUDIO_BUSY", "上一段录音已保存，麦克风仍在释放，请稍后重试", null)
+            return
+        }
+        if (sessionTracking && !isRecording && liveSessionFile().exists()) {
+            result.error("AUDIO_BUSY", "请先重试保存或放弃上一场会议录音", null)
             return
         }
         try {
@@ -997,6 +992,21 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun capturedMs() = capturedBytes * 1000L / (sampleRate * frameBytes)
+
+    private fun validPcm(file: File, expected: Long): Boolean =
+        file.length() > 44 && CrashSafeWavWriter.durationMs(file.absolutePath).toLong() >= expected &&
+            CrashSafeWavWriter.repairHeader(file.absolutePath)
+
+    private fun completeSegments(paths: List<String>, expected: Long): String? =
+        MeetingAudioIntegrity.select(paths, expected, ::isPlayableAudio, ::isCompleteMeetingAudio) {
+            val merged = newVoiceRecordingPath("voice-merged")
+            if (M4aSegmentMerger.merge(paths, merged)) merged else {
+                deleteQuietly(File(merged))
+                null
+            }
+        }
+
     private fun stopMeetingWithFallback(result: MethodChannel.Result) {
         recorderCleanupPending = true
         isRecording = false
@@ -1014,7 +1024,7 @@ class MainActivity : FlutterActivity() {
             try {
                 closeCrashWav(deleteFile = false)
                 val pcm = livePcmFile()
-                check(CrashSafeWavWriter.repairHeader(pcm.absolutePath)) { "录音文件暂时无法保存，请检查手机空间" }
+                check(validPcm(pcm, capturedMs())) { "录音文件暂时无法保存，请检查手机空间" }
                 val duration = CrashSafeWavWriter.durationMs(pcm.absolutePath).toLong()
                 val title = sessionTitle
                 val fallback = File(voiceRecordingDir(), "voice-pcm-${System.currentTimeMillis()}.wav")
@@ -1033,6 +1043,8 @@ class MainActivity : FlutterActivity() {
                             isCompleteMeetingAudio(candidate, duration)) {
                             encoded = candidate
                         }
+                        // The full WAV is already detached and indexed, even on timeout.
+                        segmentPaths.filter { it != encoded }.forEach { deleteQuietly(File(it)) }
                         completeStoppedSession()
                     } catch (e: Exception) {
                         Log.w(RECORDER_TAG, "Native finalization failed; original WAV retained", e)
@@ -1092,7 +1104,8 @@ class MainActivity : FlutterActivity() {
             result.error("AUDIO_BUSY", "麦克风仍在释放，请稍后重试", null)
             return
         }
-        if (sessionTracking && !deleteFile && livePcmFile().length() > 44) {
+        if (sessionTracking && !deleteFile && livePcmFile().length() > 44 &&
+            CrashSafeWavWriter.durationMs(livePcmFile().absolutePath).toLong() >= capturedMs()) {
             stopMeetingWithFallback(result)
             return
         }
@@ -1165,6 +1178,10 @@ class MainActivity : FlutterActivity() {
     /** Clear recovery metadata only after a usable file has been selected or explicitly discarded. */
     private fun completeStoppedSession(path: String? = null, durationMs: Long = 0, title: String = sessionTitle) {
         if (path != null) rememberStoppedRecording(path, durationMs, title)
+        if (sessionTracking && path != null) {
+            segmentPaths.filter { it != path }.forEach { deleteQuietly(File(it)) }
+            deleteQuietly(livePcmFile())
+        }
         meetingPcmSink = null
         outputPath = null
         segmentPaths.clear()
@@ -1216,13 +1233,17 @@ class MainActivity : FlutterActivity() {
         crashWav = null
         val candidates = (segmentPaths.toList() + listOfNotNull(outputPath)).distinct()
         val pcm = livePcmFile()
-        if (sessionTracking && pcm.exists() && pcm.length() > 44 && CrashSafeWavWriter.repairHeader(pcm.absolutePath)) {
+        if (sessionTracking && validPcm(pcm, capturedMs())) {
             val durationMs = CrashSafeWavWriter.durationMs(pcm.absolutePath).toLong()
             val path = detachLivePcm(pcm)
             for (item in candidates) {
                 if (item != path) deleteQuietly(File(item))
             }
             return Pair(path, durationMs)
+        }
+        if (sessionTracking) {
+            val expected = capturedMs()
+            return completeSegments(candidates, expected)?.let { Pair(it, expected) }
         }
         val playable = candidates.filter { isPlayableAudio(it) }
         val best = M4aSegmentMerger.largestExistingPath(playable) ?: return null
@@ -1345,33 +1366,19 @@ class MainActivity : FlutterActivity() {
         finalizeCurrentSegmentIfNeeded()
         val paths = segmentPaths.toList()
         val pcm = livePcmFile()
-        val pcmOk = stopTrackedSession && pcm.exists() && pcm.length() > 44 && CrashSafeWavWriter.repairHeader(pcm.absolutePath)
+        if (stopTrackedSession) {
+            val expected = capturedMs()
+            persistLiveSession()
+            outputPath = completeSegments(paths, expected)
+            if (outputPath == null && validPcm(pcm, expected)) outputPath = detachLivePcm(pcm)
+            return expected
+        }
         Log.i(RECORDER_TAG, "stop segments=${paths.size} pcmBytes=${if (pcm.exists()) pcm.length() else -1}")
 
-        // 兜底：交出 PCM（改名成独立文件），分段一律保留到确认 PCM 可用之后再删。
-        fun usePcmOr(fallback: String?): Long {
-            if (pcmOk) {
-                val pcmDuration = CrashSafeWavWriter.durationMs(pcm.absolutePath).toLong()
-                outputPath = detachLivePcm(pcm)
-                for (path in paths) deleteQuietly(File(path))
-                return pcmDuration
-            }
-            outputPath = fallback
+        // Ordinary chat voice only.
+        if (paths.size <= 1) {
+            outputPath = paths.firstOrNull()
             return duration
-        }
-
-        if (paths.isEmpty()) {
-            return usePcmOr(null)
-        }
-
-        if (paths.size == 1) {
-            if (isPlayableAudio(paths[0])) {
-                outputPath = paths[0]
-                if (pcmOk) deleteQuietly(pcm)
-                return duration
-            }
-            Log.w(RECORDER_TAG, "single segment not playable, fallback to pcm=$pcmOk")
-            return usePcmOr(paths[0].takeIf { File(it).exists() })
         }
 
         val merged = newVoiceRecordingPath("voice-merged")
@@ -1380,12 +1387,10 @@ class MainActivity : FlutterActivity() {
             for (path in paths) {
                 if (path != merged) deleteQuietly(File(path))
             }
-            if (pcmOk) deleteQuietly(pcm)
             return duration
         }
-        Log.w(RECORDER_TAG, "merge failed segments=${paths.size}, fallback to pcm=$pcmOk")
+        Log.w(RECORDER_TAG, "merge failed segments=${paths.size}")
         deleteQuietly(File(merged))
-        if (pcmOk) return usePcmOr(null)
         val keep = M4aSegmentMerger.largestExistingPath(paths.filter { isPlayableAudio(it) })
             ?: M4aSegmentMerger.largestExistingPath(paths)
         outputPath = keep

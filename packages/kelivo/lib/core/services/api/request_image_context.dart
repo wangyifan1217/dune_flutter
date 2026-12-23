@@ -10,6 +10,7 @@ import 'dart:isolate';
 import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
+import 'package:image/image.dart' as img;
 
 import '../../../features/intelligent_ui/host/ui_user_context_parts.dart';
 import '../../models/chat_message.dart';
@@ -25,6 +26,62 @@ import '../../../utils/svg_image_provider.dart';
 import '../mcp/mcp_image_snapshot.dart';
 import '../tools/view_image_tool.dart';
 import 'chat_api_helpers.dart';
+
+/// Progressively resizes and JPEG-encodes an oversized `data:image/...` URI
+/// inside a background isolate so users never hit the 5 MiB preflight error on
+/// high-resolution screenshots or camera photos.
+Future<String?> _compressDataUrlToBudget(
+  String dataUrl,
+  int maxEncodedBytes,
+) async {
+  final comma = dataUrl.indexOf(',');
+  if (comma <= 0 || !dataUrl.substring(0, comma).contains(';base64')) {
+    return null;
+  }
+  final b64 = dataUrl.substring(comma + 1);
+  // Target 92% of encoded budget so data-URI prefix + base64 padding fit safely.
+  final targetRawBytes = ((maxEncodedBytes * 3) ~/ 4 * 92) ~/ 100;
+  if (targetRawBytes <= 0) return null;
+  try {
+    return await Isolate.run<String?>(() {
+      final raw = base64Decode(b64);
+      final decoded = img.decodeImage(raw);
+      if (decoded == null) return null;
+
+      const steps = <(int maxEdge, int quality)>[
+        (2048, 86),
+        (1600, 78),
+        (1280, 70),
+        (1024, 62),
+        (800, 52),
+      ];
+      for (final (maxEdge, quality) in steps) {
+        img.Image current = decoded;
+        final longest = math.max(decoded.width, decoded.height);
+        if (longest > maxEdge) {
+          current = decoded.width >= decoded.height
+              ? img.copyResize(
+                  decoded,
+                  width: maxEdge,
+                  interpolation: img.Interpolation.linear,
+                )
+              : img.copyResize(
+                  decoded,
+                  height: maxEdge,
+                  interpolation: img.Interpolation.linear,
+                );
+        }
+        final jpg = img.encodeJpg(current, quality: quality);
+        if (jpg.length <= targetRawBytes) {
+          return 'data:image/jpeg;base64,${base64Encode(jpg)}';
+        }
+      }
+      return null;
+    });
+  } catch (_) {
+    return null;
+  }
+}
 
 /// Kept out of prompts and removed before a provider serializes a request.
 const imageContextOwnerKey = '_kelivo_image_owner';
@@ -1631,27 +1688,49 @@ class RequestImageContext {
           image.key,
     };
     _loads.removeWhere((key, _) => !neededKeys.contains(key));
-    // Reject impossible pinned/current selections using file sizes before
-    // allocating their Base64 strings. Remote pixels are checked after fetch.
+    // Guard only against extreme files (> 60 MiB) before loading; normal
+    // oversized images (e.g. 6–20 MiB screenshots/photos) will be compressed
+    // automatically below to fit within `budget.singleImageBytes`.
+    const hardPreloadGuardBytes = 60 * 1024 * 1024;
     final estimates = <ImageContextCandidate>[];
     for (final entry in images) {
       if (!neededKeys.contains(entry.key)) continue;
       final size = isRemoteHttpUrl(entry.uri)
           ? 0
           : await estimatedBytes(entry) ?? 0;
-      checkSingle(size, entry.key);
+      if (loader != null) {
+        checkSingle(size, entry.key);
+      } else if (size > hardPreloadGuardBytes) {
+        checkSingle(size, entry.key);
+      }
+      final cappedEstimate = loader != null
+          ? size
+          : math.min(size, budget.singleImageBytes);
       estimates.add(
         ImageContextCandidate(
           key: entry.key,
           source: entry.source,
-          encodedBytes: size * (occurrences[entry.handle] ?? 1),
+          encodedBytes: cappedEstimate * (occurrences[entry.handle] ?? 1),
           // References may be unreadable. Count only resolved pixels below.
           count: 0,
         ),
       );
     }
+    final normalizedExternal = <String, String>{};
     for (final entry in external.entries) {
-      final size = wireImageBytes(entry.value);
+      var dataUrl = entry.value;
+      var size = wireImageBytes(dataUrl);
+      if (size > budget.singleImageBytes && dataUrl.startsWith('data:image/')) {
+        final compressed = await _compressDataUrlToBudget(
+          dataUrl,
+          budget.singleImageBytes,
+        );
+        if (compressed != null) {
+          dataUrl = compressed;
+          size = wireImageBytes(dataUrl);
+        }
+      }
+      normalizedExternal[entry.key] = dataUrl;
       checkSingle(size, entry.key);
       estimates.add(
         ImageContextCandidate(
@@ -1669,7 +1748,7 @@ class RequestImageContext {
     );
     final urls = <String, String?>{};
     final candidates = <ImageContextCandidate>[
-      for (final item in external.entries)
+      for (final item in normalizedExternal.entries)
         ImageContextCandidate(
           key: item.key,
           source: ContextImageSource.user,
@@ -1688,9 +1767,12 @@ class RequestImageContext {
           omittedByCount.contains(entry.key)) {
         continue;
       }
-      final url = urls[entry.handle] = await _load(entry);
-      if (url == null) continue;
-      final singleBytes = wireImageBytes(url);
+      var url = await _load(entry);
+      if (url == null) {
+        urls[entry.handle] = null;
+        continue;
+      }
+      var singleBytes = wireImageBytes(url);
       final protected =
           settings.pinned.contains(entry.key) ||
           (entry.source == ContextImageSource.user &&
@@ -1698,6 +1780,14 @@ class RequestImageContext {
       final limit = protected || !settings.automatic
           ? budget.singleImageBytes
           : math.min(budget.singleImageBytes, historyBudget.singleImageBytes);
+      if (singleBytes > limit && url.startsWith('data:image/')) {
+        final compressed = await _compressDataUrlToBudget(url, limit);
+        if (compressed != null) {
+          url = compressed;
+          singleBytes = wireImageBytes(url);
+        }
+      }
+      urls[entry.handle] = url;
       if (singleBytes > limit) {
         if (protected || !settings.automatic) {
           checkSingle(singleBytes, entry.key);

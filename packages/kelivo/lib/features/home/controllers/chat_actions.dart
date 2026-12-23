@@ -461,6 +461,7 @@ class ChatActions {
       ActiveStreamingMessageStore();
   final Map<String, stream_ctrl.StreamingState> _streamingStates =
       <String, stream_ctrl.StreamingState>{};
+  final Map<String, int> _autoResumeAttempts = <String, int>{};
   final Map<String, Future<void>> _cancelStreamingFutures =
       <String, Future<void>>{};
 
@@ -727,6 +728,7 @@ class ChatActions {
     _generationCheckpointCursors.remove(message.id);
     _streamingToolEvents.remove(message.id);
     _streamingStates.remove(message.id);
+    _autoResumeAttempts.remove(message.id);
     _activeAssistantMessages.removeIfMatches(message);
     if (!_messages.any((item) => item.id == message.id)) {
       // Switching away keeps a running turn alive. Once its terminal write is
@@ -3476,7 +3478,230 @@ class ChatActions {
     )) {
       return;
     }
+    if (await _tryAutoResumeInterruptedStream(e, state)) {
+      return;
+    }
     await _runTerminalOperation(messageId, () => _persistStreamError(e, state));
+  }
+
+  static const int _maxAutoResumeAttempts = 2;
+
+  bool _isTransientNetworkDisconnect(dynamic e) {
+    if (e is ImageContextBudgetException ||
+        e is ProviderOAuthException ||
+        e is ResponseIncompleteException) {
+      return false;
+    }
+    if (e is TimeoutException) return true;
+    final lower = e.toString().toLowerCase();
+    // Never auto-retry explicit HTTP 4xx auth/validation errors.
+    if (RegExp(r'\b(400|401|403|404|422)\b').hasMatch(lower)) {
+      return false;
+    }
+    const signals = <String>[
+      'socketexception',
+      'handshakeexception',
+      'httpexception',
+      'clientexception',
+      'connection closed',
+      'connection reset',
+      'connection abort',
+      'broken pipe',
+      'failed host lookup',
+      'network is unreachable',
+      'unexpected end of stream',
+      'connection terminated',
+    ];
+    for (final s in signals) {
+      if (lower.contains(s)) return true;
+    }
+    return false;
+  }
+
+  Future<void> _waitForForegroundIfBackgrounded(
+    stream_ctrl.StreamingState state,
+  ) async {
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    if (lifecycle == null ||
+        lifecycle == AppLifecycleState.resumed ||
+        lifecycle == AppLifecycleState.inactive) {
+      return;
+    }
+    final completer = Completer<void>();
+    final observer = _AutoResumeLifecycleObserver(
+      onResumed: () {
+        if (!completer.isCompleted) completer.complete();
+      },
+    );
+    WidgetsBinding.instance.addObserver(observer);
+    final stopWatch = Timer.periodic(const Duration(milliseconds: 500), (t) {
+      if (state.stopRequested ||
+          state.terminalPersisted ||
+          isStopping(state.conversationId)) {
+        if (!completer.isCompleted) completer.complete();
+      }
+    });
+    try {
+      await completer.future.timeout(
+        const Duration(minutes: 5),
+        onTimeout: () {},
+      );
+    } finally {
+      stopWatch.cancel();
+      WidgetsBinding.instance.removeObserver(observer);
+    }
+  }
+
+  /// Automatically reconnects and seamlessly continues streaming into the same
+  /// assistant bubble when a transient network drop or mobile lock-screen
+  /// background disconnect interrupts an active SSE stream.
+  Future<bool> _tryAutoResumeInterruptedStream(
+    dynamic e,
+    stream_ctrl.StreamingState state,
+  ) async {
+    final ctx = state.ctx;
+    final messageId = state.messageId;
+    final conversationId = state.conversationId;
+    if (!ctx.streamOutput || !_isTransientNetworkDisconnect(e)) {
+      return false;
+    }
+    // Avoid duplicating side-effect tool executions if a tool is mid-flight.
+    if (streamController.lastLoadingTool(messageId) != null) {
+      return false;
+    }
+    final attempt = (_autoResumeAttempts[messageId] ?? 0) + 1;
+    if (attempt > _maxAutoResumeAttempts) {
+      return false;
+    }
+    _autoResumeAttempts[messageId] = attempt;
+
+    final previousSub = _conversationStreams.remove(conversationId);
+    if (previousSub != null) {
+      ChatApiService.cancelRequest(conversationId);
+      await _cancelSubscriptionWithTimeout(previousSub);
+    }
+
+    final backoff = Duration(milliseconds: 1200 * attempt);
+    _setRetryStatus(
+      state,
+      RetryPending(
+        attempt: attempt,
+        maxRetries: _maxAutoResumeAttempts,
+        delay: backoff,
+        errorText: '网络连接中断，正在自动重连续写…',
+        retryAt: DateTime.now().add(backoff),
+      ),
+    );
+
+    await _waitForForegroundIfBackgrounded(state);
+    await Future<void>.delayed(backoff);
+
+    if (state.stopRequested ||
+        state.terminalPersisted ||
+        isStopping(conversationId) ||
+        !identical(_streamingStates[messageId], state) ||
+        !_activeAssistantMessages.isActive(ctx.assistantMessage)) {
+      return true;
+    }
+
+    final partial = state.fullContentRaw;
+    final isMidTextContinuation = partial.trim().isNotEmpty;
+    final resumeMessages = <Map<String, dynamic>>[
+      ...ctx.apiMessages,
+      if (isMidTextContinuation) ...[
+        <String, dynamic>{'role': 'assistant', 'content': partial},
+        <String, dynamic>{
+          'role': 'user',
+          'content':
+              '刚才网络连接中断，请紧接着上一句末尾无缝继续输出剩余内容，不要重复已输出的部分，也不要道歉或解释。',
+        },
+      ],
+    ];
+
+    try {
+      final assistant = ctx.assistant;
+      final historyContext = await _historyContext(ctx, state);
+      if (state.stopRequested ||
+          isStopping(conversationId) ||
+          !identical(_streamingStates[messageId], state)) {
+        return true;
+      }
+      final providerStream = ChatApiService.sendMessageStream(
+        historyContext: historyContext,
+        attribution: UsageAttribution(
+          ctx.scheduled ? UsagePurpose.scheduled : UsagePurpose.chat,
+          conversationId: conversationId,
+          assistantId: assistant?.id,
+          messageId: messageId,
+        ),
+        imageContext: ctx.imageContext,
+        config: ctx.config,
+        modelId: ctx.modelId,
+        messages: resumeMessages,
+        userImagePaths: isMidTextContinuation
+            ? const <String>[]
+            : ctx.userImagePaths,
+        reasoning: selectReasoningRequest(
+          settings: ctx.settings,
+          config: ctx.config,
+          modelId: ctx.modelId,
+          assistant: assistant,
+        ),
+        temperature: assistant?.temperature,
+        topP: assistant?.topP,
+        maxTokens: assistant?.maxTokens,
+        // During mid-text continuation, omit tools so the model smoothly
+        // finishes the interrupted reply without re-firing side-effect tools.
+        tools: isMidTextContinuation
+            ? null
+            : (_contextReaders.containsKey(messageId)
+                  ? [...ctx.toolDefs, readChatContextDefinition]
+                  : ctx.toolDefs.isEmpty
+                  ? null
+                  : ctx.toolDefs),
+        onToolCall: isMidTextContinuation ? null : ctx.onToolCall,
+        extraHeaders: ctx.extraHeaders,
+        extraBody: ctx.extraBody,
+        serviceTier: ctx.serviceTier,
+        stream: true,
+        requestId: conversationId,
+        conversationId: conversationId,
+        ocrActive: ctx.ocrActive,
+        parseMarkdownImageLinks: ctx.settings.sendMarkdownImageLinksAsImages,
+        onRequestDispatched: () {
+          _setRetryStatus(state, null);
+          state.recordRequestDispatch();
+          _scheduleStreamingCheckpoint(state);
+        },
+      );
+
+      final stream = materializeChatImages(
+        providerStream,
+        onStored: (image, uri) async {
+          try {
+            await chatService.chatRepositoryOrNull?.registerAsset(
+              id: 'asset_${image.hash}',
+              contentHash: image.hash,
+              path: uri,
+              byteSize: image.size,
+            );
+          } catch (_) {}
+        },
+      );
+
+      final sub = listenSequentiallyToStream<StreamChunk>(
+        stream: stream,
+        onReceived: state.recordStreamArrival,
+        onData: (chunk) => _handleStreamChunk(chunk, state),
+        onError: (error, stackTrace) => _handleStreamError(error, state),
+        onDone: () => _handleStreamDone(state),
+      );
+      _conversationStreams[conversationId] = sub;
+      return true;
+    } catch (resumeErr) {
+      debugPrint('[AutoResume] reconnect attempt $attempt failed: $resumeErr');
+      return false;
+    }
   }
 
   Future<void> _persistStreamError(
@@ -3750,6 +3975,19 @@ class ChatActions {
         latestContent,
         immediate: true,
       );
+    }
+  }
+}
+
+class _AutoResumeLifecycleObserver with WidgetsBindingObserver {
+  _AutoResumeLifecycleObserver({required this.onResumed});
+
+  final VoidCallback onResumed;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      onResumed();
     }
   }
 }

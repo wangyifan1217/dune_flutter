@@ -78,6 +78,14 @@ const List<({List<String> prefixes, List<String> keywords})> _kDomainRules = [
     prefixes: ['bp_'],
     keywords: ['bp', '商业计划书', '路演', '融资', 'ppt', '红队', '投行'],
   ),
+  (
+    prefixes: ['doc_'],
+    keywords: [
+      '文件', '网页', 'html', 'ppt', 'pptx', 'excel', 'xlsx', '表格',
+      'word', 'docx', 'pdf', 'markdown', '导出', '做一份', '做个',
+      '修改', '改一下', '换配色', '换风格', '加一页', '删掉', '版本',
+    ],
+  ),
 ];
 
 const List<String> _kFamilyPrefixes = <String>[
@@ -93,6 +101,7 @@ const List<String> _kFamilyPrefixes = <String>[
   'dunes_lighthouse_',
   'dunes_req_',
   'bp_',
+  'doc_',
 ];
 
 const List<String> _kPermissionKeywords = <String>[

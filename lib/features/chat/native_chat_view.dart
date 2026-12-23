@@ -112,6 +112,8 @@ import 'chat_compose_draft_store.dart';
 import 'voice_recording_overlay.dart';
 import 'voice_transcript_panel.dart';
 import 'chat_widgets.dart';
+import 'quick_reply_panel.dart';
+import 'quick_reply_store.dart';
 import 'desktop_composer_pending.dart';
 import 'desktop_screenshot.dart';
 import 'file_download.dart' as file_dl;
@@ -968,6 +970,15 @@ class _NativeChatViewState extends State<NativeChatView>
   bool _voiceMode = false;
   bool _emojiOpen = false;
   bool _toolsOpen = false;
+  bool _quickReplyOpen = false;
+  String _quickReplyCategory = '全部';
+  String _quickReplyQuery = '';
+  int _quickReplyHighlightIndex = 0;
+  bool _quickReplyTriggeredBySlash = false;
+  final OverlayPortalController _desktopQuickReplyPortal =
+      OverlayPortalController();
+  QuickReplyStore get _quickReplyStore =>
+      QuickReplyStore.instanceFor(widget.session.userId);
 
   /// 移动端发送后保持键盘；用户点消息区空白后置 false，避免发送回调再抢回焦点。
   bool _composerKeepFocus = false;
@@ -7480,6 +7491,7 @@ class _NativeChatViewState extends State<NativeChatView>
                         ? () => unawaited(_createChatTask(assign: true))
                         : null,
                     onEmoji: locked ? null : _toggleEmojiPicker,
+                    onQuickReply: locked ? null : _toggleQuickReply,
                     onVideo: locked || _mediaBusy ? () {} : _pickAndSendVideo,
                     showAt: !_isPrivate,
                     showVideo: true,
@@ -7518,8 +7530,11 @@ class _NativeChatViewState extends State<NativeChatView>
                               _quoteDraft!.isEmpty ||
                               locked),
                       onInputFocused: () {
-                        if (!wide && _toolsOpen) {
-                          setState(() => _toolsOpen = false);
+                        if (!wide && (_toolsOpen || _quickReplyOpen)) {
+                          setState(() {
+                            _toolsOpen = false;
+                            _quickReplyOpen = false;
+                          });
                         }
                         _scrollToLatestAfterKeyboard();
                       },
@@ -7559,14 +7574,21 @@ class _NativeChatViewState extends State<NativeChatView>
                               _toolsOpen = !_toolsOpen;
                               if (_toolsOpen) {
                                 _emojiOpen = false;
+                                _quickReplyOpen = false;
                                 FocusScope.of(context).unfocus();
                               }
                             }),
                       plusOpen: _toolsOpen,
+                      onQuickReply: wide || locked ? null : _toggleQuickReply,
                       onEmoji: locked
                           ? null
                           : () {
-                              if (!wide) setState(() => _toolsOpen = false);
+                              if (!wide) {
+                                setState(() {
+                                  _toolsOpen = false;
+                                  _quickReplyOpen = false;
+                                });
+                              }
                               _toggleEmojiPicker();
                             },
                       recording: _recording,
@@ -7584,11 +7606,15 @@ class _NativeChatViewState extends State<NativeChatView>
                     );
                     // 宽窄屏都包一层，避免跨断点时输入框被重建而丢焦点。
                     return OverlayPortal(
-                      controller: _desktopAtPortal,
-                      overlayChildBuilder: _buildDesktopAtOverlay,
-                      child: CompositedTransformTarget(
-                        link: _composerLayerLink,
-                        child: inputBar,
+                      controller: _desktopQuickReplyPortal,
+                      overlayChildBuilder: _buildDesktopQuickReplyOverlay,
+                      child: OverlayPortal(
+                        controller: _desktopAtPortal,
+                        overlayChildBuilder: _buildDesktopAtOverlay,
+                        child: CompositedTransformTarget(
+                          link: _composerLayerLink,
+                          child: inputBar,
+                        ),
                       ),
                     );
                   },
@@ -7658,6 +7684,7 @@ class _NativeChatViewState extends State<NativeChatView>
                         ? null
                         : () => unawaited(_openCloudDocForChat()),
                     onAt: locked ? null : _pickAtMember,
+                    onQuickReply: locked ? null : _toggleQuickReply,
                     onVideo: null,
                     onCreateTask: canCreateTask
                         ? () => unawaited(_createChatTask(assign: false))
@@ -7681,6 +7708,24 @@ class _NativeChatViewState extends State<NativeChatView>
                     controller: _inputController,
                     service: _service,
                     onSendSticker: _sendSticker,
+                  )
+                : const SizedBox.shrink(),
+          ),
+          AnimatedSize(
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : ImVisualTokens.smoothAnim,
+            curve: ImVisualTokens.iosCurve,
+            alignment: Alignment.topCenter,
+            child: !wide && _quickReplyOpen && !locked
+                ? QuickReplyPanel(
+                    store: _quickReplyStore,
+                    isDesktop: false,
+                    category: _quickReplyCategory,
+                    onCategoryChanged: (cat) =>
+                        setState(() => _quickReplyCategory = cat),
+                    onSelect: _selectQuickReply,
+                    onClose: _closeQuickReply,
                   )
                 : const SizedBox.shrink(),
           ),
@@ -11614,6 +11659,28 @@ class _NativeChatViewState extends State<NativeChatView>
     if (!_restoringComposeDraft) {
       _persistComposeDraft();
     }
+    final composingNow = _inputController.value.composing;
+    final imeActive = composingNow.isValid && !composingNow.isCollapsed;
+    if (!imeActive &&
+        isWideChatLayout(context) &&
+        _conversation?.dissolved != true &&
+        !_restoringComposeDraft) {
+      if (text.startsWith('/') && !text.contains('\n')) {
+        final nextQuery = text.substring(1);
+        final needOpen = !_quickReplyOpen || !_quickReplyTriggeredBySlash;
+        _quickReplyTriggeredBySlash = true;
+        _quickReplyQuery = nextQuery;
+        _quickReplyHighlightIndex = 0;
+        if (needOpen) {
+          _quickReplyOpen = true;
+          _desktopQuickReplyPortal.show();
+        }
+        if (mounted) setState(() {});
+        return;
+      } else if (_quickReplyTriggeredBySlash && _quickReplyOpen) {
+        _closeQuickReply();
+      }
+    }
     if (_syncingAtFilter ||
         _insertingAtMentions ||
         _isPrivate ||
@@ -11771,7 +11838,133 @@ class _NativeChatViewState extends State<NativeChatView>
     }
   }
 
+  void _toggleQuickReply() {
+    if (_quickReplyOpen) {
+      _closeQuickReply();
+      return;
+    }
+    final wide = isWideChatLayout(context);
+    setState(() {
+      _emojiOpen = false;
+      _toolsOpen = false;
+      _quickReplyOpen = true;
+      _quickReplyTriggeredBySlash = false;
+      _quickReplyQuery = '';
+      _quickReplyHighlightIndex = 0;
+    });
+    if (wide) {
+      _closeDesktopAtPopover();
+      _desktopQuickReplyPortal.show();
+    } else {
+      FocusScope.of(context).unfocus();
+    }
+  }
+
+  void _closeQuickReply() {
+    if (!_quickReplyOpen && !_desktopQuickReplyPortal.isShowing) return;
+    _quickReplyOpen = false;
+    _quickReplyTriggeredBySlash = false;
+    _quickReplyQuery = '';
+    _quickReplyHighlightIndex = 0;
+    if (_desktopQuickReplyPortal.isShowing) {
+      _desktopQuickReplyPortal.hide();
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _selectQuickReply(QuickReplyPhrase phrase) {
+    final text = phrase.text;
+    _closeQuickReply();
+    _inputController.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    _inputFocusNode.requestFocus();
+  }
+
+  Widget _buildDesktopQuickReplyOverlay(BuildContext overlayContext) {
+    return Positioned(
+      left: 0,
+      top: 0,
+      child: CompositedTransformFollower(
+        link: _composerLayerLink,
+        showWhenUnlinked: false,
+        targetAnchor: Alignment.topLeft,
+        followerAnchor: Alignment.bottomLeft,
+        offset: const Offset(16, -6),
+        child: TextFieldTapRegion(
+          child: !_quickReplyOpen
+              ? const SizedBox.shrink()
+              : QuickReplyPanel(
+                  store: _quickReplyStore,
+                  isDesktop: true,
+                  category: _quickReplyCategory,
+                  searchQuery: _quickReplyQuery,
+                  highlightedIndex: _quickReplyHighlightIndex,
+                  onCategoryChanged: (cat) => setState(() {
+                    _quickReplyCategory = cat;
+                    _quickReplyHighlightIndex = 0;
+                  }),
+                  onSearchChanged: (q) => setState(() {
+                    _quickReplyQuery = q;
+                    _quickReplyHighlightIndex = 0;
+                  }),
+                  onHighlightChanged: (i) {
+                    if (i == _quickReplyHighlightIndex) return;
+                    setState(() => _quickReplyHighlightIndex = i);
+                  },
+                  onSelect: _selectQuickReply,
+                  onClose: _closeQuickReply,
+                ),
+        ),
+      ),
+    );
+  }
+
   KeyEventResult _onComposerKeyIntercept(KeyEvent event) {
+    if (_quickReplyOpen && isWideChatLayout(context)) {
+      if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+        return KeyEventResult.ignored;
+      }
+      final key = event.logicalKey;
+      if (key == LogicalKeyboardKey.escape) {
+        _closeQuickReply();
+        return KeyEventResult.handled;
+      }
+      final filtered = filterQuickReplies(
+        _quickReplyStore.items,
+        category: _quickReplyCategory,
+        query: _quickReplyQuery,
+      );
+      if (filtered.isNotEmpty) {
+        if (key == LogicalKeyboardKey.arrowDown) {
+          setState(() {
+            _quickReplyHighlightIndex =
+                (_quickReplyHighlightIndex + 1) % filtered.length;
+          });
+          return KeyEventResult.handled;
+        }
+        if (key == LogicalKeyboardKey.arrowUp) {
+          setState(() {
+            _quickReplyHighlightIndex =
+                (_quickReplyHighlightIndex - 1 + filtered.length) %
+                filtered.length;
+          });
+          return KeyEventResult.handled;
+        }
+        final confirm =
+            key == LogicalKeyboardKey.tab ||
+            ((key == LogicalKeyboardKey.enter ||
+                    key == LogicalKeyboardKey.numpadEnter) &&
+                !HardwareKeyboard.instance.isShiftPressed);
+        if (confirm && event is KeyDownEvent) {
+          final i = _quickReplyHighlightIndex.clamp(0, filtered.length - 1);
+          _selectQuickReply(filtered[i]);
+          return KeyEventResult.handled;
+        }
+      }
+      return KeyEventResult.ignored;
+    }
     if (_desktopAtFilter == null) return KeyEventResult.ignored;
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;

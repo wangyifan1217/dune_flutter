@@ -1107,7 +1107,7 @@ class _ChatInputBarState extends State<ChatInputBar>
       mcp = null;
     }
     if (mcp == null) return const [];
-    return filterMentionServers(mcp.servers, mention.query);
+    return filterMentionServers(mcp.visibleServers, mention.query);
   }
 
   void _selectMcpMention(McpServerConfig server) {
@@ -4807,7 +4807,7 @@ class _ChatInputBarState extends State<ChatInputBar>
                     final mcp = ctx.watch<McpProvider?>();
                     if (mcp == null) return const SizedBox.shrink();
                     final candidates = filterMentionServers(
-                      mcp.servers,
+                      mcp.visibleServers,
                       _activeMcpMention!.query,
                     );
                     if (candidates.isEmpty) return const SizedBox.shrink();

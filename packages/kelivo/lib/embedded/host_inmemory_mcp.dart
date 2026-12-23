@@ -11,6 +11,9 @@ class HostInMemoryMcpServer {
     required this.engineFactory,
     this.description,
     this.recommendedFor,
+    this.hidden = false,
+    this.autoAttachWhenNoOverride = false,
+    this.yieldWhenActiveIds = const <String>{},
   });
 
   final String id;
@@ -22,4 +25,17 @@ class HostInMemoryMcpServer {
 
   /// Short recommendation for when a user should turn this MCP on.
   final String? recommendedFor;
+
+  /// When true, this built-in capability stays hidden from user-facing MCP
+  /// picker sheets and `@` mention lists so it doesn't clutter the UI.
+  final bool hidden;
+
+  /// When true, automatically attach this server to normal turns where the
+  /// user did not specify an explicit `@` MCP override and none of
+  /// [yieldWhenActiveIds] are active in the turn.
+  final bool autoAttachWhenNoOverride;
+
+  /// Server IDs that take precedence over this silent capability (e.g.
+  /// `bpstudio` owns its own `bp_render_*` tools and styles).
+  final Set<String> yieldWhenActiveIds;
 }

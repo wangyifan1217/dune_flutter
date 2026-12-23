@@ -21,6 +21,7 @@ import 'turtle_inline_chat_service.dart';
 import 'turtle_session_store.dart';
 import 'turtle_job_api.dart';
 import 'turtle_jobs.dart';
+import 'turtle_mac_file_card.dart';
 
 /// 嵌入式原地 Turtle 对话视图：
 /// - 接入 `TurtleAssistantRegistry`（支持切换助手、0 工具极速路径与场景工具白名单）；
@@ -715,6 +716,9 @@ class TurtleInlineChatViewState extends State<TurtleInlineChatView> {
       }
       final finalAnswer = await service.send(
         job: useServerJob ? api : null,
+        backgroundBP: initial && widget.session.effectiveBpStudioMcpAccess
+            ? request?.backgroundBP
+            : null,
         unreadContext: initial || attach ? request?.unreadContext : null,
         cacheScope: initial ? contextKey : null,
         refresh: refresh,
@@ -2180,6 +2184,14 @@ class TurtleInlineChatViewState extends State<TurtleInlineChatView> {
                                                     muted: muted,
                                                     border: border,
                                                   ),
+                                          if (!msg.isStreaming &&
+                                              original.content.contains('dunes://bp-file/') &&
+                                              widget.session.effectiveBpStudioMcpAccess)
+                                            TurtleGeneratedFilesCard.maybeBuild(
+                                              context,
+                                              session: widget.session,
+                                              rawMessageContent: original.content,
+                                            ) ?? const SizedBox.shrink(),
                                           if (hasRiskHint) ...[
                                             const SizedBox(height: 8),
                                             Container(

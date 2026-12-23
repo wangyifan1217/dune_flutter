@@ -1,8 +1,13 @@
 // Preserve the label of old internal links, including while streaming.
 final _internalScheme = RegExp(r'dunes:', caseSensitive: false);
 final _turtleMacFileSection = RegExp(
-  r'(?:\r?\n\s*---\s*\r?\n|\r?\n\r?\n|^)\*\*本次隔离任务生成的文件：\*\*\s*(?:\r?\n-\s+[^\r\n]*dunes://turtle-mac-file/[^\r\n]*)+',
+  r'(?:\r?\n\s*---\s*\r?\n|\r?\n\r?\n|^)\*\*本次隔离任务生成的文件：\*\*\s*(?:\r?\n-\s+[^\r\n]*dunes://(?:turtle-mac-file|bp-file|doc-file)/[^\r\n]*)+',
   caseSensitive: false,
+);
+final _bpFileOnlyLine = RegExp(
+  r'^\s*(?:[-*]\s+)?\[[^\]\n]*\]\(\s*dunes://(?:bp-file|doc-file)/[^\)\n]*\)\s*$',
+  caseSensitive: false,
+  multiLine: true,
 );
 final _internalMarkdown = RegExp(
   r'!?\[([^\]\n]*)\]\(\s*<?dunes:[^)\n]*(?:\)|$)',
@@ -239,6 +244,7 @@ String turtleReplyText(String text) {
   if (_internalScheme.hasMatch(out)) {
     final withoutMacFiles = out
         .replaceAll(_turtleMacFileSection, '')
+        .replaceAll(_bpFileOnlyLine, '')
         .trimRight();
     out = withoutMacFiles
         .replaceAllMapped(_internalMarkdown, (m) => m[1]!)

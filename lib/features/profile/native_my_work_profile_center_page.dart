@@ -43,6 +43,7 @@ import 'native_user_work_profile_page.dart';
 import 'work_profile_chat_share.dart';
 import 'work_profile_controls.dart';
 import 'tag4/tag4_entry_card.dart';
+import 'tag4/tag4_home_section.dart';
 import 'tag4/tag4_models.dart';
 
 /// 全新高奢个人工作画像与办公中心主页
@@ -305,6 +306,9 @@ class _NativeMyWorkProfileCenterPageState
 
   bool _avatarSheetOpen = false;
   int _mineRefreshToken = 0;
+
+  /// 只在下拉刷新时加一；关闭提案等局部刷新不重拉全公司数据。
+  int _duneRefreshToken = 0;
   ProposalIntakeRow? _desktopProposal;
   bool _qrScannerOpening = false;
   int _avatarRefreshVersion = 0;
@@ -1327,7 +1331,10 @@ class _NativeMyWorkProfileCenterPageState
                 Expanded(
                   child: RefreshIndicator(
                     onRefresh: () async {
-                      setState(() => _mineRefreshToken++);
+                      setState(() {
+                        _mineRefreshToken++;
+                        _duneRefreshToken++;
+                      });
                       await _loadAffairsData(silent: true);
                     },
                     child: ListView(
@@ -1346,6 +1353,27 @@ class _NativeMyWorkProfileCenterPageState
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
+                                // 标签四沙丘图直接顶在最上面，原有模块整体排在它下面。
+                                if (widget.session.effectiveTag4Scope != 'none')
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      kMinePageGutter,
+                                      12,
+                                      kMinePageGutter,
+                                      4,
+                                    ),
+                                    child: Tag4HomeSection(
+                                      key: ValueKey<String>(
+                                        'tag4-home-${widget.session.userId}-'
+                                        '${widget.session.effectiveTag4Scope}',
+                                      ),
+                                      session: widget.session,
+                                      refreshToken: _duneRefreshToken,
+                                      onOpenFull: () => widget.navigation.go(
+                                        tag4CenterScreenId,
+                                      ),
+                                    ),
+                                  ),
                                 Padding(
                                   padding: const EdgeInsets.fromLTRB(
                                     kMinePageGutter,

@@ -11,11 +11,13 @@ import '../../payroll/payroll_report_service.dart';
 import '../../tasks/task_api.dart';
 import '../../tasks/task_models.dart';
 import '../work_profile_service.dart';
+import 'tag4_dune_people.dart';
 import 'tag4_models.dart';
 import 'tag4_overview.dart';
 
 typedef _Tag4MonthlyData = ({
   Map<String, dynamic>? profile,
+  WorkProfileSafePerson? viewedProfile,
   List<TaskItem>? tasks,
   List<NativeContact>? contacts,
   Map<String, dynamic>? personalPayroll,
@@ -148,7 +150,7 @@ class Tag4Service {
         : null;
 
     final myProfile = _extractMyProfile(meMap, null);
-    final myHrRecord = _findMyHrRecord(hrRecords);
+    final myHrRecord = _findHrRecord(hrRecords, session.userId);
     final grade = _resolveGrade(myHrRecord, myProfile);
     final coefficient = _resolveCoefficient(myHrRecord, grade);
     final rewardPenaltyRecords = _buildPersonalRewardPenalties(
@@ -184,17 +186,25 @@ class Tag4Service {
 
   Future<List<NativeContact>>? _contactsRequest;
   String? _activeMonth;
-  var _requests = <(Tag4Perspective, int), Future<Tag4MonthSnapshot>>{};
-  final _monthlyData = <Tag4Perspective, Future<_Tag4MonthlyData>>{};
+  var _requests = <(Tag4Perspective, int, int?), Future<Tag4MonthSnapshot>>{};
+  final _monthlyData =
+      <(Tag4Perspective, int?), Future<_Tag4MonthlyData>>{};
   Future<WorkProfileTeamSnapshot?>? _teamProfileFallback;
 
   /// 拉取指定月份（工资/绩效/甘特）及近 30/60/90 天滚动窗口（四维算法）的标签四快照。
+  ///
+  /// [viewAs] 只对个人视角有效：看指定员工的个人页，后端会校验授权。
   Future<Tag4MonthSnapshot> loadMonth({
     required String monthKey,
     int windowDays = 30,
     Tag4Perspective perspective = Tag4Perspective.personal,
+    int? viewAs,
     bool forceRefresh = false,
   }) {
+    final subject =
+        perspective == Tag4Perspective.personal && viewAs != session.userId
+        ? viewAs
+        : null;
     if (!resolveSessionAccess(session).allows(perspective)) {
       throw StateError('当前账号无权查看该视角');
     }
@@ -206,11 +216,18 @@ class Tag4Service {
       _teamProfileFallback = null;
     }
     final requests = _requests;
-    final key = (perspective, windowDays);
+    final key = (perspective, windowDays, subject);
     return requests.putIfAbsent(key, () async {
       try {
-        final snapshot = await _fetchMonth(monthKey, windowDays, perspective);
+        final snapshot = await _fetchMonth(
+          monthKey,
+          windowDays,
+          perspective,
+          subject,
+        );
+        // 首页入口卡读这份缓存，只能存本人的，不能混进别的员工。
         if (identical(requests, _requests) &&
+            subject == null &&
             perspective == Tag4Perspective.personal &&
             windowDays == 30) {
           _monthCache[_monthCacheKey(monthKey)] = (
@@ -233,6 +250,7 @@ class Tag4Service {
     String monthKey,
     int windowDays,
     Tag4Perspective perspective,
+    int? viewAs,
   ) async {
     final parsed = _parseMonth(monthKey);
     final totalDays = DateTime(parsed.year, parsed.month + 1, 0).day;
@@ -241,9 +259,10 @@ class Tag4Service {
     final todayDay = isCurrentMonth ? now.day.clamp(1, totalDays) : totalDays;
     final monthLabel = '${parsed.year}年${parsed.month}月';
 
-    final userName = (session.displayName ?? '').trim().isNotEmpty
+    final selfName = (session.displayName ?? '').trim().isNotEmpty
         ? session.displayName!.trim()
         : session.phone;
+    final subjectId = viewAs ?? session.userId;
 
     final resolvedAccess = resolveSessionAccess(session);
     final isPersonal = perspective == Tag4Perspective.personal;
@@ -259,14 +278,24 @@ class Tag4Service {
         monthKey,
         windowDays: windowDays,
         scopeView: scopeView,
+        viewAs: viewAs,
       ),
     );
     final monthlyData = _monthlyData.putIfAbsent(
-      perspective,
-      () => _loadMonthlyData(monthKey, parsed, perspective, scopeView),
+      (perspective, viewAs),
+      () => _loadMonthlyData(monthKey, parsed, perspective, scopeView, viewAs),
     );
     final generation = _requests;
     final (sources, overview) = await (monthlyData, overviewRequest).wait;
+    final viewed = viewAs == null ? null : overview?.people[viewAs];
+    if (viewAs != null && viewed == null) {
+      // 没有授权或对方不可见时直接报错，不能退回去显示登录人自己的数据。
+      throw StateError('无法读取该员工的视角');
+    }
+    final viewedName = viewed?.profile.name.trim() ?? '';
+    final userName = viewAs == null
+        ? selfName
+        : (viewedName.isEmpty ? '成员 #$viewAs' : viewedName);
     final teamSnap =
         !isPersonal && overview == null && identical(generation, _requests)
         ? await (_teamProfileFallback ??= _safe(
@@ -279,7 +308,12 @@ class Tag4Service {
     final importedAmounts = personalPayroll?['amounts'] is Map
         ? Map<String, dynamic>.from(personalPayroll!['amounts'] as Map)
         : null;
-    final mineTasks = sources.tasks ?? const <TaskItem>[];
+    final mineTasks = viewAs == null
+        ? sources.tasks ?? const <TaskItem>[]
+        : [
+            for (final task in overview?.tasks ?? const <TaskItem>[])
+              if (task.ownerUserId == viewAs) task,
+          ];
     final contacts = sources.contacts ?? const <NativeContact>[];
     final meMap = sources.profile;
     final initialTeamIds =
@@ -303,12 +337,13 @@ class Tag4Service {
           !(isPersonal && denied) &&
           !(isExecutive && overview != null && overview.scope != 'all'),
       canViewPayrollReport: resolvedAccess.canViewPayrollReport && !denied,
+      canViewAs: overview?.canViewAs ?? false,
     );
     final teamIds = !isPersonal && !denied && access.canViewManager
         ? initialTeamIds
         : const <int>{};
     final allowedIds = <int>{
-      if (access.canViewPersonal && !denied) session.userId,
+      if (access.canViewPersonal && !denied) subjectId,
       ...teamIds,
       if (isExecutive && access.canViewExecutive) ...?overview?.people.keys,
     };
@@ -333,14 +368,16 @@ class Tag4Service {
     ];
 
     // 2. 解析当前员工的真实工作画像 + 绩效 + HR 导入工资条
-    final myProfile = _extractMyProfile(meMap, teamSnap);
-    final myHrRecord = _findMyHrRecord(hrRecords);
+    final myProfile = viewAs == null
+        ? _extractMyProfile(meMap, teamSnap)
+        : sources.viewedProfile ?? viewed?.profile;
+    final myHrRecord = _findHrRecord(hrRecords, subjectId);
     final myPayroll = importedAmounts == null
         ? null
         : _ParsedPayrollRow(
-            userId: session.userId,
+            userId: subjectId,
             name: userName,
-            department: session.departmentName,
+            department: viewed?.profile.departmentName ?? session.departmentName,
             netSalary: _toDouble(importedAmounts['实发金额']),
             grossSalary: _grossSalary(importedAmounts),
             bonusTotal: 0,
@@ -374,7 +411,8 @@ class Tag4Service {
     final grossSalary = myPayroll?.grossSalary ?? 0;
 
     final personalDimensions =
-        overview?.people[session.userId]?.dimensions ?? tag4Dimensions();
+        overview?.people[subjectId]?.dimensions ?? tag4Dimensions();
+    final mineCounts = _taskCounts(mineTasks);
 
     final personalTags = _buildPersonalTags(
       profile: myProfile,
@@ -447,13 +485,15 @@ class Tag4Service {
           )
         : const <Tag4GanttItem>[];
 
+    final jobTitle =
+        (myProfile?.title ?? (viewAs == null ? session.jobTitle : '')).trim();
+    final departmentName =
+        (myProfile?.departmentName ??
+                (viewAs == null ? session.departmentName : ''))
+            .trim();
     final titleParts = <String>[
-      if ((myProfile?.title ?? session.jobTitle).trim().isNotEmpty)
-        (myProfile?.title ?? session.jobTitle).trim(),
-      if ((myProfile?.departmentName ?? session.departmentName)
-          .trim()
-          .isNotEmpty)
-        (myProfile?.departmentName ?? session.departmentName).trim(),
+      if (jobTitle.isNotEmpty) jobTitle,
+      if (departmentName.isNotEmpty) departmentName,
     ];
 
     final snapshot = Tag4MonthSnapshot(
@@ -472,7 +512,14 @@ class Tag4Service {
           : const <Tag4OrganizationDepartment>[],
       hasTaskOnTimeData: observedOnTime != null,
       hasScopedTaskSource: overview?.hasTaskSource ?? false,
-      scoringProfile: overview?.people[session.userId]?.scoringProfile ?? '',
+      scoringProfile: overview?.people[subjectId]?.scoringProfile ?? '',
+      subjectUserId: subjectId,
+      trend: viewAs == null
+          ? tag4Trend(meMap?['trend'])
+          : overview?.trend ?? const <WorkProfileTrendPoint>[],
+      taskDone: mineCounts.done,
+      taskTotal: mineCounts.total,
+      taskOverdue: mineCounts.overdue,
       windowDays: overview?.windowDays ?? windowDays,
       windowLabel: overview?.windowLabel ?? '近 $windowDays 天',
       userName: userName,
@@ -513,18 +560,130 @@ class Tag4Service {
     return snapshot;
   }
 
+  /// 可以切换视角的员工名单（沙丘通讯录里在职的人）。
+  Future<List<NativeContact>> loadSwitchablePeople() async => [
+    for (final contact in await _loadContactsCached())
+      if (contact.enabled) contact,
+  ];
+
+  /// 汇总某一年到目前为止的成员状态，口径见 [mergeTag4Year]。
+  ///
+  /// 后端按月给数，这里逐月取、同时最多 3 个月；个别月份取不到会跳过，
+  /// 全部取不到才报错。
+  Future<List<Tag4TeamMember>> loadYear({
+    required int year,
+    required Tag4Perspective perspective,
+    void Function(int done, int total)? onProgress,
+  }) async {
+    if (perspective == Tag4Perspective.personal ||
+        !resolveSessionAccess(session).allows(perspective)) {
+      throw StateError('当前账号无权查看该视角');
+    }
+    final now = DateTime.now();
+    final lastMonth = year == now.year ? now.month : 12;
+    final isExecutive = perspective == Tag4Perspective.executive;
+    final scopeView = isExecutive ? 'all' : 'team';
+    final contacts =
+        await _safe(_loadContactsCached) ?? const <NativeContact>[];
+    final months = List<List<Tag4TeamMember>?>.filled(lastMonth, null);
+    final tasksByUser = <int, Map<int, TaskItem>>{};
+    var next = 0;
+    var finished = 0;
+
+    Future<List<Tag4TeamMember>?> loadOne(DateTime month) async {
+      final key = '${month.year}-${month.month.toString().padLeft(2, '0')}';
+      final overview = await _safe(
+        () => Tag4Overview.fetch(
+          session,
+          key,
+          windowDays: 0,
+          scopeView: scopeView,
+        ),
+      );
+      if (overview == null || overview.scope != scopeView) return null;
+      final ids = isExecutive
+          ? overview.people.keys.toSet()
+          : overview.teamUserIds;
+      final (payroll, records) = await (
+        _safe(
+          () => PayslipService(session).scopedPayroll(
+            key,
+            scopeView: scopeView,
+          ),
+        ),
+        _loadHrRecords(key, perspective),
+      ).wait;
+      final tasks = [
+        for (final task in overview.tasks)
+          if (ids.contains(task.ownerUserId)) task,
+      ];
+      for (final task in tasks) {
+        tasksByUser.putIfAbsent(task.ownerUserId, () => {})[task.id] = task;
+      }
+      return _buildCompanyDirectory(
+        allowedIds: ids,
+        overview: overview,
+        teamPeople: const <WorkProfileSafePerson>[],
+        hrRecords: [
+          for (final record in records)
+            if (ids.contains(record.userId)) record,
+        ],
+        payrolls: _parseScopedHrPayroll(payroll, ids),
+        contacts: contacts,
+        tasks: tasks,
+        month: month,
+      );
+    }
+
+    Future<void> worker() async {
+      while (next < lastMonth) {
+        final index = next++;
+        months[index] = await _safe(() => loadOne(DateTime(year, index + 1)));
+        onProgress?.call(++finished, lastMonth);
+      }
+    }
+
+    onProgress?.call(0, lastMonth);
+    await Future.wait([worker(), worker(), worker()]);
+    final loaded = [
+      for (final month in months)
+        if (month != null) month,
+    ];
+    if (loaded.isEmpty) throw StateError('全年数据暂不可用');
+    return mergeTag4Year(
+      loaded,
+      tasksOf: (userId) {
+        final tasks = tasksByUser[userId]?.values ?? const <TaskItem>[];
+        final counts = _taskCounts(tasks);
+        return (
+          onTime: _onTimeRate(
+            tasks,
+            DateTime(year),
+            until: DateTime(year + 1),
+          ),
+          done: counts.done,
+          total: counts.total,
+          overdue: counts.overdue,
+        );
+      },
+    );
+  }
+
   Future<_Tag4MonthlyData> _loadMonthlyData(
     String monthKey,
     DateTime month,
     Tag4Perspective perspective,
     String scopeView,
+    int? viewAs,
   ) async {
     final isPersonal = perspective == Tag4Perspective.personal;
+    final isSelf = isPersonal && viewAs == null;
     final payroll = PayslipService(session);
     Future<T?> when<T>(bool condition, Future<T?> Function() load) =>
         condition ? _safe(load) : Future<T?>.value();
     final (
       profile,
+      viewedProfile,
       tasks,
       contacts,
       personalPayroll,
@@ -532,11 +691,18 @@ class Tag4Service {
       alerts,
       scopedPayroll,
     ) = await (
-      when(isPersonal, () => _workProfile.fetchMe(month: monthKey)),
-      when(isPersonal, () => _monthTasks('mine', month)),
+      when(isSelf, () => _workProfile.fetchMe(month: monthKey)),
+      when(
+        viewAs != null,
+        () => _workProfile.fetchPerson(userId: viewAs!, month: monthKey),
+      ),
+      when(isSelf, () => _monthTasks('mine', month)),
       when(!isPersonal, _loadContactsCached),
-      when(isPersonal, () => payroll.personalPayroll(monthKey)),
-      _loadHrRecords(monthKey, perspective),
+      when(
+        isPersonal,
+        () => payroll.personalPayroll(monthKey, viewAs: viewAs),
+      ),
+      _loadHrRecords(monthKey, perspective, viewAs: viewAs),
       when(perspective == Tag4Perspective.executive, _hrPerf.alerts),
       when(
         !isPersonal,
@@ -545,6 +711,7 @@ class Tag4Service {
     ).wait;
     return (
       profile: profile,
+      viewedProfile: viewedProfile,
       tasks: tasks,
       contacts: contacts,
       personalPayroll: personalPayroll,
@@ -570,10 +737,12 @@ class Tag4Service {
 
   Future<List<HrPerformanceRecord>> _loadHrRecords(
     String monthKey,
-    Tag4Perspective perspective,
-  ) async {
+    Tag4Perspective perspective, {
+    int? viewAs,
+  }) async {
     final scopes = switch (perspective) {
-      Tag4Perspective.personal => const ['mine'],
+      Tag4Perspective.personal =>
+        viewAs == null ? const ['mine'] : const ['all', 'team'],
       Tag4Perspective.manager => const ['team', 'mine'],
       Tag4Perspective.executive => const ['all', 'team', 'mine'],
     };
@@ -644,9 +813,12 @@ class Tag4Service {
     return null;
   }
 
-  HrPerformanceRecord? _findMyHrRecord(List<HrPerformanceRecord> records) {
+  HrPerformanceRecord? _findHrRecord(
+    List<HrPerformanceRecord> records,
+    int userId,
+  ) {
     for (final r in records) {
-      if (r.userId == session.userId) {
+      if (r.userId == userId) {
         return r;
       }
     }
@@ -666,7 +838,8 @@ class Tag4Service {
 
   double _resolveCoefficient(HrPerformanceRecord? hr, String grade) {
     final raw = hr?.snapshot['coefficient'];
-    if (raw is num && raw > 0) return raw.toDouble();
+    // 「差」档的系数本来就是 0，不能当成没有数据。
+    if (raw is num && (raw > 0 || tag4IsLowGrade(grade))) return raw.toDouble();
     return switch (grade.toUpperCase()) {
       'S' => 1.20,
       'A+' => 1.15,
@@ -674,6 +847,13 @@ class Tag4Service {
       'B+' => 1.00,
       'B' => 0.95,
       'C' => 0.85,
+      '优' => 1.10,
+      '良' => 1.00,
+      '中' => 0.90,
+      '普' => 0.80,
+      '改' => 0.70,
+      '辅' => 0.60,
+      '差' => 0,
       _ => 1.00,
     };
   }
@@ -690,8 +870,29 @@ class Tag4Service {
       task.status == 'completed' ||
       task.progressPct >= 100;
 
-  int? _onTimeRate(Iterable<TaskItem> tasks, DateTime month) {
-    final nextMonth = DateTime(month.year, month.month + 1);
+  /// 任务数按去掉已取消、待审批之后的算，和按期率口径一致。
+  ({int done, int total, int overdue}) _taskCounts(Iterable<TaskItem> tasks) {
+    var done = 0;
+    var total = 0;
+    var overdue = 0;
+    for (final task in tasks) {
+      if (task.status == 'cancelled' || task.isPending) continue;
+      total++;
+      if (_isDone(task)) {
+        done++;
+      } else if (task.overdue) {
+        overdue++;
+      }
+    }
+    return (done: done, total: total, overdue: overdue);
+  }
+
+  int? _onTimeRate(
+    Iterable<TaskItem> tasks,
+    DateTime month, {
+    DateTime? until,
+  }) {
+    final nextMonth = until ?? DateTime(month.year, month.month + 1);
     final now = DateTime.now();
     final cutoff = now.isBefore(nextMonth) ? now : nextMonth;
     var withDeadline = 0;
@@ -727,7 +928,7 @@ class Tag4Service {
     if ((profile?.knowledgeDocuments ?? 0) > 0) tags.add('知识沉淀');
     if ((profile?.minutesGenerated ?? 0) > 0) tags.add('AI 提效');
     if ((profile?.approvalTotal ?? 0) >= 5) tags.add('审批参与');
-    if (grade == 'S' || grade == 'A+') tags.add('绩效标杆');
+    if (tag4IsHighGrade(grade)) tags.add('绩效标杆');
     if (tags.isEmpty) tags.add('沙丘成员');
     return tags;
   }
@@ -981,16 +1182,18 @@ class Tag4Service {
       ], '成员 #$id');
       final grade = _resolveGrade(hr, profile);
       final onTime = _onTimeRate(tasksByUser[id]?.values ?? const [], month);
-      final overdue = profile?.taskOverdue ?? 0;
+      final counts = _taskCounts(tasksByUser[id]?.values ?? const []);
+      final overdue = profile?.taskOverdue ?? counts.overdue;
       final warnings = hr?.warnings.length ?? 0;
-      final needsAttention = overdue >= 2 || warnings > 0 || grade == 'C';
+      final needsAttention =
+          overdue >= 2 || warnings > 0 || tag4IsLowGrade(grade);
       final reward = payroll?.bonusTotal ?? 0;
       final penalty = payroll?.penaltyTotal ?? 0;
       final net = reward - penalty;
       final tags = <String>[
         if (onTime != null && onTime >= 90) '交付稳健',
         if ((profile?.knowledgeDocuments ?? 0) > 0) '知识沉淀',
-        if (grade == 'S' || grade == 'A+') '高潜激励',
+        if (tag4IsHighGrade(grade)) '高潜激励',
         if (needsAttention) '需关注',
         if ((hr?.stageLabel ?? '').isNotEmpty) hr!.stageLabel,
       ];
@@ -1019,6 +1222,9 @@ class Tag4Service {
           rewardPenaltyNet: net,
           rewardTotal: reward,
           penaltyTotal: penalty,
+          taskDone: counts.done,
+          taskTotal: counts.total,
+          taskOverdue: overdue,
           onTimeRate: onTime ?? 0,
           hasOnTimeData: onTime != null,
           dimensions: organization?.dimensions ?? tag4Dimensions(),
@@ -1141,10 +1347,22 @@ class Tag4Service {
       'C': const Color(0xFFC2453A),
       '待评': const Color(0xFF8B849E),
     };
-    final out = <Tag4GradeBucket>[];
+    // HR 绩效默认用「优~差」档位；出现时按高低排在前面，没用到的旧档位不占行。
+    final extras =
+        counts.keys.where((grade) => !order.containsKey(grade)).toList()
+          ..sort((a, b) => tag4GradeRank(a).compareTo(tag4GradeRank(b)));
+    final out = <Tag4GradeBucket>[
+      for (final grade in extras)
+        Tag4GradeBucket(
+          grade: grade,
+          count: counts[grade]!,
+          ratio: counts[grade]! / total,
+          color: tag4GradeTone(grade).fill,
+        ),
+    ];
     for (final entry in order.entries) {
       final c = counts[entry.key] ?? 0;
-      if (entry.key == '待评' && c == 0) continue;
+      if (c == 0 && (entry.key == '待评' || extras.isNotEmpty)) continue;
       out.add(
         Tag4GradeBucket(
           grade: entry.key,
@@ -1183,14 +1401,14 @@ class Tag4Service {
       );
     }
     final highPotential = directory
-        .where((m) => m.grade == 'S' || m.grade == 'A+')
+        .where((m) => tag4IsHighGrade(m.grade))
         .length;
     if (highPotential > 0) {
       out.add(
         Tag4CompanyAlert(
-          title: '本月高绩效骨干（S / A+）已汇总',
+          title: '本月高绩效骨干已汇总',
           department: '全公司',
-          summary: '共 $highPotential 位成员获评 S 或 A+，可纳入重点激励与年度调薪参考。',
+          summary: '共 $highPotential 位成员获评高绩效档位，可纳入重点激励与年度调薪参考。',
           isPositive: true,
           amountLabel: '$highPotential 位高潜',
         ),

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../work_profile_service.dart';
+
 const String tag4CenterScreenId = 'B2TAG4';
 
 enum Tag4Perspective { personal, manager, executive }
@@ -13,12 +15,16 @@ class Tag4Access {
     this.canViewManager = false,
     this.canViewExecutive = false,
     this.canViewPayrollReport = false,
+    this.canViewAs = false,
   });
 
   final bool canViewPersonal;
   final bool canViewManager;
   final bool canViewExecutive;
   final bool canViewPayrollReport;
+
+  /// 可以切换成任意员工的个人视角（后端 org_user.tag4_view_as 独立授权）。
+  final bool canViewAs;
 
   List<Tag4Perspective> get allowedPerspectives => <Tag4Perspective>[
     if (canViewPersonal) Tag4Perspective.personal,
@@ -164,6 +170,9 @@ class Tag4TeamMember {
     this.hasOnTimeData = true,
     this.rewardTotal = 0,
     this.penaltyTotal = 0,
+    this.taskDone = 0,
+    this.taskTotal = 0,
+    this.taskOverdue = 0,
     required this.name,
     required this.role,
     this.department = '数字化研发中心',
@@ -190,6 +199,9 @@ class Tag4TeamMember {
   final bool hasOnTimeData;
   final double rewardTotal;
   final double penaltyTotal;
+  final int taskDone;
+  final int taskTotal;
+  final int taskOverdue;
   final String name;
   final String role;
   final String department;
@@ -367,6 +379,11 @@ class Tag4MonthSnapshot {
     this.windowLabel = '近 30 天',
     this.hasTaskOnTimeData = true,
     this.hasScopedTaskSource = true,
+    this.subjectUserId = 0,
+    this.trend = const [],
+    this.taskDone = 0,
+    this.taskTotal = 0,
+    this.taskOverdue = 0,
     required this.userName,
     required this.userTitle,
     required this.grade,
@@ -414,6 +431,15 @@ class Tag4MonthSnapshot {
   final String windowLabel;
   final bool hasTaskOnTimeData;
   final bool hasScopedTaskSource;
+
+  /// 个人视角看的是谁；切换员工视角时不是登录人自己。
+  final int subjectUserId;
+
+  /// 截至所选月份的近 12 个月：完成任务、会议、纪要、知识文档。
+  final List<WorkProfileTrendPoint> trend;
+  final int taskDone;
+  final int taskTotal;
+  final int taskOverdue;
 
   // 员工本人视角
   final String userName;

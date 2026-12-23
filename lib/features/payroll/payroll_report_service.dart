@@ -113,11 +113,16 @@ class PayslipService {
     );
   }
 
-  Future<Map<String, dynamic>> personalPayroll(String month) async {
+  /// [viewAs] 切换到其他员工的视角，需要后端 tag4_view_as 授权。
+  Future<Map<String, dynamic>> personalPayroll(
+    String month, {
+    int? viewAs,
+  }) async {
     final data = _unwrap(
       await dunesHttpGet(
         session,
-        '/tag4/my-payroll?yearmo=${month.replaceAll('-', '')}',
+        '/tag4/my-payroll?yearmo=${month.replaceAll('-', '')}'
+        '${viewAs == null ? '' : '&viewAs=$viewAs'}',
       ),
     );
     return Map<String, dynamic>.from(data as Map);

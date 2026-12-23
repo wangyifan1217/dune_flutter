@@ -18,6 +18,8 @@ class Tag4Overview {
     this.hasTaskSource = false,
     this.windowDays = 30,
     this.windowLabel = '近 30 天',
+    this.canViewAs = false,
+    this.trend = const [],
   });
 
   final String scope;
@@ -28,13 +30,21 @@ class Tag4Overview {
   final bool hasTaskSource;
   final int windowDays;
   final String windowLabel;
+  final bool canViewAs;
 
+  /// 只在切换到其他员工时由后端带回；本人的走工作画像接口。
+  final List<WorkProfileTrendPoint> trend;
+
+  /// [windowDays] 传 30 / 60 / 90 走滚动窗口，传 0 按自然月计分。
+  /// [viewAs] 只对个人视角有效，需要后端授权。
   static Future<Tag4Overview> fetch(
     AuthSession session,
     String month, {
     int windowDays = 30,
     String scopeView = 'personal',
+    int? viewAs,
   }) async {
+    final subject = scopeView == 'personal' ? viewAs : null;
     final query = StringBuffer(
       '/tag4/overview?month=${Uri.encodeQueryComponent(month)}'
       '&scopeView=${Uri.encodeQueryComponent(scopeView)}',
@@ -42,7 +52,11 @@ class Tag4Overview {
     if (windowDays == 30 || windowDays == 60 || windowDays == 90) {
       query.write('&windowDays=$windowDays');
     }
-    if (scopeView == 'personal') query.write('&includeTasks=false');
+    if (subject != null) {
+      query.write('&viewAs=$subject');
+    } else if (scopeView == 'personal') {
+      query.write('&includeTasks=false');
+    }
     final response = await dunesHttpGet(session, query.toString());
     if (response.statusCode == 403) {
       return const Tag4Overview('none', [], {}, {});
@@ -85,7 +99,8 @@ class Tag4Overview {
     for (final row in _rows(data['people'])) {
       final userId = _id(row['userId']);
       if (userId <= 0 ||
-          (scopeView == 'personal' && userId != session.userId) ||
+          (scopeView == 'personal' &&
+              userId != (subject ?? session.userId)) ||
           (scopeView == 'team' &&
               userId != session.userId &&
               !teamUserIds.contains(userId))) {
@@ -127,6 +142,8 @@ class Tag4Overview {
       hasTaskSource: hasTaskSource,
       windowDays: resolvedWindowDays,
       windowLabel: resolvedWindowLabel,
+      canViewAs: data['canViewAs'] == true,
+      trend: tag4Trend(data['trend']),
     );
   }
 }
@@ -138,6 +155,9 @@ class Tag4OverviewPerson {
   final List<Tag4DimensionScore> dimensions;
   final String scoringProfile;
 }
+
+List<WorkProfileTrendPoint> tag4Trend(Object? value) =>
+    _rows(value).map(WorkProfileTrendPoint.fromJson).toList(growable: false);
 
 List<Tag4DimensionScore> tag4Dimensions([Object? value]) {
   const labels = {

@@ -15,10 +15,13 @@ import '../../shell/dunes_toast.dart';
 import '../../payroll/payslip_card.dart';
 import '../../payroll/payroll_report_service.dart';
 import 'tag4_dimension_help.dart';
+import 'tag4_dune_board.dart';
+import 'tag4_dune_people.dart';
 import 'tag4_local_ai_mcp_dialog.dart';
 import 'tag4_models.dart';
 import 'tag4_privacy_lock.dart';
 import 'tag4_service.dart';
+import 'tag4_view_as.dart';
 import 'tag4_visualizations.dart';
 
 const List<FontFeature> _kTnum = <FontFeature>[FontFeature.tabularFigures()];
@@ -79,6 +82,11 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
   final _deniedViews = <Tag4Perspective>{};
   Future<Map<String, dynamic>>? _payslipRequest;
   Tag4MonthSnapshot? _liveSnapshot;
+  final ScrollController _scroll = ScrollController();
+
+  /// 正在看谁的个人视角；null 是自己。只有后端授权的人能切换。
+  Tag4Subject? _subject;
+  bool _canViewAs = false;
 
   // 员工视角状态
   int _rpFilter = 0; // 0=全部 1=奖励 2=惩戒
@@ -171,6 +179,7 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
     _salaryMaskTimer?.cancel();
     _salaryMasked.dispose();
     _searchController.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -198,6 +207,7 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
   }) async {
     final targetWindow = windowDays ?? _windowDays;
     final targetView = perspective ?? _perspective;
+    final subject = targetView == Tag4Perspective.personal ? _subject : null;
     final version = ++_requestVersion;
     setState(() {
       if (_monthKey != monthKey || showToast || forceRefresh) {
@@ -218,12 +228,14 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
         monthKey: monthKey,
         windowDays: targetWindow,
         perspective: targetView,
+        viewAs: subject?.userId,
         forceRefresh: showToast || forceRefresh,
       );
       if (!mounted || version != _requestVersion) return;
       setState(() {
         if (targetView == Tag4Perspective.personal) {
           _resolvedAccess = snap.access;
+          _canViewAs = snap.access.canViewAs;
         }
         if (!snap.access.allows(targetView)) _deniedViews.add(targetView);
         _liveSnapshot = snap.access.allows(targetView) ? snap : null;
@@ -244,6 +256,14 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
       }
     } catch (_) {
       if (!mounted || version != _requestVersion) return;
+      if (subject != null) {
+        // 打不开就回到自己，避免页面顶着别人的名字却显示旧数据。
+        showDunesToast(context, '没能打开 ${subject.name} 的视角，已回到自己');
+        _subject = null;
+        _liveSnapshot = null;
+        await _loadMonth(monthKey, perspective: Tag4Perspective.personal);
+        return;
+      }
       setState(() => _loading = false);
       if (showToast) {
         showDunesToast(context, '刷新失败，请稍后重试');
@@ -345,13 +365,28 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
     final existing = _payslipRequest;
     if (existing != null) return existing;
     late final Future<Map<String, dynamic>> request;
-    request = PayslipService(widget.session)
-        .fetchMyPayslip(month)
+    final viewAs = _subject?.userId;
+    request =
+        (viewAs == null
+                ? PayslipService(widget.session).fetchMyPayslip(month)
+                : _fetchSubjectPayslip(month, viewAs))
         .catchError((Object error, StackTrace stack) {
           if (identical(_payslipRequest, request)) _payslipRequest = null;
           Error.throwWithStackTrace(error, stack);
         });
     return _payslipRequest = request;
+  }
+
+  Future<Map<String, dynamic>> _fetchSubjectPayslip(
+    String month,
+    int viewAs,
+  ) async {
+    final payroll = await PayslipService(
+      widget.session,
+    ).personalPayroll(month, viewAs: viewAs);
+    final amounts = payroll['amounts'];
+    if (amounts is! Map) throw Exception('该月份暂无工资条');
+    return Map<String, dynamic>.from(amounts);
   }
 
   Future<void> _toggleMask() async {
@@ -402,8 +437,93 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
   void _selectPerspective(Tag4Perspective next) {
     if (_perspective == next || !_access.allows(next)) return;
     HapticFeedback.selectionClick();
+    _scrollToTop();
     unawaited(_loadMonth(_monthKey, perspective: next));
   }
+
+  /// 换视角、换员工时回到顶部，让沙丘重新堆的过程看得见。
+  void _scrollToTop() {
+    if (!_scroll.hasClients || _scroll.offset <= 0) return;
+    unawaited(
+      _scroll.animateTo(
+        0,
+        duration: const Duration(milliseconds: 320),
+        curve: Curves.easeOutCubic,
+      ),
+    );
+  }
+
+  /// 切换到某位员工的个人视角；传 null 回到自己。
+  void _switchSubject(Tag4Subject? next) {
+    final target = next?.userId == widget.session.userId ? null : next;
+    if (target?.userId == _subject?.userId &&
+        _perspective == Tag4Perspective.personal) {
+      return;
+    }
+    HapticFeedback.selectionClick();
+    setState(() {
+      _subject = target;
+      _payslipRequest = null;
+      _liveSnapshot = null;
+      _expandedRpIds.clear();
+      _rpFilter = 0;
+    });
+    _scrollToTop();
+    unawaited(_loadMonth(_monthKey, perspective: Tag4Perspective.personal));
+  }
+
+  Future<void> _pickSubject() async {
+    final choice = await showTag4SubjectPicker(
+      context,
+      loadPeople: _service.loadSwitchablePeople,
+      avatarService: _avatarService,
+      selfUserId: widget.session.userId,
+      selfName: (widget.session.displayName ?? '').trim().isEmpty
+          ? '我'
+          : widget.session.displayName!.trim(),
+      currentUserId: _subject?.userId,
+    );
+    if (choice == null || !mounted) return;
+    _switchSubject(choice.subject);
+  }
+
+  /// 三个视角共用的沙丘首屏。它始终排在第一位，原有模块都在它下面。
+  Widget _buildDuneBoard() => Tag4DuneBoard(
+    key: const ValueKey<String>('tag4-dune-board'),
+    perspective: _perspective,
+    data: _liveSnapshot,
+    loading: _loading,
+    masked: _masked,
+    selfUserId: widget.session.userId,
+    avatarService: _avatarService,
+    loadYear: (perspective, onProgress) => _service.loadYear(
+      year: _currentMonthDate().year,
+      perspective: perspective,
+      onProgress: onProgress,
+    ),
+    onOpenMember: (member, members) =>
+        _showMemberDetail(member, members: members),
+    onViewAs: _canViewAs
+        ? (member) => _switchSubject(
+            Tag4Subject(
+              userId: member.userId,
+              name: member.name,
+              department: member.department,
+              title: member.role,
+              avatarPreset: member.avatarPreset,
+              avatarObjectKey: member.avatarObjectKey,
+              avatarUrl: member.avatarUrl,
+            ),
+          )
+        : null,
+    subjectBar: _canViewAs || _subject != null
+        ? Tag4SubjectBar(
+            subject: _subject,
+            onPick: () => unawaited(_pickSubject()),
+            onReset: () => _switchSubject(null),
+          )
+        : null,
+  );
 
   Future<void> _copyExecutiveSummary(Tag4MonthSnapshot data) async {
     final userId = widget.session.userId;
@@ -786,7 +906,7 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final isWide = constraints.maxWidth >= 780;
-                  final side = ((constraints.maxWidth - 960) / 2).clamp(
+                  final side = ((constraints.maxWidth - 1120) / 2).clamp(
                     isWide ? 24.0 : 16.0,
                     double.infinity,
                   );
@@ -794,6 +914,7 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
                       ? <Widget>[const Center(child: Text('当前账号未开通标签四'))]
                       : _liveSnapshot == null
                       ? <Widget>[
+                          _buildDuneBoard(),
                           if (!_loading)
                             Center(
                               child: TextButton(
@@ -803,20 +924,24 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
                               ),
                             ),
                         ]
-                      : switch (_perspective) {
-                          Tag4Perspective.personal => _buildPersonalView(
-                            data,
-                            isWide: isWide,
-                          ),
-                          Tag4Perspective.manager => _buildManagerView(
-                            data,
-                            isWide: isWide,
-                          ),
-                          Tag4Perspective.executive => _buildExecutiveView(
-                            data,
-                            isWide: isWide,
-                          ),
-                        };
+                      : <Widget>[
+                          _buildDuneBoard(),
+                          const SizedBox(height: 16),
+                          ...switch (_perspective) {
+                            Tag4Perspective.personal => _buildPersonalView(
+                              data,
+                              isWide: isWide,
+                            ),
+                            Tag4Perspective.manager => _buildManagerView(
+                              data,
+                              isWide: isWide,
+                            ),
+                            Tag4Perspective.executive => _buildExecutiveView(
+                              data,
+                              isWide: isWide,
+                            ),
+                          },
+                        ];
                   final slivers = <Widget>[];
                   var boxes = <Widget>[];
                   for (final section in sections) {
@@ -837,7 +962,7 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
                     color: DunesColors.brandPurple,
                     onRefresh: () => _loadMonth(_monthKey, showToast: true),
                     child: CustomScrollView(
-                      key: PageStorageKey((_perspective, _monthKey)),
+                      controller: _scroll,
                       physics: const AlwaysScrollableScrollPhysics(),
                       slivers: [
                         SliverPadding(
@@ -867,6 +992,7 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
       data: data,
       masked: _masked,
       session: widget.session,
+      subject: _subject,
       avatarService: _avatarService,
       onToggleMask: () => unawaited(_toggleMask()),
     );
@@ -875,7 +1001,8 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
       scoringProfile: data.scoringProfile,
       windowLabel: data.windowLabel,
       windowSelector: _buildWindowChipRow(),
-      session: widget.session,
+      // 本地 AI 接入用的是登录人自己的凭证，看别人时不显示。
+      session: _subject == null ? widget.session : null,
       onRefreshAfterMcp: () =>
           unawaited(_loadMonth(_monthKey, forceRefresh: true)),
     );
@@ -964,7 +1091,7 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
     );
     final filteredMembers = scopedMembers
         .where((m) {
-          if (_teamFilter == 1 && m.grade != 'S' && m.grade != 'A+') {
+          if (_teamFilter == 1 && !tag4IsHighGrade(m.grade)) {
             return false;
           }
           if (_teamFilter == 2 && !m.needsAttention) return false;
@@ -1029,7 +1156,7 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
               label: '平均绩效系数',
               value: avgCoef.toStringAsFixed(2),
               sub:
-                  '高潜占比 ${scopedMembers.isEmpty ? 0 : ((scopedMembers.where((m) => (m.grade == 'S' || m.grade == 'A+')).length * 100) / scopedMembers.length).round()}%',
+                  '高潜占比 ${scopedMembers.isEmpty ? 0 : ((scopedMembers.where((m) => tag4IsHighGrade(m.grade)).length * 100) / scopedMembers.length).round()}%',
               accent: const Color(0xFF3B6E96),
             ),
             _KpiTileData(
@@ -1503,6 +1630,7 @@ class _PersonalHeroCard extends StatelessWidget {
     required this.data,
     required this.masked,
     required this.session,
+    required this.subject,
     required this.avatarService,
     required this.onToggleMask,
   });
@@ -1510,6 +1638,7 @@ class _PersonalHeroCard extends StatelessWidget {
   final Tag4MonthSnapshot data;
   final bool masked;
   final AuthSession session;
+  final Tag4Subject? subject;
   final ConversationService avatarService;
   final VoidCallback onToggleMask;
 
@@ -1554,10 +1683,15 @@ class _PersonalHeroCard extends StatelessWidget {
             children: [
               ImUserAvatar(
                 initial: data.userName.characters.first,
-                seed: session.userId,
+                seed: subject?.userId ?? session.userId,
                 size: 44,
-                avatarPreset: session.avatarPreset,
-                avatarUrl: session.avatarUrl,
+                avatarPreset: subject == null
+                    ? session.avatarPreset
+                    : subject!.avatarPreset,
+                avatarObjectKey: subject?.avatarObjectKey,
+                avatarUrl: subject == null
+                    ? session.avatarUrl
+                    : subject!.avatarUrl,
                 avatarService: avatarService,
                 fallbackBackground: Colors.white.withValues(alpha: 0.16),
                 fallbackForeground: Colors.white,

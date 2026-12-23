@@ -1756,6 +1756,18 @@ String lighthouseRangeLabel(DateTime start, DateTime end) {
   return lighthouseMdDashRange(a, b);
 }
 
+/// 顶栏周期岛放不下完整日期时用的短写法：同月 `12.01–22`，跨月 `10.1–12.22`。
+/// 带年份的（按年看）给空串：周期名「今年 / 2025」已经说清。其它原样返回。
+String lighthouseIslandShortRange(String range) {
+  final text = range.trim();
+  if (RegExp(r'\d{4}').hasMatch(text)) return '';
+  final m = RegExp(r'^(\d{2})\.(\d{2})[–-](\d{2})\.(\d{2})$').firstMatch(text);
+  if (m == null) return text;
+  if (m.group(1) == m.group(3)) return '${m.group(1)}.${m.group(2)}–${m.group(4)}';
+  String n(int i) => '${int.parse(m.group(i)!)}';
+  return '${n(1)}.${n(2)}–${n(3)}.${n(4)}';
+}
+
 DateTime lighthouseDateOnly(DateTime t) => DateTime(t.year, t.month, t.day);
 
 bool lighthouseSameCalendarDay(DateTime a, DateTime b) =>

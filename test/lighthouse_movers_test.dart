@@ -31,6 +31,37 @@ Map<String, dynamic> _json({int count = 4, bool early = false}) => {
   },
 };
 
+/// 2026-12-22 新后端：带正常范围、断流、单个项目。
+Map<String, dynamic> _ranged() => {
+  ..._json(),
+  'at': '14:20',
+  'minute': 860,
+  'baselineDays': 20,
+  'projectBasis': 'snapshot',
+  'overall': {
+    'today': 73200, 'baseline': 92000, 'diff': -18800, 'pct': -0.204, 'flagged': true,
+    'lo': 84000, 'hi': 100000, 'flatSince': '12:20',
+  },
+  'products': [
+    {
+      'name': '中石油特惠现金券（交易）', 'kind': 'stalled', 'actual': 28000, 'baseline': 50000, 'diff': -22000,
+      'pct': -0.44, 'lo': 43000, 'hi': 56000, 'since': '12:20', 'cover': 0.93,
+      'projects': [
+        {'name': '湖南中石油加油', 'actual': 10000, 'baseline': 26000, 'diff': -16000, 'pct': -0.62},
+        {'name': '广东中石油加油', 'actual': 9000, 'baseline': 13500, 'diff': -4500, 'pct': -0.33},
+      ],
+    },
+    {'name': '中石化普惠现金券（交易）', 'kind': 'faster', 'actual': 13600, 'baseline': 5900, 'diff': 7700, 'pct': 1.31, 'lo': 4500, 'hi': 8000},
+    {'name': '运营商点播（积分）', 'kind': 'slower', 'actual': 6200, 'baseline': 11900, 'diff': -5700, 'pct': -0.48, 'lo': 9500, 'hi': 14000},
+  ],
+  'hiddenProjects': [
+    {
+      'product': '中石化特惠现金券（交易）', 'name': '湖南中石化加油', 'kind': 'slower',
+      'actual': 6300, 'baseline': 17500, 'diff': -11200, 'pct': -0.64, 'productPct': -0.08, 'lo': 13000, 'hi': 22000,
+    },
+  ],
+};
+
 void main() {
   testWidgets('真实数据、基准不足和接口失败不会显示示例', (tester) async {
     expect(lhMoversForDisplay(null)!.available, isFalse);
@@ -41,8 +72,8 @@ void main() {
       LhMoversChip(movers: real, open: false, onTap: () {}),
       LhMoversChip(movers: lhMoversForDisplay(null)!, open: false, onTap: () {}, loadFailed: true),
     ]))));
-    expect(find.text('异动 · 基准不足'), findsOneWidget);
-    expect(find.text('获取失败，请稍后重试'), findsOneWidget);
+    expect(find.textContaining('运营商点播'), findsOneWidget);
+    expect(find.text('获取失败，稍后再试'), findsOneWidget);
     expect(find.text('示例'), findsNothing);
   });
 
@@ -63,109 +94,106 @@ void main() {
     expect(LhMovers.fromJson(const {'restricted': true}).usable, isFalse);
   });
 
-  testWidgets('手机宽度：小卡 + 展开面板不溢出，点产品回调名字', (tester) async {
-    tester.view.physicalSize = const Size(375 * 3, 1400 * 3);
-    tester.view.devicePixelRatio = 3;
+  test('产品和项目排成一列，断流 / 忽略 / 列表标签', () {
+    final m = LhMovers.fromJson(_ranged());
+    expect(m.items.map((e) => e.title).toList(), ['中石油特惠现金券（交易）', '湖南中石化加油', '中石化普惠现金券（交易）', '运营商点播（积分）']);
+    expect(m.items.first.stalled, isTrue);
+    expect(m.items.first.since, '12:20');
+    expect(m.items[1].product, '中石化特惠现金券（交易）');
+    expect(m.tagKindOf('中石油特惠现金券（交易）'), 'stalled');
+    expect(m.tagKindOf('满减券（交易）'), isNull);
+    // 忽略：只动那一条，能撤销。
+    final muted = m.withMuted(m.items.first, true);
+    expect(muted.activeItems.length, 3);
+    expect(muted.tagKindOf('中石油特惠现金券（交易）'), isNull);
+    expect(muted.withMuted(muted.items.first, false).activeItems.length, 4);
+    final hiddenMuted = m.withMuted(m.items[1], true);
+    expect(hiddenMuted.hiddenProjects.single.muted, isTrue);
+    expect(hiddenMuted.products.any((p) => p.muted), isFalse);
+    // 太早、基准不足时列表不挂标签。
+    expect(LhMovers.fromJson({..._ranged(), 'early': true}).tagKindOf('中石油特惠现金券（交易）'), isNull);
+    expect(LhMovers.fromJson({..._ranged(), 'simulated': true}).tagKindOf('中石油特惠现金券（交易）'), isNull);
+  });
+
+  testWidgets('小卡只说最要紧的一条；全忽略后仍可点开撤销', (tester) async {
+    var taps = 0;
+    Future<void> show(LhMovers m) => tester.pumpWidget(
+      MaterialApp(home: Scaffold(body: Center(child: LhMoversChip(movers: m, open: false, onTap: () => taps++)))),
+    );
+    var m = LhMovers.fromJson(_ranged());
+    await show(m);
+    expect(tester.takeException(), isNull);
+    expect(find.text('断流'), findsOneWidget);
+    expect(find.text('中石油特惠现金券'), findsOneWidget);
+    expect(find.text('−2.20 万'), findsOneWidget);
+    expect(find.text('4'), findsOneWidget);
+    await tester.tap(find.byType(LhMoversChip));
+    expect(taps, 1);
+
+    for (final i in m.items) {
+      m = m.withMuted(i, true);
+    }
+    await show(LhMovers.fromJson({..._ranged(), 'overall': const {'pct': 0.01}, 'products': const [], 'hiddenProjects': const []}));
+    expect(find.text('都正常'), findsOneWidget);
+    // 产品都忽略了，但整体还偏低：小卡说整体。
+    await show(m);
+    expect(find.text('整体'), findsOneWidget);
+    expect(find.text('−1.88 万'), findsOneWidget);
+  });
+
+  testWidgets('面板：一列排下，展开看原因和项目，看产品 / 不算异动', (tester) async {
     addTearDown(tester.view.reset);
-    final m = LhMovers.fromJson(_json());
-    String? tapped;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: SingleChildScrollView(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: LhMoversChip(movers: m, open: true, onTap: () {}),
-                ),
-                LhMoversReveal(
-                  open: true,
-                  child: LhMoversPanel(movers: m, onProductTap: (n) => tapped = n),
-                ),
-              ],
+    tester.view.devicePixelRatio = 1;
+    for (final width in [316.0, 390.0, 540.0]) {
+      tester.view.physicalSize = Size(width, 1400);
+      String? opened;
+      (String, bool)? muted;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            key: ValueKey(width),
+            body: SingleChildScrollView(
+              padding: const EdgeInsets.all(8),
+              child: LhMoversPanel(
+                movers: LhMovers.fromJson(_ranged()),
+                onClose: () {},
+                onProductTap: (n) => opened = n,
+                onMute: (item, v) => muted = (item.id, v),
+              ),
             ),
           ),
         ),
-      ),
-    );
-    await tester.pump(const Duration(seconds: 2));
-    expect(tester.takeException(), isNull);
-    expect(find.text('今日异动'), findsNWidgets(2));
-    expect(find.text('4 项'), findsOneWidget);
-    expect(find.text('整体比平常低 31%'), findsOneWidget);
-    expect(find.text('运营商点播'), findsOneWidget);
-    expect(find.text('积分'), findsOneWidget);
-    expect(find.text('由盈转亏'), findsOneWidget);
-    expect(find.text('−0.57万'), findsOneWidget);
-    // 点产品行 = 展开「主要来自」；项目基准还没有时写「积累中」，详情从里面的链接进。
-    await tester.tap(find.text('满减券'));
-    final detailLink = find.text('查看产品详情').hitTestable();
-    // 两层 AnimatedSize 各自跟随内容高度，等链接可点击再验证跳转。
-    for (var frame = 0; frame < 12 && detailLink.evaluate().isEmpty; frame++) {
-      await tester.pump(const Duration(milliseconds: 100));
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('4 项 · 截至 14:20'), findsOneWidget);
+      expect(find.text('整体偏低'), findsOneWidget);
+      expect(find.text('正常 8.40 – 10.00 万'), findsOneWidget);
+      expect(find.text('正常 4.30 – 5.60 万'), findsOneWidget);
+      // 第一行默认展开
+      expect(find.text('12:20 起几乎没进数'), findsOneWidget);
+      expect(find.text('湖南中石油加油'), findsOneWidget);
+      await tester.tap(find.text('看产品'));
+      expect(opened, '中石油特惠现金券（交易）');
+      await tester.tap(find.text('不算异动'));
+      expect(muted, ('中石油特惠现金券（交易）|', true));
+      // 点另一行：只开一行
+      await tester.tap(find.text('湖南中石化加油'));
+      await tester.pumpAndSettle();
+      expect(find.text('12:20 起几乎没进数'), findsNothing);
+      expect(find.text('属于中石化特惠现金券，产品整体正常'), findsOneWidget);
     }
-    expect(find.text('项目明细积累中，明天起可看'), findsOneWidget);
-    expect(tapped, isNull);
-    expect(detailLink, findsOneWidget);
-    await tester.tap(detailLink);
-    expect(tapped, '满减券（交易）');
   });
 
-  testWidgets('产品异动展开看项目 + 藏在产品里的项目', (tester) async {
-    tester.view.physicalSize = const Size(375 * 3, 1800 * 3);
-    tester.view.devicePixelRatio = 3;
-    addTearDown(tester.view.reset);
-    final j = _json(count: 5);
-    j['projectBasis'] = 'snapshot';
-    (j['products'] as List)[0] = {
-      'name': '运营商点播（积分）', 'kind': 'slower', 'actual': 6200, 'baseline': 11900, 'diff': -5700, 'pct': -0.479,
-      'cover': 0.93,
-      'projects': [
-        {'name': '联通视频会员', 'actual': 2200, 'baseline': 6300, 'diff': -4100, 'pct': -0.65},
-        {'name': '移动流量包', 'actual': 1800, 'baseline': 3000, 'diff': -1200, 'pct': -0.4},
-      ],
-    };
-    j['hiddenProjects'] = [
-      {
-        'product': '中石油特惠现金券（交易）', 'name': '湖南中石油加油', 'kind': 'slower',
-        'actual': 6300, 'baseline': 17500, 'diff': -11200, 'pct': -0.64, 'productPct': -0.08,
-      },
-    ];
-    final m = LhMovers.fromJson(j);
-    expect(m.products.first.projects.length, 2);
-    expect(m.hiddenProjects.single.badge, '↓ 低 64%');
-    String? tapped;
+  testWidgets('老后端没给范围：不画条，写「平常」', (tester) async {
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: SingleChildScrollView(
-            padding: const EdgeInsets.all(16),
-            child: LhMoversPanel(movers: m, onProductTap: (n) => tapped = n),
-          ),
-        ),
-      ),
+      MaterialApp(home: Scaffold(body: SingleChildScrollView(child: LhMoversPanel(movers: LhMovers.fromJson(_json()))))),
     );
-    await tester.pump(const Duration(seconds: 2));
-    expect(tester.takeException(), isNull);
-    // 第一行默认展开
-    expect(find.text('主要拖累的项目'), findsOneWidget);
-    expect(find.text('合计占差额 93%'), findsOneWidget);
-    expect(find.text('联通视频会员'), findsOneWidget);
-    expect(find.text('−0.41万'), findsOneWidget);
-    // 再点收起
-    await tester.tap(find.text('运营商点播'));
-    await tester.pump();
     await tester.pumpAndSettle();
-    expect(find.text('联通视频会员'), findsNothing);
-    // 藏在产品里的项目
-    expect(find.text('单个项目异动'), findsOneWidget);
-    expect(find.text('湖南中石油加油'), findsOneWidget);
-    expect(find.text('属于中石油特惠现金券 · 产品整体仅低 8%'), findsOneWidget);
-    await tester.tap(find.text('湖南中石油加油'));
-    expect(tapped, '中石油特惠现金券（交易）');
+    expect(tester.takeException(), isNull);
+    expect(find.text('平常 1.19 万'), findsOneWidget);
+    expect(find.text('近 4 周正常范围'), findsNothing);
+    expect(find.text('看产品'), findsNothing);
   });
 
   testWidgets('没有快照或同期基准时显示原因', (tester) async {
@@ -191,7 +219,7 @@ void main() {
   });
 
   testWidgets('平稳：灰色小卡，不可点', (tester) async {
-    final m = LhMovers.fromJson({..._json(count: 0), 'products': const [], 'overall': {'pct': 0.04}});
+    final m = LhMovers.fromJson({..._json(count: 0), 'products': const [], 'overall': const {'pct': 0.04}});
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -200,8 +228,7 @@ void main() {
       ),
     );
     await tester.pump(const Duration(seconds: 2));
-    expect(find.text('今日平稳'), findsOneWidget);
-    expect(find.text('和平常只差 4%'), findsOneWidget);
+    expect(find.text('都正常'), findsOneWidget);
   });
 
   test('前端模拟：昨日同一时刻做基准，标「模拟」并给出明天起正式', () {
@@ -305,77 +332,19 @@ void main() {
     expect(m.hiddenProjects.single.name, '湖南中石油加油');
   });
 
-  testWidgets('示例：小卡不带角标，面板有说明、不能点进详情', (tester) async {
+  testWidgets('示例：面板有说明、不能点进详情', (tester) async {
     tester.view.physicalSize = const Size(375 * 3, 2000 * 3);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
     final m = lhDemoMovers(today: 58800, minute: 17 * 60 + 24, now: DateTime(2026, 11, 25, 17, 24));
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: SingleChildScrollView(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Align(alignment: Alignment.centerRight, child: LhMoversChip(movers: m, open: true, onTap: () {})),
-                LhMoversReveal(open: true, child: LhMoversPanel(movers: m)),
-              ],
-            ),
-          ),
-        ),
-      ),
+      MaterialApp(home: Scaffold(body: SingleChildScrollView(child: LhMoversPanel(movers: m)))),
     );
-    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    // 小卡不再带「示例」角标，只有面板标题旁一枚
-    expect(find.text('示例'), findsOneWidget);
-    expect(find.text('整体'), findsOneWidget);
-    expect(find.textContaining('以下为示例效果', findRichText: true), findsWidgets);
-    expect(find.text('联通视频会员'), findsOneWidget); // 第一行默认展开
-    expect(find.text('查看产品详情'), findsNothing);
+    expect(find.textContaining('以下为示例效果'), findsOneWidget);
+    expect(find.text('看产品'), findsNothing);
     expect(find.text('湖南中石油加油'), findsOneWidget);
-  });
-
-  testWidgets('手机宽度保持原型双栏并随内容收边', (tester) async {
-    addTearDown(tester.view.reset);
-    tester.view.devicePixelRatio = 1;
-    final movers = lhDemoMovers(
-      today: 50500,
-      minute: 921,
-      now: DateTime(2026, 11, 25, 15, 21),
-    );
-    const overviewKey = ValueKey('movers-overview-column');
-    const productsKey = ValueKey('movers-products-column');
-    for (final width in [316.0, 390.0]) {
-      tester.view.physicalSize = Size(width, 820);
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: Align(
-              alignment: Alignment.topCenter,
-              child: Padding(
-                padding: const EdgeInsets.all(8),
-                child: LhMoversPanel(movers: movers, onClose: () {}),
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      final overview = find.byKey(overviewKey);
-      final products = find.byKey(productsKey);
-      final left = tester.getRect(overview);
-      final right = tester.getRect(products);
-      expect(left.top, closeTo(right.top, 0.1));
-      expect(left.right, lessThan(right.left));
-      final panel = tester.getRect(find.byType(LhMoversPanel));
-      final contentBottom = left.bottom > right.bottom ? left.bottom : right.bottom;
-      expect(panel.bottom - contentBottom, inInclusiveRange(0, 14));
-      expect(find.descendant(of: overview, matching: find.text('湖南中石油加油')), findsOneWidget);
-      expect(find.descendant(of: products, matching: find.text('联通视频会员')), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    }
   });
 
   testWidgets('盖满 Hero 的模式：右上角 ×、不画小尖角、点 × 回调', (tester) async {

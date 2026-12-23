@@ -391,6 +391,23 @@ class LighthouseService {
     return _getData('/lighthouse/intraday/movers', const {}, '今日异动加载失败');
   }
 
+  /// 今日异动「不算异动」：只对自己、只管今天；[muted] = false 撤销。[project] 为空 = 整个产品。
+  Future<void> muteIntradayMover({
+    required String product,
+    String project = '',
+    required String kind,
+    required double diff,
+    required bool muted,
+  }) async {
+    await _permSend('POST', '/lighthouse/intraday/movers/mute', body: {
+      'product': product,
+      'project': project,
+      'kind': kind,
+      'diff': diff,
+      'muted': muted,
+    });
+  }
+
   /// {canManage, canViewAs}：能不能改权限、能不能切换视角。失败按都不能。
   /// [asSelf] 为 true 时跳过 X-Lighthouse-View-As，查本人自己的权限（用于视角模式里保留「换人」入口）。
   Future<({bool canManage, bool canViewAs})> fetchPermMe({bool asSelf = false}) async {

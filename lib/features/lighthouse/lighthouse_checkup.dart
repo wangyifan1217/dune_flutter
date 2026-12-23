@@ -119,6 +119,7 @@ class LhCheckupProduct {
     required this.runAt,
     required this.asOf,
     required this.versions,
+    this.review = false,
   });
 
   final String product;
@@ -133,6 +134,9 @@ class LhCheckupProduct {
   final String runAt;
   final String asOf;
   final List<LhCheckupVersion> versions;
+
+  /// 昨日复盘：看的是那一整天，不写「今日 / 此刻」。
+  final bool review;
 
   bool get needsFix => fixCount > 0;
 
@@ -151,6 +155,7 @@ class LhCheckupProduct {
     runId: (j['runId'] as num?)?.toInt() ?? 0,
     runAt: (j['runAt'] ?? '').toString(),
     asOf: (j['asOf'] ?? '').toString(),
+    review: j['review'] == true,
     versions: [
       for (final v in (j['versions'] as List? ?? const []))
         if (v is Map)
@@ -181,6 +186,7 @@ class LhCheckupProduct {
       runAt: runAt,
       asOf: asOf,
       versions: list,
+      review: review,
     );
   }
 }
@@ -194,6 +200,7 @@ class LhCheckupView {
     required this.fix,
     required this.ok,
     required this.products,
+    this.review,
   });
 
   final String date;
@@ -203,6 +210,19 @@ class LhCheckupView {
   final int fix;
   final int ok;
   final Map<String, LhCheckupProduct> products;
+
+  /// 今天还没体检时后端带来的昨天那份（昨日复盘）。
+  final LhCheckupView? review;
+
+  /// 要处理的里最要紧的那个产品（红的在前，再看几个项目要处理）。
+  LhCheckupProduct? get worst {
+    LhCheckupProduct? out;
+    int rank(LhCheckupProduct p) => (p.level == 'bad' ? 1000 : 0) + p.fixCount;
+    for (final p in products.values) {
+      if (p.needsFix && (out == null || rank(p) > rank(out))) out = p;
+    }
+    return out;
+  }
 
   static const empty = LhCheckupView(
     date: '',
@@ -229,6 +249,9 @@ class LhCheckupView {
       fix: (j['fix'] as num?)?.toInt() ?? 0,
       ok: (j['ok'] as num?)?.toInt() ?? 0,
       products: products,
+      review: j['review'] is Map
+          ? LhCheckupView.fromJson(Map<String, dynamic>.from(j['review'] as Map))
+          : null,
     );
   }
 
@@ -246,6 +269,7 @@ class LhCheckupView {
       fix: fix,
       ok: next.length - fix,
       products: next,
+      review: review,
     );
   }
 }
@@ -501,8 +525,11 @@ class LhCheckupPanel extends StatefulWidget {
     this.onAsk,
     this.onUpdated,
     this.service,
+    this.yesterday = false,
   });
 
+  /// 今天还没体检，先放的是昨天那份：抬头写「昨日复盘」。
+  final bool yesterday;
   final LhCheckupProduct product;
   final String date;
   final double? currentProfit;
@@ -628,7 +655,8 @@ class _LhCheckupPanelState extends State<LhCheckupPanel> {
                   ],
                 ),
               Text(
-                '${p.runAt} ${_versionActionLabel(p)} · 数据截至 ${p.asOf}',
+                '${widget.yesterday ? '昨日复盘 · ' : ''}'
+                '${p.review ? (widget.yesterday ? '看的是昨天整天' : '全天复盘') : '${p.runAt} ${_versionActionLabel(p)} · 数据截至 ${p.asOf}'}',
                 style: _s(10.5, LhColors.mute2),
               ),
             ],
@@ -741,7 +769,7 @@ class _LhCheckupPanelState extends State<LhCheckupPanel> {
 
   Widget _versionPill(LhCheckupVersion v) {
     final on = v.id == _p.runId;
-    final tip = v.trigger == 'manual' ? '${v.runAt} 手动重跑' : '${v.runAt} 自动体检';
+    final tip = v.trigger == 'review' ? '全天复盘' : v.trigger == 'manual' ? '${v.runAt} 手动重跑' : '${v.runAt} 自动体检';
     return Tooltip(
       message: tip,
       child: GestureDetector(
@@ -827,7 +855,7 @@ class _LhCheckupPanelState extends State<LhCheckupPanel> {
                         ),
                         const SizedBox(height: 1.5),
                         Text(
-                          '今日利润 ${lhCheckupWan(x.today)}',
+                          '${_p.review ? '当天' : '今日'}利润 ${lhCheckupWan(x.today)}',
                           style: _s(10.5, x.today < -50 ? _kRed.withValues(alpha: 0.85) : LhColors.mute2),
                         ),
                       ],
@@ -875,11 +903,11 @@ class _LhCheckupPanelState extends State<LhCheckupPanel> {
         children: [
           Row(
             children: [
-              stat('今日利润（截至此刻）', x.today),
+              stat(_p.review ? '当天利润' : '今日利润（截至此刻）', x.today),
               const SizedBox(width: 5),
-              stat('昨天同一时刻', x.yday),
+              stat(_p.review ? '前一天' : '昨天同一时刻', x.yday),
               const SizedBox(width: 5),
-              stat('近 7 天同一时刻', x.base),
+              stat(_p.review ? '近 7 天平时' : '近 7 天同一时刻', x.base),
             ],
           ),
           const SizedBox(height: 7),

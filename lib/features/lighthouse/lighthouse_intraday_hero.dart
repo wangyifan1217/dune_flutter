@@ -700,6 +700,29 @@ void _dashedLine(Canvas canvas, Offset a, Offset b, Paint paint, double on, doub
     ..lineTo(b.dx, b.dy), paint, on, off);
 }
 
+/// 正常范围：此刻的上下限（元）+ 全天每 20 分钟一格的上下限。
+class LhIntradayNormal {
+  const LhIntradayNormal({
+    required this.lo,
+    required this.hi,
+    this.minutes = const <int>[],
+    this.low = const <double>[],
+    this.high = const <double>[],
+    this.flatSince,
+  });
+
+  final double lo;
+  final double hi;
+  final List<int> minutes;
+  final List<double> low;
+  final List<double> high;
+
+  /// 整体低于正常、而且从第几分钟起变平；没有就是 null。
+  final int? flatSince;
+
+  bool get hasBand => minutes.length >= 2 && low.length == minutes.length && high.length == minutes.length;
+}
+
 class LighthouseIntradayHero extends StatefulWidget {
   const LighthouseIntradayHero({
     super.key,
@@ -734,7 +757,12 @@ class LighthouseIntradayHero extends StatefulWidget {
     this.onOpenForecast,
     this.fetchBreakdown,
     this.longDays,
+    this.normal,
   });
+
+  /// 2026-12-22 · 今天的「正常范围」（今日异动算好的）：大数下面写一行，分时图上画一条紫带。
+  /// 只在看今天、看利润时给；老后端没有就是 null。
+  final LhIntradayNormal? normal;
 
   /// 2026-12-15 · 近 14 天（旧 → 新，最后一个是今天）。给了就在「近N天」小标题旁画「7天 | 14天」，
   /// 默认看 7 天（取最后 7 个），点「14天」看全部。只给按日。
@@ -967,6 +995,8 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
     final prevDay = sel > 0 ? days[sel - 1] : null;
     final prevTotal = prevDay?.value;
     final previewing = widget.selectedOffset != widget.committedOffset;
+    // 2026-12-22 · 今天的金额还在累计：不拿半天比上月同日整天，写「累计中」。
+    final todayPartial = isToday && !widget.monthly && !widget.isRate;
 
     final red = _c(_kIntradayRed);
     final green = _c(LhColors.pos);
@@ -1029,7 +1059,7 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
       cmpMain = '较$yLabel ${_signed(_diff(diff), diff)}'
           '${pct == null ? '' : '  ${_signed('${pct.abs().toStringAsFixed(1)}%', pct)}'}';
       cmpSubs.add('$yLabel${isToday ? '' : ' ${_bucketLabel(prevDay!.date)}'}$whole ${_withUnit(prevTotal)}');
-    } else if (!previewing && widget.fallbackDelta != null) {
+    } else if (!previewing && !todayPartial && widget.fallbackDelta != null) {
       final fd = widget.fallbackDelta!;
       cmpColor = fd.isUp ? red : green;
       final suffix = widget.monthly && widget.isRate ? 'pp' : '%';
@@ -1046,6 +1076,10 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
       final suffix = widget.monthly && widget.isRate ? 'pp' : '%';
       momColor = fdMom.isUp ? red : green;
       momText = '${fdMom.isUp ? '▲' : '▼'} ${fdMom.pct.abs().toStringAsFixed(1)}$suffix';
+      if (todayPartial) {
+        momText = '累计中';
+        momColor = mute;
+      }
     }
 
     // 2026-12-15 · 预计全天：今天现在 × 昨日全天 ÷ 昨日同时（只认真快照，太早 / 亏损时不出）。
@@ -1116,6 +1150,24 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
         ),
       ),
     );
+    final normal = isToday && !previewing && !widget.monthly ? widget.normal : null;
+    final Widget amountBlock = normal == null || normal.hi <= normal.lo
+        ? amount
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              amount,
+              const SizedBox(height: 5),
+              Text(
+                '正常 ${_num(normal.lo)} – ${_num(normal.hi)}',
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
+                style: LhTypography.sans(context: context, size: 11, color: mute),
+              ),
+            ],
+          );
     final projectedPill = projected == null
         ? null
         : Container(
@@ -1259,7 +1311,7 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
         ),
         const SizedBox(height: 6),
         if (compact) ...[
-          amount,
+          amountBlock,
           if (comparison != null) ...[const SizedBox(height: 5), comparison],
           if (widget.summaryTrailing != null) ...[
             const SizedBox(height: 8),
@@ -1269,13 +1321,13 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
           LayoutBuilder(
             builder: (context, box) {
               final trailing = widget.summaryTrailing;
-              // 右边要放小卡：一行至少 330 才排得下「大数 | 对比 | 小卡」，
+              // 右边要放小卡：一行至少 370 才排得下「大数 | 对比 | 小卡」，
               // 再窄小卡落到下一行右侧，不去挤大数。
               final inline = trailing != null &&
-                  box.maxWidth >= 330 * MediaQuery.textScalerOf(context).scale(1);
+                  box.maxWidth >= 370 * MediaQuery.textScalerOf(context).scale(1);
               final row = Row(
                 children: [
-                  if (inline) amount else Flexible(flex: 5, child: amount),
+                  if (inline) amountBlock else Flexible(flex: 5, child: amountBlock),
                   if (comparison != null) ...[
                     const SizedBox(width: 12),
                     Container(
@@ -1407,7 +1459,9 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
                       isToday: isToday,
                       dayPts: dayPts,
                       prevPts: prevPts,
-                      backPts: realBack,
+                      // 有正常范围的紫带时，前天和更早几天就不画了（带子已经概括了），只留昨天。
+                      backPts: (normal?.hasBand ?? false) ? realBack.take(1).toList() : realBack,
+                      normal: normal,
                       nowPt: nowPt,
                       clockMinute: clockMin,
                       staleMinutes: staleMinutes,
@@ -1731,6 +1785,7 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
     required _Pt? nowPt,
     required int? clockMinute,
     required int? staleMinutes,
+    LhIntradayNormal? normal,
   }) {
     final red = _c(_kIntradayRed);
     final green = _c(LhColors.pos);
@@ -1880,6 +1935,8 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
                   painter: _MinutePainter(
                     day: dayPts,
                     back: backLines,
+                    normal: normal,
+                    band: _c(const Color(0xFFE3DBF9), role: DunesColorRole.surface),
                     dayName: dayWord,
                     increments: increments,
                     bucketMinutes: bar,
@@ -1979,6 +2036,18 @@ class _LighthouseIntradayHeroState extends State<LighthouseIntradayHero> {
             runSpacing: 4,
             children: [
               _legend(Container(width: 16, height: 2.5, color: red), '$dayWord累计'),
+              if (normal != null && normal.hasBand)
+                _legend(
+                  Container(
+                    width: 16,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: _c(const Color(0xFFE3DBF9), role: DunesColorRole.surface),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  '正常范围',
+                ),
               if (prevPts.isNotEmpty)
                 _legend(SizedBox(width: 16, height: 4, child: CustomPaint(painter: _DashPainter(_c(_kPrevDash)))), '$prevWord累计'),
               if (backPts.length > 1 && backPts[1].isNotEmpty)
@@ -3046,6 +3115,8 @@ class _MinutePainter extends CustomPainter {
   _MinutePainter({
     required this.day,
     this.back = const [],
+    this.normal,
+    this.band = const Color(0xFFE3DBF9),
     required this.dayName,
     required this.increments,
     this.bucketMinutes = kLhIntradayBucketMinutes,
@@ -3075,6 +3146,10 @@ class _MinutePainter extends CustomPainter {
 
   /// 2026-12-15 · 往前 1–6 天各一条线：[0] 昨天（紫虚线）、[1] 前天（灰紫点线）、其余细灰线。
   final List<_BackLine> back;
+
+  /// 2026-12-22 · 今天的正常范围：垫在最底下的紫带；整体变平时标出从几点开始。
+  final LhIntradayNormal? normal;
+  final Color band;
 
   /// 点位卡里当天那一行的名字（今日，往前的日子写日期）。
   final String dayName;
@@ -3139,6 +3214,10 @@ class _MinutePainter extends CustomPainter {
         lo = math.min(lo, p.v);
         hi = math.max(hi, p.v);
       }
+      if (normal?.hasBand ?? false) {
+        lo = math.min(lo, normal!.low.reduce(math.min));
+        hi = math.max(hi, normal!.high.reduce(math.max));
+      }
     } else {
       // 小窗口：按窗口里（含窗口开头那一刻）的高低放大，不然线几乎是平的。
       final vals = <double>[
@@ -3175,6 +3254,24 @@ class _MinutePainter extends CustomPainter {
       if (w - _r - nx > ft.width + 12) {
         ft.paint(canvas, Offset(cx - ft.width / 2, _t + (base - _t) * 0.42));
       }
+    }
+
+    // 正常范围：紫带垫在网格和所有线下面。
+    final nb = normal;
+    if (nb != null && nb.hasBand) {
+      final n = nb.minutes.length;
+      final area = Path()..moveTo(x(nb.minutes[0]), y(nb.high[0]));
+      for (var i = 1; i < n; i++) {
+        area.lineTo(x(nb.minutes[i]), y(nb.high[i]));
+      }
+      for (var i = n - 1; i >= 0; i--) {
+        area.lineTo(x(nb.minutes[i]), y(nb.low[i]));
+      }
+      area.close();
+      canvas.save();
+      canvas.clipRect(plotClip);
+      canvas.drawPath(area, Paint()..color = band);
+      canvas.restore();
     }
 
     // 选中的时段：浅紫底带贯通累计区与增量区。
@@ -3455,6 +3552,33 @@ class _MinutePainter extends CustomPainter {
         ? selectedIndex
         : null;
 
+    // 整体从几点起变平：竖虚线 + 深色小签，贴着图底，避开上面的点位卡。
+    final flat = normal?.flatSince;
+    if (flat != null && isToday && selIdx == null && flat >= ws && flat < we) {
+      const inkFill = Color(0xFF3A3352);
+      final fx = x(flat);
+      final fy = y(_valueBefore(day, flat + 1));
+      _dashedLine(canvas, Offset(fx, fy), Offset(fx, base), Paint()
+        ..color = mute
+        ..strokeWidth = 1, 3, 3);
+      canvas.drawCircle(Offset(fx, fy), 4, Paint()..color = halo);
+      canvas.drawCircle(
+        Offset(fx, fy),
+        4,
+        Paint()
+          ..color = inkFill
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2,
+      );
+      final ftp = _tp(textScale, '${_hhmm(flat)} 起变平', 10.5, Colors.white, weight: FontWeight.w600);
+      final fw = ftp.width + 14;
+      final fh = ftp.height + 6;
+      final left = fx + 6 + fw <= w - _r ? fx + 6 : fx - 6 - fw;
+      final rect = Rect.fromLTWH(math.max(_l, left), base - fh - 4, fw, fh);
+      canvas.drawRRect(RRect.fromRectAndRadius(rect, const Radius.circular(6)), Paint()..color = inkFill);
+      ftp.paint(canvas, Offset(rect.left + 7, rect.top + 3));
+    }
+
     if (lastVisible && isToday) {
       // 停更尾段：从最后快照点横拉虚线至当前时间，并标出停更时长
       final stale = staleMinutes;
@@ -3577,6 +3701,8 @@ class _MinutePainter extends CustomPainter {
       old.progress != progress ||
       old.day != day ||
       old.back != back ||
+      old.normal != normal ||
+      old.band != band ||
       old.increments != increments ||
       old.bucketMinutes != bucketMinutes ||
       old.selectedBucket != selectedBucket ||
@@ -3673,6 +3799,10 @@ class _MinutePainter extends CustomPainter {
       for (final p in [...day, for (final b in back) ...b.pts]) {
         lo = math.min(lo, p.v);
         hi = math.max(hi, p.v);
+      }
+      if (normal?.hasBand ?? false) {
+        lo = math.min(lo, normal!.low.reduce(math.min));
+        hi = math.max(hi, normal!.high.reduce(math.max));
       }
     } else {
       final vals = <double>[
@@ -3894,12 +4024,12 @@ class _WeekPainter extends CustomPainter {
       tp.paint(canvas, Offset(g.x(i) - tp.width / 2, geom.momRow ? dateY : size.height - tp.height - 2));
       // 日期下面：这一天的环比（涨红跌绿；没有对照写「—」）
       if (geom.momRow) {
-        // 今天还在累计，不比（顶上已写「进行中」）。
-        if (today && !days[i].hasMom) continue;
+        // 今天还在累计，不比，写「累计中」；14 天太密写不下就空着（顶上已写「进行中」）。
+        if (today && dense && !days[i].hasMom) continue;
         final up = days[i].momUp;
         final mp = _tp(
           textScale,
-          days[i].momText(pp: isRate, digits: dense ? 0 : null) ?? '—',
+          days[i].momText(pp: isRate, digits: dense ? 0 : null) ?? (today ? '累计中' : '—'),
           dense ? 8.5 : 9.5,
           up == null ? mute : (up ? red : green),
           weight: FontWeight.w600,

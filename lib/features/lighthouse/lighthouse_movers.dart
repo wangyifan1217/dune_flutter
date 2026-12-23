@@ -10,18 +10,19 @@ import 'lighthouse_profit_split.dart' show lhProfitSplitNameTag;
 import 'lighthouse_theme.dart';
 
 // ═════════════════════════════════════════════════════════════════════════════
-// 灯塔 · 今日异动（2026-11-25 · 原型「今日盈利右侧 · 今日异动」）
+// 灯塔 · 今日异动（2026-11-25；2026-12-22 按「今日异动改版」原型重做）
 //
-//   「今日盈利」大数右边一张小卡：今日异动 ③ / ● 整体 ↓ 慢 31%。
-//   点开在大数下面就地展开（不弹窗，小尖角对准小卡）：
-//     · 结论卡：−2.30 万元 · 整体比平常慢 31% | 今日 5.05 万 / 同期基准 7.35 万
-//     · 小图：同期基准范围带 + 中位虚线，今日红线画到此刻
-//     · 产品异动：名称 [口径] …… ±金额 / [↓ 慢 48%] …… 实际 · 基准
+//   「今日盈利」大数右边一张小卡，只说最要紧的一条：今日异动 ③ / [断流] 中石油特惠… / −2.20 万。
+//   点开从小卡画圆盖满主 Hero，一列往下排：
+//     · 整体：差多少 + 正常范围条；
+//     · 每个异动一行：[断流 / ↑ 偏高 / ↓ 偏低 / 转亏] 名称 …… ±金额，下面一根条看今天落在正常范围哪边；
+//       点开看原因、是哪几个项目，「看产品」「不算异动」。
+//   项目自己偏得多、但所在产品正常的，也排在同一列里。
 //
-//   数全在后端算（lighthouse-go · intraday_movers.go，GET /lighthouse/intraday/movers）：
-//   同期基准 = 前 7 天同一时刻累计的中位数；整体偏离 ≥ 20% 且 ≥ 1 万、
-//   产品偏离 ≥ 50% 且 ≥ 0.3 万（由盈转亏直接算）才报；此刻太早（通常不到全天 15%）不报。
-//   颜色按涨跌：比平常多 = 红 ↑，比平常少 = 绿 ↓。金额单位：元，显示成万。
+//   数全在后端算（lighthouse-go · intraday_movers.go / intraday_range.go）：
+//   每个产品跟自己近 4 周同一时刻的正常范围比，出了范围且连续两次快照都这样才报；
+//   近 2 小时没进数算断流；10 点前不判断。
+//   颜色按涨跌：多 = 红，少 = 绿。金额单位：元，显示成万。
 //
 //   模拟：基准不到 2 个完整日时后端标 simulated（照算，基准只有昨天）；后端还没有基准 /
 //   取不到时前端按同样规则用「昨日同一时刻」自己估一份（[lhSimulateMovers]）。
@@ -35,7 +36,6 @@ import 'lighthouse_theme.dart';
 const _kInkStrong = Color(0xFF231D38);
 const _kInk = Color(0xFF3A3352);
 const _kMute = Color(0xFF6E6890);
-const _kSoftMute = Color(0xFF8C87A3);
 const _kDeep = Color(0xFF4B36A8);
 const _kPurple = Color(0xFF5B3FD0);
 const _kUp = Color(0xFFD23C3C);
@@ -44,6 +44,7 @@ const _kDown = Color(0xFF1F8A5C);
 const _kDownBg = Color(0xFFE6F5EC);
 const _kEdge = Color(0xFFE6E0F5);
 const _kRule = Color(0xFFEFECF6);
+const _kBand = Color(0xFFB7A6EC);
 
 double _d(Object? v) => v is num ? v.toDouble() : double.tryParse('${v ?? ''}') ?? 0;
 int _i(Object? v) => v is num ? v.toInt() : int.tryParse('${v ?? ''}') ?? 0;
@@ -58,6 +59,9 @@ class LhMoverOverall {
     this.diff = 0,
     this.pct = 0,
     this.flagged = false,
+    this.lo = 0,
+    this.hi = 0,
+    this.flatSince = '',
   });
 
   factory LhMoverOverall.fromJson(Map<String, dynamic> j) => LhMoverOverall(
@@ -66,6 +70,9 @@ class LhMoverOverall {
     diff: _d(j['diff']),
     pct: _d(j['pct']),
     flagged: j['flagged'] == true,
+    lo: _d(j['lo']),
+    hi: _d(j['hi']),
+    flatSince: '${j['flatSince'] ?? ''}',
   );
 
   final double today;
@@ -75,6 +82,15 @@ class LhMoverOverall {
   /// −0.31 = 比平常慢 31%。
   final double pct;
   final bool flagged;
+
+  /// 此刻的正常范围；老后端没有（都是 0）。
+  final double lo;
+  final double hi;
+
+  /// 整体从几点起变平（HH:MM）；还在正常进数时为空。
+  final String flatSince;
+
+  bool get hasRange => hi > lo;
 }
 
 /// 异动产品里的一个项目（这次偏离的原因之一）。
@@ -115,6 +131,9 @@ class LhHiddenProject {
     required this.diff,
     this.pct = 0,
     this.productPct = 0,
+    this.lo = 0,
+    this.hi = 0,
+    this.muted = false,
   });
 
   factory LhHiddenProject.fromJson(Map<String, dynamic> j) => LhHiddenProject(
@@ -126,6 +145,9 @@ class LhHiddenProject {
     diff: _d(j['diff']),
     pct: _d(j['pct']),
     productPct: _d(j['productPct']),
+    lo: _d(j['lo']),
+    hi: _d(j['hi']),
+    muted: j['muted'] == true,
   );
 
   final String product;
@@ -138,6 +160,14 @@ class LhHiddenProject {
 
   /// 所在产品整体的偏离（−0.08 = 只慢 8%）。
   final double productPct;
+  final double lo;
+  final double hi;
+  final bool muted;
+
+  LhHiddenProject withMuted(bool v) => LhHiddenProject(
+    product: product, name: name, kind: kind, actual: actual, baseline: baseline,
+    diff: diff, pct: pct, productPct: productPct, lo: lo, hi: hi, muted: v,
+  );
 
   bool get up => kind == 'faster' || kind == 'turnProfit';
   String get badge => _moverBadge(kind, pct);
@@ -146,11 +176,68 @@ class LhHiddenProject {
 String _moverBadge(String kind, double pct) {
   final p = (pct.abs() * 100).round();
   return switch (kind) {
+    'stalled' => '断流',
     'turnLoss' => '由盈转亏',
     'turnProfit' => '由亏转盈',
     'faster' => pct == 0 ? '↑ 明显多' : '↑ 高 $p%',
     _ => pct == 0 ? '↓ 明显少' : '↓ 低 $p%',
   };
+}
+
+/// 标签上的字。
+String lhMoverTagText(String kind) => switch (kind) {
+  'stalled' => '断流',
+  'turnLoss' => '转亏',
+  'turnProfit' => '转盈',
+  'faster' => '↑ 偏高',
+  _ => '↓ 偏低',
+};
+
+/// 读屏用：不念箭头。
+String lhMoverTagSpoken(String kind) => lhMoverTagText(kind).replaceAll(RegExp('[↑↓] '), '');
+
+/// 面板里的一行：一个产品，或产品正常、自己偏得多的一个项目（[project] 不为空）。
+@immutable
+class LhMoverItem {
+  const LhMoverItem({
+    required this.product,
+    this.project = '',
+    required this.kind,
+    required this.actual,
+    required this.baseline,
+    required this.diff,
+    this.pct = 0,
+    this.lo = 0,
+    this.hi = 0,
+    this.since = '',
+    this.muted = false,
+    this.projects = const <LhProjectMover>[],
+  });
+
+  final String product;
+  final String project;
+
+  /// stalled / faster / slower / turnLoss / turnProfit
+  final String kind;
+  final double actual;
+  final double baseline;
+  final double diff;
+  final double pct;
+  final double lo;
+  final double hi;
+
+  /// 断流从几点开始（HH:MM）。
+  final String since;
+
+  /// 自己今天点过「不算异动」。
+  final bool muted;
+  final List<LhProjectMover> projects;
+
+  String get id => '$product|$project';
+  String get title => project.isEmpty ? product : project;
+  bool get stalled => kind == 'stalled';
+  bool get up => kind == 'faster' || kind == 'turnProfit';
+  bool get hasRange => hi > lo;
 }
 
 @immutable
@@ -164,6 +251,10 @@ class LhProductMover {
     required this.pct,
     this.projects = const <LhProjectMover>[],
     this.cover = 0,
+    this.lo = 0,
+    this.hi = 0,
+    this.since = '',
+    this.muted = false,
   });
 
   factory LhProductMover.fromJson(Map<String, dynamic> j) => LhProductMover(
@@ -179,6 +270,24 @@ class LhProductMover {
           if (e is Map) LhProjectMover.fromJson(Map<String, dynamic>.from(e)),
     ],
     cover: _d(j['cover']),
+    lo: _d(j['lo']),
+    hi: _d(j['hi']),
+    since: '${j['since'] ?? ''}',
+    muted: j['muted'] == true,
+  );
+
+  final double lo;
+  final double hi;
+
+  /// 断流从几点开始（HH:MM）。
+  final String since;
+
+  /// 自己今天点过「不算异动」。
+  final bool muted;
+
+  LhProductMover withMuted(bool v) => LhProductMover(
+    name: name, kind: kind, actual: actual, baseline: baseline, diff: diff, pct: pct,
+    projects: projects, cover: cover, lo: lo, hi: hi, since: since, muted: v,
   );
 
   /// 这次偏离主要来自哪几个项目（后端已按差额排好，最多 3 个）。
@@ -189,7 +298,7 @@ class LhProductMover {
 
   final String name;
 
-  /// faster / slower / turnLoss / turnProfit
+  /// faster / slower / turnLoss / turnProfit / stalled
   final String kind;
   final double actual;
   final double baseline;
@@ -320,7 +429,66 @@ class LhMovers {
 
   /// 能判断异动：有今天的快照和至少一天基准，且账号可查看。
   bool get usable => available && !restricted && baselineDays > 0;
-  bool get hasMovers => usable && !early && count > 0;
+  bool get hasMovers =>
+      usable && !early && (overall.flagged || products.isNotEmpty || hiddenProjects.isNotEmpty);
+
+  /// 产品和项目排成一列，差额大的在前。
+  List<LhMoverItem> get items => [
+    for (final p in products)
+      LhMoverItem(
+        product: p.name, kind: p.kind, actual: p.actual, baseline: p.baseline, diff: p.diff, pct: p.pct,
+        lo: p.lo, hi: p.hi, since: p.since, muted: p.muted, projects: p.projects,
+      ),
+    for (final h in hiddenProjects)
+      LhMoverItem(
+        product: h.product, project: h.name, kind: h.kind, actual: h.actual, baseline: h.baseline,
+        diff: h.diff, pct: h.pct, lo: h.lo, hi: h.hi, muted: h.muted,
+      ),
+  ]..sort((a, b) => b.diff.abs().compareTo(a.diff.abs()));
+
+  /// 没被自己忽略的。
+  List<LhMoverItem> get activeItems => [for (final i in items) if (!i.muted) i];
+
+  /// 产品列表卡上的标签：这个产品现在是哪种异动；没有、太早或已忽略返回 null。
+  String? tagKindOf(String product) {
+    if (!usable || early || simulated) return null;
+    for (final p in products) {
+      if (p.name == product) return p.muted ? null : p.kind;
+    }
+    return null;
+  }
+
+  /// 点了「不算异动」/「撤销」先在本地改掉，不等下一次刷新。
+  LhMovers withMuted(LhMoverItem item, bool muted) => LhMovers(
+    available: available,
+    restricted: restricted,
+    at: at,
+    minute: minute,
+    baselineDays: baselineDays,
+    productDays: productDays,
+    productBasis: productBasis,
+    early: early,
+    overall: overall,
+    products: [
+      for (final p in products) item.project.isEmpty && p.name == item.product ? p.withMuted(muted) : p,
+    ],
+    count: count,
+    seriesMinutes: seriesMinutes,
+    seriesMedian: seriesMedian,
+    seriesLow: seriesLow,
+    seriesHigh: seriesHigh,
+    todayMinutes: todayMinutes,
+    today: today,
+    simulated: simulated,
+    formalFrom: formalFrom,
+    projectDays: projectDays,
+    projectBasis: projectBasis,
+    hiddenProjects: [
+      for (final h in hiddenProjects)
+        h.product == item.product && h.name == item.project ? h.withMuted(muted) : h,
+    ],
+    simBasis: simBasis,
+  );
   bool get hasSeries =>
       seriesMinutes.length >= 2 &&
       seriesMedian.length == seriesMinutes.length &&
@@ -364,27 +532,65 @@ Color _border(BuildContext context, Color c) =>
     DunesColors.resolve(context, c, role: DunesColorRole.border);
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 小卡（大数右边）
+// 小卡（大数右边）：只说最要紧的一条
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// 小卡宽度固定：展开面板上的小尖角按它的中线对。
-const double kLhMoversChipWidth = 112;
+/// 小卡宽度固定：展开面板的圆心按它的中线对。
+const double kLhMoversChipWidth = 140;
 
 /// 不用示例数替代接口结果；权限受限时隐藏卡片。
 LhMovers? lhMoversForDisplay(LhMovers? result) =>
     result?.restricted == true ? null : (result ?? const LhMovers());
 
-/// 今日异动还没出来时，小卡里先放的东西（「预计全天 ≈ 9.65万 · 按昨日节奏」）。
+/// 今日异动还没出来时，小卡里先放的东西（「昨日复盘 · 2 个要处理」）。
 class LhMoversFallback {
   const LhMoversFallback({
     required this.title,
     required this.value,
     required this.note,
+    this.icon = Icons.schedule_rounded,
+    this.alert = false,
+    this.onTap,
   });
 
   final String title;
   final String value;
   final String note;
+  final IconData icon;
+
+  /// 有要处理的：[value] 用醒目色，否则紫色。
+  final bool alert;
+  final VoidCallback? onTap;
+}
+
+/// 「断流」「↓ 偏低」小标签：小卡、面板、产品列表同一个。
+class LhMoverTag extends StatelessWidget {
+  const LhMoverTag({super.key, required this.kind, this.size = 11});
+
+  final String kind;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final stalled = kind == 'stalled';
+    final up = kind == 'faster' || kind == 'turnProfit';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        // 断流用深底白字，深浅色主题一样，不跟着反色。
+        color: stalled ? const Color(0xFF3A3352) : _surface(context, up ? _kUpBg : _kDownBg),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        lhMoverTagText(kind),
+        maxLines: 1,
+        softWrap: false,
+        style: stalled
+            ? _sans(context, size, weight: FontWeight.w700, height: 1.25).copyWith(color: Colors.white)
+            : _sans(context, size, weight: FontWeight.w700, color: up ? _kUp : _kDown, height: 1.25),
+      ),
+    );
+  }
 }
 
 class LhMoversChip extends StatelessWidget {
@@ -405,128 +611,184 @@ class LhMoversChip extends StatelessWidget {
   /// 异动还在准备 / 基准不足 / 数据太少时用它填小卡，不留一块灰的「数据准备中」。
   final LhMoversFallback? fallback;
 
-  Widget _fallbackChip(BuildContext context, LhMoversFallback f) {
-    return Container(
+  Widget _shell(BuildContext context, List<Widget> children, {bool strong = false}) {
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 200),
+      curve: Curves.easeOutCubic,
       width: kLhMoversChipWidth,
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+      padding: const EdgeInsets.fromLTRB(11, 9, 11, 9),
       decoration: BoxDecoration(
-        color: _surface(context, const Color(0xFFFAF9FD)),
+        color: _surface(
+          context,
+          strong ? (open ? const Color(0xFFEDE8FC) : const Color(0xFFF4F1FD)) : const Color(0xFFFAF9FD),
+        ),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: _border(context, const Color(0xFFECE8F4))),
+        border: Border.all(color: _border(context, strong ? const Color(0xFFCFC3F3) : const Color(0xFFE6E1F0))),
       ),
-      child: Semantics(
-        label: '${f.title} ${f.value}，${f.note}',
-        excludeSemantics: true,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: children,
+      ),
+    );
+  }
+
+  Widget _title(BuildContext context, String text, {bool strong = false, int? count}) {
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: _sans(context, 11.5, weight: FontWeight.w700, color: strong ? _kDeep : _kMute),
+          ),
+        ),
+        if (count != null)
+          Container(
+            constraints: const BoxConstraints(minWidth: 17),
+            height: 17,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: DunesColors.resolve(context, _kPurple),
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: Text(
+              '$count',
+              style: _sans(context, 10.5, weight: FontWeight.w700, height: 1.0).copyWith(color: Colors.white),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _fallbackChip(BuildContext context, LhMoversFallback f) {
+    final tap = f.onTap;
+    final body = Semantics(
+      button: tap != null,
+      label: '${f.title} ${f.value}，${f.note}',
+      excludeSemantics: true,
+      child: _shell(context, [
+        Row(
           children: [
-            Row(
-              children: [
-                Icon(Icons.schedule_rounded, size: 13, color: DunesColors.resolve(context, _kPurple)),
-                const SizedBox(width: 5),
-                Flexible(
-                  child: Text(
-                    f.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: _sans(context, 11.5, weight: FontWeight.w700, color: _kInk),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 5),
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
+            Icon(f.icon, size: 13, color: DunesColors.resolve(context, _kPurple)),
+            const SizedBox(width: 5),
+            Expanded(child: _title(context, f.title)),
+          ],
+        ),
+        const SizedBox(height: 5),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            f.value,
+            maxLines: 1,
+            style: _sans(context, 15, weight: FontWeight.w800, color: f.alert ? _kUp : _kPurple, tabular: true),
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          f.note,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: _sans(context, 10.5, color: _kMute),
+        ),
+      ]),
+    );
+    if (tap == null) return body;
+    return GestureDetector(behavior: HitTestBehavior.opaque, onTap: tap, child: body);
+  }
+
+  /// 没有异动可看：准备中 / 太早 / 都正常。不可点。
+  Widget _quietChip(BuildContext context) {
+    final m = movers;
+    final calm = m.usable && !m.early && !m.simulated;
+    final message = switch ((m.available, m.baselineDays, m.early)) {
+      (false, _, _) => loadFailed ? '获取失败，稍后再试' : '数据准备中',
+      (true, 0, _) => '历史基准不足',
+      (true, _, true) => '10 点起判断',
+      _ when m.simulated => '基准不足，仅供参考',
+      _ => '都正常',
+    };
+    return Semantics(
+      label: '今日异动，$message',
+      excludeSemantics: true,
+      child: _shell(context, [
+        _title(context, '今日异动'),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            if (calm) ...[
+              Icon(Icons.check_rounded, size: 16, color: DunesColors.resolve(context, _kPurple)),
+              const SizedBox(width: 4),
+            ],
+            Expanded(
               child: Text(
-                f.value,
+                message,
                 maxLines: 1,
-                style: _sans(context, 15, weight: FontWeight.w800, color: _kUp, tabular: true),
+                overflow: TextOverflow.ellipsis,
+                style: calm
+                    ? _sans(context, 14, weight: FontWeight.w700, color: _kInkStrong)
+                    : _sans(context, 11.5, color: _kMute),
               ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              f.note,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: _sans(context, 10, color: _kSoftMute),
             ),
           ],
         ),
-      ),
+      ]),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final m = movers;
-    final o = m.overall;
     if (!m.hasMovers) {
-      // 还拿不出异动结论（准备中 / 基准不足 / 太早）：有预计全天就先放它。
+      // 还拿不出异动结论（准备中 / 基准不足 / 太早）：有昨日复盘就先放它。
       final notReady = !m.available || m.baselineDays == 0 || m.early;
       final f = fallback;
-      if (notReady && f != null) return _fallbackChip(context, f);
-      final pct = (o.pct.abs() * 100).round();
-      final title = m.usable && !m.early ? '今日平稳' : '今日异动';
-      final message = switch ((m.available, m.baselineDays, m.early)) {
-        (false, _, _) => loadFailed ? '获取失败，请稍后重试' : '数据准备中',
-        (true, 0, _) => '历史基准不足',
-        (true, _, true) => '数据还少，稍晚再看',
-        _ when m.simulated && m.simBasis == 'time' => '模拟 · 按时间粗估',
-        _ when m.simulated => '基准不足，仅供参考',
-        _ => '和平常只差 $pct%',
-      };
-      return Container(
-        width: kLhMoversChipWidth,
-        padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-        decoration: BoxDecoration(
-          color: _surface(context, const Color(0xFFFAF9FD)),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: _border(context, const Color(0xFFECE8F4))),
-        ),
-        child: Semantics(
-          label: '$title，$message',
-          excludeSemantics: true,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  Icon(Icons.horizontal_rule_rounded, size: 13, color: DunesColors.resolve(context, _kSoftMute)),
-                  const SizedBox(width: 5),
-                  Flexible(
-                    child: Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: _sans(context, 11.5, weight: FontWeight.w700, color: _kInk),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Text(
-                message,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: _sans(context, 11, color: _kMute),
-              ),
-            ],
+      return notReady && f != null ? _fallbackChip(context, f) : _quietChip(context);
+    }
+    final active = m.activeItems;
+    final top = active.isEmpty ? null : active.first;
+    final o = m.overall;
+    // 没有单独的产品，只是整体偏了：小卡说整体。
+    final overallOnly = top == null && o.flagged;
+    final diff = top?.diff ?? o.diff;
+    final Widget line;
+    final Widget value;
+    if (top == null && !overallOnly) {
+      line = Text('都已忽略', style: _sans(context, 13, weight: FontWeight.w700, color: _kInkStrong));
+      value = Text('${m.items.length} 项', style: _sans(context, 12, color: _kMute));
+    } else {
+      final name = top == null ? '整体' : lhProfitSplitNameTag(top.title).$1;
+      line = Row(
+        children: [
+          LhMoverTag(kind: top?.kind ?? (o.diff > 0 ? 'faster' : 'slower')),
+          const SizedBox(width: 5),
+          Expanded(
+            child: Text(
+              name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: _sans(context, 12.5, weight: FontWeight.w700, color: _kInkStrong),
+            ),
           ),
-        ),
+        ],
+      );
+      value = FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        child: Text('${_signedWan(diff)} 万', maxLines: 1, style: _money(context, 15, diff > 0 ? _kUp : _kDown)),
       );
     }
-    final up = o.pct > 0;
-    final tone = up ? _kUp : _kDown;
-    final pct = (o.pct.abs() * 100).round();
+    final spoken = top == null
+        ? (overallOnly ? '整体${o.diff > 0 ? '多' : '少'} ${_wan(o.diff)} 万' : '都已忽略')
+        : '最大一项 ${top.title} ${lhMoverTagSpoken(top.kind)}，${diff > 0 ? '多' : '少'} ${_wan(diff)} 万';
+    final count = overallOnly ? 1 : active.length;
     return Semantics(
       button: true,
       expanded: open,
-      label: m.isDemo
-          ? '今日异动示例，${m.formalLabel}起显示真实数据。${open ? '点一下收起' : '点开看效果'}'
-          : '今日异动 ${m.count} 项：整体比平常这个时候${up ? '高' : '低'} $pct%。${open ? '点一下收起' : '点开查看'}',
+      label: '今日异动 $count 项，$spoken。${open ? '点一下收起' : '点开查看'}',
       excludeSemantics: true,
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
@@ -536,148 +798,23 @@ class LhMoversChip extends StatelessWidget {
             HapticFeedback.selectionClick();
             onTap();
           },
-          // 示例不在小卡上标（2026-11-25 去掉角标），说明只放在展开后的面板里。
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-          AnimatedContainer(
-            duration: const Duration(milliseconds: 200),
-            curve: Curves.easeOutCubic,
-            width: kLhMoversChipWidth,
-            padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-            decoration: BoxDecoration(
-              color: _surface(context, open ? const Color(0xFFF1EDFD) : const Color(0xFFF7F5FE)),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: _border(context, open ? const Color(0xFFC9BCF3) : _kEdge),
+          child: _shell(
+            context,
+            [
+              _title(context, '今日异动', strong: true, count: count == 0 ? null : count),
+              const SizedBox(height: 6),
+              line,
+              const SizedBox(height: 5),
+              Row(
+                children: [
+                  Expanded(child: value),
+                  Icon(Icons.chevron_right_rounded, size: 16, color: DunesColors.resolve(context, _kPurple)),
+                ],
               ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.monitor_heart_outlined, size: 13, color: DunesColors.resolve(context, _kPurple)),
-                    const SizedBox(width: 5),
-                    Expanded(
-                      child: Text(
-                        m.simulated && !m.isDemo ? '异动 · 基准不足' : '今日异动',
-                        maxLines: 1,
-                        overflow: TextOverflow.clip,
-                        softWrap: false,
-                        style: _sans(context, 11.5, weight: FontWeight.w700, color: _kDeep),
-                      ),
-                    ),
-                    Container(
-                      constraints: const BoxConstraints(minWidth: 17),
-                      height: 17,
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: DunesColors.resolve(context, _kPurple),
-                        borderRadius: BorderRadius.circular(9),
-                      ),
-                      child: Text(
-                        '${m.count}',
-                        style: _sans(context, 10, weight: FontWeight.w700, color: Colors.white, height: 1.0),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    _PulseDot(color: DunesColors.resolve(context, up ? const Color(0xFFE5554F) : const Color(0xFF1F9D6B))),
-                    const SizedBox(width: 5),
-                    Text('整体', style: _sans(context, 11, color: _kInk)),
-                    const SizedBox(width: 4),
-                    Flexible(
-                      child: Text(
-                        '${up ? '↑ 高' : '↓ 低'} $pct%',
-                        maxLines: 1,
-                        softWrap: false,
-                        overflow: TextOverflow.clip,
-                        style: _sans(context, 11, weight: FontWeight.w700, color: tone, tabular: true),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
             ],
+            strong: true,
           ),
         ),
-      ),
-    );
-  }
-}
-
-/// 一颗往外扩散的小圆点（「此刻还在动」）。减弱动效时不动。
-class _PulseDot extends StatefulWidget {
-  const _PulseDot({required this.color});
-  final Color color;
-
-  @override
-  State<_PulseDot> createState() => _PulseDotState();
-}
-
-class _PulseDotState extends State<_PulseDot> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1600),
-  );
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _c.stop();
-      _c.value = 0;
-    } else if (!_c.isAnimating) {
-      _c.repeat();
-    }
-  }
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 7,
-      height: 7,
-      child: AnimatedBuilder(
-        animation: _c,
-        builder: (context, _) {
-          final t = Curves.easeOut.transform(_c.value);
-          return Stack(
-            clipBehavior: Clip.none,
-            alignment: Alignment.center,
-            children: [
-              Transform.scale(
-                scale: 1 + 1.6 * t,
-                child: Container(
-                  width: 7,
-                  height: 7,
-                  decoration: BoxDecoration(
-                    color: widget.color.withValues(alpha: 0.55 * (1 - t)),
-                    shape: BoxShape.circle,
-                  ),
-                ),
-              ),
-              Container(
-                width: 7,
-                height: 7,
-                decoration: BoxDecoration(color: widget.color, shape: BoxShape.circle),
-              ),
-            ],
-          );
-        },
       ),
     );
   }
@@ -727,57 +864,53 @@ class LhMoversReveal extends StatelessWidget {
   }
 }
 
-/// 面板字号按实际宽度等比：原型在 ~470 宽下的字号为 1.0；手机双栏不小于 0.86，宽屏不超过 1.12。
-double _moverScale(double width) =>
-    width.isFinite ? (width / 470).clamp(0.86, 1.12).toDouble() : 1.0;
-
 /// 金额：数字字体（等宽数位），「万」跟着同一个字号，整串一行。
 TextStyle _money(BuildContext context, double size, Color color) =>
     LhTypography.number(context: context, size: size, color: DunesColors.resolve(context, color))
         .copyWith(height: 1.15, letterSpacing: -0.2, fontFeatures: const [ui.FontFeature.tabularFigures()]);
 
+/// 点开的面板（盖满主 Hero）：整体一条，下面每个异动一行，一次只展开一行。
+/// 每行一根「正常范围」条：紫色 = 自己平常这个时候的范围，圆点 = 今天此刻。
 class LhMoversPanel extends StatefulWidget {
   const LhMoversPanel({
     super.key,
     required this.movers,
-    this.caretFromRight = kLhMoversChipWidth / 2,
     this.onProductTap,
+    this.onMute,
     this.onClose,
   });
 
   final LhMovers movers;
 
-  /// 给了就是「盖满主 Hero」的模式（同利润分布）：右上角 ×、不画小尖角。
+  /// 右上角 ×；不给就不画。
   final VoidCallback? onClose;
 
-  /// 小尖角离右边多远（对准小卡中线）。
-  final double caretFromRight;
+  /// 「看产品」。
   final ValueChanged<String>? onProductTap;
+
+  /// 「不算异动」/「撤销」：第二个参数 true = 忽略。
+  final void Function(LhMoverItem item, bool muted)? onMute;
 
   @override
   State<LhMoversPanel> createState() => _LhMoversPanelState();
 }
 
-/// 交互：
-///   · 打开时各块依次浮上来（标题 → 说明 → 结论卡 → 小图 → 产品逐行），减弱动效时直接出现；
-///   · 产品一次只展开一行（手风琴），第一行有项目明细时默认展开；
-///   · 行、卡片按下轻轻一缩；展开的项目条从 0 长到占比。
 class _LhMoversPanelState extends State<LhMoversPanel> with SingleTickerProviderStateMixin {
   late final AnimationController _enter = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 760),
   );
   bool _entered = false;
-  int? _open;
+
+  /// 展开的那一行（[LhMoverItem.id]）；默认第一行。
+  String? _open;
 
   @override
   void initState() {
     super.initState();
-    _open = _defaultOpen(widget.movers);
+    final items = widget.movers.activeItems;
+    _open = items.isEmpty ? null : items.first.id;
   }
-
-  int? _defaultOpen(LhMovers m) =>
-      m.products.isNotEmpty && m.products.first.projects.isNotEmpty ? 0 : null;
 
   @override
   void didChangeDependencies() {
@@ -792,438 +925,322 @@ class _LhMoversPanelState extends State<LhMoversPanel> with SingleTickerProvider
   }
 
   @override
-  void didUpdateWidget(LhMoversPanel old) {
-    super.didUpdateWidget(old);
-    final n = widget.movers.products.length;
-    if (_open != null && _open! >= n) _open = null;
-  }
-
-  @override
   void dispose() {
     _enter.dispose();
     super.dispose();
   }
 
-  void _toggle(int i) {
-    HapticFeedback.selectionClick();
-    setState(() => _open = _open == i ? null : i);
-  }
+  void _toggle(String id) => setState(() => _open = _open == id ? null : id);
 
   /// 第 [i] 块的入场（按序错开 70ms 左右）。
   Widget _rise(int i, Widget child) {
     final start = math.min(0.55, i * 0.09);
-    return _Rise(controller: _enter, interval: Interval(start, math.min(1.0, start + 0.45), curve: Curves.easeOutCubic), child: child);
+    return _Rise(
+      controller: _enter,
+      interval: Interval(start, math.min(1.0, start + 0.45), curve: Curves.easeOutCubic),
+      child: child,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final m = widget.movers;
-    final overlay = widget.onClose != null;
-    return LayoutBuilder(
-      builder: (context, box) {
-        final k = _moverScale(box.maxWidth);
-        final pad = k < 0.95 ? 10.0 : 14.0;
-        final card = Container(
-          margin: EdgeInsets.only(top: overlay ? 0 : 7),
-          padding: EdgeInsets.fromLTRB(pad, pad - 2, pad, pad),
-          decoration: BoxDecoration(
-            color: _surface(context, Colors.white),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: _border(context, _kEdge)),
-            boxShadow: [
-              BoxShadow(color: const Color(0xFF4A3A7A).withValues(alpha: 0.05), blurRadius: 18, offset: const Offset(0, 6)),
-            ],
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _rise(0, _header(context, m, k)),
-              if (m.simulated) ...[
-                SizedBox(height: 8 * k),
-                _rise(1, _notice(context, m, k)),
-              ],
-              SizedBox(height: 12 * k),
-              _columns(context, m, k),
-            ],
-          ),
-        );
-        final panel = Stack(
-          clipBehavior: Clip.none,
-          children: [
-            card,
-            if (!overlay)
-              Positioned(
-                top: 0,
-                right: widget.caretFromRight - 7,
-                child: Transform.rotate(
-                  angle: math.pi / 4,
-                  child: Container(
-                    width: 13,
-                    height: 13,
-                    decoration: BoxDecoration(
-                      color: _surface(context, Colors.white),
-                      border: Border(
-                        left: BorderSide(color: _border(context, _kEdge)),
-                        top: BorderSide(color: _border(context, _kEdge)),
-                      ),
-                    ),
-                  ),
+    final items = m.items;
+    final card = Container(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+      decoration: BoxDecoration(
+        color: _surface(context, Colors.white),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: _border(context, _kEdge)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _rise(0, _header(context, m)),
+          if (m.simulated) ...[const SizedBox(height: 6), _rise(1, _notice(context, m))],
+          const SizedBox(height: 8),
+          _rise(1, _overall(context, m.overall)),
+          if (items.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              child: Text(
+                m.productBasis == 'none' ? '产品基准还在积累，明天起可看' : '没有哪个产品特别不对',
+                style: _sans(context, 12.5, color: _kMute),
+              ),
+            )
+          else
+            for (var i = 0; i < items.length; i++)
+              _rise(
+                2 + i,
+                _MoverRow(
+                  key: ValueKey('mover-${items[i].id}'),
+                  item: items[i],
+                  first: i == 0,
+                  open: _open == items[i].id,
+                  onToggle: () => _toggle(items[i].id),
+                  projectBasis: m.projectBasis,
+                  onTap: widget.onProductTap,
+                  onMute: widget.onMute,
                 ),
               ),
-          ],
-        );
-        // 盖满主 Hero 时整块铺白：圆形展开读得出「这是一张面」，也盖住底下渐隐的 Hero。
-        return overlay ? ColoredBox(color: _surface(context, Colors.white), child: panel) : panel;
-      },
+          if (m.productBasis == 'yesterday')
+            Text('产品的「平常」暂按昨日节奏估算（快照积累中）', style: _sans(context, 11, color: _kMute))
+          else if (m.overall.hasRange || items.any((e) => e.hasRange))
+            Padding(padding: const EdgeInsets.only(top: 6), child: _legend(context)),
+        ],
+      ),
     );
+    // 盖满主 Hero 时整块铺白，盖住底下渐隐的 Hero。
+    return ColoredBox(color: _surface(context, Colors.white), child: card);
   }
 
-  // ── 头：今日异动 [5 项] [示例] …… 对比近 7 天同一时刻 (×) ──
-  Widget _header(BuildContext context, LhMovers m, double k) {
+  // ── 头：今日异动  3 项 · 截至 14:20 …… (×) ──
+  Widget _header(BuildContext context, LhMovers m) {
+    final n = m.activeItems.length;
+    final note = [
+      if (n > 0) '$n 项',
+      if (m.at.isNotEmpty) '截至 ${m.at}',
+    ].join(' · ');
     return Row(
       children: [
-        Text('今日异动', style: _sans(context, 16 * k, weight: FontWeight.w700, color: _kInkStrong, letterSpacing: -0.2)),
-        SizedBox(width: 8 * k),
-        _chip(context, '${m.count} 项', const Color(0xFFEEE9FB), _kDeep, k),
-        if (m.simulated) ...[
-          SizedBox(width: 6 * k),
-          _chip(context, m.isDemo ? '示例' : '基准不足', const Color(0xFFFFF1D6), const Color(0xFFA86A12), k),
-        ],
-        SizedBox(width: 8 * k),
+        Text('今日异动', style: _sans(context, 17, weight: FontWeight.w700, color: _kInkStrong, letterSpacing: -0.2)),
+        const SizedBox(width: 8),
         Expanded(
           child: Text(
-            m.compareLabel,
-            textAlign: TextAlign.right,
-            maxLines: 2,
+            note,
+            maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: _sans(context, 11.5 * k, color: _kSoftMute, height: 1.3),
+            style: _sans(context, 12.5, color: _kMute, tabular: true),
           ),
         ),
-        if (widget.onClose != null) ...[
-          SizedBox(width: 6 * k),
-          _closeButton(context, k),
-        ],
-      ],
-    );
-  }
-
-  Widget _chip(BuildContext context, String text, Color bg, Color fg, double k) {
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: 8 * k, vertical: 2.5 * k),
-      decoration: BoxDecoration(color: _surface(context, bg), borderRadius: BorderRadius.circular(8 * k)),
-      child: Text(text, style: _sans(context, 11.5 * k, weight: FontWeight.w700, color: fg, height: 1.3)),
-    );
-  }
-
-  /// 右上角 ×：原路收回到小卡（外圈 4 的透明边，点击区到 ~40）。
-  Widget _closeButton(BuildContext context, double k) {
-    final d = 30 * k;
-    return Semantics(
-      button: true,
-      label: '收起今日异动',
-      excludeSemantics: true,
-      child: _Press(
-        onTap: widget.onClose!,
-        child: Padding(
-          padding: const EdgeInsets.all(4),
-          child: Container(
-            width: d,
-            height: d,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: _surface(context, const Color(0xFFF4F1FB)),
-              border: Border.all(color: _border(context, _kEdge), width: 0.8),
-            ),
-            child: Icon(Icons.close_rounded, size: 15 * k, color: DunesColors.resolve(context, _kInkStrong)),
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// 示例 / 模拟说明：一句话，琥珀底。
-  Widget _notice(BuildContext context, LhMovers m, double k) {
-    const ink = Color(0xFF8A5A12);
-    final text = m.isDemo
-        ? '以下为示例效果，数字不代表今天的真实情况。${m.formalLabel} 起显示真实异动。'
-        : m.simBasis == 'time'
-        ? '今天为模拟：还没有分时快照，先按时间进度粗估。快照记满 2 天后正式启用。'
-        : '历史基准天数不足，当前结果仅供参考；积累足够的有效快照后正式启用。';
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: 10 * k, vertical: 7 * k),
-      decoration: BoxDecoration(
-        color: _surface(context, const Color(0xFFFFF7E6)),
-        borderRadius: BorderRadius.circular(10 * k),
-        border: Border.all(color: _border(context, const Color(0xFFF6E3BC))),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: EdgeInsets.only(top: 1 * k),
-            child: Icon(Icons.warning_amber_rounded, size: 14 * k, color: DunesColors.resolve(context, const Color(0xFFA86A12))),
-          ),
-          SizedBox(width: 7 * k),
-          Expanded(child: Text(text, style: _sans(context, 11.5 * k, color: ink, height: 1.45))),
-        ],
-      ),
-    );
-  }
-
-  // ── 双栏：左 结论 + 小图 + 单个项目异动 ｜ 右 产品异动 ──
-  Widget _columns(BuildContext context, LhMovers m, double k) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final gap = k < 0.95 ? 14.0 : 22.0;
-        final left = (constraints.maxWidth - gap) * 0.41;
-        return Stack(
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(width: left, child: _overviewColumn(context, m, k, left)),
-                SizedBox(width: gap),
-                Expanded(child: _productsColumn(context, m, k)),
-              ],
-            ),
-            Positioned(
-              left: left + (gap - 1) / 2,
-              top: 2,
-              bottom: 2,
-              width: 1,
-              child: ColoredBox(color: _border(context, _kRule)),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _overviewColumn(BuildContext context, LhMovers m, double k, double width) {
-    return Column(
-      key: const ValueKey('movers-overview-column'),
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _rise(2, _summary(context, m.overall, k)),
-        if (m.hasSeries)
-          _rise(
-            3,
-            Padding(
-              padding: EdgeInsets.only(top: 12 * k),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _MoversChart(movers: m, height: (width * 0.5).clamp(64.0, 120.0)),
-                  SizedBox(height: 6 * k),
-                  _legend(context, k),
-                ],
-              ),
-            ),
-          ),
-        if (m.hiddenProjects.isNotEmpty)
-          _rise(
-            4,
-            Padding(
-              padding: EdgeInsets.only(top: 12 * k),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  ColoredBox(color: _border(context, _kRule), child: const SizedBox(height: 1)),
-                  SizedBox(height: 12 * k),
-                  Text('单个项目异动', style: _sans(context, 14 * k, weight: FontWeight.w700, color: _kInkStrong)),
-                  SizedBox(height: 3 * k),
-                  Text('所在产品整体正常', style: _sans(context, 11 * k, color: _kSoftMute)),
-                  SizedBox(height: 9 * k),
-                  for (final h in m.hiddenProjects) ...[
-                    _HiddenProjectCard(project: h, onTap: widget.onProductTap, k: k),
-                    SizedBox(height: 8 * k),
-                  ],
-                ],
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-
-  Widget _productsColumn(BuildContext context, LhMovers m, double k) {
-    return Column(
-      key: const ValueKey('movers-products-column'),
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _rise(
-          2,
-          Padding(
-            padding: EdgeInsets.only(top: 2 * k, bottom: 9 * k),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: [
-                Text('产品异动', style: _sans(context, 14 * k, weight: FontWeight.w700, color: _kInkStrong)),
-                SizedBox(width: 6 * k),
-                Expanded(
-                  child: Text(
-                    '按差额大小排序',
-                    textAlign: TextAlign.right,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: _sans(context, 11 * k, color: _kSoftMute),
+        if (widget.onClose != null)
+          Semantics(
+            button: true,
+            label: '收起今日异动',
+            excludeSemantics: true,
+            child: _Press(
+              onTap: widget.onClose!,
+              child: SizedBox(
+                width: 44,
+                height: 44,
+                child: Center(
+                  child: Container(
+                    width: 30,
+                    height: 30,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: _surface(context, const Color(0xFFF1EDFA)),
+                    ),
+                    child: Icon(Icons.close_rounded, size: 16, color: DunesColors.resolve(context, _kInkStrong)),
                   ),
                 ),
-              ],
-            ),
-          ),
-        ),
-        ColoredBox(color: _border(context, _kRule), child: const SizedBox(height: 1)),
-        if (m.products.isEmpty)
-          Padding(
-            padding: EdgeInsets.symmetric(vertical: 12 * k),
-            child: Text(
-              m.productBasis == 'none' ? '产品基准还在积累，明天起可看' : '没有明显异动的产品',
-              style: _sans(context, 11.5 * k, color: _kMute),
+              ),
             ),
           )
         else
-          for (var i = 0; i < m.products.length; i++)
-            _rise(
-              3 + i,
-              _ProductMoverRow(
-                key: ValueKey('mover-${m.products[i].name}'),
-                mover: m.products[i],
-                last: i == m.products.length - 1,
-                open: _open == i,
-                onToggle: () => _toggle(i),
-                projectBasis: m.projectBasis,
-                onTap: widget.onProductTap,
-                k: k,
-              ),
-            ),
-        if (m.productBasis == 'yesterday')
-          Padding(
-            padding: EdgeInsets.only(top: 6 * k),
-            child: Text('产品的「平常」暂按昨日节奏估算（快照积累中）', style: _sans(context, 10 * k, color: _kSoftMute)),
-          ),
+          const SizedBox(height: 44),
       ],
     );
   }
 
-  Widget _summary(BuildContext context, LhMoverOverall o, double k) {
-    final up = o.diff > 0;
-    final tone = up ? _kUp : _kDown;
-    final pct = (o.pct.abs() * 100).round();
-    final rule = _border(context, up ? const Color(0xFFF3D9D5) : const Color(0xFFD3E9DD));
+  /// 示例 / 基准不足：一句话，琥珀底。
+  Widget _notice(BuildContext context, LhMovers m) {
+    final text = m.isDemo
+        ? '以下为示例效果，${m.formalLabel} 起显示真实异动。'
+        : m.simBasis == 'time'
+        ? '还没有分时快照，先按时间进度粗估。'
+        : '历史天数不够，仅供参考。';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: _surface(context, const Color(0xFFFFF7E6)),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: _border(context, const Color(0xFFF6E3BC))),
+      ),
+      child: Text(text, style: _sans(context, 12, color: const Color(0xFF8A5A12), height: 1.4)),
+    );
+  }
+
+  Widget _overall(BuildContext context, LhMoverOverall o) {
+    final tone = o.diff > 0 ? _kUp : _kDown;
+    final title = !o.flagged ? '整体正常' : (o.diff > 0 ? '整体偏高' : '整体偏低');
     return Semantics(
-      label: '整体比平常${up ? '高' : '低'} $pct%，${up ? '多赚' : '少赚'} ${_wan(o.diff)} 万元；今日 ${_wan(o.today)} 万，平常 ${_wan(o.baseline)} 万',
+      label: '$title，${o.diff > 0 ? '多' : '少'} ${_wan(o.diff)} 万；今天 ${_plainWan(o.today)} 万，${_normalText(o.lo, o.hi, o.baseline)}',
       excludeSemantics: true,
       child: Container(
-        padding: EdgeInsets.fromLTRB(12 * k, 13 * k, 12 * k, 12 * k),
+        padding: const EdgeInsets.all(13),
         decoration: BoxDecoration(
-          color: _surface(context, up ? const Color(0xFFFDF1EF) : const Color(0xFFEDF7F1)),
-          borderRadius: BorderRadius.circular(14 * k),
+          color: _surface(context, const Color(0xFFF6F4FC)),
+          borderRadius: BorderRadius.circular(14),
         ),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Text.rich(
-                TextSpan(
-                  children: [
-                    TextSpan(
-                      text: _signedWan(o.diff),
-                      style: LhTypography.number(context: context, size: 30 * k, color: DunesColors.resolve(context, tone))
-                          .copyWith(letterSpacing: -0.9, height: 1),
-                    ),
-                    TextSpan(text: ' 万元', style: _sans(context, 12.5 * k, weight: FontWeight.w700, color: tone)),
-                  ],
+            Row(
+              children: [
+                Expanded(
+                  child: Text(title, style: _sans(context, 14, weight: FontWeight.w700, color: _kInkStrong)),
                 ),
-                maxLines: 1,
-              ),
+                Text('${_signedWan(o.diff)} 万', maxLines: 1, style: _money(context, 21, o.flagged ? tone : _kInkStrong)),
+              ],
             ),
-            SizedBox(height: 7 * k),
-            Text(
-              '整体比平常${up ? '高' : '低'} $pct%',
-              style: _sans(context, 12 * k, color: up ? const Color(0xFF7A4B47) : const Color(0xFF3F5E50)),
-            ),
-            Padding(
-              padding: EdgeInsets.symmetric(vertical: 10 * k),
-              child: ColoredBox(color: rule, child: const SizedBox(height: 1, width: double.infinity)),
-            ),
-            _kv(context, '今日', o.today, k),
-            SizedBox(height: 6 * k),
-            _kv(context, '平常', o.baseline, k),
+            if (o.hasRange) ...[
+              const SizedBox(height: 10),
+              _RangeBar(lo: o.lo, hi: o.hi, value: o.today, tone: o.flagged ? tone : _kPurple),
+            ],
+            const SizedBox(height: 9),
+            _TodayVsNormal(today: o.today, lo: o.lo, hi: o.hi, baseline: o.baseline),
           ],
         ),
       ),
     );
   }
 
-  Widget _kv(BuildContext context, String label, double yuan, double k) {
-    return Row(
-      children: [
-        SizedBox(width: 34 * k, child: Text(label, style: _sans(context, 12 * k, color: const Color(0xFF5E6B66)))),
-        Flexible(
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text.rich(
-              TextSpan(
-                children: [
-                  TextSpan(text: _plainWan(yuan), style: _money(context, 14.5 * k, _kInkStrong)),
-                  TextSpan(text: ' 万', style: _sans(context, 12 * k, weight: FontWeight.w700, color: _kInkStrong)),
-                ],
-              ),
-              maxLines: 1,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _legend(BuildContext context, double k) {
-    Widget item(Widget mark, String text) => Row(
+  Widget _legend(BuildContext context) {
+    Widget item(double w, double h, Color c, String text) => Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        mark,
-        SizedBox(width: 6 * k),
-        Text(text, style: _sans(context, 10.5 * k, color: _kMute)),
+        Container(
+          width: w,
+          height: h,
+          decoration: BoxDecoration(
+            color: DunesColors.resolve(context, c),
+            borderRadius: BorderRadius.circular(h / 2),
+          ),
+        ),
+        const SizedBox(width: 5),
+        Text(text, style: _sans(context, 11, color: _kMute)),
       ],
     );
-    return FittedBox(
-      fit: BoxFit.scaleDown,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          item(
-            Container(
-              width: 14 * k,
-              height: 2.5,
-              decoration: BoxDecoration(
-                color: DunesColors.resolve(context, const Color(0xFFE5554F)),
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            '今日',
-          ),
-          SizedBox(width: 16 * k),
-          item(
-            SizedBox(
-              width: 14 * k,
-              height: 2,
-              child: CustomPaint(painter: _DashPainter(DunesColors.resolve(context, const Color(0xFFB3A6EA)))),
-            ),
-            '平常同一时刻',
-          ),
-        ],
-      ),
+    return Wrap(
+      alignment: WrapAlignment.center,
+      spacing: 16,
+      runSpacing: 4,
+      children: [
+        item(16, 7, _kBand, '近 4 周正常范围'),
+        item(9, 9, _kInk, '今天此刻'),
+      ],
     );
   }
+}
+
+/// 「正常 4.30 – 5.60 万」；老后端没给范围时退回「平常 5.00 万」。
+String _normalText(double lo, double hi, double baseline) =>
+    hi > lo ? '正常 ${_plainWan(lo)} – ${_plainWan(hi)} 万' : '平常 ${_plainWan(baseline)} 万';
+
+class _TodayVsNormal extends StatelessWidget {
+  const _TodayVsNormal({required this.today, required this.lo, required this.hi, required this.baseline});
+
+  final double today;
+  final double lo;
+  final double hi;
+  final double baseline;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = _sans(context, 12, color: _kMute, tabular: true);
+    // 大字号放不下时「正常」自己换到下一行。
+    return Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      spacing: 10,
+      runSpacing: 3,
+      children: [
+        Text.rich(
+          TextSpan(
+            children: [
+              TextSpan(text: '今天 ', style: style),
+              TextSpan(
+                text: '${_plainWan(today)} 万',
+                style: _sans(context, 12, weight: FontWeight.w700, color: _kInkStrong, tabular: true),
+              ),
+            ],
+          ),
+        ),
+        Text(_normalText(lo, hi, baseline), style: style),
+      ],
+    );
+  }
+}
+
+/// 一根条：灰底 = 0 到最大，紫段 = 正常范围，圆点 = 今天。
+class _RangeBar extends StatelessWidget {
+  const _RangeBar({required this.lo, required this.hi, required this.value, required this.tone});
+
+  final double lo;
+  final double hi;
+  final double value;
+  final Color tone;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: 14,
+    child: CustomPaint(
+      size: Size.infinite,
+      painter: _RangePainter(
+        lo: lo,
+        hi: hi,
+        value: value,
+        track: _surface(context, const Color(0xFFE6E1F2)),
+        band: DunesColors.resolve(context, _kBand),
+        dot: DunesColors.resolve(context, tone),
+        ring: _surface(context, Colors.white),
+      ),
+    ),
+  );
+}
+
+class _RangePainter extends CustomPainter {
+  const _RangePainter({
+    required this.lo,
+    required this.hi,
+    required this.value,
+    required this.track,
+    required this.band,
+    required this.dot,
+    required this.ring,
+  });
+
+  final double lo;
+  final double hi;
+  final double value;
+  final Color track;
+  final Color band;
+  final Color dot;
+  final Color ring;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const r = 6.0;
+    var min = math.min(0.0, math.min(lo, value));
+    var max = math.max(0.0, math.max(hi, value));
+    final span = max - min;
+    if (span <= 0 || size.width <= r * 2) return;
+    // 两头留一点，点和范围不顶边。
+    if (max > 0) max += span * 0.2;
+    if (min < 0) min -= span * 0.1;
+    double x(double v) => r + (size.width - r * 2) * (v - min) / (max - min);
+    final cy = size.height / 2;
+    void bar(double a, double b, double h, Color c) => canvas.drawRRect(
+      RRect.fromRectAndRadius(Rect.fromLTRB(a, cy - h / 2, math.max(b, a + h), cy + h / 2), Radius.circular(h / 2)),
+      Paint()..color = c,
+    );
+    bar(0, size.width, 5, track);
+    bar(x(lo), x(hi), 9, band);
+    canvas.drawCircle(Offset(x(value), cy), r + 1, Paint()..color = ring);
+    canvas.drawCircle(Offset(x(value), cy), r - 1, Paint()..color = dot);
+  }
+
+  @override
+  bool shouldRepaint(_RangePainter old) =>
+      old.lo != lo ||
+      old.hi != hi ||
+      old.value != value ||
+      old.track != track ||
+      old.band != band ||
+      old.dot != dot ||
+      old.ring != ring;
 }
 
 /// 入场：跟着面板的总进度在自己的区间里淡入、上浮 10px。
@@ -1291,87 +1308,77 @@ class _PressState extends State<_Press> {
   }
 }
 
-/// 一行产品异动：点一下展开主要拖累 / 拉动的项目（同时只开一行，状态在面板上）。
-class _ProductMoverRow extends StatelessWidget {
-  const _ProductMoverRow({
+/// 一个异动：标签 + 名字 + 差额 / 正常范围条 / 今天 · 正常；点开看原因、是哪几个项目。
+class _MoverRow extends StatelessWidget {
+  const _MoverRow({
     super.key,
-    required this.mover,
-    required this.last,
+    required this.item,
+    required this.first,
     required this.open,
     required this.onToggle,
     required this.projectBasis,
-    required this.k,
     this.onTap,
+    this.onMute,
   });
 
-  final LhProductMover mover;
-  final bool last;
+  final LhMoverItem item;
+  final bool first;
   final bool open;
   final VoidCallback onToggle;
   final String projectBasis;
-  final double k;
-
-  /// 「查看产品详情」。
   final ValueChanged<String>? onTap;
+  final void Function(LhMoverItem item, bool muted)? onMute;
 
   @override
   Widget build(BuildContext context) {
-    final m = mover;
-    final (name, tag) = lhProfitSplitNameTag(m.name);
-    final tone = m.up ? _kUp : _kDown;
+    final m = item;
+    final (name, kindTag) = lhProfitSplitNameTag(m.title);
+    final tone = m.diff > 0 ? _kUp : _kDown;
     final reduce = MediaQuery.disableAnimationsOf(context);
-    final chevron = Container(
-      width: 22 * k,
-      height: 22 * k,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: _surface(context, open ? const Color(0xFFEDE8FB) : const Color(0xFFF4F1FB)),
-        shape: BoxShape.circle,
-      ),
-      child: AnimatedRotation(
-        turns: open ? 0.5 : 0,
-        duration: reduce ? Duration.zero : const Duration(milliseconds: 240),
-        curve: Curves.easeOutCubic,
-        child: Icon(Icons.keyboard_arrow_down_rounded, size: 16 * k, color: DunesColors.resolve(context, open ? _kDeep : _kMute)),
-      ),
-    );
     final head = Padding(
-      padding: EdgeInsets.symmetric(vertical: 11 * k),
-      child: LayoutBuilder(
-        builder: (context, box) {
-          // 窄的时候「今日 · 平常」挪到徽标下面一行，不挤成两行小字。
-          final narrow = box.maxWidth < 230 * k;
-          final comparison = _comparison(context, m.actual, m.baseline, k, align: narrow ? TextAlign.left : TextAlign.right);
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+      padding: const EdgeInsets.symmetric(vertical: 13),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(child: _nameTag(context, name, tag, k)),
-                  SizedBox(width: 8 * k),
-                  Text('${_signedWan(m.diff)}万', maxLines: 1, style: _money(context, 15 * k, tone)),
-                ],
+              LhMoverTag(kind: m.kind, size: 11.5),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(text: name, style: _sans(context, 14.5, weight: FontWeight.w700, color: _kInkStrong)),
+                      if (kindTag != null) TextSpan(text: '  $kindTag', style: _sans(context, 11, color: _kMute)),
+                    ],
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
-              SizedBox(height: 7 * k),
-              Row(
-                children: [
-                  _badge(context, m.badge, m.up, k),
-                  SizedBox(width: 8 * k),
-                  Expanded(child: narrow ? const SizedBox.shrink() : comparison),
-                  SizedBox(width: 6 * k),
-                  chevron,
-                ],
+              const SizedBox(width: 8),
+              Text('${_signedWan(m.diff)} 万', maxLines: 1, style: _money(context, 15.5, tone)),
+              const SizedBox(width: 2),
+              AnimatedRotation(
+                turns: open ? 0.5 : 0,
+                duration: reduce ? Duration.zero : const Duration(milliseconds: 240),
+                curve: Curves.easeOutCubic,
+                child: Icon(Icons.keyboard_arrow_down_rounded, size: 18, color: DunesColors.resolve(context, _kMute)),
               ),
-              if (narrow) ...[SizedBox(height: 5 * k), comparison],
             ],
-          );
-        },
+          ),
+          if (m.hasRange) ...[
+            const SizedBox(height: 8),
+            _RangeBar(lo: m.lo, hi: m.hi, value: m.actual, tone: tone),
+          ],
+          const SizedBox(height: 7),
+          _TodayVsNormal(today: m.actual, lo: m.lo, hi: m.hi, baseline: m.baseline),
+        ],
       ),
     );
     return Container(
       decoration: BoxDecoration(
-        border: last ? null : Border(bottom: BorderSide(color: _border(context, _kRule))),
+        border: first ? null : Border(top: BorderSide(color: _border(context, _kRule))),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1379,329 +1386,118 @@ class _ProductMoverRow extends StatelessWidget {
           Semantics(
             button: true,
             expanded: open,
-            label: '$name${tag == null ? '' : '（$tag）'}，${m.badge}，'
-                '${m.diff < 0 ? '少' : '多'} ${_wan(m.diff)} 万；今日 ${_plainWan(m.actual)} 万，平常 ${_plainWan(m.baseline)} 万。'
-                '${open ? '点一下收起' : '点开看是哪些项目'}',
+            label: '$name，${lhMoverTagSpoken(m.kind)}，${m.diff > 0 ? '多' : '少'} ${_wan(m.diff)} 万；'
+                '今天 ${_plainWan(m.actual)} 万，${_normalText(m.lo, m.hi, m.baseline)}。'
+                '${m.muted ? '已忽略。' : ''}${open ? '点一下收起' : '点开看原因'}',
             excludeSemantics: true,
-            child: _Press(onTap: onToggle, child: head),
+            child: _Press(
+              onTap: onToggle,
+              child: Opacity(opacity: m.muted ? 0.5 : 1, child: head),
+            ),
           ),
           AnimatedSize(
-            duration: reduce ? Duration.zero : const Duration(milliseconds: 280),
+            duration: reduce ? Duration.zero : const Duration(milliseconds: 260),
             curve: Curves.easeOutCubic,
             alignment: Alignment.topCenter,
-            child: AnimatedSwitcher(
-              duration: reduce ? Duration.zero : const Duration(milliseconds: 220),
-              switchInCurve: Curves.easeOutCubic,
-              switchOutCurve: Curves.easeInCubic,
-              transitionBuilder: (c, a) => FadeTransition(
-                opacity: a,
-                child: SlideTransition(
-                  position: Tween<Offset>(begin: const Offset(0, -0.04), end: Offset.zero).animate(a),
-                  child: c,
-                ),
-              ),
-              layoutBuilder: (cur, prev) => Stack(alignment: Alignment.topCenter, children: [...prev, ?cur]),
-              child: open
-                  ? KeyedSubtree(key: const ValueKey('open'), child: _projects(context, m))
-                  : const SizedBox(key: ValueKey('closed'), width: double.infinity),
-            ),
+            child: open ? _detail(context, tone) : const SizedBox(width: double.infinity),
           ),
         ],
       ),
     );
   }
 
-  /// 展开：「主要拖累的项目 …… 合计占差额 93%」+ 2–3 个项目 + 「查看产品详情 ›」。
-  Widget _projects(BuildContext context, LhProductMover m) {
-    final tone = m.up ? _kUp : _kDown;
-    final dot = m.up ? const Color(0xFFE5554F) : const Color(0xFF3DAF7E);
-    final empty = m.projects.isEmpty;
+  String get _why {
+    final m = item;
+    if (m.stalled) return m.since.isEmpty ? '近 2 小时几乎没进数' : '${m.since} 起几乎没进数';
+    if (m.project.isNotEmpty) return '属于${lhProfitSplitNameTag(m.product).$1}，产品整体正常';
+    if (m.kind == 'turnLoss') return '平时赚，今天亏';
+    if (m.kind == 'turnProfit') return '平时亏，今天赚';
+    if (m.up && m.pct >= 1) return '核对是否重复入账';
+    if (m.projects.isEmpty) {
+      return projectBasis == 'none' ? '项目明细积累中，明天起可看' : '分散在很多小项目里';
+    }
+    return m.up ? '主要多在这几个项目' : '主要少在这几个项目';
+  }
+
+  Widget _detail(BuildContext context, Color tone) {
+    final m = item;
+    final tap = onTap;
+    final mute = onMute;
     return Container(
-      margin: EdgeInsets.only(bottom: 11 * k),
-      padding: EdgeInsets.fromLTRB(12 * k, 10 * k, 12 * k, 4 * k),
+      margin: const EdgeInsets.only(bottom: 13),
+      padding: const EdgeInsets.fromLTRB(13, 11, 13, 11),
       decoration: BoxDecoration(
-        color: _surface(context, const Color(0xFFF8F6FD)),
-        borderRadius: BorderRadius.circular(12 * k),
-        border: Border.all(color: _border(context, const Color(0xFFEEEAF8))),
+        color: _surface(context, const Color(0xFFF6F4FC)),
+        borderRadius: BorderRadius.circular(13),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
-            children: [
-              Text(m.up ? '主要拉动的项目' : '主要拖累的项目', style: _sans(context, 11.5 * k, weight: FontWeight.w700, color: _kInk)),
-              SizedBox(width: 6 * k),
-              if (!empty && m.cover > 0)
-                Expanded(
-                  child: Text(
-                    '合计占差额 ${(m.cover * 100).round()}%',
-                    textAlign: TextAlign.right,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: _sans(context, 10.5 * k, color: _kSoftMute, tabular: true),
-                  ),
-                ),
-            ],
-          ),
-          if (empty)
+          Text(_why, style: _sans(context, 13, weight: FontWeight.w700, color: _kInkStrong, height: 1.35)),
+          for (final p in m.projects)
             Padding(
-              padding: EdgeInsets.symmetric(vertical: 10 * k),
-              child: Text(
-                projectBasis == 'none' ? '项目明细积累中，明天起可看' : '差额分散在很多小项目里，没有单个主要原因',
-                style: _sans(context, 11.5 * k, color: _kMute, height: 1.4),
-              ),
-            )
-          else
-            for (var i = 0; i < m.projects.length; i++)
-              _projectLine(context, m.projects[i], m.diff, dot, tone, last: i == m.projects.length - 1),
-          if (onTap != null)
-            Align(
-              alignment: Alignment.centerRight,
+              padding: const EdgeInsets.only(top: 8),
               child: Semantics(
-                button: true,
-                label: '查看${m.name}详情',
+                label: '项目 ${p.name}，${p.diff > 0 ? '多' : '少'} ${_wan(p.diff)} 万',
                 excludeSemantics: true,
-                child: _Press(
-                  onTap: () => onTap!(m.name),
-                  child: SizedBox(
-                    height: 36,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text('查看产品详情', style: _sans(context, 11.5 * k, weight: FontWeight.w600, color: _kDeep)),
-                        const SizedBox(width: 2),
-                        Icon(Icons.chevron_right_rounded, size: 15 * k, color: DunesColors.resolve(context, _kDeep)),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _projectLine(BuildContext context, LhProjectMover p, double productDiff, Color dot, Color tone, {required bool last}) {
-    final share = productDiff == 0 ? 0.0 : (p.diff / productDiff).clamp(0.0, 1.0).toDouble();
-    final reduce = MediaQuery.disableAnimationsOf(context);
-    return Semantics(
-      label: '项目 ${p.name}，${p.diff < 0 ? '少' : '多'} ${_wan(p.diff)} 万，今日 ${_plainWan(p.actual)} 万，平常 ${_plainWan(p.baseline)} 万',
-      excludeSemantics: true,
-      child: Container(
-        padding: EdgeInsets.symmetric(vertical: 9 * k),
-        decoration: BoxDecoration(
-          border: last ? null : Border(bottom: BorderSide(color: _border(context, const Color(0xFFECE8F5)))),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 6 * k,
-                  height: 6 * k,
-                  decoration: BoxDecoration(color: DunesColors.resolve(context, dot), shape: BoxShape.circle),
-                ),
-                SizedBox(width: 8 * k),
-                Expanded(
-                  child: Text(
-                    p.name,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: _sans(context, 12.5 * k, weight: FontWeight.w700, color: _kInkStrong),
-                  ),
-                ),
-                SizedBox(width: 6 * k),
-                Text('${_signedWan(p.diff)}万', maxLines: 1, style: _money(context, 13 * k, tone)),
-              ],
-            ),
-            SizedBox(height: 7 * k),
-            Padding(
-              padding: EdgeInsets.only(left: 14 * k),
-              child: FractionallySizedBox(
-                alignment: Alignment.centerLeft,
-                widthFactor: 0.82,
-                child: Container(
-                  height: 4,
-                  alignment: Alignment.centerLeft,
-                  decoration: BoxDecoration(
-                    color: _surface(context, const Color(0xFFE9E5F3)),
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                  child: TweenAnimationBuilder<double>(
-                    tween: Tween(begin: reduce ? share : 0, end: share),
-                    duration: reduce ? Duration.zero : const Duration(milliseconds: 620),
-                    curve: Curves.easeOutCubic,
-                    builder: (context, v, _) => FractionallySizedBox(
-                      widthFactor: v,
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: DunesColors.resolve(context, dot),
-                          borderRadius: BorderRadius.circular(2),
-                        ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        p.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: _sans(context, 12.5, color: _kInk),
                       ),
                     ),
-                  ),
+                    const SizedBox(width: 8),
+                    Text('${_signedWan(p.diff)} 万', maxLines: 1, style: _money(context, 13, tone)),
+                  ],
                 ),
               ),
             ),
-            SizedBox(height: 5 * k),
-            _comparison(context, p.actual, p.baseline, k, align: TextAlign.right),
+          if (tap != null || mute != null) ...[
+            const SizedBox(height: 11),
+            Row(
+              children: [
+                if (tap != null) Expanded(child: _button(context, '看产品', () => tap(m.product), primary: true)),
+                if (tap != null && mute != null) const SizedBox(width: 8),
+                if (mute != null)
+                  Expanded(
+                    child: _button(context, m.muted ? '已忽略，撤销' : '不算异动', () => mute(m, !m.muted)),
+                  ),
+              ],
+            ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-Widget _comparison(BuildContext context, double today, double baseline, double k, {TextAlign align = TextAlign.right}) {
-  return Text(
-    '今日 ${_plainWan(today)}万 · 平常 ${_plainWan(baseline)}万',
-    textAlign: align,
-    maxLines: 2,
-    style: _sans(context, 10.5 * k, color: _kMute, tabular: true, height: 1.3),
-  );
-}
-
-/// 名称 + 口径小标签（「（交易）」拆出来）。
-Widget _nameTag(BuildContext context, String name, String? tag, double k) {
-  return Wrap(
-    spacing: 6 * k,
-    runSpacing: 3 * k,
-    crossAxisAlignment: WrapCrossAlignment.center,
-    children: [
-      Text(
-        name,
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-        style: _sans(context, 13.5 * k, weight: FontWeight.w700, color: _kInkStrong, height: 1.25),
-      ),
-      if (tag != null)
-        Container(
-          padding: EdgeInsets.symmetric(horizontal: 6 * k, vertical: 1.5 * k),
-          decoration: BoxDecoration(color: _surface(context, const Color(0xFFF2EFF7)), borderRadius: BorderRadius.circular(6 * k)),
-          child: Text(tag, style: _sans(context, 10 * k, color: _kMute, height: 1.25)),
-        ),
-    ],
-  );
-}
-
-Widget _badge(BuildContext context, String text, bool up, double k) {
-  return Container(
-    padding: EdgeInsets.symmetric(horizontal: 8 * k, vertical: 3 * k),
-    decoration: BoxDecoration(color: _surface(context, up ? _kUpBg : _kDownBg), borderRadius: BorderRadius.circular(8 * k)),
-    child: Text(text, maxLines: 1, style: _sans(context, 11.5 * k, weight: FontWeight.w700, color: up ? _kUp : _kDown, tabular: true, height: 1.2)),
-  );
-}
-
-/// 单个项目异动（所在产品整体正常）：
-///   [项目] …… −1.12万 / 湖南中石油加油 / 属于中石油特惠现金券 · 产品整体仅低 8% / [↓ 低 64%] / 今日 · 平常。
-class _HiddenProjectCard extends StatelessWidget {
-  const _HiddenProjectCard({required this.project, required this.k, this.onTap});
-
-  final LhHiddenProject project;
-  final double k;
-
-  /// 点卡片 = 打开它所在的产品。
-  final ValueChanged<String>? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final h = project;
-    final tone = h.up ? _kUp : _kDown;
-    final (productName, _) = lhProfitSplitNameTag(h.product);
-    final ppct = (h.productPct.abs() * 100).round();
-    final productNote = h.productPct == 0
-        ? '属于$productName · 产品整体正常'
-        : '属于$productName · 产品整体仅${h.productPct < 0 ? '低' : '高'} $ppct%';
-    final card = Container(
-      padding: EdgeInsets.fromLTRB(12 * k, 11 * k, 12 * k, 12 * k),
-      decoration: BoxDecoration(
-        color: _surface(context, h.up ? const Color(0xFFFFF7F6) : const Color(0xFFF4FAF7)),
-        borderRadius: BorderRadius.circular(14 * k),
-        border: Border.all(color: _border(context, h.up ? const Color(0xFFF6DEDA) : const Color(0xFFD9EDE2))),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                padding: EdgeInsets.symmetric(horizontal: 6 * k, vertical: 1.5 * k),
-                decoration: BoxDecoration(color: _surface(context, const Color(0xFFEEE9FB)), borderRadius: BorderRadius.circular(6 * k)),
-                child: Text('项目', style: _sans(context, 10 * k, weight: FontWeight.w700, color: _kDeep, height: 1.3)),
-              ),
-              const Spacer(),
-              Flexible(
-                flex: 4,
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerRight,
-                  child: Text('${_signedWan(h.diff)}万', maxLines: 1, style: _money(context, 15 * k, tone)),
-                ),
-              ),
-            ],
-          ),
-          SizedBox(height: 7 * k),
-          Text(
-            h.name,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: _sans(context, 13.5 * k, weight: FontWeight.w700, color: _kInkStrong, height: 1.25),
-          ),
-          SizedBox(height: 5 * k),
-          Text(productNote, style: _sans(context, 11 * k, color: _kMute, height: 1.45)),
-          SizedBox(height: 9 * k),
-          _badge(context, h.badge, h.up, k),
-          SizedBox(height: 7 * k),
-          _comparison(context, h.actual, h.baseline, k, align: TextAlign.left),
         ],
       ),
     );
-    return Semantics(
-      button: onTap != null,
-      label: '项目 ${h.name}，$productNote${h.productPct == 0 ? '' : '，被其他项目抵消了'}，${h.badge}，${h.diff < 0 ? '少' : '多'} ${_wan(h.diff)} 万',
-      excludeSemantics: true,
-      child: onTap == null ? card : _Press(onTap: () => onTap!(h.product), child: card),
-    );
   }
-}
 
-// ─────────────────────────────────────────────────────────────────────────────
-// 小图：同期基准范围带 + 中位虚线，今日红线画到此刻
-// ─────────────────────────────────────────────────────────────────────────────
-
-class _MoversChart extends StatelessWidget {
-  const _MoversChart({required this.movers, required this.height});
-  final LhMovers movers;
-  final double height;
-
-  @override
-  Widget build(BuildContext context) {
-    final reduce = MediaQuery.disableAnimationsOf(context);
+  Widget _button(BuildContext context, String text, VoidCallback onTap, {bool primary = false}) {
     return Semantics(
-      label:
-          '今日累计曲线与平常对比：今日 ${_wan(movers.overall.today)} 万，平常 ${_wan(movers.overall.baseline)} 万',
+      button: true,
+      label: text,
       excludeSemantics: true,
-      child: SizedBox(
-        height: height,
-        child: TweenAnimationBuilder<double>(
-          tween: Tween<double>(begin: reduce ? 1.0 : 0.0, end: 1.0),
-          duration: reduce ? Duration.zero : const Duration(milliseconds: 900),
-          curve: Curves.easeOutCubic,
-          builder: (context, t, _) => CustomPaint(
-            size: Size.infinite,
-            painter: _MoversChartPainter(
-              movers: movers,
-              t: t,
-              band: _surface(context, const Color(0xFFE6E0F8)),
-              median: DunesColors.resolve(context, const Color(0xFFB3A6EA)),
-              today: DunesColors.resolve(context, const Color(0xFFE5554F)),
-              nowLine: DunesColors.resolve(context, const Color(0xFFF2A9A3)),
-              ring: _surface(context, Colors.white),
+      child: _Press(
+        onTap: onTap,
+        child: Container(
+          height: 42,
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          decoration: BoxDecoration(
+            color: primary ? const Color(0xFF5B3FD0) : _surface(context, Colors.white),
+            borderRadius: BorderRadius.circular(11),
+            border: primary ? null : Border.all(color: _border(context, const Color(0xFFCFC3F3))),
+          ),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              text,
+              maxLines: 1,
+              style: primary
+                  ? _sans(context, 13.5, weight: FontWeight.w700).copyWith(color: Colors.white)
+                  : _sans(context, 13.5, weight: FontWeight.w700, color: _kDeep),
             ),
           ),
         ),
@@ -1709,163 +1505,6 @@ class _MoversChart extends StatelessWidget {
     );
   }
 }
-
-class _MoversChartPainter extends CustomPainter {
-  _MoversChartPainter({
-    required this.movers,
-    required this.t,
-    required this.band,
-    required this.median,
-    required this.today,
-    required this.nowLine,
-    required this.ring,
-  });
-
-  final LhMovers movers;
-  final double t;
-  final Color band;
-  final Color median;
-  final Color today;
-  final Color nowLine;
-  final Color ring;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final m = movers;
-    const padX = 6.0;
-    const top = 6.0;
-    final bottom = size.height - 6;
-    var hi = 0.0;
-    var lo = 0.0;
-    for (final v in [...m.seriesHigh, ...m.today]) {
-      hi = math.max(hi, v);
-      lo = math.min(lo, v);
-    }
-    if (hi <= lo) hi = lo + 1;
-    hi += (hi - lo) * 0.06;
-    double x(int minute) => padX + (size.width - padX * 2) * (minute.clamp(0, 1440) / 1440);
-    double y(double v) => bottom - (bottom - top) * ((v - lo) / (hi - lo));
-
-    Path smooth(List<Offset> p) {
-      final path = Path();
-      if (p.isEmpty) return path;
-      path.moveTo(p.first.dx, p.first.dy);
-      for (var i = 0; i < p.length - 1; i++) {
-        final p0 = p[math.max(0, i - 1)];
-        final p1 = p[i];
-        final p2 = p[i + 1];
-        final p3 = p[math.min(p.length - 1, i + 2)];
-        path.cubicTo(
-          p1.dx + (p2.dx - p0.dx) / 6,
-          p1.dy + (p2.dy - p0.dy) / 6,
-          p2.dx - (p3.dx - p1.dx) / 6,
-          p2.dy - (p3.dy - p1.dy) / 6,
-          p2.dx,
-          p2.dy,
-        );
-      }
-      return path;
-    }
-
-    // 范围带（从左往右长出来）
-    canvas.save();
-    canvas.clipRect(Rect.fromLTWH(0, 0, size.width * t, size.height));
-    final n = m.seriesMinutes.length;
-    final highPts = [for (var i = 0; i < n; i++) Offset(x(m.seriesMinutes[i]), y(m.seriesHigh[i]))];
-    final lowPts = [for (var i = n - 1; i >= 0; i--) Offset(x(m.seriesMinutes[i]), y(m.seriesLow[i]))];
-    final bandPath = smooth(highPts);
-    final lowPath = smooth(lowPts);
-    bandPath.lineTo(lowPts.first.dx, lowPts.first.dy);
-    bandPath.extendWithPath(lowPath, Offset.zero);
-    bandPath.close();
-    canvas.drawPath(
-      bandPath,
-      Paint()
-        ..shader = LinearGradient(
-          colors: [band.withValues(alpha: band.a * 0.45), band],
-        ).createShader(Offset.zero & size),
-    );
-
-    // 同期基准：中位虚线
-    final medianPath = smooth([for (var i = 0; i < n; i++) Offset(x(m.seriesMinutes[i]), y(m.seriesMedian[i]))]);
-    final dash = Paint()
-      ..color = median
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.6;
-    for (final metric in medianPath.computeMetrics()) {
-      var d = 0.0;
-      while (d < metric.length) {
-        canvas.drawPath(metric.extractPath(d, math.min(d + 5, metric.length)), dash);
-        d += 9;
-      }
-    }
-    canvas.restore();
-
-    // 此刻竖线
-    final nowX = x(m.minute);
-    final nowPaint = Paint()
-      ..color = nowLine
-      ..strokeWidth = 1;
-    var dy = 2.0;
-    while (dy < size.height - 2) {
-      canvas.drawLine(Offset(nowX, dy), Offset(nowX, math.min(dy + 3, size.height - 2)), nowPaint);
-      dy += 6;
-    }
-
-    // 今日：红线从 0 点画到此刻（跟着 t 往前走）
-    if (m.today.isEmpty) return;
-    final pts = <Offset>[
-      Offset(x(0), y(0)),
-      for (var i = 0; i < m.today.length && i < m.todayMinutes.length; i++)
-        Offset(x(m.todayMinutes[i]), y(m.today[i])),
-    ];
-    final todayPath = smooth(pts);
-    final metrics = todayPath.computeMetrics().toList();
-    if (metrics.isEmpty) return;
-    final metric = metrics.first;
-    final shown = metric.extractPath(0, metric.length * t);
-    canvas.drawPath(
-      shown,
-      Paint()
-        ..color = today
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.6
-        ..strokeCap = StrokeCap.round,
-    );
-    final tip = metric.getTangentForOffset(metric.length * t)?.position ?? pts.last;
-    canvas.drawCircle(tip, 4.2 + 1.8, Paint()..color = ring);
-    canvas.drawCircle(tip, 4.2, Paint()..color = today);
-  }
-
-  @override
-  bool shouldRepaint(_MoversChartPainter old) =>
-      old.t != t ||
-      old.movers != movers ||
-      old.band != band ||
-      old.median != median ||
-      old.today != today;
-}
-
-class _DashPainter extends CustomPainter {
-  const _DashPainter(this.color);
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final p = Paint()
-      ..color = color
-      ..strokeWidth = size.height;
-    var x = 0.0;
-    while (x < size.width) {
-      canvas.drawLine(Offset(x, size.height / 2), Offset(math.min(x + 4, size.width), size.height / 2), p);
-      x += 7;
-    }
-  }
-
-  @override
-  bool shouldRepaint(_DashPainter old) => old.color != color;
-}
-
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 前端模拟（后端还没有基准 / 取不到时）：规则和后端 intraday_movers.go 一致，

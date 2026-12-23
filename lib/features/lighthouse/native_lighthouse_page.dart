@@ -15299,8 +15299,35 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
   /// 大数卡翻页的跟手位置（0 利润 · 1 资金），右边走势卡跟着它换模式。
   final ValueNotifier<double> _heroPagePos = ValueNotifier<double>(0);
 
-  /// 规模 / 成本 / 利润那块上滑收起（2026-10-26 起只收这一块，大数和走势不动）。
-  bool _heroFolded = false;
+  /// 2026-12-21 · 整个经营概览和资管损益默认收起，点/下拉把手再展开。
+  bool _heroFolded = true;
+
+  /// 2026-12-22 · 看的就是今天、今天还没过完：后端的环比是「半天 vs 上月同日整天」，不能用。
+  bool get _todayInProgress =>
+      _period == 'day' && _periodOffset == 0 && !_isCustomRange;
+
+  /// 首屏带回的最近 45 天每日数（metrics.heroDays）：日期 → [metric]。老后端没有就是空的。
+  /// 比率要按每天的分子分母重算，所以借 [_seriesForMetric] 同一套算法，只是把数据源临时换掉。
+  Map<String, dynamic>? _heroDaysReading;
+  Map<String, double> _heroDaysByDate(String metric) {
+    final raw = _heroSeriesMetrics['heroDays'];
+    if (raw is! Map || raw['keys'] is! List) return const {};
+    final m = Map<String, dynamic>.from(raw);
+    final keys = [for (final k in m['keys'] as List) '$k'];
+    m['heroSeriesKeys'] = keys;
+    _heroDaysReading = m;
+    final List<double> series;
+    try {
+      series = _seriesForMetric(metric);
+    } finally {
+      _heroDaysReading = null;
+    }
+    if (series.length != keys.length) return const {};
+    return {
+      for (var i = 0; i < keys.length; i++)
+        if (series[i].isFinite) keys[i]: series[i],
+    };
+  }
 
   /// 日线（非自定义区间）的点选环比对上月同日；自定义区间的日格仍对相邻一天。
   bool get _dayComparesPrevMonth => _period == 'day' && !_isCustomRange;
@@ -15393,7 +15420,9 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
 
   LhCheckupProduct? _checkupFor(String rawName) {
     if (!_checkupEligible || _checkup.restricted || _checkupDate != _checkupDateKey) return null;
-    return _checkup.products[rawName.trim()];
+    final name = rawName.trim();
+    // 2026-12-22 · 今天还没体检：先放昨天那份（昨日复盘）。
+    return _checkup.products[name] ?? _checkup.review?.products[name];
   }
 
   Future<LhCheckupProduct> _checkupRerun(String product) async {
@@ -15754,6 +15783,44 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     }
   }
 
+  /// 「不算异动」/「撤销」：先在本地改掉，存不上再改回来。只对自己、只管今天。
+  Future<void> _muteMover(LhMoverItem item, bool muted) async {
+    final before = _movers;
+    if (before == null) return;
+    setState(() => _movers = before.withMuted(item, muted));
+    try {
+      await _service.muteIntradayMover(
+        product: item.product,
+        project: item.project,
+        kind: item.kind,
+        diff: item.diff,
+        muted: muted,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _movers = _movers?.withMuted(item, !muted));
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+      );
+    }
+  }
+
+  /// 今天的正常范围（今日异动里带来的），给大数卡画。10 点前、天数不够、老后端没有时不给。
+  LhIntradayNormal? _normalOf(LhMovers? m) {
+    if (m == null || !m.usable || m.early || m.simulated || !m.overall.hasRange) return null;
+    final t = RegExp(r'^(\d{2}):(\d{2})$').firstMatch(m.overall.flatSince);
+    return LhIntradayNormal(
+      lo: m.overall.lo,
+      hi: m.overall.hi,
+      minutes: m.seriesMinutes,
+      low: m.seriesLow,
+      high: m.seriesHigh,
+      flatSince: t == null || !m.overall.flagged || m.overall.diff >= 0
+          ? null
+          : int.parse(t.group(1)!) * 60 + int.parse(t.group(2)!),
+    );
+  }
+
   /// 今日异动和利润分布一样：点开从小卡那一点画圆盖满主 Hero；两个只开一个。
   void _toggleMovers() {
     LighthouseFeedback.instance.play(
@@ -15906,6 +15973,14 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
         _intradayByDate[key] = data;
         _intradayFetchedAt[key] = _nowCST();
       });
+      // 2026-12-22 · 分时到点自己刷新时，异动和大数一起刷，免得大数停在上次打开的时候、
+      // 旁边的「较昨日同时」却是新的。
+      if (expired && !force) {
+        unawaited(_loadMovers());
+        if (_period == 'day' && _periodOffset == 0 && !_isCustomRange && _detailKey == null) {
+          unawaited(_reloadHeroSummary());
+        }
+      }
     } catch (_) {
       if (!mounted) return;
       // 分时挂了不影响主数：卡片照样出，曲线区写「暂时取不到」。
@@ -16015,9 +16090,9 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
   /// 整页那天用大数（可能含损益，和上面的大数对得上）；序列里没有的用之前见过的。
   ///
   /// 2026-12-01 · 每一天都带环比（vs 上月同日，口径见 lighthouse_day_compare.dart）：
-  ///   · 整页那天：用后端算好的 [committedDelta]（今天进行中也是同期对齐的），没有再自己算；
+  ///   · 整页那天：用后端算好的 [committedDelta]，没有再自己算；
   ///   · 其余完整日：日走势（含往前拉的历史）里找上月同日那天的数来比；
-  ///   · 今天不是整页那天时不算 —— 半天的数比上月整天没意义；
+  ///   · 今天的金额不算 —— 半天的数比上月整天没意义（比率照旧）；
   ///   · 找不到上月同日 / 对照是 0 → null，不拿前一天顶。
   List<LhIntradayDay> _intradayDays(
     String metric, {
@@ -16061,6 +16136,10 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
             series[series.length - j];
       }
     }
+    // 2026-12-22 · 走势窗口外的日子（上月同日、第 8–14 天）用首屏带回的 45 天补，不等历史接口。
+    if (_detailKey == null) {
+      _heroDaysByDate(metric).forEach((k, v) => byDate.putIfAbsent(k, () => v));
+    }
     // 一级 / 各个详情页各记各的，免得往前某天的数串到别的页面。
     final scope = _intradayScope;
     final out = <LhIntradayDay>[];
@@ -16077,7 +16156,8 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       final prevKey = dayKey(lighthouseSameDayPrevMonth(date));
       final p = byDate[prevKey] ?? _intradayDayMemo['$scope|$metric|$prevKey'];
       double? mom;
-      if (k == _periodOffset && committedDelta != null) {
+      // 今天的金额不比（半天比整天）；比率照旧。
+      if (k == _periodOffset && (k != 0 || isRate) && committedDelta != null) {
         mom = committedDelta.isUp ? committedDelta.pct.abs() : -committedDelta.pct.abs();
       } else if (v != null && k != 0 && p != null && p.isFinite && v.isFinite) {
         if (isRate) {
@@ -16431,6 +16511,21 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     );
   }
 
+  /// 早上今天的体检还没跑：今日异动那格先写「昨日复盘」。
+  LhMoversFallback? _reviewFallback() {
+    if (_checkupDate != _intradayDateKey(0) || _checkup.products.isNotEmpty) return null;
+    final r = _checkup.review;
+    if (r == null || r.products.isEmpty) return null;
+    return LhMoversFallback(
+      title: '昨日复盘',
+      value: r.fix > 0 ? '${r.fix} 个要处理' : '都正常',
+      note: _nowCST().hour < 10 ? '今天 10 点起判断' : (r.worst?.product ?? '${r.ok} 个产品没问题'),
+      icon: Icons.history_rounded,
+      alert: r.fix > 0,
+      onTap: _scrollToLedger,
+    );
+  }
+
   /// 分时 / 近7天大数卡：顶上「利润 | 资金」，底下日期条 +「数据分析」。
   /// [value] 是整页那天的大数；单击日期条预览别的天时，大数换成日走势里那天的数。
   Widget _buildIntradayHero({
@@ -16530,8 +16625,8 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
               open: _moversOpen,
               onTap: _toggleMovers,
               loadFailed: _moversFailed,
-              // 2026-12-15 · 预计全天挪到大数旁边常驻，异动卡不再放它。
-              fallback: null,
+              // 2026-12-22 · 早上异动还没数时，先放昨天的体检结论。
+              fallback: _reviewFallback(),
             )
           : null,
       // 点开不再在大数下面就地展开：由 [_profitSplitHost] 画圆盖满主 Hero（同利润分布）。
@@ -16539,6 +16634,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       footer: _detailKey != null ? null : _stackedHeroBiButton(),
       asOfMinute: asOf.hour * 60 + asOf.minute,
       clockMinute: clockRef.hour * 60 + clockRef.minute,
+      normal: showMovers ? _normalOf(movers) : null,
     );
   }
 
@@ -17110,8 +17206,13 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       _openPnlSheet();
       return;
     }
-    // 卡默认收起：跳过来时先展开，下一帧再滚（展开后高度变了）。
-    if (!_pnlCardOpen) setState(() => _pnlCardOpenKey = _railKey);
+    // 先展开外层和当前周期的损益卡，再按展开后的高度滚动。
+    if (_heroFolded || !_pnlCardOpen) {
+      setState(() {
+        _heroFolded = false;
+        _pnlCardOpenKey = _railKey;
+      });
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final c = _pnlPanelKey.currentContext;
       if (c == null || !mounted) return;
@@ -24901,6 +25002,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
                               onClose: _toggleMovers,
                               // 示例不能点进产品详情（数字不是真的）。
                               onProductTap: movers.isDemo ? null : _openMoverProduct,
+                              onMute: movers.isDemo ? null : _muteMover,
                             ),
                           ),
                     overlayBuilder: (context) => LhProfitSplitPanel(
@@ -25587,6 +25689,52 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       ? Duration.zero
       : Duration(milliseconds: ms);
 
+  TextStyle get _islandNameStyle => LhTypography.sans(
+    size: 13,
+    weight: FontWeight.w700,
+    color: Colors.white,
+    letterSpacing: 0.4,
+    height: 1.0,
+    context: context,
+  );
+
+  TextStyle get _islandRangeStyle => _tabular(
+    LhTypography.mono(
+      size: 11.5,
+      weight: FontWeight.w700,
+      color: _kIslandInk,
+      letterSpacing: 0.2,
+      height: 1.0,
+      context: context,
+    ),
+  );
+
+  double _islandTextWidth(String text, TextStyle style) {
+    final tp = TextPainter(
+      text: TextSpan(text: text, style: style),
+      maxLines: 1,
+      textDirection: TextDirection.ltr,
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout();
+    final w = tp.width;
+    tp.dispose();
+    return w.ceilToDouble();
+  }
+
+  /// 2026-12-22 · 周期岛里的日期按剩余宽度挑写法：宽裕写全 → 写短（12.01–22）→ 不写。
+  /// 切到本月时「12.01–12.22」会顶到左边的标题分段，也不再截成「12.01–1…」。
+  /// [width] 是岛内可用宽度；返回空串 = 只留周期名（读屏里仍有完整日期）。
+  String _islandRangeFor(double width, String name, String range) {
+    if (!width.isFinite) return range;
+    // 周期名胶囊（左右各 12）+ 间距 9 + 日期 + 间距 2 + 箭头 18。
+    final fixed = 24 + _islandTextWidth(name, _islandNameStyle) + 9 + 2 + 18;
+    // 写全时至少再留 24，和左边的分段隔开。
+    if (fixed + _islandTextWidth(range, _islandRangeStyle) + 24 <= width) return range;
+    final short = lighthouseIslandShortRange(range);
+    if (short.isEmpty) return '';
+    return fixed + _islandTextWidth(short, _islandRangeStyle) <= width ? short : '';
+  }
+
   Widget _buildIslandRangeLabel(String range) {
     return AnimatedSwitcher(
       duration: _islandDur(220),
@@ -25596,16 +25744,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
         maxLines: 1,
         softWrap: false,
         overflow: TextOverflow.ellipsis,
-        style: _tabular(
-          LhTypography.mono(
-            size: 11.5,
-            weight: FontWeight.w700,
-            color: _kIslandInk,
-            letterSpacing: 0.2,
-            height: 1.0,
-            context: context,
-          ),
-        ),
+        style: _islandRangeStyle,
       ),
     );
   }
@@ -25636,10 +25775,11 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final bounded = constraints.maxWidth.isFinite;
-                  // 窄屏（浮岛内宽 < 120）放不下「周期名 + 日期 + 箭头」：
-                  // 收掉日期（读屏 label 里仍有），周期名可缩、超长省略，避免溢出。
-                  final compact = bounded && constraints.maxWidth < 120;
-                  final rangeLabel = _buildIslandRangeLabel(range);
+                  // 放不下「周期名 + 日期 + 箭头」时先把日期写短，再不够就收掉日期
+                  // （读屏 label 里仍有），周期名可缩、超长省略，避免溢出。
+                  final shownRange = _islandRangeFor(constraints.maxWidth, name, range);
+                  final compact = shownRange.isEmpty;
+                  final rangeLabel = _buildIslandRangeLabel(shownRange);
                   final namePill = AnimatedSwitcher(
                     duration: _islandDur(280),
                     switchInCurve: Curves.easeOutBack,
@@ -25677,14 +25817,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
                           maxLines: 1,
                           softWrap: false,
                           overflow: TextOverflow.ellipsis,
-                          style: LhTypography.sans(
-                            size: 13,
-                            weight: FontWeight.w700,
-                            color: Colors.white,
-                            letterSpacing: 0.4,
-                            height: 1.0,
-                            context: context,
-                          ),
+                          style: _islandNameStyle,
                         ),
                       ),
                     ),
@@ -29365,6 +29498,8 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
   bool get _heroChartPartialPeriod => _heroChartPartial ?? _periodInProgress;
 
   Map<String, dynamic> get _heroSeriesMetrics {
+    final days = _heroDaysReading;
+    if (days != null) return days;
     final base = _heroChartPin ?? _bundle?.metrics ?? const <String, dynamic>{};
     final h = _activeHeroHistory;
     if (h == null || h.length == 0) return base;
@@ -30870,18 +31005,23 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     LighthouseFeedback.instance.play(
       folded ? LighthouseFeedbackKind.collapse : LighthouseFeedbackKind.expand,
     );
-    setState(() => _heroFolded = folded);
+    setState(() {
+      _heroFolded = folded;
+      // 展开外层折叠区时顺带打开经营概览，避免展开后还要再点一次标题栏。
+      if (!folded) _railOpenKey = _railKey;
+    });
   }
 
-  /// 规模 / 成本 / 利润下面那根把手（手势在 [LighthouseFoldSection] 里）。
+  /// 经营概览 / 资管损益下面那根把手（手势在 [LighthouseFoldSection] 里）。
   /// [t]：0 展开 · 1 收起，拖动中带小数 —— 箭头跟着转、文案过半换。
-  Widget _buildHeroFoldHandle(double t) {
+  Widget _buildHeroFoldHandle(double t, {bool hasPnl = false}) {
     final mute2 = DunesColors.resolve(context, LhColors.mute2);
     final plum = DunesColors.resolve(context, _LhPlum.primary);
     final folded = t >= 0.5;
+    final sectionName = hasPnl ? '经营概览 · 资管损益' : '经营概览';
     return Semantics(
       button: true,
-      label: folded ? '展开规模成本利润' : '收起规模成本利润',
+      label: folded ? '展开$sectionName' : '收起$sectionName',
       // 整行都是热区（原来只有中间一小块），高 32，手指好找。
       child: SizedBox(
         height: 32,
@@ -30912,7 +31052,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
                 if (folded) ...[
                   const SizedBox(width: 2),
                   Text(
-                    '下拉展开 规模 · 成本 · 利润',
+                    '展开 $sectionName',
                     style: LhTypography.sans(
                       size: 9,
                       color: mute2,
@@ -34866,48 +35006,58 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
           // 跟手折叠必须放在外层 AnimatedSize 外面：高度每帧在变，套进去会
           // 在自己的 performLayout 里重启动画，触发 RenderAnimatedSize 断言。
           if (lighthouseHeroUsesFlatLayout && totalsOverride == null)
-            const SizedBox(height: 14),
-          if (totalsOverride == null)
-            LighthouseFoldSection(
-              folded: _heroFolded,
-              onFoldedChanged: _setHeroFolded,
-              handleBuilder: (context, t) => _buildHeroFoldHandle(t),
-              // 2026-10-28 · 资金页：规模 / 成本 / 利润下面多一块「账款」（资管账单）。
-              // 利润页、专题、二级页都不出；和分区表一起折叠。
-              child:
-                  (_heroAssetsEligible && _heroKpiPage == 1) ||
-                      (!showMonthlyPnl && heroPnlApplied != null)
-                  ? Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _buildHeroStatRail(heroTotals),
-                        if (!showMonthlyPnl && heroPnlApplied != null)
-                          _buildHeroPnlStrip(
-                            applied: heroPnlApplied,
-                            before: heroPnlBefore ?? 0,
-                            showAfter: true,
-                          ),
-                        if (_heroAssetsEligible && _heroKpiPage == 1)
-                          _buildBillPanel(),
-                      ],
-                    )
-                  : _buildHeroStatRail(heroTotals),
-            )
-          else
-            _buildHeroStatRail(heroTotals),
-          // 2026-12-15 · 月度大数上已经并排「含资管损益 · 损益 ±x万 ›」时，底下这张资管损益卡不再出
-          //   （上下重复）；点上面的「损益 ›」直接开全部账单弹层。大数上没出时（看别的指标 / 点住某天）照旧留卡。
-          if (showMonthlyPnl &&
-              !(_monthlyHeroEligible(mastheadKey) &&
-                  mastheadKey == 'profit' &&
-                  _detailKey == null &&
-                  !heroPointActive &&
-                  heroPnlAfter != null))
-            _buildHeroPnlStrip(
-              applied: heroPnlApplied,
-              before: heroPnlBefore ?? 0,
-            ),
+            SizedBox(height: _heroFolded ? 4 : 14),
+          Builder(
+            builder: (context) {
+              final showNonMonthlyPnl =
+                  totalsOverride == null &&
+                  !showMonthlyPnl &&
+                  heroPnlApplied != null;
+              // 2026-12-15 · 月度大数上已经并排「含资管损益 · 损益 ±x万 ›」时，底下这张资管损益卡不再出
+              //   （上下重复）；点上面的「损益 ›」直接开全部账单弹层。大数上没出时（看别的指标 / 点住某天）照旧留卡。
+              // 2026-12-21 · 整个经营概览和资管损益统一放进 LighthouseFoldSection，默认整体收起。
+              final showMonthlyPnlCard =
+                  totalsOverride == null &&
+                  showMonthlyPnl &&
+                  !(_monthlyHeroEligible(mastheadKey) &&
+                      mastheadKey == 'profit' &&
+                      _detailKey == null &&
+                      !heroPointActive &&
+                      heroPnlAfter != null);
+              final showBillPanel =
+                  totalsOverride == null &&
+                  _heroAssetsEligible &&
+                  _heroKpiPage == 1;
+              final hasPnl = showNonMonthlyPnl || showMonthlyPnlCard;
+              return LighthouseFoldSection(
+                folded: _heroFolded,
+                onFoldedChanged: _setHeroFolded,
+                handleBuilder: (context, t) =>
+                    _buildHeroFoldHandle(t, hasPnl: hasPnl),
+                child: (hasPnl || showBillPanel)
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _buildHeroStatRail(heroTotals),
+                          if (showNonMonthlyPnl)
+                            _buildHeroPnlStrip(
+                              applied: heroPnlApplied,
+                              before: heroPnlBefore ?? 0,
+                              showAfter: true,
+                            ),
+                          if (showMonthlyPnlCard)
+                            _buildHeroPnlStrip(
+                              applied: heroPnlApplied,
+                              before: heroPnlBefore ?? 0,
+                            ),
+                          if (showBillPanel) _buildBillPanel(),
+                        ],
+                      )
+                    : _buildHeroStatRail(heroTotals),
+              );
+            },
+          ),
         ],
       ),
     );
@@ -60254,6 +60404,15 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
     final detailDim = _detailKey == null ? tab : _detailSubTab;
     // 2026-12-17 · AI 体检：产品列表不再挂标题角标，只在展开大图后的「分时 | 7天 | 14天 | 🩺 体检」里切换。
     final checkupP = tab == 'product' && !isChild && showHeader ? _checkupFor(name) : null;
+    // 2026-12-22 · 今日异动：名字右边挂同一个标签（断流 / 偏高 / 偏低），和异动面板对得上。
+    final moverKind = tab == 'product' &&
+            !isChild &&
+            showHeader &&
+            _detailKey == null &&
+            _todayInProgress &&
+            widget.sharedCard == null
+        ? _movers?.tagKindOf(name.trim())
+        : null;
     // 2026-12-08 · 一级产品卡右上角「八边形」：点了弹底部面板（同分类均值对照）。
     final radarButton =
         tab == 'product' && !isChild && showHeader && _detailKey == null
@@ -60263,6 +60422,7 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       rank: isChild || idx == null ? null : (idx + 1).toString().padLeft(2, '0'),
       rankTop: !isChild && idx == 0,
       name: title,
+      titleBadge: moverKind == null ? null : LhMoverTag(kind: moverKind),
       kind: kind,
       meta: meta,
       groupColor: groupColor,
@@ -60357,12 +60517,15 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
 
   Widget? _buildCheckupPanel(LhCheckupProduct? p, String key, double? profit) {
     if (p == null) return null;
+    final yesterday = !_checkup.products.containsKey(p.product);
+    final date = yesterday ? (_checkup.review?.date ?? _checkupDateKey) : _checkupDateKey;
     return LhCheckupPanel(
-      key: ValueKey('checkup|$key'),
+      key: ValueKey('checkup|$key|$date'),
+      yesterday: yesterday,
       product: p,
-      date: _checkupDateKey,
-      currentProfit: _periodOffset == 0 ? profit : null,
-      onRerun: _checkupDateKey == _intradayDateKey(0) ? _checkupRerun : null,
+      date: date,
+      currentProfit: _periodOffset == 0 && !yesterday ? profit : null,
+      onRerun: !yesterday && date == _intradayDateKey(0) ? _checkupRerun : null,
       onVersion: _checkupVersion,
       onAsk: _checkupAsk,
       onUpdated: _checkupUpdated,
@@ -60461,7 +60624,8 @@ class _NativeLighthousePageState extends State<_LighthouseTopicBody> {
       double? mom;
       if (useCommitted) {
         // 整页那天跟卡上大数旁的环比一字不差（不再套小基数规则，免得一处 ↓27% 一处「—」）。
-        mom = rowDelta != null && rowDelta.isFinite ? rowDelta : null;
+        // 今天没过完：不比（图上写「进行中」）。
+        mom = !_todayInProgress && rowDelta != null && rowDelta.isFinite ? rowDelta : null;
       } else if (v != null && base != null && base.abs() >= kLhWeekMomMinBase) {
         mom = (v - base) / base.abs() * 100;
       }

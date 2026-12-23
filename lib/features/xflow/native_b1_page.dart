@@ -174,11 +174,13 @@ class _NativeProposalListPageState extends State<_NativeProposalListPage> {
       (widget.type == _ListType.b1 ? 'MINE' : 'ALL');
   String _templateFilter = 'ALL';
   String _dateFilter = 'ALL';
+  String _invoiceFilter = 'ALL';
   DateTime? _customDateStart;
   DateTime? _customDateEnd;
   Map<String, String> _templateTitles = const <String, String>{};
   List<XflowProposalItem> _all = const <XflowProposalItem>[];
   int? _copyingId;
+  bool _batchUrging = false;
 
   /// 快速切换筛选时丢弃过期响应，避免旧请求覆盖新数据。
   int _loadSeq = 0;
@@ -209,6 +211,9 @@ class _NativeProposalListPageState extends State<_NativeProposalListPage> {
           ? 'ALL'
           : cached.templateFilter;
       _dateFilter = cached.dateFilter.isEmpty ? 'ALL' : cached.dateFilter;
+      _invoiceFilter = cached.invoiceFilter.isEmpty
+          ? 'ALL'
+          : cached.invoiceFilter;
       _customDateStart = cached.customDateStart;
       _customDateEnd = cached.customDateEnd;
       _search.text = cached.searchQuery;
@@ -262,7 +267,8 @@ class _NativeProposalListPageState extends State<_NativeProposalListPage> {
     final keepEmpty =
         _search.text.trim().isNotEmpty ||
         _templateFilter != 'ALL' ||
-        _dateFilter != 'ALL';
+        _dateFilter != 'ALL' ||
+        _invoiceFilter != 'ALL';
     if (_all.isEmpty && !keepEmpty) return;
     _rememberHighlights(_all);
     ApprovalListCache.instance.put(
@@ -273,6 +279,7 @@ class _NativeProposalListPageState extends State<_NativeProposalListPage> {
       searchQuery: _search.text,
       templateFilter: _templateFilter,
       dateFilter: _dateFilter,
+      invoiceFilter: _invoiceFilter,
       customDateStart: _customDateStart,
       customDateEnd: _customDateEnd,
     );
@@ -443,7 +450,14 @@ class _NativeProposalListPageState extends State<_NativeProposalListPage> {
     _ListType.p1 => XflowListCardMode.p1,
   };
 
-  List<XflowProposalItem> get _visible {
+  bool get _hasActiveFilter =>
+      _search.text.trim().isNotEmpty ||
+      _statusFilter != 'ALL' ||
+      _templateFilter != 'ALL' ||
+      _dateFilter != 'ALL' ||
+      _invoiceFilter != 'ALL';
+
+  List<XflowProposalItem> _filteredRows({required bool includeInvoice}) {
     final q = _search.text.trim().toLowerCase();
     final list = _all
         .where((it) {
@@ -476,6 +490,11 @@ class _NativeProposalListPageState extends State<_NativeProposalListPage> {
               )) {
             return false;
           }
+          if (includeInvoice &&
+              widget.type == _ListType.b13 &&
+              !approvalTodoMatchesInvoiceFilter(it, filter: _invoiceFilter)) {
+            return false;
+          }
           if (q.isEmpty) return true;
           final highlights = it.highlights
               .map((line) => '${line.label} ${line.value}')
@@ -488,6 +507,8 @@ class _NativeProposalListPageState extends State<_NativeProposalListPage> {
         .toList(growable: false);
     return list;
   }
+
+  List<XflowProposalItem> get _visible => _filteredRows(includeInvoice: true);
 
   Future<void> _deleteDraft(XflowProposalItem item) async {
     final isDraft = _normalizeStatus(item.status) == 'DRAFT';
@@ -727,16 +748,24 @@ class _NativeProposalListPageState extends State<_NativeProposalListPage> {
                                 final dateField = widget.type == _ListType.b13
                                     ? _buildDateFilterControl()
                                     : null;
+                                final invoiceField =
+                                    widget.type == _ListType.b13
+                                    ? _buildInvoiceFilterControl()
+                                    : null;
                                 if (constraints.maxWidth >= 680) {
                                   return Row(
                                     children: [
                                       SizedBox(
-                                        width: 220,
+                                        width: 200,
                                         child: templateField,
                                       ),
                                       if (dateField != null) ...[
                                         const SizedBox(width: 8),
                                         dateField,
+                                      ],
+                                      if (invoiceField != null) ...[
+                                        const SizedBox(width: 8),
+                                        invoiceField,
                                       ],
                                       const SizedBox(width: 10),
                                       Expanded(child: search),
@@ -756,11 +785,16 @@ class _NativeProposalListPageState extends State<_NativeProposalListPage> {
                                         ),
                                       ],
                                     ),
-                                    if (dateField != null) ...[
+                                    if (dateField != null ||
+                                        invoiceField != null) ...[
                                       const SizedBox(height: 6),
-                                      Align(
-                                        alignment: Alignment.centerLeft,
-                                        child: dateField,
+                                      Wrap(
+                                        spacing: 6,
+                                        runSpacing: 6,
+                                        children: [
+                                          ?dateField,
+                                          ?invoiceField,
+                                        ],
                                       ),
                                     ],
                                   ],
@@ -768,6 +802,10 @@ class _NativeProposalListPageState extends State<_NativeProposalListPage> {
                             },
                           ),
                           const SizedBox(height: 8),
+                          if (isB13 && _hasActiveFilter && visible.isNotEmpty) ...[
+                            _buildBatchActionBar(visible),
+                            const SizedBox(height: 8),
+                          ],
                           XflowSectionLabel(
                             accent: widget.type == _ListType.p1 ? '抄送' : '审批',
                             title: '${visible.length} 项 · 最新发起优先',
@@ -800,19 +838,16 @@ class _NativeProposalListPageState extends State<_NativeProposalListPage> {
                             child: visible.isEmpty
                                 ? ApprovalListEmpty(
                                     key: ValueKey<String>(
-                                      'empty|$_statusFilter|$_templateFilter|$_dateFilter',
+                                      'empty|$_statusFilter|$_templateFilter|$_dateFilter|$_invoiceFilter',
                                     ),
-                                    filtered:
-                                        _search.text.trim().isNotEmpty ||
-                                        _statusFilter != 'ALL' ||
-                                        _templateFilter != 'ALL' ||
-                                        _dateFilter != 'ALL',
+                                    filtered: _hasActiveFilter,
                                     onReset: () {
                                       _search.clear();
                                       setState(() {
                                         _statusFilter = 'ALL';
                                         _templateFilter = 'ALL';
                                         _dateFilter = 'ALL';
+                                        _invoiceFilter = 'ALL';
                                         _customDateStart = null;
                                         _customDateEnd = null;
                                       });
@@ -822,7 +857,7 @@ class _NativeProposalListPageState extends State<_NativeProposalListPage> {
                                   )
                                 : Column(
                                     key: ValueKey<String>(
-                                      'list|$_statusFilter|$_templateFilter|$_dateFilter|${visible.length}',
+                                      'list|$_statusFilter|$_templateFilter|$_dateFilter|$_invoiceFilter|${visible.length}',
                                     ),
                                     children: [
                                       for (final item in visible)
@@ -1077,6 +1112,241 @@ class _NativeProposalListPageState extends State<_NativeProposalListPage> {
         ),
       ),
     );
+  }
+
+  void _selectInvoiceFilter(String value) {
+    if (_invoiceFilter == value) return;
+    setState(() => _invoiceFilter = value);
+    _persistListSnapshot();
+  }
+
+  Widget _buildInvoiceFilterControl() {
+    final active = _invoiceFilter != 'ALL';
+    final label = approvalTodoInvoiceFilterLabel(_invoiceFilter);
+    final baseRows = _filteredRows(includeInvoice: false);
+    var needUrge = 0;
+    var returned = 0;
+    var notRequired = 0;
+    for (final row in baseRows) {
+      switch (approvalTodoInvoiceStatusKey(row)) {
+        case 'NEED_URGE':
+          needUrge++;
+          break;
+        case 'RETURNED':
+          returned++;
+          break;
+        default:
+          notRequired++;
+          break;
+      }
+    }
+    final purple = DunesColors.resolve(context, DunesColors.brandPurple);
+    return PopupMenuButton<String>(
+      key: const Key('approval-todo-invoice-filter'),
+      tooltip: '按回票状态筛选',
+      onSelected: _selectInvoiceFilter,
+      itemBuilder: (ctx) => [
+        PopupMenuItem(value: 'ALL', child: Text('全部 (${baseRows.length})')),
+        PopupMenuItem(value: 'NEED_URGE', child: Text('需催办 ($needUrge)')),
+        PopupMenuItem(value: 'RETURNED', child: Text('已回票 ($returned)')),
+        PopupMenuItem(
+          value: 'NOT_REQUIRED',
+          child: Text('无需回票 ($notRequired)'),
+        ),
+      ],
+      child: Container(
+        height: 40,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: active
+              ? purple.withValues(alpha: 0.10)
+              : DunesColors.resolve(
+                  context,
+                  Colors.white,
+                  role: DunesColorRole.surface,
+                ),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: active
+                ? purple.withValues(alpha: 0.45)
+                : DunesColors.resolve(
+                    context,
+                    DunesColors.border,
+                    role: DunesColorRole.border,
+                  ),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.receipt_long_outlined,
+              size: 14,
+              color: active
+                  ? purple
+                  : DunesColors.resolve(context, DunesColors.text2),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: DunesTypography.sans(
+                fontSize: 12.5,
+                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                color: active
+                    ? purple
+                    : DunesColors.resolve(context, DunesColors.text2),
+                context: context,
+              ),
+            ),
+            const SizedBox(width: 2),
+            Icon(
+              Icons.arrow_drop_down,
+              size: 18,
+              color: active
+                  ? purple
+                  : DunesColors.resolve(context, DunesColors.text3),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBatchActionBar(List<XflowProposalItem> visible) {
+    final urgeable = visible
+        .where((it) => it.canUrgeInvoice && (it.todoHint?.id ?? 0) > 0)
+        .toList(growable: false);
+    final skippedNeedUrge = visible
+        .where(
+          (it) =>
+              approvalTodoInvoiceStatusKey(it) == 'NEED_URGE' &&
+              !it.canUrgeInvoice,
+        )
+        .length;
+    final purple = DunesColors.resolve(context, DunesColors.brandPurple);
+    return Wrap(
+      spacing: 8,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        OutlinedButton.icon(
+          key: const Key('approval-todo-batch-export'),
+          onPressed: _exportVisibleTodos,
+          style: OutlinedButton.styleFrom(
+            foregroundColor: purple,
+            side: BorderSide(color: purple.withValues(alpha: 0.45)),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            visualDensity: VisualDensity.compact,
+          ),
+          icon: const Icon(Icons.file_download_outlined, size: 15),
+          label: Text('批量导出 (${visible.length})'),
+        ),
+        FilledButton.icon(
+          key: const Key('approval-todo-batch-urge'),
+          onPressed: _batchUrging || urgeable.isEmpty
+              ? null
+              : () => unawaited(_batchUrgeVisibleTodos()),
+          style: FilledButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            visualDensity: VisualDensity.compact,
+          ),
+          icon: const Icon(Icons.notifications_active_outlined, size: 15),
+          label: Text(
+            _batchUrging ? '催票中…' : '一键批量催票 (${urgeable.length})',
+          ),
+        ),
+        if (skippedNeedUrge > 0)
+          Text(
+            '另 $skippedNeedUrge 项已回票待核验或本人待上传，将自动跳过',
+            style: DunesTypography.sans(
+              fontSize: 11.5,
+              color: DunesColors.resolve(context, DunesColors.text3),
+              context: context,
+            ),
+          ),
+      ],
+    );
+  }
+
+  Future<void> _batchUrgeVisibleTodos() async {
+    if (_batchUrging) return;
+    final rows = _visible;
+    final urgeable = rows
+        .where((it) => it.canUrgeInvoice && (it.todoHint?.id ?? 0) > 0)
+        .toList(growable: false);
+    if (urgeable.isEmpty) {
+      showDunesToast(context, '当前列表没有可催办补票的单据');
+      return;
+    }
+    final skippedNeedUrge = rows
+        .where(
+          (it) =>
+              approvalTodoInvoiceStatusKey(it) == 'NEED_URGE' &&
+              !it.canUrgeInvoice,
+        )
+        .length;
+    final confirmText = skippedNeedUrge > 0
+        ? '将向 ${urgeable.length} 条单据的申请人发送催办回票提醒（不办结当前待办，同一单据仅提醒一次）。\n另有 $skippedNeedUrge 条需催办单据（已回票待核验或本人待上传）将自动跳过。'
+        : '将向 ${urgeable.length} 条单据的申请人发送催办回票提醒（不办结当前待办，同一单据仅提醒一次）。';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('确认一键批量催票？'),
+        content: Text(confirmText),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            key: const Key('approval-todo-batch-urge-ok'),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('确认催票'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final ids = [for (final it in urgeable) it.todoHint!.id];
+    setState(() => _batchUrging = true);
+    var reminded = 0;
+    var skipped = 0;
+    var failed = 0;
+    try {
+      for (var i = 0; i < ids.length; i += 200) {
+        final end = i + 200 < ids.length ? i + 200 : ids.length;
+        final resp = await _service.batchUrgeInvoiceTodos(
+          todoIds: ids.sublist(i, end),
+        );
+        reminded += (resp['reminded'] as num?)?.toInt() ?? 0;
+        skipped += (resp['skipped'] as num?)?.toInt() ?? 0;
+        failed += (resp['failed'] as num?)?.toInt() ?? 0;
+      }
+      if (!mounted) return;
+      final parts = <String>['已催办 $reminded 条'];
+      if (skipped > 0) parts.add('跳过 $skipped 条');
+      if (failed > 0) parts.add('失败 $failed 条');
+      showDunesToast(
+        context,
+        parts.join('，'),
+        kind: failed > 0 ? DunesToastKind.error : DunesToastKind.normal,
+      );
+      ApprovalListCache.instance.invalidate(
+        userId: widget.session.userId,
+        listType: _cacheListType,
+      );
+      await _load(silent: true);
+    } catch (e) {
+      if (mounted) {
+        showDunesToast(
+          context,
+          '批量催票失败：${friendlyErrorText(e)}',
+          kind: DunesToastKind.error,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _batchUrging = false);
+    }
   }
 
   List<XflowProposalItem> _withDigest(List<XflowProposalItem> rows) {

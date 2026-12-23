@@ -104,4 +104,71 @@ void main() {
       '11-01~11-15',
     );
   });
+
+  test('invoice return filter matches statuses and labels', () {
+    final needUrge = XflowProposalItem(
+      id: 1,
+      businessType: 'FINANCE',
+      code: 'S-1',
+      title: '未回票单据',
+      status: 'OPEN',
+      createdByName: '张三',
+      createdAt: DateTime.utc(2026, 12, 22),
+      invoiceReturnStatus: 'NEED_URGE',
+      invoiceReturnDetail: '未回票',
+      canUrgeInvoice: true,
+    );
+    final returned = XflowProposalItem(
+      id: 2,
+      businessType: 'FINANCE',
+      code: 'S-2',
+      title: '已回票单据',
+      status: 'DONE',
+      createdByName: '李四',
+      createdAt: DateTime.utc(2026, 12, 22),
+      invoiceReturnStatus: 'RETURNED',
+      invoiceReturnDetail: '已回票',
+    );
+    final notRequired = XflowProposalItem(
+      id: 3,
+      businessType: 'FINANCE',
+      code: 'S-3',
+      title: '用印单据',
+      status: 'OPEN',
+      createdByName: '王五',
+      createdAt: DateTime.utc(2026, 12, 22),
+    );
+
+    expect(approvalTodoInvoiceFilterLabel('ALL'), '全部回票');
+    expect(approvalTodoInvoiceFilterLabel('NEED_URGE'), '需催办');
+    expect(approvalTodoInvoiceFilterLabel('RETURNED'), '已回票');
+    expect(approvalTodoInvoiceFilterLabel('NOT_REQUIRED'), '无需回票');
+
+    expect(approvalTodoMatchesInvoiceFilter(needUrge, filter: 'ALL'), isTrue);
+    expect(
+      approvalTodoMatchesInvoiceFilter(needUrge, filter: 'NEED_URGE'),
+      isTrue,
+    );
+    expect(
+      approvalTodoMatchesInvoiceFilter(returned, filter: 'NEED_URGE'),
+      isFalse,
+    );
+    expect(
+      approvalTodoMatchesInvoiceFilter(returned, filter: 'RETURNED'),
+      isTrue,
+    );
+    expect(
+      approvalTodoMatchesInvoiceFilter(notRequired, filter: 'NOT_REQUIRED'),
+      isTrue,
+    );
+    expect(approvalTodoInvoiceStatusText(needUrge), '未回票');
+    expect(approvalTodoInvoiceStatusText(returned), '已回票');
+    expect(approvalTodoInvoiceStatusText(notRequired), '无需回票');
+
+    final csv = approvalTodoCsv([needUrge, returned, notRequired]);
+    expect(csv, contains('编号,单据名称,提交人,办理动作,待办状态,模板,摘要,创建时间,回票状态'));
+    expect(csv, contains(',未回票'));
+    expect(csv, contains(',已回票'));
+    expect(csv, contains(',无需回票'));
+  });
 }

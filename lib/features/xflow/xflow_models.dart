@@ -559,6 +559,9 @@ class XflowProposalItem {
     this.requiredFields = const <String>[],
     this.requiredFieldDefs = const <XflowTodoFieldDef>[],
     this.highlights = const <ApprovalListHighlight>[],
+    this.invoiceReturnStatus,
+    this.invoiceReturnDetail,
+    this.canUrgeInvoice = false,
   });
 
   final int id;
@@ -586,6 +589,9 @@ class XflowProposalItem {
 
   /// 列表上用来辨认单据的摘要，如双方主体、事项、金额。
   final List<ApprovalListHighlight> highlights;
+  final String? invoiceReturnStatus;
+  final String? invoiceReturnDetail;
+  final bool canUrgeInvoice;
 
   bool get isPending =>
       status.toUpperCase() == 'OPEN' || status.toUpperCase() == 'PENDING';
@@ -612,6 +618,9 @@ class XflowProposalItem {
     List<String>? requiredFields,
     List<XflowTodoFieldDef>? requiredFieldDefs,
     List<ApprovalListHighlight>? highlights,
+    String? invoiceReturnStatus,
+    String? invoiceReturnDetail,
+    bool? canUrgeInvoice,
   }) {
     return XflowProposalItem(
       id: id,
@@ -637,6 +646,9 @@ class XflowProposalItem {
       requiredFields: requiredFields ?? this.requiredFields,
       requiredFieldDefs: requiredFieldDefs ?? this.requiredFieldDefs,
       highlights: highlights ?? this.highlights,
+      invoiceReturnStatus: invoiceReturnStatus ?? this.invoiceReturnStatus,
+      invoiceReturnDetail: invoiceReturnDetail ?? this.invoiceReturnDetail,
+      canUrgeInvoice: canUrgeInvoice ?? this.canUrgeInvoice,
     );
   }
 }

@@ -8,6 +8,7 @@ class ApprovalListSnapshot {
     required this.searchQuery,
     this.templateFilter = 'ALL',
     this.dateFilter = 'ALL',
+    this.invoiceFilter = 'ALL',
     this.customDateStart,
     this.customDateEnd,
   });
@@ -17,6 +18,7 @@ class ApprovalListSnapshot {
   final String searchQuery;
   final String templateFilter;
   final String dateFilter;
+  final String invoiceFilter;
   final DateTime? customDateStart;
   final DateTime? customDateEnd;
 }
@@ -42,13 +44,18 @@ class ApprovalListCache {
     final hasTemplate =
         snap.templateFilter.isNotEmpty && snap.templateFilter != 'ALL';
     final hasDate = snap.dateFilter.isNotEmpty && snap.dateFilter != 'ALL';
-    if (snap.rows.isEmpty && !hasQuery && !hasTemplate && !hasDate) return null;
+    final hasInvoice =
+        snap.invoiceFilter.isNotEmpty && snap.invoiceFilter != 'ALL';
+    if (snap.rows.isEmpty && !hasQuery && !hasTemplate && !hasDate && !hasInvoice) {
+      return null;
+    }
     return ApprovalListSnapshot(
       rows: List<XflowProposalItem>.unmodifiable(snap.rows),
       statusFilter: snap.statusFilter,
       searchQuery: snap.searchQuery,
       templateFilter: snap.templateFilter,
       dateFilter: snap.dateFilter,
+      invoiceFilter: snap.invoiceFilter,
       customDateStart: snap.customDateStart,
       customDateEnd: snap.customDateEnd,
     );
@@ -79,6 +86,7 @@ class ApprovalListCache {
     required String searchQuery,
     String templateFilter = 'ALL',
     String dateFilter = 'ALL',
+    String invoiceFilter = 'ALL',
     DateTime? customDateStart,
     DateTime? customDateEnd,
   }) {
@@ -89,6 +97,7 @@ class ApprovalListCache {
       searchQuery: searchQuery,
       templateFilter: templateFilter,
       dateFilter: dateFilter,
+      invoiceFilter: invoiceFilter,
       customDateStart: customDateStart,
       customDateEnd: customDateEnd,
     );

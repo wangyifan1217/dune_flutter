@@ -746,6 +746,7 @@ String _toolTitleFor(
   String name,
   Map<String, dynamic> args, {
   required bool isResult,
+  String? resultContent,
 }) {
   final l10n = AppLocalizations.of(context)!;
   if (name == LocalToolNames.askUser) {
@@ -787,12 +788,46 @@ String _toolTitleFor(
       final host = Uri.tryParse(url)?.host ?? '';
       return l10n.chatMessageWidgetWebFetch(host.isEmpty ? url : host);
     default:
-      final friendly = _dunesFriendlyToolTitle(name, args, isResult: isResult);
+      final friendly = _dunesFriendlyToolTitle(
+        name,
+        args,
+        isResult: isResult,
+        resultContent: resultContent,
+      );
       if (friendly != null) return UnicodeSanitizer.sanitize(friendly);
       return isResult
           ? l10n.chatMessageWidgetToolResult(UnicodeSanitizer.sanitize(name))
           : l10n.chatMessageWidgetToolCall(UnicodeSanitizer.sanitize(name));
   }
+}
+
+bool _isToolResultErrorText(String? raw) {
+  if (raw == null || raw.isEmpty) return false;
+  final s = raw.trim();
+  if (s.isEmpty) return false;
+  final lower = s.toLowerCase();
+  return lower.contains('未配置') ||
+      lower.contains('渲染失败') ||
+      lower.contains('调用失败') ||
+      lower.contains('连接失败') ||
+      lower.contains('不可用') ||
+      lower.contains('无权') ||
+      lower.contains('超时') ||
+      lower.contains('不可重试') ||
+      lower.contains('"iserror":true') ||
+      lower.contains('"status":"failed"') ||
+      lower.contains('"status": "failed"') ||
+      lower.startsWith('error:') ||
+      lower.startsWith('mcp tool error');
+}
+
+bool _isToolResultPendingJob(String? raw) {
+  if (raw == null || raw.isEmpty) return false;
+  final lower = raw.toLowerCase();
+  return lower.contains('"status":"pending"') ||
+      lower.contains('"status": "pending"') ||
+      lower.contains('"status":"running"') ||
+      lower.contains('"status": "running"');
 }
 
 /// Human-friendly Chinese labels for Dunes built-in & enterprise MCP tools so
@@ -801,30 +836,42 @@ String? _dunesFriendlyToolTitle(
   String name,
   Map<String, dynamic> args, {
   required bool isResult,
+  String? resultContent,
 }) {
   final fileName = (args['fileName'] ?? args['name'] ?? '').toString().trim();
   final fileTag = fileName.isNotEmpty ? '「$fileName」' : '';
-  String step(String doing, String done) => isResult ? done : doing;
+  final failed = isResult && _isToolResultErrorText(resultContent);
+  final pendingJob = isResult && !failed && _isToolResultPendingJob(resultContent);
+  String step(String doing, String done, {String? failLabel}) {
+    if (!isResult) return doing;
+    if (failed) return failLabel ?? '${done.replaceFirst(RegExp(r'^已'), '')}失败';
+    return done;
+  }
 
   switch (name) {
     case 'doc_create_file':
-      return step('正在生成文件$fileTag并渲染…', '已生成文件$fileTag');
+      if (pendingJob) return '已提交后台生成$fileTag';
+      return step('正在生成文件$fileTag并渲染…', '已生成文件$fileTag', failLabel: '文件生成失败$fileTag');
     case 'doc_edit_file':
       if (args['inspect'] == true) {
-        return step('正在读取文件目录与原文…', '已读取文件目录');
+        return step('正在读取文件目录与原文…', '已读取文件目录', failLabel: '读取文件目录失败');
       }
       if ('${args['exportFormat'] ?? ''}'.toLowerCase() == 'pdf') {
-        return step('正在导出高清 PDF…', '已导出高清 PDF');
+        return step('正在导出高清 PDF…', '已导出高清 PDF', failLabel: '导出 PDF 失败');
       }
-      return step('正在按意见局部修改文件…', '已完成局部修改');
+      return step('正在按意见局部修改文件…', '已完成局部修改', failLabel: '局部修改失败');
     case 'bp_render_pptx':
-      return step('正在渲染原生 PPT$fileTag…', '已生成 PPT$fileTag');
+      if (pendingJob) return '已提交后台渲染 PPT$fileTag';
+      return step('正在渲染原生 PPT$fileTag…', '已生成 PPT$fileTag', failLabel: 'PPT 渲染失败$fileTag');
     case 'bp_render_html':
-      return step('正在渲染交互式演示稿$fileTag…', '已生成演示稿$fileTag');
+      if (pendingJob) return '已提交后台渲染演示稿$fileTag';
+      return step('正在渲染交互式演示稿$fileTag…', '已生成演示稿$fileTag', failLabel: '演示稿渲染失败$fileTag');
     case 'bp_render_xlsx':
-      return step('正在生成 Excel 表格$fileTag…', '已生成表格$fileTag');
+      if (pendingJob) return '已提交后台生成表格$fileTag';
+      return step('正在生成 Excel 表格$fileTag…', '已生成表格$fileTag', failLabel: '表格生成失败$fileTag');
     case 'bp_render_docx':
-      return step('正在生成 Word 文档$fileTag…', '已生成文档$fileTag');
+      if (pendingJob) return '已提交后台生成文档$fileTag';
+      return step('正在生成 Word 文档$fileTag…', '已生成文档$fileTag', failLabel: '文档生成失败$fileTag');
     case 'bp_render_submit':
       return step('正在提交后台渲染任务…', '已提交后台渲染');
     case 'bp_render_status':
@@ -7173,8 +7220,15 @@ class _ChainOfThoughtToolStepState extends State<_ChainOfThoughtToolStep>
     String name,
     Map<String, dynamic> args, {
     required bool isResult,
+    String? resultContent,
   }) {
-    return _toolTitleFor(context, name, args, isResult: isResult);
+    return _toolTitleFor(
+      context,
+      name,
+      args,
+      isResult: isResult,
+      resultContent: resultContent,
+    );
   }
 
   String _argsSummary(Map<String, dynamic> args) {
@@ -7244,6 +7298,7 @@ class _ChainOfThoughtToolStepState extends State<_ChainOfThoughtToolStep>
       widget.part.toolName,
       widget.part.arguments,
       isResult: !widget.part.loading && !isPendingApproval,
+      resultContent: widget.part.content,
     );
     final label = ThinkingSheen(
       enabled: widget.part.loading && !_isAskUser,
@@ -7514,8 +7569,15 @@ class _ToolCallItemState extends State<_ToolCallItem> {
     String name,
     Map<String, dynamic> args, {
     required bool isResult,
+    String? resultContent,
   }) {
-    return _toolTitleFor(context, name, args, isResult: isResult);
+    return _toolTitleFor(
+      context,
+      name,
+      args,
+      isResult: isResult,
+      resultContent: resultContent,
+    );
   }
 
   /// Build a short argument summary for display in the approval card.
@@ -7638,6 +7700,7 @@ class _ToolCallItemState extends State<_ToolCallItem> {
                             widget.part.arguments,
                             isResult:
                                 !widget.part.loading && !isPendingApproval,
+                            resultContent: widget.part.content,
                           ),
                           style: TextStyle(
                             fontSize: 13,

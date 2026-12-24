@@ -16,6 +16,42 @@ class EmbeddedPromptPayload {
   final bool startNewChat;
 }
 
+/// Document attachment passed to the host when intercepting composer sends.
+class EmbeddedComposerDocument {
+  const EmbeddedComposerDocument({
+    required this.path,
+    required this.fileName,
+    required this.mime,
+  });
+
+  final String path;
+  final String fileName;
+  final String mime;
+}
+
+/// Payload passed to the host when a custom composer mode (e.g. Pro Mode)
+/// intercepts a user send inside the chat stream.
+class EmbeddedComposerSendRequest {
+  const EmbeddedComposerSendRequest({
+    required this.conversationId,
+    required this.text,
+    required this.imagePaths,
+    required this.documents,
+    required this.appendMessages,
+  });
+
+  final String conversationId;
+  final String text;
+  final List<String> imagePaths;
+  final List<EmbeddedComposerDocument> documents;
+  final Future<void> Function({
+    required String userContent,
+    required String assistantContent,
+    String? conversationTitle,
+  })
+  appendMessages;
+}
+
 /// Exposes the host's return action without making Kelivo depend on the host.
 class EmbeddedNavigationScope extends InheritedWidget {
   const EmbeddedNavigationScope({
@@ -29,6 +65,11 @@ class EmbeddedNavigationScope extends InheritedWidget {
     this.assistantFooterActionsBuilder,
     this.assistantAttachmentsBuilder,
     this.emptyHomeTopBuilder,
+    this.composerLeadingActionBuilder,
+    this.composerBannerBuilder,
+    this.composerHintBuilder,
+    this.shouldInterceptSend,
+    this.onInterceptSend,
     required super.child,
   });
 
@@ -47,6 +88,18 @@ class EmbeddedNavigationScope extends InheritedWidget {
     ValueChanged<String> onSelectPrompt,
   )?
   emptyHomeTopBuilder;
+  final Widget? Function(BuildContext context, String? conversationId)?
+  composerLeadingActionBuilder;
+  final Widget? Function(BuildContext context, String? conversationId)?
+  composerBannerBuilder;
+  final String? Function(BuildContext context, String? conversationId)?
+  composerHintBuilder;
+  final bool Function(String? conversationId)? shouldInterceptSend;
+  final Future<bool> Function(
+    BuildContext context,
+    EmbeddedComposerSendRequest request,
+  )?
+  onInterceptSend;
 
   static EmbeddedNavigationScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<EmbeddedNavigationScope>();
@@ -66,5 +119,10 @@ class EmbeddedNavigationScope extends InheritedWidget {
       oldWidget.assistantFooterActionsBuilder !=
           assistantFooterActionsBuilder ||
       oldWidget.assistantAttachmentsBuilder != assistantAttachmentsBuilder ||
-      oldWidget.emptyHomeTopBuilder != emptyHomeTopBuilder;
+      oldWidget.emptyHomeTopBuilder != emptyHomeTopBuilder ||
+      oldWidget.composerLeadingActionBuilder != composerLeadingActionBuilder ||
+      oldWidget.composerBannerBuilder != composerBannerBuilder ||
+      oldWidget.composerHintBuilder != composerHintBuilder ||
+      oldWidget.shouldInterceptSend != shouldInterceptSend ||
+      oldWidget.onInterceptSend != onInterceptSend;
 }

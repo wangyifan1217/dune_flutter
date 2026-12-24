@@ -35,6 +35,32 @@ class XflowService {
     this.templateKey = salesTemplateKey,
   }) : _client = client ?? http.Client();
 
+  Future<Map<String, dynamic>> previewShengpayImport({
+    required Uint8List bytes,
+    required String fileName,
+  }) async {
+    final req = http.MultipartRequest(
+      'POST',
+      _uri('/xflow/promotion-payments/import-preview'),
+    );
+    req.headers['Authorization'] = 'Bearer ${session.token}';
+    req.files.add(
+      http.MultipartFile.fromBytes('file', bytes, filename: fileName),
+    );
+    final response = await _client
+        .send(req)
+        .timeout(const Duration(seconds: 30));
+    final raw = _decode(await response.stream.bytesToString());
+    if (response.statusCode < 200 ||
+        response.statusCode >= 300 ||
+        raw['success'] == false) {
+      throw Exception(_apiMessage(raw, '导入失败，请检查模板'));
+    }
+    final data = raw['data'];
+    if (data is Map) return Map<String, dynamic>.from(data);
+    throw Exception('导入结果格式异常');
+  }
+
   Future<Map<String, dynamic>> previewReimbursementAdvance({
     required int loanId,
     required String entity,

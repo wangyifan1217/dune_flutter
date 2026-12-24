@@ -54,6 +54,7 @@ class TurtlePptJob {
     this.skill = 'ppt-master',
     this.kbScope = 'authorized',
     this.evidenceCount = 0,
+    this.evidenceRefs = const <String>[],
     this.sourceFileName = '',
     this.instruction = '',
     this.createdAt = '',
@@ -81,6 +82,7 @@ class TurtlePptJob {
   final String skill;
   final String kbScope;
   final int evidenceCount;
+  final List<String> evidenceRefs;
   final String sourceFileName;
   final String instruction;
   final String createdAt;
@@ -108,6 +110,18 @@ class TurtlePptJob {
     final evidenceRaw = json['evidence'];
     final evCount = (json['evidence_count'] as num?)?.toInt() ??
         (evidenceRaw is List ? evidenceRaw.length : 0);
+    final evRefs = <String>[];
+    if (evidenceRaw is List) {
+      final seen = <String>{};
+      for (final item in evidenceRaw) {
+        if (item is Map) {
+          final ref = (item['source_ref'] ?? '').toString().trim();
+          if (ref.isNotEmpty && seen.add(ref)) {
+            evRefs.add(ref);
+          }
+        }
+      }
+    }
     return TurtlePptJob(
       jobId: (json['job_id'] ?? '').toString(),
       status: (json['status'] ?? '').toString(),
@@ -133,6 +147,7 @@ class TurtlePptJob {
       skill: (json['skill'] ?? 'ppt-master').toString(),
       kbScope: (json['kb_scope'] ?? 'authorized').toString(),
       evidenceCount: evCount,
+      evidenceRefs: evRefs,
       sourceFileName: (src['file_name'] ?? '').toString(),
       instruction: (json['instruction'] ?? '').toString(),
       createdAt: (json['created_at'] ?? '').toString(),
@@ -332,6 +347,7 @@ class TurtlePptJobsApi {
     List<Map<String, dynamic>> operations = const <Map<String, dynamic>>[],
     List<({String name, Uint8List bytes})> assets = const [],
     List<Map<String, dynamic>> evidence = const <Map<String, dynamic>>[],
+    ({String name, Uint8List bytes})? styleReference,
     String idempotencyKey = '',
   }) async {
     final uri = Uri.parse('$_base/conversations/turtle/ppt-jobs');
@@ -358,6 +374,11 @@ class TurtlePptJobsApi {
             },
         ],
       if (evidence.isNotEmpty) 'evidence': evidence,
+      if (styleReference != null && styleReference.bytes.isNotEmpty)
+        'styleReference': <String, String>{
+          'name': styleReference.name,
+          'base64': base64Encode(styleReference.bytes),
+        },
       if (idempotencyKey.isNotEmpty) 'idempotencyKey': idempotencyKey,
     });
     final resp = await http
@@ -406,6 +427,18 @@ class TurtlePptJobsApi {
       throw TurtlePptJobException(_extractError(resp.bodyBytes, resp.statusCode));
     }
     return TurtlePptJob.fromJson(_decodeMap(resp.bodyBytes));
+  }
+
+  Future<void> deleteJob(String jobId) async {
+    final uri = Uri.parse(
+      '$_base/conversations/turtle/ppt-jobs/${Uri.encodeComponent(jobId)}',
+    );
+    final resp = await http
+        .delete(uri, headers: _headers)
+        .timeout(const Duration(seconds: 15));
+    if (resp.statusCode != 200 && resp.statusCode != 204) {
+      throw TurtlePptJobException(_extractError(resp.bodyBytes, resp.statusCode));
+    }
   }
 
   Future<Uint8List> downloadFile({

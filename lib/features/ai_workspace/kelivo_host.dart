@@ -24,7 +24,8 @@ import 'dunes_meeting_mcp_engine.dart';
 import 'dunes_lighthouse_mcp_engine.dart';
 import 'dunes_qianji_mcp_engine.dart';
 import 'dunes_requirement_mcp_engine.dart';
-import 'turtle_pro_mode_sheet.dart';
+import 'turtle_pro_mode_inline.dart';
+import 'turtle_pro_mode_sheet.dart' show TurtleProJobMonitor;
 import 'dunes_doc_render_mcp_engine.dart';
 import 'dunes_shushang_mcp_engine.dart';
 import 'dunes_shushang_verify_mcp_engine.dart';
@@ -137,6 +138,14 @@ class _KelivoHostPageState extends State<KelivoHostPage>
   late final AnimationController _revealController;
   final ValueNotifier<EmbeddedPromptPayload?> _embeddedPromptNotifier =
       ValueNotifier<EmbeddedPromptPayload?>(null);
+  final ValueNotifier<String?> _focusConversationNotifier =
+      ValueNotifier<String?>(null);
+  late final TurtleProModeController _proModeController =
+      TurtleProModeController(session: widget.session);
+  bool _kelivoWorking = false;
+  String? _kelivoWorkingTitle;
+  bool _lastEmittedWorking = false;
+  String? _lastEmittedWorkingTitle;
   Timer? _minSplashTimer;
   bool _runtimeReady = false;
   bool _minSplashElapsed = false;
@@ -150,6 +159,13 @@ class _KelivoHostPageState extends State<KelivoHostPage>
     super.initState();
     TurtleBridge.instance.promptRequest.addListener(_syncBridgePrompt);
     _syncBridgePrompt();
+    widget.focusConversationRequest?.addListener(_syncExternalFocusRequest);
+    _syncExternalFocusRequest();
+    TurtleProJobMonitor.instance.state.addListener(_emitCombinedWorkingState);
+    TurtleProJobMonitor.instance.completedEvent.addListener(
+      _handleProJobCompleted,
+    );
+    _emitCombinedWorkingState();
     _revealController =
         AnimationController(
           vsync: this,
@@ -173,9 +189,60 @@ class _KelivoHostPageState extends State<KelivoHostPage>
   @override
   void didUpdateWidget(covariant KelivoHostPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusConversationRequest != widget.focusConversationRequest) {
+      oldWidget.focusConversationRequest?.removeListener(
+        _syncExternalFocusRequest,
+      );
+      widget.focusConversationRequest?.addListener(_syncExternalFocusRequest);
+      _syncExternalFocusRequest();
+    }
     if (widget.launchToken != oldWidget.launchToken) {
       _replayLaunchSplash();
     }
+  }
+
+  void _syncExternalFocusRequest() {
+    final target = widget.focusConversationRequest?.value?.trim();
+    if (target != null && target.isNotEmpty) {
+      _focusConversationNotifier.value = target;
+    }
+  }
+
+  void _focusLatestProJobConversation() {
+    TurtleProJobMonitor.instance.clearNewDoneBadge();
+    final convId = TurtleProJobMonitor.instance.latestConversationId;
+    if (convId != null && convId.isNotEmpty) {
+      _focusConversationNotifier.value = null;
+      _focusConversationNotifier.value = convId;
+    }
+  }
+
+  void _handleKelivoWorkingStateChanged(bool working, String? activeTitle) {
+    _kelivoWorking = working;
+    _kelivoWorkingTitle = activeTitle;
+    _emitCombinedWorkingState();
+  }
+
+  void _emitCombinedWorkingState() {
+    final proRunning = TurtleProJobMonitor.instance.state.value.running > 0;
+    final working = _kelivoWorking || proRunning;
+    final title = _kelivoWorking
+        ? _kelivoWorkingTitle
+        : proRunning
+        ? (TurtleProJobMonitor.instance.latestTitle ?? '专业模式任务处理中')
+        : null;
+    if (working == _lastEmittedWorking && title == _lastEmittedWorkingTitle) {
+      return;
+    }
+    _lastEmittedWorking = working;
+    _lastEmittedWorkingTitle = title;
+    widget.onWorkingStateChanged?.call(working, title);
+  }
+
+  void _handleProJobCompleted() {
+    final ev = TurtleProJobMonitor.instance.completedEvent.value;
+    if (ev == null) return;
+    widget.onTaskCompleted?.call(ev.conversationId, ev.title);
   }
 
   void _startSplashCycle() {
@@ -256,7 +323,16 @@ class _KelivoHostPageState extends State<KelivoHostPage>
   @override
   void dispose() {
     TurtleBridge.instance.promptRequest.removeListener(_syncBridgePrompt);
+    widget.focusConversationRequest?.removeListener(_syncExternalFocusRequest);
+    TurtleProJobMonitor.instance.state.removeListener(
+      _emitCombinedWorkingState,
+    );
+    TurtleProJobMonitor.instance.completedEvent.removeListener(
+      _handleProJobCompleted,
+    );
     _embeddedPromptNotifier.dispose();
+    _focusConversationNotifier.dispose();
+    _proModeController.dispose();
     _minSplashTimer?.cancel();
     _revealController.dispose();
     super.dispose();
@@ -332,6 +408,7 @@ class _KelivoHostPageState extends State<KelivoHostPage>
         );
       }
       final session = current!;
+      _proModeController.updateSession(session);
       return FutureBuilder<Directory>(
         future: _directoryFuture,
         builder: (context, snapshot) {
@@ -351,9 +428,9 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                   returnLabel: '返回沙丘',
                   loadingBuilder: (_) => const SizedBox.shrink(),
                   onReady: _handleRuntimeReady,
-                  onWorkingStateChanged: widget.onWorkingStateChanged,
+                  onWorkingStateChanged: _handleKelivoWorkingStateChanged,
                   onTaskCompleted: widget.onTaskCompleted,
-                  focusConversationRequest: widget.focusConversationRequest,
+                  focusConversationRequest: _focusConversationNotifier,
                   // 拦截 Turtle 隔离模型生成文件链接（下载到本地 / 存入微盘）及历史内部引用。
                   onHostUriTap: (uri) {
                     if (handleTurtleMacFileUri(context, session, uri)) {
@@ -369,12 +446,43 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                         assistants;
                   },
                   assistantAttachmentsBuilder: (ctx, rawMessageContent) {
+                    final proCard = TurtleProJobMessageCard.maybeBuild(
+                      ctx,
+                      session: session,
+                      rawMessageContent: rawMessageContent,
+                      controller: session.canUseTurtleProMode
+                          ? _proModeController
+                          : null,
+                    );
+                    if (proCard != null) return proCard;
                     return TurtleGeneratedFilesCard.maybeBuild(
                       ctx,
                       session: session,
                       rawMessageContent: rawMessageContent,
                     );
                   },
+                  composerLeadingActionBuilder: (ctx, conversationId) {
+                    if (!session.canUseTurtleProMode) return null;
+                    return TurtleProModeTriggerButton(
+                      controller: _proModeController,
+                    );
+                  },
+                  composerBannerBuilder: (ctx, conversationId) {
+                    if (!session.canUseTurtleProMode) return null;
+                    return TurtleProComposerBanner(
+                      controller: _proModeController,
+                      conversationId: conversationId,
+                    );
+                  },
+                  composerHintBuilder: (ctx, conversationId) {
+                    if (!session.canUseTurtleProMode) return null;
+                    return _proModeController.activeOption?.hintText;
+                  },
+                  shouldInterceptSend: (_) =>
+                      session.canUseTurtleProMode &&
+                      _proModeController.isProModeActive,
+                  onInterceptSend: (ctx, req) =>
+                      _proModeController.handleInterceptSend(ctx, req),
                   emptyHomeTopBuilder: (ctx, onSelectPrompt) {
                     if (session.isExternalUser ||
                         !session.effectiveTurtleAccess) {
@@ -648,7 +756,13 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                       onReturn:
                           widget.onReturn ??
                           () => Navigator.of(context).maybePop(),
-                      onRecent: () => showRecentTurtleFiles(context, session),
+                      onRecent: () => showRecentTurtleFiles(
+                        context,
+                        session,
+                        proModeController: session.canUseTurtleProMode
+                            ? _proModeController
+                            : null,
+                      ),
                       onOpenGuide: () => showTurtleGuideDialog(
                         context,
                         hasLighthouseAccess: session.effectiveLighthouseAccess,
@@ -659,11 +773,7 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                       isDrawer: widget.isDrawer,
                       onToggleExpandDrawer: widget.onToggleExpandDrawer,
                       onOpenProMode: session.canUseTurtleProMode
-                          ? () => showTurtleProModeSheet(
-                              context,
-                              session: session,
-                              preferDrawerOnDesktop: widget.isDrawer,
-                            )
+                          ? _focusLatestProJobConversation
                           : null,
                     ),
                     const _TurtleContextChipsBar(),
@@ -859,96 +969,97 @@ class _TurtleWorkspaceTopBarState extends State<_TurtleWorkspaceTopBar> {
                     ),
                   ),
                   SizedBox(width: isCompactBar ? 6 : 8),
-                  if (widget.onOpenProMode != null) ...[
-                    Tooltip(
-                      message: 'Turtle 专业模式（DSH · PPT 局部修改 · 知识库与 Skill）',
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(
-                          isCompactBar ? 9 : 10,
-                        ),
-                        onTap: widget.onOpenProMode,
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 160),
-                          height: isCompactBar ? 28 : 30,
-                          padding: EdgeInsets.symmetric(
-                            horizontal: isCompactBar ? 8 : 10,
-                          ),
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              colors: [
-                                const Color(0xFF4F46E5)
-                                    .withValues(alpha: isDark ? 0.28 : 0.12),
-                                const Color(0xFF0EA5E9)
-                                    .withValues(alpha: isDark ? 0.22 : 0.09),
-                              ],
-                            ),
-                            borderRadius: BorderRadius.circular(
-                              isCompactBar ? 9 : 10,
-                            ),
-                            border: Border.all(
-                              color: const Color(0xFF4F46E5)
-                                  .withValues(alpha: isDark ? 0.42 : 0.26),
-                              width: 0.8,
-                            ),
-                          ),
-                          child: ValueListenableBuilder<
-                              ({int running, bool hasNewDone})>(
-                            valueListenable: TurtleProJobMonitor.instance.state,
-                            builder: (context, proState, _) {
-                              final isRunning = proState.running > 0;
-                              final hasDone = !isRunning && proState.hasNewDone;
-                              return Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (isRunning)
-                                    const SizedBox(
-                                      width: 12,
-                                      height: 12,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 1.8,
-                                        color: Color(0xFF4F46E5),
+                  if (widget.onOpenProMode != null)
+                    ValueListenableBuilder<({int running, bool hasNewDone})>(
+                      valueListenable: TurtleProJobMonitor.instance.state,
+                      builder: (context, proState, _) {
+                        final isRunning = proState.running > 0;
+                        final hasDone = !isRunning && proState.hasNewDone;
+                        if (!isRunning && !hasDone) {
+                          return const SizedBox.shrink();
+                        }
+                        return Padding(
+                          padding: EdgeInsets.only(right: isCompactBar ? 6 : 8),
+                          child: Tooltip(
+                            message: isRunning
+                                ? '后台专业任务执行中，点击定位到对应对话'
+                                : '专业任务已完成，点击定位到对应对话',
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(
+                                isCompactBar ? 9 : 10,
+                              ),
+                              onTap: widget.onOpenProMode,
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 160),
+                                height: isCompactBar ? 28 : 30,
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: isCompactBar ? 8 : 10,
+                                ),
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    colors: [
+                                      const Color(0xFF4F46E5).withValues(
+                                        alpha: isDark ? 0.28 : 0.12,
                                       ),
-                                    )
-                                  else
-                                    const Icon(
-                                      Icons.auto_awesome_rounded,
-                                      size: 13.5,
-                                      color: Color(0xFF4F46E5),
-                                    ),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    isRunning && !isCompactBar
-                                        ? '专业模式 · 运行中'
-                                        : '专业模式',
-                                    style: TextStyle(
-                                      fontSize: isCompactBar ? 11.5 : 12,
-                                      fontWeight: FontWeight.w700,
-                                      color: const Color(0xFF4F46E5),
-                                    ),
+                                      const Color(0xFF0EA5E9).withValues(
+                                        alpha: isDark ? 0.22 : 0.09,
+                                      ),
+                                    ],
                                   ),
-                                  if (hasDone) ...[
-                                    const SizedBox(width: 4),
-                                    Container(
-                                      width: 7,
-                                      height: 7,
-                                      decoration: const BoxDecoration(
+                                  borderRadius: BorderRadius.circular(
+                                    isCompactBar ? 9 : 10,
+                                  ),
+                                  border: Border.all(
+                                    color: const Color(0xFF4F46E5).withValues(
+                                      alpha: isDark ? 0.42 : 0.26,
+                                    ),
+                                    width: 0.8,
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (isRunning)
+                                      const SizedBox(
+                                        width: 12,
+                                        height: 12,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 1.8,
+                                          color: Color(0xFF4F46E5),
+                                        ),
+                                      )
+                                    else
+                                      const Icon(
+                                        Icons.check_circle_rounded,
+                                        size: 13.5,
                                         color: Color(0xFF10B981),
-                                        shape: BoxShape.circle,
+                                      ),
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      isRunning
+                                          ? (isCompactBar
+                                                ? '运行中'
+                                                : '专业任务 · 运行中')
+                                          : (isCompactBar ? '已完成' : '专业任务已完成'),
+                                      style: TextStyle(
+                                        fontSize: isCompactBar ? 11.5 : 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: isRunning
+                                            ? const Color(0xFF4F46E5)
+                                            : const Color(0xFF10B981),
                                       ),
                                     ),
                                   ],
-                                ],
-                              );
-                            },
+                                ),
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
+                        );
+                      },
                     ),
-                    SizedBox(width: isCompactBar ? 6 : 8),
-                  ],
                   if (widget.onOpenBpPicker != null) ...[
                     Tooltip(
-                      message: '专业版 BP 制作（跨部门全量知识库 · 黄金 3 套风格模板）',
+                      message: '专业版 BP 制作（跨部门全量知识库 · 8 套风格模板）',
                       child: InkWell(
                         borderRadius: BorderRadius.circular(
                           isCompactBar ? 9 : 10,

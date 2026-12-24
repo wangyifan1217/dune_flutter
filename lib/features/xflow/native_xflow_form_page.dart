@@ -116,11 +116,19 @@ class _NativeXflowFormPageState extends State<NativeXflowFormPage>
 
   /// 模板要求关联提案，或者是从提案内发起（带着当前提案）时，都展示关联提案卡片。
   bool get _proposalLinkRequired =>
-      _template?.raw['proposalLinkRequired'] == true ||
-      (widget.initialLinkedProposal != null &&
-          !_isEditing &&
-          (_template?.fields.any((field) => field.key == 'linkedProposal') ??
-              false));
+      !(widget.templateKey == 'finance-promotion-payment' &&
+          _values['businessCategory'] == '易推宝返佣') &&
+      (_template?.raw['proposalLinkRequired'] == true ||
+          (widget.initialLinkedProposal != null &&
+              !_isEditing &&
+              (_template?.fields.any(
+                    (field) => field.key == 'linkedProposal',
+                  ) ??
+                  false)));
+  bool get _showProposalLink =>
+      _proposalLinkRequired ||
+      (widget.templateKey == 'finance-promotion-payment' &&
+          _values['businessCategory'] == '易推宝返佣');
   bool _submitSucceeded = false;
   int? _draftProposalId;
 
@@ -556,6 +564,7 @@ class _NativeXflowFormPageState extends State<NativeXflowFormPage>
       }
       if (!mounted) return;
       if (!_isEditing &&
+          widget.templateKey != 'finance-promotion-payment' &&
           _proposalLinkRequired &&
           parseLinkedProposalId(_values['linkedProposal']) <= 0) {
         loadStage = 'proposal-picker';
@@ -1665,7 +1674,7 @@ class _NativeXflowFormPageState extends State<NativeXflowFormPage>
                                 ],
                               ),
                             ),
-                            if (_proposalLinkRequired) _proposalReferenceCard(),
+                            if (_showProposalLink) _proposalReferenceCard(),
                             if (widget.templateKey ==
                                     kElectronicReimbursementTemplateKey &&
                                 _values['reimbursementType'] == '补贴报销')
@@ -1686,8 +1695,12 @@ class _NativeXflowFormPageState extends State<NativeXflowFormPage>
                                   : _effectiveFields
                                         .where(
                                           (f) =>
-                                              !_proposalLinkRequired ||
-                                              f.key != 'linkedProposal',
+                                              f.key != 'linkedProposal' ||
+                                              (!_showProposalLink &&
+                                                  (widget.templateKey !=
+                                                          'finance-promotion-payment' ||
+                                                      _values['businessCategory'] !=
+                                                          '易推宝返佣')),
                                         )
                                         .toList(),
                               values: _values,

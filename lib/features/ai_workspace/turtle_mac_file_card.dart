@@ -1,11 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../auth/auth_session.dart';
 import '../auth/auth_session_coordinator.dart';
 import '../shell/dunes_toast.dart';
 import 'turtle_mac_file_actions.dart';
+import 'turtle_ppt_jobs_api.dart';
+import 'turtle_pro_mode_inline.dart';
 
 /// Polished attachment card rendered below Turtle assistant replies when
 /// isolated runner tasks generate deliverable files (HTML, PDF, PPTX, etc.).
@@ -1011,33 +1014,111 @@ class _MiniHeaderButton extends StatelessWidget {
   }
 }
 
-Future<void> showRecentTurtleFiles(BuildContext context, AuthSession session) =>
+Future<void> showRecentTurtleFiles(
+  BuildContext context,
+  AuthSession session, {
+  TurtleProModeController? proModeController,
+}) =>
     showDialog<void>(
       context: context,
-      builder: (_) => Dialog(
-        insetPadding: const EdgeInsets.all(12),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 680, maxHeight: 620),
-          child: _RecentTurtleFiles(session: session),
-        ),
-      ),
+      barrierColor: Colors.black.withValues(alpha: 0.42),
+      builder: (dialogContext) {
+        final cs = Theme.of(dialogContext).colorScheme;
+        final isDark = Theme.of(dialogContext).brightness == Brightness.dark;
+        return Dialog(
+          elevation: 0,
+          backgroundColor: Colors.transparent,
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 20,
+            vertical: 24,
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              maxWidth: 720,
+              maxHeight: 660,
+              minHeight: 420,
+            ),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: isDark ? cs.surfaceContainerLow : Colors.white,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                  color: cs.outlineVariant.withValues(alpha: isDark ? 0.35 : 0.6),
+                  width: 0.8,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: isDark ? 0.42 : 0.14),
+                    blurRadius: 32,
+                    offset: const Offset(0, 14),
+                  ),
+                ],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(20),
+                child: Material(
+                  color: Colors.transparent,
+                  child: _RecentTurtleFiles(
+                    session: session,
+                    proModeController: proModeController,
+                    onCloseDialog: () => Navigator.of(dialogContext).pop(),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
 
+enum _RecentFileCategory { all, ppt, html, doc, sheet }
+
+typedef _RecentEntry = ({
+  DateTime updated,
+  RecentTurtleFile? fileRow,
+  TurtlePptJob? proJob,
+});
+
 class _RecentTurtleFiles extends StatefulWidget {
-  const _RecentTurtleFiles({required this.session});
+  const _RecentTurtleFiles({
+    required this.session,
+    this.proModeController,
+    this.onCloseDialog,
+  });
   final AuthSession session;
+  final TurtleProModeController? proModeController;
+  final VoidCallback? onCloseDialog;
   @override
   State<_RecentTurtleFiles> createState() => _RecentTurtleFilesState();
 }
 
 class _RecentTurtleFilesState extends State<_RecentTurtleFiles> {
-  final _rows = <RecentTurtleFile>[];
+  final _rows = <_RecentEntry>[];
+  final _searchController = TextEditingController();
+  Set<String> _hiddenKeys = <String>{};
+  final Set<String> _deletingKeys = <String>{};
   bool _busy = false;
   final _errors = <String>[];
+  _RecentFileCategory _category = _RecentFileCategory.all;
+  String _query = '';
+
+  String get _hiddenPrefsKey =>
+      'turtle_recent_hidden_v1_${widget.session.userId}';
+
+  static String _entryKey(_RecentEntry row) => row.proJob != null
+      ? 'pro/${row.proJob!.jobId}'
+      : '${row.fileRow!.file.serverApiPrefix}/${row.fileRow!.file.taskId}';
+
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -1046,7 +1127,10 @@ class _RecentTurtleFilesState extends State<_RecentTurtleFiles> {
       _busy = true;
       _errors.clear();
     });
-    final rows = <RecentTurtleFile>[];
+    final prefs = await SharedPreferences.getInstance();
+    final hidden = (prefs.getStringList(_hiddenPrefsKey) ?? const <String>[])
+        .toSet();
+    final rows = <_RecentEntry>[];
     await Future.wait([
       for (final doc in [
         true,
@@ -1054,106 +1138,961 @@ class _RecentTurtleFilesState extends State<_RecentTurtleFiles> {
       ])
         () async {
           try {
-            rows.addAll(await recentTurtleFiles(widget.session, doc));
+            final list = await recentTurtleFiles(widget.session, doc);
+            for (final item in list) {
+              rows.add((updated: item.updated, fileRow: item, proJob: null));
+            }
           } catch (_) {
             _errors.add(doc ? '文档' : 'BP');
+          }
+        }(),
+      if (widget.session.canUseTurtleProMode)
+        () async {
+          try {
+            final jobs = await TurtlePptJobsApi(widget.session).listJobs(
+              limit: 30,
+            );
+            for (final j in jobs) {
+              if (j.status == 'cancelled') continue;
+              final parsedTime =
+                  DateTime.tryParse(j.createdAt)?.toLocal() ?? DateTime.now();
+              rows.add((updated: parsedTime, fileRow: null, proJob: j));
+            }
+          } catch (_) {
+            _errors.add('专业模式');
           }
         }(),
     ]);
     if (!mounted) return;
     rows.sort((a, b) => b.updated.compareTo(a.updated));
     setState(() {
+      _hiddenKeys = hidden;
       _rows
         ..clear()
-        ..addAll(rows);
+        ..addAll(rows.where((r) => !hidden.contains(_entryKey(r))));
       _busy = false;
     });
+  }
+
+  Future<void> _deleteEntry(AuthSession current, _RecentEntry row) async {
+    final key = _entryKey(row);
+    if (_deletingKeys.contains(key)) return;
+    final displayName = row.proJob != null
+        ? (row.proJob!.fileName.isNotEmpty
+              ? row.proJob!.fileName
+              : 'PPT 制作与精修')
+        : row.fileRow!.file.baseName;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('删除记录'),
+        content: Text('确定从「最近生成」中删除「$displayName」吗？'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _deletingKeys.add(key));
+    try {
+      if (row.proJob != null) {
+        try {
+          await TurtlePptJobsApi(current).deleteJob(row.proJob!.jobId);
+        } catch (_) {
+          // Best-effort server delete; always hide locally even if server
+          // runner hasn't been updated with DELETE support yet.
+        }
+      }
+      final nextHidden = {..._hiddenKeys, key};
+      final prefs = await SharedPreferences.getInstance();
+      final list = nextHidden.toList(growable: false);
+      await prefs.setStringList(
+        _hiddenPrefsKey,
+        list.length > 200 ? list.sublist(list.length - 200) : list,
+      );
+      if (!mounted) return;
+      setState(() {
+        _hiddenKeys = nextHidden;
+        _rows.removeWhere((r) => _entryKey(r) == key);
+      });
+      showDunesToast(context, '已删除');
+    } finally {
+      if (mounted) {
+        setState(() => _deletingKeys.remove(key));
+      }
+    }
+  }
+
+  static String _extOf(String name) {
+    final idx = name.lastIndexOf('.');
+    if (idx < 0 || idx == name.length - 1) return '';
+    return name.substring(idx + 1).toLowerCase();
+  }
+
+  static bool _matchesCategory(
+    _RecentEntry entry,
+    _RecentFileCategory category,
+  ) {
+    if (category == _RecentFileCategory.all) return true;
+    if (entry.proJob != null) {
+      return category == _RecentFileCategory.ppt;
+    }
+    final ext = _extOf(entry.fileRow!.file.name);
+    return switch (category) {
+      _RecentFileCategory.all => true,
+      _RecentFileCategory.ppt => ext == 'pptx' || ext == 'ppt',
+      _RecentFileCategory.html => ext == 'html' || ext == 'htm',
+      _RecentFileCategory.doc => ext == 'docx' || ext == 'doc' || ext == 'pdf' || ext == 'md',
+      _RecentFileCategory.sheet => ext == 'xlsx' || ext == 'xls' || ext == 'csv',
+    };
+  }
+
+  static String _categoryLabel(_RecentFileCategory category) =>
+      switch (category) {
+        _RecentFileCategory.all => '全部',
+        _RecentFileCategory.ppt => 'PPT',
+        _RecentFileCategory.html => 'HTML',
+        _RecentFileCategory.doc => '文档/PDF',
+        _RecentFileCategory.sheet => '表格',
+      };
+
+  static String _dayGroupLabel(DateTime dt, DateTime now) {
+    final local = dt.toLocal();
+    final today = DateTime(now.year, now.month, now.day);
+    final target = DateTime(local.year, local.month, local.day);
+    final diffDays = today.difference(target).inDays;
+    if (diffDays <= 0) return '今天';
+    if (diffDays == 1) return '昨天';
+    return '更早';
+  }
+
+  static String _friendlyTime(DateTime dt, DateTime now) {
+    final local = dt.toLocal();
+    final diff = now.difference(local);
+    if (!diff.isNegative) {
+      if (diff.inMinutes < 1) return '刚刚';
+      if (diff.inMinutes < 60) return '${diff.inMinutes} 分钟前';
+    }
+    String two(int n) => n.toString().padLeft(2, '0');
+    final hm = '${two(local.hour)}:${two(local.minute)}';
+    final today = DateTime(now.year, now.month, now.day);
+    final target = DateTime(local.year, local.month, local.day);
+    final diffDays = today.difference(target).inDays;
+    if (diffDays == 0) return '今天 $hm';
+    if (diffDays == 1) return '昨天 $hm';
+    return '${two(local.month)}-${two(local.day)} $hm';
   }
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: AuthSessionCoordinator.instance,
     builder: (context, _) {
+      final cs = Theme.of(context).colorScheme;
+      final isDark = Theme.of(context).brightness == Brightness.dark;
+      final brandPurple = const Color(0xFF6C4CE6);
       final current = AuthSessionCoordinator.instance.session;
       if (current == null ||
           current.userId != widget.session.userId ||
           current.apiBase != widget.session.apiBase ||
           !current.effectiveTurtleAccess) {
-        return const Center(child: Text('账号已变更，请重新打开'));
-      }
-      final rows = _rows
-          .where(
-            (r) => !r.file.isBpStudio || current.effectiveBpStudioMcpAccess,
-          )
-          .toList();
-      return Column(
-        children: [
-          Row(
+        return Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              const SizedBox(width: 18),
-              Expanded(
-                child: Text(
-                  '最近生成',
-                  style: Theme.of(context).textTheme.titleMedium,
+              Icon(
+                Icons.person_off_outlined,
+                size: 36,
+                color: cs.onSurfaceVariant,
+              ),
+              const SizedBox(height: 10),
+              Text(
+                '账号已变更，请重新打开',
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: cs.onSurfaceVariant,
                 ),
               ),
-              IconButton(
-                tooltip: '刷新',
-                onPressed: _busy ? null : _load,
-                icon: const Icon(Icons.refresh_rounded),
-              ),
-              const CloseButton(),
             ],
           ),
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 18),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text('文件保留 7 天，每类最多展示最近 50 项。重要文件请存入微盘。'),
+        );
+      }
+      final allRows = _rows
+          .where((r) {
+            if (r.proJob != null) return current.canUseTurtleProMode;
+            final file = r.fileRow!.file;
+            return !file.isBpStudio || current.effectiveBpStudioMcpAccess;
+          })
+          .toList(growable: false);
+      final q = _query.trim().toLowerCase();
+      final filtered = allRows
+          .where((r) {
+            if (!_matchesCategory(r, _category)) return false;
+            if (q.isNotEmpty) {
+              if (r.proJob != null) {
+                final j = r.proJob!;
+                final hay = '${j.fileName} ${j.instruction} ${j.sourceFileName}'
+                    .toLowerCase();
+                if (!hay.contains(q)) return false;
+              } else if (!r.fileRow!.file.name.toLowerCase().contains(q)) {
+                return false;
+              }
+            }
+            return true;
+          })
+          .toList(growable: false);
+
+      return Column(
+        children: [
+          // ── 顶部标题栏 ──
+          Container(
+            padding: const EdgeInsets.fromLTRB(20, 16, 14, 14),
+            decoration: BoxDecoration(
+              color: isDark
+                  ? cs.surfaceContainer
+                  : const Color(0xFFFAF9FE),
+              border: Border(
+                bottom: BorderSide(
+                  color: cs.outlineVariant.withValues(alpha: 0.45),
+                  width: 0.7,
+                ),
+              ),
             ),
-          ),
-          if (_busy) const LinearProgressIndicator(),
-          if (_errors.isNotEmpty) Text('${_errors.join('、')}任务加载失败，请刷新重试'),
-          Expanded(
-            child: rows.isEmpty
-                ? Center(
-                    child: Text(
-                      _busy
-                          ? '正在加载…'
-                          : _errors.isEmpty
-                          ? '暂无生成记录'
-                          : '未取得记录',
-                    ),
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.all(12),
-                    itemCount: rows.length,
-                    itemBuilder: (context, i) {
-                      final row = rows[i];
-                      return Column(
-                        key: ValueKey(
-                          '${row.file.serverApiPrefix}/${row.file.taskId}',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            brandPurple.withValues(alpha: isDark ? 0.28 : 0.14),
+                            brandPurple.withValues(alpha: isDark ? 0.14 : 0.06),
+                          ],
                         ),
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                        borderRadius: BorderRadius.circular(11),
+                        border: Border.all(
+                          color: brandPurple.withValues(alpha: 0.18),
+                          width: 0.8,
+                        ),
+                      ),
+                      child: Icon(
+                        Icons.folder_special_rounded,
+                        size: 19,
+                        color: brandPurple,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Row(
                         children: [
-                          Padding(
-                            padding: const EdgeInsets.only(top: 10, bottom: 4),
-                            child: Text(
-                              row.updated.toString().substring(0, 16),
-                              style: Theme.of(context).textTheme.bodySmall,
+                          Text(
+                            '最近生成',
+                            style: Theme.of(context).textTheme.titleMedium
+                                ?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 16,
+                                  letterSpacing: -0.2,
+                                ),
+                          ),
+                          if (allRows.isNotEmpty) ...[
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: brandPurple.withValues(
+                                  alpha: isDark ? 0.24 : 0.10,
+                                ),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                '${allRows.length}',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: brandPurple,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    _HeaderIconButton(
+                      tooltip: '刷新列表',
+                      icon: Icons.refresh_rounded,
+                      onPressed: _busy ? null : _load,
+                    ),
+                    const SizedBox(width: 6),
+                    _HeaderIconButton(
+                      tooltip: '关闭',
+                      icon: Icons.close_rounded,
+                      onPressed: () => Navigator.of(context).maybePop(),
+                    ),
+                  ],
+                ),
+                if (allRows.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: SizedBox(
+                          height: 36,
+                          child: TextField(
+                            controller: _searchController,
+                            onChanged: (v) => setState(() => _query = v),
+                            style: const TextStyle(fontSize: 13),
+                            decoration: InputDecoration(
+                              hintText: '搜索文件名或格式…',
+                              hintStyle: TextStyle(
+                                fontSize: 12.5,
+                                color: cs.onSurfaceVariant.withValues(
+                                  alpha: 0.7,
+                                ),
+                              ),
+                              prefixIcon: Icon(
+                                Icons.search_rounded,
+                                size: 17,
+                                color: cs.onSurfaceVariant,
+                              ),
+                              suffixIcon: _query.isNotEmpty
+                                  ? IconButton(
+                                      icon: const Icon(
+                                        Icons.close_rounded,
+                                        size: 15,
+                                      ),
+                                      onPressed: () {
+                                        _searchController.clear();
+                                        setState(() => _query = '');
+                                      },
+                                    )
+                                  : null,
+                              filled: true,
+                              fillColor: isDark
+                                  ? cs.surfaceContainerHighest.withValues(
+                                      alpha: 0.55,
+                                    )
+                                  : Colors.white,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                              ),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(10),
+                                borderSide: BorderSide(
+                                  color: cs.outlineVariant.withValues(
+                                    alpha: 0.6,
+                                  ),
+                                ),
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(10),
+                                borderSide: BorderSide(
+                                  color: cs.outlineVariant.withValues(
+                                    alpha: 0.55,
+                                  ),
+                                ),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(10),
+                                borderSide: BorderSide(
+                                  color: brandPurple.withValues(alpha: 0.7),
+                                  width: 1.2,
+                                ),
+                              ),
                             ),
                           ),
-                          TurtleGeneratedFilesCard(
-                            session: current,
-                            files: [row.file],
-                          ),
-                        ],
-                      );
-                    },
+                        ),
+                      ),
+                    ],
                   ),
+                  const SizedBox(height: 10),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final cat in _RecentFileCategory.values) ...[
+                          _buildFilterChip(
+                            context,
+                            category: cat,
+                            count: allRows
+                                .where((r) => _matchesCategory(r, cat))
+                                .length,
+                            selected: _category == cat,
+                            brandPurple: brandPurple,
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+
+          // ── 顶部细进度条 ──
+          if (_busy)
+            LinearProgressIndicator(
+              minHeight: 2,
+              color: brandPurple,
+              backgroundColor: brandPurple.withValues(alpha: 0.12),
+            ),
+
+          // ── 局部加载失败提示条 ──
+          if (_errors.isNotEmpty)
+            Container(
+              margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF7E6),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: const Color(0xFFFFD591),
+                  width: 0.8,
+                ),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.warning_amber_rounded,
+                    size: 17,
+                    color: Color(0xFFD46B08),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '${_errors.join('、')}记录加载失败，请刷新重试',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: Color(0xFF874D00),
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _busy ? null : _load,
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      foregroundColor: const Color(0xFFD46B08),
+                    ),
+                    child: const Text('重试', style: TextStyle(fontSize: 12.5)),
+                  ),
+                ],
+              ),
+            ),
+
+          // ── 主内容区 ──
+          Expanded(
+            child: _buildBody(
+              context,
+              current: current,
+              allRows: allRows,
+              filtered: filtered,
+              brandPurple: brandPurple,
+            ),
+          ),
+
+          // ── 底部保留说明条 ──
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+            decoration: BoxDecoration(
+              color: isDark
+                  ? cs.surfaceContainer
+                  : const Color(0xFFFAF9FE),
+              border: Border(
+                top: BorderSide(
+                  color: cs.outlineVariant.withValues(alpha: 0.45),
+                  width: 0.7,
+                ),
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.info_outline_rounded,
+                  size: 14,
+                  color: cs.onSurfaceVariant.withValues(alpha: 0.78),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    '生成文件保留 7 天，每类最多展示最近 50 项 · 重要文件请及时存入微盘',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: cs.onSurfaceVariant.withValues(alpha: 0.82),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       );
     },
   );
+
+  Widget _buildFilterChip(
+    BuildContext context, {
+    required _RecentFileCategory category,
+    required int count,
+    required bool selected,
+    required Color brandPurple,
+  }) {
+    final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return InkWell(
+      borderRadius: BorderRadius.circular(999),
+      onTap: () => setState(() => _category = category),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+        decoration: BoxDecoration(
+          color: selected
+              ? brandPurple
+              : (isDark
+                    ? cs.surfaceContainerHighest.withValues(alpha: 0.5)
+                    : Colors.white),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: selected
+                ? brandPurple
+                : cs.outlineVariant.withValues(alpha: 0.6),
+            width: 0.8,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              _categoryLabel(category),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                color: selected ? Colors.white : cs.onSurface,
+              ),
+            ),
+            if (category != _RecentFileCategory.all && count > 0) ...[
+              const SizedBox(width: 4),
+              Text(
+                '$count',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: selected
+                      ? Colors.white.withValues(alpha: 0.85)
+                      : cs.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBody(
+    BuildContext context, {
+    required AuthSession current,
+    required List<_RecentEntry> allRows,
+    required List<_RecentEntry> filtered,
+    required Color brandPurple,
+  }) {
+    final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    if (_busy && allRows.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 28,
+              height: 28,
+              child: CircularProgressIndicator(
+                strokeWidth: 2.4,
+                color: brandPurple,
+              ),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              '正在同步最近生成的文件…',
+              style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (allRows.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 36),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 68,
+                height: 68,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      brandPurple.withValues(alpha: isDark ? 0.24 : 0.12),
+                      brandPurple.withValues(alpha: isDark ? 0.08 : 0.04),
+                    ],
+                  ),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: brandPurple.withValues(alpha: 0.16),
+                    width: 1,
+                  ),
+                ),
+                child: Icon(
+                  _errors.isEmpty
+                      ? Icons.auto_awesome_mosaic_outlined
+                      : Icons.cloud_off_rounded,
+                  size: 32,
+                  color: brandPurple,
+                ),
+              ),
+              const SizedBox(height: 18),
+              Text(
+                _errors.isEmpty ? '还没有生成记录' : '暂时未能获取文件列表',
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                _errors.isEmpty
+                    ? '在 Turtle 对话中直接说「帮我做一份 PPT / 报表 / 网页」，\n生成的成品会自动汇总在这里，支持随时预览、下载或存入微盘。'
+                    : '请检查网络连接后点击下方按钮重新加载。',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12.8,
+                  height: 1.55,
+                  color: cs.onSurfaceVariant,
+                ),
+              ),
+              if (_errors.isEmpty) ...[
+                const SizedBox(height: 16),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    for (final badge in const [
+                      ('PPTX', Color(0xFFD9534F)),
+                      ('HTML', Color(0xFF6C4CE6)),
+                      ('DOCX', Color(0xFF2B6CB0)),
+                      ('XLSX', Color(0xFF2F855A)),
+                      ('PDF', Color(0xFFC53030)),
+                    ])
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: badge.$2.withValues(
+                            alpha: isDark ? 0.20 : 0.08,
+                          ),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          badge.$1,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: badge.$2,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 20),
+                FilledButton.icon(
+                  onPressed: () => Navigator.of(context).maybePop(),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: brandPurple,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 10,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  icon: const Icon(Icons.chat_bubble_outline_rounded, size: 16),
+                  label: const Text(
+                    '去对话生成文件',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ] else ...[
+                const SizedBox(height: 18),
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : _load,
+                  icon: const Icon(Icons.refresh_rounded, size: 16),
+                  label: const Text('重新加载'),
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (filtered.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.search_off_rounded,
+              size: 38,
+              color: cs.onSurfaceVariant.withValues(alpha: 0.65),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              '没有匹配的文件',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: cs.onSurface,
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: () {
+                _searchController.clear();
+                setState(() {
+                  _query = '';
+                  _category = _RecentFileCategory.all;
+                });
+              },
+              child: const Text('清空筛选条件'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final now = DateTime.now();
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+      itemCount: filtered.length,
+      itemBuilder: (context, i) {
+        final row = filtered[i];
+        final group = _dayGroupLabel(row.updated, now);
+        final prevGroup = i > 0
+            ? _dayGroupLabel(filtered[i - 1].updated, now)
+            : null;
+        final showGroupHeader = group != prevGroup;
+        final isPro = row.proJob != null;
+        final isBp = !isPro && row.fileRow!.file.isBpStudio;
+        final sourceTag = isPro
+            ? '专业模式 · DSH'
+            : (isBp ? 'BP 工作室' : '文档直出');
+        final tagColor = isPro
+            ? kTurtleProAccent
+            : (isBp ? brandPurple : const Color(0xFF0E7490));
+        final itemKey = isPro
+            ? 'pro/${row.proJob!.jobId}'
+            : '${row.fileRow!.file.serverApiPrefix}/${row.fileRow!.file.taskId}';
+        return Column(
+          key: ValueKey(itemKey),
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (showGroupHeader)
+              Padding(
+                padding: EdgeInsets.only(top: i == 0 ? 2 : 14, bottom: 8),
+                child: Row(
+                  children: [
+                    Text(
+                      group,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: cs.onSurfaceVariant,
+                        letterSpacing: 0.2,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Divider(
+                        height: 1,
+                        thickness: 0.6,
+                        color: cs.outlineVariant.withValues(alpha: 0.45),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            Padding(
+              padding: const EdgeInsets.only(left: 2, bottom: 4, top: 4),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.schedule_rounded,
+                    size: 12,
+                    color: cs.onSurfaceVariant.withValues(alpha: 0.72),
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    _friendlyTime(row.updated, now),
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: cs.onSurfaceVariant.withValues(alpha: 0.85),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 1,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tagColor.withValues(alpha: isDark ? 0.22 : 0.09),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      sourceTag,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        color: tagColor,
+                      ),
+                    ),
+                  ),
+                  const Spacer(),
+                  if (_deletingKeys.contains(itemKey))
+                    const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 1.6),
+                    )
+                  else
+                    InkWell(
+                      borderRadius: BorderRadius.circular(6),
+                      onTap: () => _deleteEntry(current, row),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.delete_outline_rounded,
+                              size: 14,
+                              color: cs.onSurfaceVariant.withValues(
+                                alpha: 0.75,
+                              ),
+                            ),
+                            const SizedBox(width: 2),
+                            Text(
+                              '删除',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: cs.onSurfaceVariant.withValues(
+                                  alpha: 0.8,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (isPro)
+              TurtleProJobMessageCard(
+                session: current,
+                jobId: row.proJob!.jobId,
+                title: row.proJob!.fileName.isNotEmpty
+                    ? row.proJob!.fileName
+                    : 'PPT 制作与精修',
+                initialJob: row.proJob,
+                controller: widget.proModeController,
+                onAfterContinueSelected: widget.onCloseDialog,
+              )
+            else
+              TurtleGeneratedFilesCard(
+                session: current,
+                files: [row.fileRow!.file],
+              ),
+            const SizedBox(height: 6),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _HeaderIconButton extends StatelessWidget {
+  const _HeaderIconButton({
+    required this.tooltip,
+    required this.icon,
+    required this.onPressed,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(9),
+        onTap: onPressed,
+        child: Container(
+          width: 32,
+          height: 32,
+          decoration: BoxDecoration(
+            color: isDark
+                ? cs.surfaceContainerHighest.withValues(alpha: 0.55)
+                : Colors.white,
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(
+              color: cs.outlineVariant.withValues(alpha: 0.55),
+              width: 0.8,
+            ),
+          ),
+          child: Icon(
+            icon,
+            size: 17,
+            color: onPressed == null
+                ? cs.onSurfaceVariant.withValues(alpha: 0.4)
+                : cs.onSurfaceVariant,
+          ),
+        ),
+      ),
+    );
+  }
 }

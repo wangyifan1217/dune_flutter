@@ -1452,12 +1452,54 @@ class _NativeMeetingDetailPageState extends State<NativeMeetingDetailPage> {
         leading: BackButton(onPressed: widget.onBack),
         title: Text(summaryOnly ? '会议摘要' : '会议纪要'),
         actions: [
-          if (d != null)
+          if (d != null) ...[
             Center(
               child: Padding(
                 padding: const EdgeInsets.only(right: 4),
                 child: TurtleAskButton(
-                  label: 'Turtle 拆任务',
+                  label: 'AI 分析',
+                  compact: true,
+                  tooltip: '把本场会议纪要交给 Turtle 深度分析核心结论、风险分歧与行动项',
+                  onTap: () {
+                    final summaryText = _summaryDisplayMarkdown(d, includeMeta: true);
+                    final prompt = StringBuffer()
+                      ..writeln('【沙丘会议纪要上下文】')
+                      ..writeln('会议标题：${d.title}')
+                      ..writeln('会议 ID：${widget.meetingId}');
+                    if (summaryText.isNotEmpty) {
+                      prompt
+                        ..writeln('会议摘要：')
+                        ..writeln(summaryText);
+                    } else {
+                      prompt.writeln(
+                        '（未附带摘要正文，请先调用 dunes_meeting_get_detail(meetingId: ${widget.meetingId}) 读取完整纪要。）',
+                      );
+                    }
+                    prompt.writeln(
+                      '\n请帮我对这份会议纪要进行深度 AI 分析：\n'
+                      '1）核心议题与关键结论；\n'
+                      '2）已达成的决策与待确认的分歧/风险点；\n'
+                      '3）行动项清单（明确负责人与时间节点，若我后续需要建千机任务再调用建任务工具）。',
+                    );
+                    TurtleBridge.instance.ask(
+                      context,
+                      TurtleContextRequest(
+                        source: 'meeting',
+                        objectKey: '${widget.meetingId}',
+                        autoSend: true,
+                        title: 'AI 分析 · ${d.title}',
+                        prompt: prompt.toString(),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: TurtleAskButton(
+                  label: '拆任务',
                   compact: true,
                   tooltip: '把本场会议纪要交给 Turtle 提炼待办并生成千机任务',
                   onTap: () {
@@ -1488,6 +1530,7 @@ class _NativeMeetingDetailPageState extends State<NativeMeetingDetailPage> {
                 ),
               ),
             ),
+          ],
           if (!summaryOnly && !isDesktopCommOnly)
             _buildAppDetailMenu(d, readOnly)
           else if (!summaryOnly) ...[

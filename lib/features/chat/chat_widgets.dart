@@ -3952,17 +3952,20 @@ class ChatMeetingMinutesCard extends StatelessWidget {
     super.key,
     required this.title,
     required this.onTap,
+    this.onLongPress,
     this.onSecondaryTapDown,
   });
 
   final String title;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
   final GestureTapDownCallback? onSecondaryTapDown;
 
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
       onTap: onTap,
+      onLongPress: onLongPress,
       onSecondaryTapDown: onSecondaryTapDown,
       child: Container(
         constraints: const BoxConstraints(minWidth: 220, maxWidth: 290),

@@ -41,7 +41,12 @@ class _PromotionPaymentDialogState extends State<_PromotionPaymentDialog> {
     });
   }
 
-  Future<void> _register(int index, String label, int remaining) async {
+  Future<void> _register(
+    int index,
+    String label,
+    int remaining,
+    bool voucherRequired,
+  ) async {
     final random = Random.secure();
     final requestId =
         '${DateTime.now().microsecondsSinceEpoch}-${random.nextInt(1 << 30)}';
@@ -51,7 +56,8 @@ class _PromotionPaymentDialogState extends State<_PromotionPaymentDialog> {
       builder: (_) => _TaskTodoCompleteDialog(
         copy: TaskTodoConfirmCopy(
           title: '登记付款',
-          body: '$label\n剩余应付 ¥${_promotionMoney(remaining)}。支付凭证可选传。',
+          body:
+              '$label\n剩余应付 ¥${_promotionMoney(remaining)}。${voucherRequired ? '请上传支付凭证。' : '支付凭证可选传。'}',
           okText: '保存本次付款',
           needComment: false,
         ),
@@ -61,6 +67,10 @@ class _PromotionPaymentDialogState extends State<_PromotionPaymentDialog> {
           final amount = _promotionCents(result.payload['actualPayAmount']);
           if (amount == null || amount <= 0 || amount > remaining) {
             throw Exception('实付金额须大于 0，且不能超过剩余应付金额');
+          }
+          if (voucherRequired &&
+              _promotionRows(result.payload['paymentVoucher']).isEmpty) {
+            throw Exception('请上传支付凭证');
           }
           await widget.service.registerPromotionPayment(
             todoId: _todoId,
@@ -181,7 +191,14 @@ class _PromotionPaymentDialogState extends State<_PromotionPaymentDialog> {
                     ),
                     const SizedBox(height: 12),
                     for (var i = 0; i < items.length; i++)
-                      _buildItem(items[i], i, due[i]!, paid[i], entries),
+                      _buildItem(
+                        items[i],
+                        i,
+                        due[i]!,
+                        paid[i],
+                        entries,
+                        form['businessCategory'] == '易推宝返佣',
+                      ),
                   ],
                 ],
               ),
@@ -216,6 +233,7 @@ class _PromotionPaymentDialogState extends State<_PromotionPaymentDialog> {
     int due,
     int paid,
     List<Map<String, dynamic>> entries,
+    bool voucherRequired,
   ) {
     final name = '${item['promoterName'] ?? ''}'.trim();
     final payee = '${item['payeeName'] ?? ''}'.trim();
@@ -257,7 +275,7 @@ class _PromotionPaymentDialogState extends State<_PromotionPaymentDialog> {
               TextButton(
                 onPressed: _busy
                     ? null
-                    : () => _register(index, label, remaining),
+                    : () => _register(index, label, remaining, voucherRequired),
                 child: const Text('登记付款'),
               )
             else if (remaining == 0)

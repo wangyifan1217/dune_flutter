@@ -55,6 +55,7 @@ import '../kb/kb_document_coordinator.dart';
 import '../kb/native_kb_service.dart';
 import '../meeting/meeting_minutes_chat_share.dart';
 import '../meeting/native_meeting_detail_page.dart';
+import '../meeting/native_meeting_service.dart';
 import '../payroll/payroll_report_share_card.dart';
 import '../profile/work_profile_chat_share.dart';
 import '../profile/tag4/tag4_dune_board.dart' show DuneChatCard, DuneShare;
@@ -6336,9 +6337,11 @@ class _NativeChatViewState extends State<NativeChatView>
           icon: Icons.format_quote_outlined,
         ),
         if (kEnableTurtleQuickAsk && widget.session.effectiveTurtleAccess)
-          const _MessageQuickAction(
+          _MessageQuickAction(
             id: 'ask_turtle',
-            label: '问 Turtle',
+            label: MeetingMinutesChatShare.fromPayload(m.payload) != null
+                ? 'AI 分析'
+                : '问 Turtle',
             icon: Icons.auto_awesome_rounded,
           ),
         const _MessageQuickAction(
@@ -6445,6 +6448,11 @@ class _NativeChatViewState extends State<NativeChatView>
         _startQuote(m);
         break;
       case 'ask_turtle':
+        final meetingShare = MeetingMinutesChatShare.fromPayload(m.payload);
+        if (meetingShare != null) {
+          await _askTurtleAboutMeetingShare(meetingShare);
+          break;
+        }
         final conv = _conversation;
         final convTitle = conv?.title.trim().isNotEmpty == true
             ? conv!.title.trim()
@@ -9052,6 +9060,71 @@ class _NativeChatViewState extends State<NativeChatView>
     );
   }
 
+  Future<void> _askTurtleAboutMeetingShare(
+    MeetingMinutesChatShare share,
+  ) async {
+    if (share.meetingId <= 0) {
+      _showToast('会议纪要无效', error: true);
+      return;
+    }
+    var resolvedTitle = share.title.trim().isEmpty
+        ? '会议纪要 #${share.meetingId}'
+        : share.title.trim();
+    var meetingDate = '';
+    var summaryText = '';
+    final meetingSvc = NativeMeetingService(session: widget.session);
+    try {
+      final detail = await meetingSvc
+          .fetchDetail(share.meetingId)
+          .timeout(const Duration(seconds: 8));
+      if (detail.title.trim().isNotEmpty) {
+        resolvedTitle = detail.title.trim();
+      }
+      meetingDate = detail.meetingDate.trim();
+      summaryText = detail.summary.trim();
+    } catch (_) {
+      // 网络或权限拉取失败时仍保留 meetingId，交由 Turtle 通过会议工具兜底读取。
+    }
+    if (!mounted) return;
+
+    final buf = StringBuffer()
+      ..writeln('【沙丘会议纪要上下文】')
+      ..writeln('会议标题：$resolvedTitle')
+      ..writeln('会议 ID：${share.meetingId}');
+    if (meetingDate.isNotEmpty) {
+      buf.writeln('会议时间：$meetingDate');
+    }
+    if (summaryText.isNotEmpty) {
+      final clipped = summaryText.length > 12000
+          ? '${summaryText.substring(0, 12000)}\n...(已截断，完整内容可调 dunes_meeting_get_detail 读取)'
+          : summaryText;
+      buf
+        ..writeln('会议摘要：')
+        ..writeln(clipped);
+    } else {
+      buf.writeln(
+        '（未直接附带摘要正文，请先调用 dunes_meeting_get_detail(meetingId: ${share.meetingId}) 读取完整会议纪要。）',
+      );
+    }
+    buf.writeln(
+      '\n请帮我对这份会议纪要进行深度 AI 分析：\n'
+      '1）核心议题与关键结论；\n'
+      '2）已达成的决策与待确认的分歧/风险点；\n'
+      '3）行动项清单（明确负责人与时间节点，若我后续需要建千机任务再调用建任务工具）。',
+    );
+
+    TurtleBridge.instance.ask(
+      context,
+      TurtleContextRequest(
+        source: 'meeting',
+        objectKey: '${share.meetingId}',
+        autoSend: true,
+        title: 'AI 分析 · $resolvedTitle',
+        prompt: buf.toString(),
+      ),
+    );
+  }
+
   Widget _kpiSummaryCard(KpiScoreSummaryData data) {
     return ChatKpiScoreSummaryCard(
       data: data,
@@ -10396,6 +10469,9 @@ class _NativeChatViewState extends State<NativeChatView>
       return ChatMeetingMinutesCard(
         title: meetingShare.title,
         onTap: () => unawaited(_openMeetingMinutesShare(meetingShare)),
+        onLongPress: _messageMultiSelectMode
+            ? null
+            : () => _onMessageActions(m, mine),
         onSecondaryTapDown: isDesktopCommOnly && !_messageMultiSelectMode
             ? (details) =>
                   _onMessageActions(m, mine, anchor: details.globalPosition)
@@ -12405,14 +12481,21 @@ class _NativeChatViewState extends State<NativeChatView>
                                       if (tail.isNotEmpty) {
                                         buf.writeln('最近 ${tail.length} 条消息：');
                                         for (final m in tail) {
+                                          final meetingShare =
+                                              MeetingMinutesChatShare.fromPayload(
+                                                m.payload,
+                                              );
                                           final text = m.bodyText
                                               .replaceAll('\n', ' ')
                                               .trim();
                                           final clipped = text.length > 140
                                               ? '${text.substring(0, 140)}…'
                                               : text;
+                                          final suffix = meetingShare != null
+                                              ? '（会议ID: ${meetingShare.meetingId}，可调 dunes_meeting_get_detail 读取纪要）'
+                                              : '';
                                           buf.writeln(
-                                            '- ${m.senderName}: $clipped',
+                                            '- ${m.senderName}: $clipped$suffix',
                                           );
                                         }
                                       }

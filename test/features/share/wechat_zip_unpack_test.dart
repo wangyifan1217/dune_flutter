@@ -75,4 +75,72 @@ void main() {
     expect(normalized.files.length, 1);
     expect(normalized.files.first.name, '项目资料.zip');
   });
+
+  test('微信直接转发图片或文件附带 ·[图片]/·[文件] 文件名占位文本时自动过滤', () async {
+    final imgNormalized = await ExternalShareService.normalizeIncomingPayload(
+      const SharedIncomingPayload(
+        files: [
+          SharedIncomingFile(
+            path: '/tmp/微信图片_202612232128_1.jpg',
+            name: '微信图片_202612232128_1.jpg',
+            mimeType: 'image/jpeg',
+            size: 1024,
+          ),
+        ],
+        text: '·[图片] 微信图片_202612232128_1.jpg',
+      ),
+    );
+    expect(imgNormalized.files.length, 1);
+    expect(imgNormalized.text, isEmpty);
+
+    final fileNormalized = await ExternalShareService.normalizeIncomingPayload(
+      const SharedIncomingPayload(
+        files: [
+          SharedIncomingFile(
+            path: '/tmp/能源科技业务港股并购BP_移动修复版.html',
+            name: '能源科技业务港股并购BP_移动修复版.html',
+            mimeType: 'text/html',
+            size: 48300,
+          ),
+        ],
+        text: '·[文件] 能源科技业务港股并购BP_移动修复版.html',
+      ),
+    );
+    expect(fileNormalized.files.length, 1);
+    expect(fileNormalized.text, isEmpty);
+
+    final bareNameNormalized =
+        await ExternalShareService.normalizeIncomingPayload(
+      const SharedIncomingPayload(
+        files: [
+          SharedIncomingFile(
+            path: '/tmp/季度报告.pdf',
+            name: '季度报告.pdf',
+            mimeType: 'application/pdf',
+            size: 2048,
+          ),
+        ],
+        text: '季度报告.pdf',
+      ),
+    );
+    expect(bareNameNormalized.text, isEmpty);
+  });
+
+  test('转发文件同时附带用户真实留言时保留留言文本', () async {
+    final normalized = await ExternalShareService.normalizeIncomingPayload(
+      const SharedIncomingPayload(
+        files: [
+          SharedIncomingFile(
+            path: '/tmp/能源科技业务港股并购BP_移动修复版.html',
+            name: '能源科技业务港股并购BP_移动修复版.html',
+            mimeType: 'text/html',
+            size: 48300,
+          ),
+        ],
+        text: '麻烦今天看一下这个BP',
+      ),
+    );
+    expect(normalized.files.length, 1);
+    expect(normalized.text, '麻烦今天看一下这个BP');
+  });
 }

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/dunes_theme.dart';
@@ -69,6 +70,123 @@ class XflowFormRenderer extends StatefulWidget {
 
 class _XflowFormRendererState extends State<XflowFormRenderer> {
   final Set<String> _cardMinPadScheduled = <String>{};
+  bool _importingPayment = false;
+
+  Future<void> _importShengpay() async {
+    if (_importingPayment || widget.service == null) return;
+    setState(() => _importingPayment = true);
+    try {
+      const type = XTypeGroup(
+        label: '盛付通付款表',
+        extensions: ['xlsx'],
+        uniformTypeIdentifiers: ['org.openxmlformats.spreadsheetml.sheet'],
+      );
+      XFile? file;
+      try {
+        file = await openFile(acceptedTypeGroups: [type]);
+      } catch (_) {
+        file = await openFile(
+          acceptedTypeGroups: const [
+            XTypeGroup(label: 'Excel', extensions: ['xlsx']),
+          ],
+        );
+      }
+      if (file == null) return;
+      final bytes = await file.readAsBytes();
+      final result = await widget.service!.previewShengpayImport(
+        bytes: bytes,
+        fileName: file.name,
+      );
+      final raw = result['items'];
+      if (raw is! List || raw.isEmpty) throw Exception('未发现付款明细');
+      final items = raw
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      if (items.length != raw.length) throw Exception('导入结果不完整');
+      final totalCents = items.fold<int>(0, (sum, item) {
+        final parts = '${item['paymentAmount']}'.split('.');
+        return sum +
+            int.parse(parts.first) * 100 +
+            int.parse(
+              parts.length > 1 ? '${parts[1]}00'.substring(0, 2) : '0',
+            );
+      });
+      if (!mounted) return;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('确认导入付款明细'),
+          content: SizedBox(
+            width: 480,
+            height: 340,
+            child: Column(
+              children: [
+                Text(
+                  '批次 ${result['batchNo']}，共 ${items.length} 条，合计 ¥${(totalCents ~/ 100)}.${(totalCents % 100).toString().padLeft(2, '0')}。导入会替换当前付款明细，提交时将校验付款白名单。',
+                ),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: ListView.builder(
+                    itemCount: items.length,
+                    itemBuilder: (context, index) {
+                      final item = items[index];
+                      final account = '${item['payeeAccount'] ?? ''}';
+                      final suffix = account.length > 4
+                          ? account.substring(account.length - 4)
+                          : account;
+                      return ListTile(
+                        dense: true,
+                        title: Text('${index + 1}. ${item['payeeName']}'),
+                        subtitle: Text('${item['payeeBank']} · 尾号 $suffix'),
+                        trailing: Text('¥${item['paymentAmount']}'),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('确认导入'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      final uploaded = await widget.service!.uploadProposalFile(
+        bytes: bytes,
+        fileName: file.name,
+      );
+      final objectKey = '${uploaded['objectKey'] ?? uploaded['url'] ?? ''}'
+          .trim();
+      if (objectKey.isEmpty) throw Exception('付款表保存失败，请重试');
+      if (!mounted) return;
+      widget.onChanged('paymentItems', items);
+      widget.onChanged('shengpayBatchNo', result['batchNo']);
+      widget.onChanged('shengpayImportFile', [
+        {
+          'fileName': file.name,
+          'name': file.name,
+          'objectKey': objectKey,
+          'url': uploaded['url'] ?? '',
+          'status': 'done',
+          'size': bytes.length,
+        },
+      ]);
+      setState(() {});
+    } catch (e) {
+      if (mounted) showDunesToast(context, '$e', kind: DunesToastKind.error);
+    } finally {
+      if (mounted) setState(() => _importingPayment = false);
+    }
+  }
 
   void _dismissKeyboardOnTapOutside(PointerDownEvent _) {
     FocusManager.instance.primaryFocus?.unfocus();
@@ -1388,6 +1506,14 @@ class _XflowFormRendererState extends State<XflowFormRenderer> {
       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (field.key == 'paymentItems' &&
+              widget.service?.templateKey == 'finance-promotion-payment' &&
+              widget.values['businessCategory'] == '易推宝返佣')
+            TextButton.icon(
+              onPressed: _importingPayment ? null : _importShengpay,
+              icon: const Icon(Icons.upload_file),
+              label: Text(_importingPayment ? '正在解析…' : '导入盛付通付款表'),
+            ),
           for (var i = 0; i < groups.length; i++)
             _repeatableGroupCard(field, groups, i, canRemove: canRemove),
           _addRowButton('+ ${field.addText}', () {

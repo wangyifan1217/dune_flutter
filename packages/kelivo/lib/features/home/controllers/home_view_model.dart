@@ -630,6 +630,14 @@ class HomeViewModel extends ChangeNotifier {
     );
   }
 
+  Future<void> reloadConversationIfCurrent(String conversationId) async {
+    if (currentConversation?.id != conversationId) return;
+    final latest = _chatService.getConversation(conversationId);
+    if (latest == null) return;
+    await _chatController.setCurrentConversationAndLoad(latest);
+    notifyListeners();
+  }
+
   Future<ChatInputSubmissionResult> sendMessage(ChatInputData input) async {
     final sourceConversation = input.draftSubmission == null
         ? currentConversation

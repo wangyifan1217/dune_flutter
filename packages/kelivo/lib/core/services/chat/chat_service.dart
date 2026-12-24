@@ -3367,17 +3367,26 @@ class ChatService extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    final conversation = _conversationsCache[conversationId];
+    final wasDraft =
+        !_conversationsCache.containsKey(conversationId) &&
+        _draftConversations.containsKey(conversationId);
+    final conversation =
+        _conversationsCache[conversationId] ??
+        _draftConversations[conversationId];
     if (conversation == null) return;
     final order = await _loadMessageOrder(conversationId);
     if (order.contains(message.id)) return;
     final persisted = await _repo.appendLinearMessageToConversation(
       conversation: conversation,
       message: message,
-      touchUpdatedAt: false,
+      touchUpdatedAt: true,
     );
     if (_messageCanOwnAssets(message)) {
       await _synchronizeMessageAssetsBestEffort(message);
+    }
+    if (wasDraft) {
+      _draftConversations.remove(conversationId);
+      _bumpConversationListRevision();
     }
     _conversationsCache[conversationId] = persisted.conversation;
     order.add(message.id);

@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/dunes_theme.dart';
 import 'turtle_bridge.dart';
-import 'turtle_context_sanitizer.dart';
 
 class _BpStyleOption {
   const _BpStyleOption({
@@ -218,18 +217,13 @@ Future<void> showBpTemplatePickerSheet(
     context,
     TurtleContextRequest(
       source: 'bpstudio',
-      backgroundBP: result.outlineFirst ? null : {
-        'topic': TurtleContextSanitizer.sanitize(topic,maxChars:500).text,
-        'style': style.id,
-        'audience': audience.id,
-      },
       title: '专业 BP · $topic',
       prompt: prompt.toString(),
       autoSend: true,
       startNewChat: true,
       preferDrawerOnDesktop: preferDrawerOnDesktop,
     ),
-    forceFullWorkspace: result.outlineFirst,
+    forceFullWorkspace: true,
   );
 }
 
@@ -361,7 +355,7 @@ class _BpTemplatePickerBodyState extends State<_BpTemplatePickerBody> {
                         ),
                       ),
                       Text(
-                        '跨部门全量知识库调研 · 黄金 3 套 MIT 开源视觉风格',
+                        '跨部门全量知识库调研 · 8 套精选视觉与动效风格',
                         style: DunesTypography.sans(
                           context: context,
                           fontSize: 12,

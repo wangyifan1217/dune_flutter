@@ -1894,6 +1894,76 @@ class HomePageController extends ChangeNotifier {
     if (input.isEmpty) {
       return ChatInputSubmissionResult.rejected;
     }
+    final embeddedScope = EmbeddedNavigationScope.readOf(_context);
+    if (embeddedScope?.onInterceptSend != null &&
+        (embeddedScope?.shouldInterceptSend?.call(currentConversation?.id) ??
+            false)) {
+      if (currentConversation == null) {
+        await _createNewConversation();
+      }
+      final targetConv = currentConversation;
+      if (targetConv == null || !_context.mounted) {
+        return ChatInputSubmissionResult.rejected;
+      }
+      final handled = await embeddedScope!.onInterceptSend!(
+        _context,
+        EmbeddedComposerSendRequest(
+          conversationId: targetConv.id,
+          text: input.text,
+          imagePaths: input.imagePaths,
+          documents: input.documents
+              .map(
+                (d) => EmbeddedComposerDocument(
+                  path: d.path,
+                  fileName: d.fileName,
+                  mime: d.mime,
+                ),
+              )
+              .toList(growable: false),
+          appendMessages: ({
+            required String userContent,
+            required String assistantContent,
+            String? conversationTitle,
+          }) async {
+            final now = DateTime.now();
+            await _chatService.addMessageDirectly(
+              targetConv.id,
+              ChatMessage(
+                id: input.draftSubmission?.id,
+                role: 'user',
+                content: userContent,
+                conversationId: targetConv.id,
+                timestamp: now,
+              ),
+            );
+            await _chatService.addMessageDirectly(
+              targetConv.id,
+              ChatMessage(
+                role: 'assistant',
+                content: assistantContent,
+                conversationId: targetConv.id,
+                timestamp: now.add(const Duration(milliseconds: 1)),
+              ),
+            );
+            if (conversationTitle != null &&
+                conversationTitle.trim().isNotEmpty &&
+                (targetConv.title.trim().isEmpty ||
+                    targetConv.title == '新对话' ||
+                    targetConv.title.toLowerCase() == 'new chat')) {
+              await _chatService.renameConversation(
+                targetConv.id,
+                conversationTitle.trim(),
+              );
+            }
+            await _viewModel.reloadConversationIfCurrent(targetConv.id);
+            notifyListeners();
+          },
+        ),
+      );
+      return handled
+          ? ChatInputSubmissionResult.sent
+          : ChatInputSubmissionResult.rejected;
+    }
     if (input.documents.isNotEmpty) {
       final owner =
           input.draftSubmission?.conversationId ?? currentConversation?.id;

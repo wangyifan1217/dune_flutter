@@ -117,6 +117,8 @@ class QuickReplyStore extends ChangeNotifier {
 
   final int userId;
   bool _loaded = false;
+  int _mutationSeq = 0;
+  Future<void>? _loadFuture;
   List<QuickReplyPhrase> _items = defaultQuickReplyPhrases();
 
   bool get loaded => _loaded;
@@ -133,12 +135,17 @@ class QuickReplyStore extends ChangeNotifier {
     );
   }
 
-  Future<void> ensureLoaded() async {
-    if (_loaded) return;
+  Future<void> ensureLoaded() {
+    if (_loaded) return Future<void>.value();
+    return _loadFuture ??= _doLoad();
+  }
+
+  Future<void> _doLoad() async {
+    final seq = _mutationSeq;
     try {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString(_prefsKey);
-      if (raw != null && raw.trim().isNotEmpty) {
+      if (seq == _mutationSeq && raw != null && raw.trim().isNotEmpty) {
         final decoded = jsonDecode(raw);
         if (decoded is List) {
           final parsed = decoded
@@ -146,15 +153,14 @@ class QuickReplyStore extends ChangeNotifier {
               .map((m) => QuickReplyPhrase.fromJson(Map<String, dynamic>.from(m)))
               .where((p) => p.id.isNotEmpty && p.text.isNotEmpty)
               .toList();
-          if (parsed.isNotEmpty) {
-            _items = parsed;
-          }
+          _items = parsed;
         }
       }
     } catch (_) {
       // Fall back to default built-in phrases if local storage fails.
     } finally {
       _loaded = true;
+      _loadFuture = null;
       notifyListeners();
     }
   }
@@ -187,6 +193,7 @@ class QuickReplyStore extends ChangeNotifier {
       isBuiltin: false,
     );
     _items = <QuickReplyPhrase>[next, ..._items];
+    _mutationSeq++;
     _loaded = true;
     notifyListeners();
     await _persist();
@@ -209,6 +216,8 @@ class QuickReplyStore extends ChangeNotifier {
       return p.copyWith(category: cleanCat, text: cleanText);
     }).toList();
     if (!changed) return;
+    _mutationSeq++;
+    _loaded = true;
     notifyListeners();
     await _persist();
   }
@@ -217,12 +226,15 @@ class QuickReplyStore extends ChangeNotifier {
     final next = _items.where((p) => p.id != id).toList();
     if (next.length == _items.length) return;
     _items = next;
+    _mutationSeq++;
+    _loaded = true;
     notifyListeners();
     await _persist();
   }
 
   Future<void> resetDefaults() async {
     _items = defaultQuickReplyPhrases();
+    _mutationSeq++;
     _loaded = true;
     notifyListeners();
     await _persist();

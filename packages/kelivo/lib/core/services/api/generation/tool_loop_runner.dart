@@ -1,5 +1,6 @@
 import '../request_history_context.dart';
 import 'dart:async';
+import 'dart:convert';
 
 import '../../../../utils/mcp_structured_image.dart';
 import '../../../models/token_usage.dart';
@@ -84,15 +85,50 @@ Stream<StreamChunk> executeClientTools({
   );
 }
 
+const int _kMaxToolRoundsPerTurn = 24;
+
+bool _isSingleShotRenderTool(String name) =>
+    name == 'bp_render_pptx' ||
+    name == 'bp_render_html' ||
+    name == 'bp_render_xlsx' ||
+    name == 'bp_render_docx' ||
+    name == 'bp_render_submit' ||
+    name == 'doc_create_file';
+
+String _toolCallSignature(EmitToolCall call) {
+  try {
+    return '${call.name}|${jsonEncode(call.arguments)}';
+  } catch (_) {
+    return '${call.name}|${call.arguments}';
+  }
+}
+
 Stream<StreamChunk> _executeWithResults(
   List<EmitToolCall> calls,
   ToolCallHandler onToolCall, {
   List<ExecutedClientTool>? transcript,
+  Map<String, int>? callSignatureCounts,
   TokenUsage? usage,
   int totalTokens = 0,
 }) async* {
   for (final (index, call) in calls.indexed) {
-    final item = await _executeClientTool(call, onToolCall);
+    final sig = _toolCallSignature(call);
+    final prevCount = callSignatureCounts?[sig] ?? 0;
+    final nextCount = prevCount + 1;
+    if (callSignatureCounts != null) {
+      callSignatureCounts[sig] = nextCount;
+    }
+    final repeatLimit = _isSingleShotRenderTool(call.name) ? 2 : 3;
+    final ExecutedClientTool item;
+    if (nextCount >= repeatLimit) {
+      item = ExecutedClientTool(
+        call: call,
+        content:
+            '【循环熔断】你已重复调用完全相同的工具「${call.name}」与参数，前一次调用结果已返回。严禁再次调用该工具！请立即停止工具调用，直接向用户输出最终回答和已生成的文件链接。',
+      );
+    } else {
+      item = await _executeClientTool(call, onToolCall);
+    }
     transcript?.add(item);
     yield* emitToolResults(
       [_emitExecuted(item)],
@@ -100,6 +136,20 @@ Stream<StreamChunk> _executeWithResults(
       totalTokens: index == 0 ? totalTokens : 0,
     );
   }
+}
+
+bool _allCallsRepeatedPastHardStop(
+  List<EmitToolCall> calls,
+  Map<String, int> callSignatureCounts,
+) {
+  if (calls.isEmpty) return false;
+  for (final call in calls) {
+    final sig = _toolCallSignature(call);
+    final count = callSignatureCounts[sig] ?? 0;
+    final hardStop = _isSingleShotRenderTool(call.name) ? 2 : 3;
+    if (count < hardStop) return false;
+  }
+  return true;
 }
 
 /// After-round client-tool loop: execute → append → send follow-up → repeat.
@@ -126,7 +176,13 @@ Stream<StreamChunk> runClientToolFollowUps({
 }) async* {
   RequestHistoryContext.current?.roundCompleted();
   var calls = List<EmitToolCall>.from(initialCalls);
-  while (calls.isNotEmpty) {
+  final callSignatureCounts = <String, int>{};
+  var rounds = 0;
+  while (calls.isNotEmpty && rounds < _kMaxToolRoundsPerTurn) {
+    if (_allCallsRepeatedPastHardStop(calls, callSignatureCounts)) {
+      break;
+    }
+    rounds++;
     final usage = usageOf?.call();
     final totalTokens = usage?.totalTokens ?? 0;
     final executed = <ExecutedClientTool>[];
@@ -144,6 +200,7 @@ Stream<StreamChunk> runClientToolFollowUps({
       calls,
       onToolCall,
       transcript: executed,
+      callSignatureCounts: callSignatureCounts,
       usage: usage,
       totalTokens: totalTokens,
     );
@@ -173,14 +230,18 @@ Stream<StreamChunk> runProviderToolRounds({
   StreamRoundRunner? retryRound,
   TokenUsage? Function()? usageOf,
 }) async* {
-  while (true) {
+  final callSignatureCounts = <String, int>{};
+  var rounds = 0;
+  while (rounds < _kMaxToolRoundsPerTurn) {
+    rounds++;
     yield* _withRequestUsage(
       retryRound?.call(sendRound) ?? sendRound(),
       usageOf,
     );
     RequestHistoryContext.current?.roundCompleted();
     final calls = takeCalls();
-    if (calls.isEmpty && !continueWithoutCalls()) {
+    if ((calls.isEmpty && !continueWithoutCalls()) ||
+        _allCallsRepeatedPastHardStop(calls, callSignatureCounts)) {
       yield* finish();
       return;
     }
@@ -197,12 +258,14 @@ Stream<StreamChunk> runProviderToolRounds({
         calls,
         execute,
         transcript: executed,
+        callSignatureCounts: callSignatureCounts,
         usage: usage,
         totalTokens: totalTokens,
       );
     }
     await append(executed);
   }
+  yield* finish();
 }
 
 Future<ExecutedClientTool> _executeClientTool(

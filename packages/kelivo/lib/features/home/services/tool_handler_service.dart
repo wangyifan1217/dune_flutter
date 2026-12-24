@@ -28,7 +28,9 @@ import '../../../core/services/media/media_generation_runner.dart';
 import '../../../core/services/media/media_models.dart';
 import '../../../core/services/chat/chat_service.dart';
 import '../../../core/services/browser/browser_tools_service.dart';
+import '../../../core/models/conversation_mcp_settings.dart';
 import '../../../core/services/mcp/mcp_mention_parser.dart';
+import '../../../core/services/mcp/mcp_smart_router.dart';
 import '../../../core/services/mcp/mcp_tool_service.dart';
 import '../../../core/services/memory/memory_pipeline.dart';
 import '../../../core/services/memory/memory_tools.dart';
@@ -281,11 +283,37 @@ class ToolHandlerService {
         : contextProvider.read<ChatService>().getConversation(conversationId);
     final mentionedServerIds = extractMentionedMcpServerIds(
       latestUserText,
-      provider.servers,
+      provider.visibleServers,
     );
-    final overrideServerIds = mentionedServerIds.isEmpty
-        ? null
-        : mentionedServerIds;
+    Set<String>? overrideServerIds;
+    if (mentionedServerIds.isNotEmpty) {
+      // Explicit `@MCP` always wins with strict single-turn exclusivity.
+      overrideServerIds = mentionedServerIds;
+    } else {
+      // Zero-config Tier-1 smart auto-routing: if the user's message clearly
+      // targets an everyday enterprise MCP (e.g. todos, meetings, KB, qianji,
+      // lighthouse), auto-attach it even if they forgot to check it manually.
+      final enabledVisibleIds = provider.visibleServers
+          .where((s) => s.enabled)
+          .map((s) => s.id);
+      final autoRouted = inferAutoRouteMcpServerIds(
+        latestUserText,
+        enabledVisibleIds,
+      );
+      if (autoRouted.isNotEmpty) {
+        final manual = ConversationMcpSettings.effectiveServerIds(
+          assistant,
+          conversation,
+        ).toSet();
+        final combined = <String>{...manual, ...autoRouted};
+        for (final host in provider.autoAttachHostServers) {
+          if (!host.yieldWhenActiveIds.any(combined.contains)) {
+            combined.add(host.id);
+          }
+        }
+        overrideServerIds = combined;
+      }
+    }
     if (discoverWorkspaceTools) {
       return service.prepareRoutesForAssistant(
         provider,

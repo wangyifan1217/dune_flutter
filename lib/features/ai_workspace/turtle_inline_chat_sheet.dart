@@ -461,6 +461,15 @@ class TurtleInlineChatViewState extends State<TurtleInlineChatView> {
     _copiedResetTimer?.cancel();
     TurtleSessionStore.instance.removeListener(_onJobsChanged);
     _jobs.visible(_activeSessionId, false);
+    if (_messages.isNotEmpty) {
+      final fallbackTitle = _activeSessionTitle.trim().isNotEmpty
+          ? _activeSessionTitle.trim()
+          : _lastUserPrompt.trim();
+      TurtleBridge.instance.recordClosedInlineSession(
+        sessionId: _activeSessionId,
+        title: fallbackTitle.isEmpty ? '轻副驾驶对话' : fallbackTitle,
+      );
+    }
     if (!_sending || _watching) _service.dispose();
     _inputCtrl.dispose();
     _ownScroll.dispose();

@@ -48,7 +48,9 @@ import '../../../core/providers/asr_provider.dart';
 import '../../../core/providers/mcp_provider.dart';
 import '../../../core/providers/settings_provider.dart';
 import '../../../core/providers/assistant_provider.dart';
+import '../../../core/models/conversation_mcp_settings.dart';
 import '../../../core/services/mcp/mcp_mention_parser.dart';
+import '../../../core/services/mcp/mcp_smart_router.dart';
 import '../../../core/services/search/search_service.dart';
 import '../../../core/services/api/builtin_tools.dart';
 import '../../../core/services/api/native_input_attachments.dart';
@@ -73,6 +75,7 @@ import '../../../core/services/chat/document_text_extractor.dart';
 import 'package:Kelivo/theme/app_font_weights.dart';
 import '../../../core/models/composer_draft.dart';
 import '../../../core/database/composer_draft_store.dart';
+import '../../../embedded/embedded_navigation_scope.dart';
 
 class ChatInputBarController {
   ChatInputBarController();
@@ -1074,6 +1077,7 @@ class _ChatInputBarState extends State<ChatInputBar>
 
   McpMentionQuery? _activeMcpMention;
   int _mcpMentionSelectedIndex = 0;
+  String? _dismissedMcpSuggestionId;
   int? _dismissedMcpMentionStart;
 
   void _onMcpMentionCursorChanged() {
@@ -1772,6 +1776,12 @@ class _ChatInputBarState extends State<ChatInputBar>
   }
 
   String _hint(BuildContext context) {
+    final hostHint = EmbeddedNavigationScope.maybeOf(
+      context,
+    )?.composerHintBuilder?.call(context, widget.conversationId);
+    if (hostHint != null && hostHint.trim().isNotEmpty) {
+      return hostHint;
+    }
     final l10n = AppLocalizations.of(context)!;
     return l10n.chatInputBarHint;
   }
@@ -4832,6 +4842,133 @@ class _ChatInputBarState extends State<ChatInputBar>
                     );
                   },
                 ),
+              if (_activeMcpMention == null &&
+                  !_composerLocked &&
+                  !_ownsVoiceSession)
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _controller,
+                  builder: (ctx, textValue, _) {
+                    final raw = textValue.text.trim();
+                    if (raw.length < 2) {
+                      _dismissedMcpSuggestionId = null;
+                      return const SizedBox.shrink();
+                    }
+                    final mcp = ctx.watch<McpProvider?>();
+                    if (mcp == null) return const SizedBox.shrink();
+                    final assistant = ctx
+                        .watch<AssistantProvider?>()
+                        ?.currentAssistant;
+                    final chat = ctx.watch<ChatService?>();
+                    final conv = widget.conversationId == null
+                        ? null
+                        : chat?.getConversation(widget.conversationId!);
+                    final activeIds =
+                        ConversationMcpSettings.effectiveServerIds(
+                          assistant,
+                          conv,
+                        ).toSet();
+                    final suggestion = suggestSpecializedMcpServer(
+                      raw,
+                      mcp.visibleServers,
+                      activeServerIds: activeIds,
+                    );
+                    if (suggestion == null ||
+                        _dismissedMcpSuggestionId == suggestion.server.id) {
+                      return const SizedBox.shrink();
+                    }
+                    final cs = Theme.of(ctx).colorScheme;
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: cs.primaryContainer.withValues(alpha: 0.45),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: cs.primary.withValues(alpha: 0.25),
+                              width: 0.8,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.auto_awesome_rounded,
+                                size: 14,
+                                color: cs.primary,
+                              ),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  '${suggestion.reason}，本轮挂载「${suggestion.server.name}」？',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: cs.onSurface,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              InkWell(
+                                borderRadius: BorderRadius.circular(8),
+                                onTap: () {
+                                  final prefix = '@${suggestion.server.name} ';
+                                  final nextText = '$prefix${_controller.text}';
+                                  _controller.value = TextEditingValue(
+                                    text: nextText,
+                                    selection: TextSelection.collapsed(
+                                      offset: nextText.length,
+                                    ),
+                                  );
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 2.5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: cs.primary,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    '一键挂载',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                      color: cs.onPrimary,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              InkWell(
+                                borderRadius: BorderRadius.circular(8),
+                                onTap: () => setState(
+                                  () => _dismissedMcpSuggestionId =
+                                      suggestion.server.id,
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(2),
+                                  child: Icon(
+                                    Icons.close_rounded,
+                                    size: 14,
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
               Flexible(
                 child: Stack(
                   clipBehavior: Clip.none,
@@ -5005,6 +5142,18 @@ class _ChatInputBarState extends State<ChatInputBar>
                                             },
                                     ),
                                   ),
+                                Builder(
+                                  builder: (ctx) {
+                                    final banner =
+                                        EmbeddedNavigationScope.maybeOf(ctx)
+                                            ?.composerBannerBuilder
+                                            ?.call(ctx, widget.conversationId);
+                                    if (banner == null) {
+                                      return const SizedBox.shrink();
+                                    }
+                                    return banner;
+                                  },
+                                ),
                                 if (hasDocs || hasImages)
                                   _buildInlineAttachmentPreviews(
                                     context,
@@ -5263,6 +5412,29 @@ class _ChatInputBarState extends State<ChatInputBar>
                                             mainAxisAlignment:
                                                 MainAxisAlignment.spaceBetween,
                                             children: [
+                                              Builder(
+                                                builder: (ctx) {
+                                                  final leading =
+                                                      EmbeddedNavigationScope.maybeOf(
+                                                        ctx,
+                                                      )?.composerLeadingActionBuilder
+                                                          ?.call(
+                                                            ctx,
+                                                            widget
+                                                                .conversationId,
+                                                          );
+                                                  if (leading == null) {
+                                                    return const SizedBox.shrink();
+                                                  }
+                                                  return Padding(
+                                                    padding:
+                                                        const EdgeInsets.only(
+                                                          right: 6,
+                                                        ),
+                                                    child: leading,
+                                                  );
+                                                },
+                                              ),
                                               // Responsive left action bar that overflows into a + menu on desktop
                                               Expanded(
                                                 child:

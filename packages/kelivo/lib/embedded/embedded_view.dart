@@ -9,13 +9,18 @@ import '../core/models/chat_message.dart';
 import '../main.dart' show MyApp, resetEmbeddedStartupFlags;
 import '../core/providers/settings_provider.dart' show ProviderConfig;
 import '../core/services/search/search_service.dart' show SearchServiceOptions;
-import 'embedded_navigation_scope.dart' show EmbeddedPromptPayload;
+import 'embedded_navigation_scope.dart'
+    show EmbeddedComposerSendRequest, EmbeddedPromptPayload;
 import 'embedded_runtime.dart';
 import 'embedded_asset_bundle.dart';
 import 'host_bridge.dart' show HostSyncedSession, HostWorkspaceAssistant;
 import 'host_inmemory_mcp.dart';
 
-export 'embedded_navigation_scope.dart' show EmbeddedPromptPayload;
+export 'embedded_navigation_scope.dart'
+    show
+        EmbeddedComposerDocument,
+        EmbeddedComposerSendRequest,
+        EmbeddedPromptPayload;
 export 'host_bridge.dart' show HostSyncedSession, HostWorkspaceAssistant;
 export 'host_inmemory_mcp.dart' show HostInMemoryMcpServer, InMemoryMcpEngine;
 
@@ -45,6 +50,11 @@ class KelivoEmbeddedView extends StatefulWidget {
     this.assistantFooterActionsBuilder,
     this.assistantAttachmentsBuilder,
     this.emptyHomeTopBuilder,
+    this.composerLeadingActionBuilder,
+    this.composerBannerBuilder,
+    this.composerHintBuilder,
+    this.shouldInterceptSend,
+    this.onInterceptSend,
   });
 
   final Directory dataDirectory;
@@ -97,6 +107,28 @@ class KelivoEmbeddedView extends StatefulWidget {
     ValueChanged<String> onSelectPrompt,
   )?
   emptyHomeTopBuilder;
+
+  /// 宿主注入到输入框左下角工具栏最前方的模式选择器（如「✦ 专业」）。
+  final Widget? Function(BuildContext context, String? conversationId)?
+  composerLeadingActionBuilder;
+
+  /// 宿主注入到输入框内部上方的模式状态条（如当前选中的专业能力、续改版本与高级选项）。
+  final Widget? Function(BuildContext context, String? conversationId)?
+  composerBannerBuilder;
+
+  /// 宿主覆盖输入框占位提示语。
+  final String? Function(BuildContext context, String? conversationId)?
+  composerHintBuilder;
+
+  /// 是否由宿主拦截本次发送（如专业模式任务直发到沙箱 Runner 并内联落入对话流）。
+  final bool Function(String? conversationId)? shouldInterceptSend;
+
+  /// 宿主拦截发送的实际处理回调；返回 true 表示已成功处理并清空输入框。
+  final Future<bool> Function(
+    BuildContext context,
+    EmbeddedComposerSendRequest request,
+  )?
+  onInterceptSend;
 
   @visibleForTesting
   final Future<KelivoEmbeddedRuntime> Function(Directory)? openRuntime;
@@ -572,6 +604,11 @@ class _KelivoEmbeddedViewState extends State<KelivoEmbeddedView> {
           assistantFooterActionsBuilder: widget.assistantFooterActionsBuilder,
           assistantAttachmentsBuilder: widget.assistantAttachmentsBuilder,
           emptyHomeTopBuilder: widget.emptyHomeTopBuilder,
+          composerLeadingActionBuilder: widget.composerLeadingActionBuilder,
+          composerBannerBuilder: widget.composerBannerBuilder,
+          composerHintBuilder: widget.composerHintBuilder,
+          shouldInterceptSend: widget.shouldInterceptSend,
+          onInterceptSend: widget.onInterceptSend,
         ),
       );
     },

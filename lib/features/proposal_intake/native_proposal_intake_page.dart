@@ -933,7 +933,7 @@ class _NativeProposalIntakePageState extends State<NativeProposalIntakePage> {
     widget.onChromeChanged?.call(
       TaskShellChrome(onBack: () => unawaited(_backToList())),
     );
-    if (widget.assistantMode) unawaited(_refreshActionQueue());
+    if (row.id > 0) unawaited(_refreshActionQueue());
   }
 
   Future<void> _refreshActionQueue() async {
@@ -1125,18 +1125,16 @@ class _NativeProposalIntakePageState extends State<NativeProposalIntakePage> {
       },
       onError: (message) => _toast(message, error: true),
       onDeleted: () => unawaited(_backToListAfterDelete()),
-      onNext: widget.assistantMode
+      onNext: row.id > 0
           ? () => unawaited(_goNext(fromId: row.id, afterDecision: false))
           : null,
-      onAfterFinalDecision: widget.assistantMode
-          ? (id) {
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (!mounted) return;
-                unawaited(_goNext(fromId: id, afterDecision: true));
-              });
-            }
-          : null,
-      nextCount: widget.assistantMode
+      onAfterFinalDecision: (id) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          unawaited(_goNext(fromId: id, afterDecision: true));
+        });
+      },
+      nextCount: row.id > 0
           ? _actionQueue.where((item) => item.id != row.id).length
           : 0,
       nextBusy: _nextBusy,
@@ -10261,7 +10259,7 @@ class _ProposalIntakeFormState extends State<ProposalIntakeForm> {
                       onReject: () =>
                           unawaited(_decidePresident(approved: false)),
                     ),
-                  if (widget.onNext != null)
+                  if (widget.onNext != null && widget.nextCount > 0)
                     ProposalNextPendingFooter(
                       totalCount: widget.nextCount,
                       loading: widget.nextBusy,
@@ -11942,6 +11940,9 @@ class _ProposalIntakeFormState extends State<ProposalIntakeForm> {
       service: widget.service,
       onOpenDetail: () => unawaited(_openChange()),
       onChangeUpdated: _reloadDetailAfterChange,
+      onAfterFinalDecision: widget.onAfterFinalDecision == null
+          ? null
+          : () => widget.onAfterFinalDecision!.call(_row.id),
       onError: widget.onError,
     );
   }

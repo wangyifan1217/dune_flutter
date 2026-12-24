@@ -336,6 +336,30 @@ class _NativeFundingProposalPageState extends State<NativeFundingProposalPage> {
     unawaited(_reload());
   }
 
+  Future<void> _goNextAfterDecision(int currentId) async {
+    try {
+      final result = await _service.fetchList(scope: 'todo', pageSize: 100);
+      if (!_alive) return;
+      FundingProposal? next;
+      for (final item in result.items) {
+        if (item.id != currentId) {
+          next = item;
+          break;
+        }
+      }
+      if (next == null) {
+        if (mounted && !_disposed) {
+          showDunesToast(context, '没有待你审批的资金提案了');
+        }
+        _closeEditor();
+        return;
+      }
+      await _openRow(next);
+    } catch (_) {
+      if (_alive) _closeEditor();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
@@ -393,6 +417,7 @@ class _NativeFundingProposalPageState extends State<NativeFundingProposalPage> {
         counterparties: _counterparties,
         sectors: _sectors,
         onBack: _closeEditor,
+        onAfterDecision: (id) => unawaited(_goNextAfterDecision(id)),
       ),
     );
   }
@@ -966,6 +991,7 @@ class FundingProposalEditor extends StatefulWidget {
     required this.counterparties,
     this.sectors = const [],
     required this.onBack,
+    this.onAfterDecision,
     this.showBusinessApprovals = false,
   });
 
@@ -980,6 +1006,7 @@ class FundingProposalEditor extends StatefulWidget {
   final List<CatalogRef> counterparties;
   final List<CatalogRef> sectors;
   final VoidCallback onBack;
+  final ValueChanged<int>? onAfterDecision;
 
   @override
   State<FundingProposalEditor> createState() => _FundingEditorState();
@@ -1280,6 +1307,7 @@ class _FundingEditorState extends State<FundingProposalEditor> {
     _decisionComment.clear();
     _adopt(row);
     showDunesToast(context, '已同意');
+    widget.onAfterDecision?.call(row.id);
   }, '审批失败');
 
   Future<void> _reject() async {
@@ -1299,6 +1327,7 @@ class _FundingEditorState extends State<FundingProposalEditor> {
       if (!mounted) return;
       _adopt(row);
       showDunesToast(context, '已驳回');
+      widget.onAfterDecision?.call(row.id);
     }, '驳回失败');
   }
 

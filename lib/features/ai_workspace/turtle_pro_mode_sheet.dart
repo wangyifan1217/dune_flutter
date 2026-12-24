@@ -23,10 +23,33 @@ class TurtleProJobMonitor {
         (running: 0, hasNewDone: false),
       );
 
+  /// Fires whenever a tracked Pro job transitions to succeeded in background.
+  final ValueNotifier<({String jobId, String conversationId, String title})?>
+  completedEvent =
+      ValueNotifier<({String jobId, String conversationId, String title})?>(
+        null,
+      );
+
   final Set<String> _trackedJobIds = <String>{};
+  final Map<String, String> _jobConversationIds = <String, String>{};
+  final Map<String, String> _jobTitles = <String, String>{};
+  String? _latestConversationId;
+  String? _latestTitle;
   Timer? _bgTimer;
   AuthSession? _session;
   bool _sheetOpen = false;
+
+  String? get latestConversationId => _latestConversationId;
+
+  String? get latestTitle => _latestTitle;
+
+  String? conversationIdForJob(String jobId) => _jobConversationIds[jobId];
+
+  void clearNewDoneBadge() {
+    if (state.value.hasNewDone) {
+      state.value = (running: state.value.running, hasNewDone: false);
+    }
+  }
 
   void setSheetOpen(bool open) {
     _sheetOpen = open;
@@ -35,12 +58,37 @@ class TurtleProJobMonitor {
     }
   }
 
-  void track(AuthSession session, String jobId) {
+  void track(
+    AuthSession session,
+    String jobId, {
+    String? conversationId,
+    String? title,
+  }) {
     if (jobId.isEmpty) return;
     _session = session;
     _trackedJobIds.add(jobId);
+    if (conversationId != null && conversationId.trim().isNotEmpty) {
+      _jobConversationIds[jobId] = conversationId.trim();
+      _latestConversationId = conversationId.trim();
+    }
+    if (title != null && title.trim().isNotEmpty) {
+      _jobTitles[jobId] = title.trim();
+      _latestTitle = title.trim();
+    }
     state.value = (running: _trackedJobIds.length, hasNewDone: false);
     _ensureTimer();
+  }
+
+  void untrack(String jobId) {
+    if (!_trackedJobIds.remove(jobId)) return;
+    state.value = (
+      running: _trackedJobIds.length,
+      hasNewDone: state.value.hasNewDone,
+    );
+    if (_trackedJobIds.isEmpty) {
+      _bgTimer?.cancel();
+      _bgTimer = null;
+    }
   }
 
   void syncFromJobs(AuthSession session, List<TurtlePptJob> jobs) {
@@ -72,13 +120,13 @@ class TurtleProJobMonitor {
       }
       final api = TurtlePptJobsApi(session);
       final doneNow = <String>[];
-      var anySucceeded = false;
+      final succeededNow = <String>[];
       for (final id in _trackedJobIds.toList(growable: false)) {
         try {
           final j = await api.getJob(id);
           if (j.isTerminal) {
             doneNow.add(id);
-            if (j.isSucceeded) anySucceeded = true;
+            if (j.isSucceeded) succeededNow.add(id);
           }
         } catch (_) {}
       }
@@ -86,8 +134,16 @@ class TurtleProJobMonitor {
         _trackedJobIds.removeAll(doneNow);
         state.value = (
           running: _trackedJobIds.length,
-          hasNewDone: !_sheetOpen && (anySucceeded || state.value.hasNewDone),
+          hasNewDone:
+              !_sheetOpen && (succeededNow.isNotEmpty || state.value.hasNewDone),
         );
+        for (final id in succeededNow) {
+          completedEvent.value = (
+            jobId: id,
+            conversationId: _jobConversationIds[id] ?? '',
+            title: _jobTitles[id] ?? '专业模式 PPT',
+          );
+        }
       }
       if (_trackedJobIds.isEmpty) {
         _bgTimer?.cancel();

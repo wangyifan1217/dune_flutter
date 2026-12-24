@@ -978,6 +978,11 @@ class MyApp extends StatelessWidget {
     this.assistantFooterActionsBuilder,
     this.assistantAttachmentsBuilder,
     this.emptyHomeTopBuilder,
+    this.composerLeadingActionBuilder,
+    this.composerBannerBuilder,
+    this.composerHintBuilder,
+    this.shouldInterceptSend,
+    this.onInterceptSend,
   });
 
   final SafeChatStart? safeChat;
@@ -1000,6 +1005,18 @@ class MyApp extends StatelessWidget {
     ValueChanged<String> onSelectPrompt,
   )?
   emptyHomeTopBuilder;
+  final Widget? Function(BuildContext context, String? conversationId)?
+  composerLeadingActionBuilder;
+  final Widget? Function(BuildContext context, String? conversationId)?
+  composerBannerBuilder;
+  final String? Function(BuildContext context, String? conversationId)?
+  composerHintBuilder;
+  final bool Function(String? conversationId)? shouldInterceptSend;
+  final Future<bool> Function(
+    BuildContext context,
+    EmbeddedComposerSendRequest request,
+  )?
+  onInterceptSend;
   bool get embedded => onReturnToHost != null;
   final ChatDatabaseLease databaseLease;
   final ChatService chatService;
@@ -1614,6 +1631,13 @@ class MyApp extends StatelessWidget {
                                     assistantAttachmentsBuilder:
                                         assistantAttachmentsBuilder,
                                     emptyHomeTopBuilder: emptyHomeTopBuilder,
+                                    composerLeadingActionBuilder:
+                                        composerLeadingActionBuilder,
+                                    composerBannerBuilder:
+                                        composerBannerBuilder,
+                                    composerHintBuilder: composerHintBuilder,
+                                    shouldInterceptSend: shouldInterceptSend,
+                                    onInterceptSend: onInterceptSend,
                                     child: PlatformUtils.isMobile
                                         ? SafeLaunchHost(child: child!)
                                         : child ?? const SizedBox.shrink(),

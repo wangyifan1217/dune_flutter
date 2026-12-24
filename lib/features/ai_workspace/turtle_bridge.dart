@@ -180,6 +180,30 @@ class TurtleBridge extends ChangeNotifier {
   final ValueNotifier<List<HostSyncedSession>> syncedInlineSessions =
       ValueNotifier<List<HostSyncedSession>>(const []);
 
+  /// 最近关闭的轻副驾驶会话（用于在全站悬浮胶囊提供一键“回到刚才的对话”入口）。
+  final ValueNotifier<({String sessionId, String title, int closedAtMs})?>
+  lastClosedInlineSession =
+      ValueNotifier<({String sessionId, String title, int closedAtMs})?>(null);
+
+  void recordClosedInlineSession({
+    required String sessionId,
+    required String title,
+  }) {
+    final id = sessionId.trim();
+    if (id.isEmpty) return;
+    lastClosedInlineSession.value = (
+      sessionId: id,
+      title: title.trim(),
+      closedAtMs: DateTime.now().millisecondsSinceEpoch,
+    );
+  }
+
+  void clearClosedInlineSession() {
+    if (lastClosedInlineSession.value != null) {
+      lastClosedInlineSession.value = null;
+    }
+  }
+
   /// 批量推送轻副驾驶历史会话（冷启动补同步时仅触发 1 次通知，避免重复重建同步）。
   void publishSyncedInlineSessionsBatch(
     Iterable<TurtlePersistedSession> sessions,

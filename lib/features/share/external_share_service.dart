@@ -191,11 +191,18 @@ class ExternalShareService {
       }
     }
 
-    if (!changed) return payload;
+    final fileNames = outFiles.map((f) => f.name).toList(growable: false);
+    final filteredDirectText = _filterWeChatPlaceholderText(
+      payload.text,
+      hasExtractedFiles: outFiles.isNotEmpty,
+      fileNames: fileNames,
+    );
     final mergedText = <String>[
-      if (payload.text.trim().isNotEmpty) payload.text.trim(),
+      if (filteredDirectText.isNotEmpty) filteredDirectText,
       ...extraTexts,
     ].join('\n\n').trim();
+
+    if (!changed && mergedText == payload.text) return payload;
     return SharedIncomingPayload(
       files: List<SharedIncomingFile>.unmodifiable(outFiles),
       text: mergedText,
@@ -296,11 +303,12 @@ class ExternalShareService {
       );
     }
 
-    // 如果已提取出真实媒体/文件，且 聊天记录.txt 里只有 “[图片] / [动画表情] / [文件]” 占位符，
+    // 如果已提取出真实媒体/文件，且 聊天记录.txt 里只有 “[图片] / [动画表情] / [文件]” 等占位符，
     // 则不再附带无意义的纯占位文本。
     final effectiveText = _filterWeChatPlaceholderText(
       chatLogRaw,
       hasExtractedFiles: extractedFiles.isNotEmpty,
+      fileNames: extractedFiles.map((f) => f.name),
     );
 
     if (extractedFiles.isEmpty && effectiveText.isEmpty) {
@@ -312,24 +320,61 @@ class ExternalShareService {
   static String _filterWeChatPlaceholderText(
     String raw, {
     required bool hasExtractedFiles,
+    Iterable<String> fileNames = const <String>[],
   }) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return '';
     if (!hasExtractedFiles) return trimmed;
+
+    final knownNames = fileNames
+        .map((n) => n.trim().toLowerCase())
+        .where((n) => n.isNotEmpty)
+        .toSet();
+
     final lines = trimmed
         .split(RegExp(r'\r?\n'))
         .map((l) => l.trim())
         .where((l) => l.isNotEmpty)
         .toList();
-    final placeholderRe = RegExp(
-      r'^(\[?(图片|动画表情|表情|视频|文件|语音)\]?|[-—\s]*|\d{4}[-/]\d{1,2}[-/]\d{1,2}.*)$',
+
+    // 匹配微信/系统转发自动附带的占位文本：
+    // - 纯占位标签："[图片]" / "[文件]" / "[动画表情]" / "[表情]" / "[视频]" / "[语音]"
+    // - 微信转发附带的带文件名占位："·[图片] 微信图片_xxx.jpg" / "·[文件] xxx.html" / "[文件] xxx.pdf"
+    // - 分隔线或纯日期时间行
+    final purePlaceholderRe = RegExp(
+      r'^(?:[·•\-\*\s]*\[?(?:图片|动画表情|表情|视频|文件|语音)\]?|[-—_\s]*|\d{4}[-/]\d{1,2}[-/]\d{1,2}.*)$',
     );
-    final hasMeaningful = lines.any((line) {
-      // 去掉 "姓名 2026-12-21 20:00:00:" 前缀后看正文是否只是占位符
+    final taggedWithSuffixRe = RegExp(
+      r'^([·•])?\s*\[(?:图片|动画表情|表情|视频|文件|语音)\]\s*(.+)$',
+    );
+    final fileExtRe = RegExp(r'\.[a-zA-Z0-9]{1,8}$');
+
+    bool isPlaceholderLine(String line) {
+      // 去掉 "姓名 2026-12-21 20:00:00:" 前缀后检查正文
       final body = line.replaceFirst(RegExp(r'^.+[:：]\s*'), '').trim();
-      if (body.isEmpty) return false;
-      return !placeholderRe.hasMatch(body);
-    });
+      if (body.isEmpty) return true;
+      if (purePlaceholderRe.hasMatch(body)) return true;
+
+      final tagged = taggedWithSuffixRe.firstMatch(body);
+      if (tagged != null) {
+        final hasWeChatDot = tagged.group(1) != null;
+        final suffix = (tagged.group(2) ?? '').trim();
+        if (hasWeChatDot ||
+            fileExtRe.hasMatch(suffix) ||
+            knownNames.contains(suffix.toLowerCase())) {
+          return true;
+        }
+      }
+
+      final bare = body
+          .replaceFirst(RegExp(r'^[·•\-\*\s]+'), '')
+          .trim()
+          .toLowerCase();
+      if (knownNames.contains(bare)) return true;
+      return false;
+    }
+
+    final hasMeaningful = lines.any((line) => !isPlaceholderLine(line));
     return hasMeaningful ? trimmed : '';
   }
 

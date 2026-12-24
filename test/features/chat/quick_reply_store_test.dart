@@ -45,5 +45,22 @@ void main() {
 
     await reloaded.deletePhrase(added.id);
     expect(reloaded.items.length, initialCount);
+
+    final afterDeleteReload = QuickReplyStore(userId: 9001);
+    await afterDeleteReload.ensureLoaded();
+    expect(afterDeleteReload.items.any((p) => p.id == added.id), isFalse);
+  });
+
+  test('QuickReplyStore keeps list empty after deleting all phrases and restarting', () async {
+    final store = QuickReplyStore(userId: 9002);
+    await store.ensureLoaded();
+    for (final p in List<QuickReplyPhrase>.from(store.items)) {
+      await store.deletePhrase(p.id);
+    }
+    expect(store.items, isEmpty);
+
+    final restarted = QuickReplyStore(userId: 9002);
+    await restarted.ensureLoaded();
+    expect(restarted.items, isEmpty);
   });
 }

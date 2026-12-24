@@ -9,6 +9,7 @@ import '../../core/util/friendly_error.dart';
 import '../auth/auth_session.dart';
 import 'native_proposal_intake_page.dart';
 import 'proposal_intake_models.dart';
+import 'proposal_intake_overlay.dart';
 import 'proposal_intake_service.dart';
 import 'proposal_intake_ui.dart';
 
@@ -101,6 +102,8 @@ class _ProposalChangeHost extends StatefulWidget {
 }
 
 class _ProposalChangeHostState extends State<_ProposalChangeHost> {
+  late int _proposalId = widget.proposalId;
+  late int _changeId = widget.changeId;
   ProposalIntakeChangeList? _list;
   ProposalIntakeChange? _change;
   ProposalIntakeRow? _proposal;
@@ -128,14 +131,14 @@ class _ProposalChangeHostState extends State<_ProposalChangeHost> {
       _error = null;
     });
     try {
-      final list = await widget.service.fetchChanges(widget.proposalId);
+      final list = await widget.service.fetchChanges(_proposalId);
       ProposalIntakeChange? selected;
-      if (widget.changeId > 0) {
-        selected = await widget.service.fetchChange(widget.changeId);
+      if (_changeId > 0) {
+        selected = await widget.service.fetchChange(_changeId);
       } else {
         selected = list.active ?? (list.items.isEmpty ? null : list.items.first);
       }
-      final proposal = _proposal ?? await widget.service.fetchDetail(widget.proposalId);
+      final proposal = _proposal ?? await widget.service.fetchDetail(_proposalId);
       final options = _options ?? await widget.service.fetchOptions();
       final people = _people.isEmpty ? await widget.service.fetchPeople() : _people;
       if (!mounted) return;
@@ -164,7 +167,7 @@ class _ProposalChangeHostState extends State<_ProposalChangeHost> {
     if (!mounted) return;
     setState(() => _change = change);
     try {
-      final list = await widget.service.fetchChanges(widget.proposalId);
+      final list = await widget.service.fetchChanges(_proposalId);
       if (!mounted) return;
       setState(() => _list = list);
     } catch (_) {}
@@ -191,17 +194,19 @@ class _ProposalChangeHostState extends State<_ProposalChangeHost> {
     return ok == true;
   }
 
-  Future<void> _run(Future<ProposalIntakeChange> Function() action, String done) async {
-    if (_busy) return;
+  Future<bool> _run(Future<ProposalIntakeChange> Function() action, String done) async {
+    if (_busy) return false;
     setState(() => _busy = true);
     try {
       final change = await action();
-      if (!mounted) return;
+      if (!mounted) return false;
       await _reloadChange(change);
       _toast(done, notified: change.notified);
+      return true;
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted) return false;
       _toast(friendlyErrorText(error), error: true);
+      return false;
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -211,7 +216,7 @@ class _ProposalChangeHostState extends State<_ProposalChangeHost> {
     final reason = await _askText(title: '发起变更', hint: '请填写变更原因', action: '发起');
     if (reason == null || reason.isEmpty || !mounted) return;
     await _run(
-      () => widget.service.createChange(proposalId: widget.proposalId, reason: reason),
+      () => widget.service.createChange(proposalId: _proposalId, reason: reason),
       '已发起变更，当前生效版本不变',
     );
   }
@@ -291,7 +296,7 @@ class _ProposalChangeHostState extends State<_ProposalChangeHost> {
       final ok = await _confirm('确认通过', '通过后新内容立即生效，并留下一份快照。');
       if (!ok) return;
     }
-    await _run(
+    final ok = await _run(
       () => widget.service.decideChange(
         changeId: change.id,
         version: change.version,
@@ -300,6 +305,58 @@ class _ProposalChangeHostState extends State<_ProposalChangeHost> {
       ),
       approved ? '提案变更已生效' : '已驳回，申请人可修改后重新提交',
     );
+    if (ok && mounted) {
+      await _advanceAfterFinalDecision();
+    }
+  }
+
+  Future<void> _advanceAfterFinalDecision() async {
+    try {
+      final result = await widget.service.fetchList(
+        actionable: true,
+        pageSize: 100,
+      );
+      if (!mounted) return;
+      final queue = result.items
+          .where((row) => proposalIntakeStillActionableFor(row, _me))
+          .toList(growable: false);
+      final next = ProposalSkipTail.pick(
+        items: queue,
+        currentId: _proposalId,
+        afterDecision: true,
+      );
+      if (next == null) {
+        _toast('没有需要处理的提案了');
+        Navigator.of(context).maybePop();
+        return;
+      }
+      final nextChange = next.change;
+      if (nextChange != null &&
+          nextChange.id > 0 &&
+          nextChange.myAction.trim().isNotEmpty) {
+        setState(() {
+          _proposalId = next.id;
+          _changeId = nextChange.id;
+          _proposal = null;
+          _change = null;
+          _list = null;
+        });
+        await _load();
+        return;
+      }
+      final navigator = Navigator.of(context);
+      navigator.pop();
+      if (!navigator.mounted) return;
+      unawaited(
+        showProposalIntakeOverlay(
+          context: navigator.context,
+          session: widget.session,
+          proposalId: next.id,
+        ),
+      );
+    } catch (_) {
+      if (mounted) Navigator.of(context).maybePop();
+    }
   }
 
   Future<void> _reviewSection(ProposalIntakeChangeSection section, bool approved) async {
@@ -2949,6 +3006,7 @@ class ProposalInlineChangeCard extends StatefulWidget {
     required this.service,
     required this.onOpenDetail,
     required this.onChangeUpdated,
+    this.onAfterFinalDecision,
     this.onError,
   });
 
@@ -2956,6 +3014,7 @@ class ProposalInlineChangeCard extends StatefulWidget {
   final ProposalIntakeService service;
   final VoidCallback onOpenDetail;
   final Future<void> Function() onChangeUpdated;
+  final VoidCallback? onAfterFinalDecision;
   final ValueChanged<String>? onError;
 
   @override
@@ -3028,15 +3087,15 @@ class _ProposalInlineChangeCardState extends State<ProposalInlineChangeCard> {
     return res == true;
   }
 
-  Future<void> _runAction(
+  Future<bool> _runAction(
     Future<ProposalIntakeChange> Function() task,
     String successToast,
   ) async {
-    if (_busy) return;
+    if (_busy) return false;
     setState(() => _busy = true);
     try {
       final updated = await task();
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() {
         _detail = updated;
         _loadedId = updated.id;
@@ -3045,6 +3104,7 @@ class _ProposalInlineChangeCardState extends State<ProposalInlineChangeCard> {
       });
       showProposalCenterToast(context, successToast);
       await widget.onChangeUpdated();
+      return true;
     } catch (error) {
       final msg = friendlyErrorText(error);
       if (widget.onError != null) {
@@ -3052,6 +3112,7 @@ class _ProposalInlineChangeCardState extends State<ProposalInlineChangeCard> {
       } else if (mounted) {
         showProposalCenterToast(context, msg);
       }
+      return false;
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -3074,7 +3135,7 @@ class _ProposalInlineChangeCardState extends State<ProposalInlineChangeCard> {
       final ok = await _confirm('确认通过变更', '通过后新内容将立即生效，并自动保留旧版本快照。');
       if (!ok) return;
     }
-    await _runAction(
+    final ok = await _runAction(
       () => widget.service.decideChange(
         changeId: id,
         version: ver,
@@ -3083,6 +3144,9 @@ class _ProposalInlineChangeCardState extends State<ProposalInlineChangeCard> {
       ),
       approved ? '提案变更已通过并生效' : '已驳回，申请人可修改后重新提交',
     );
+    if (ok && mounted) {
+      widget.onAfterFinalDecision?.call();
+    }
   }
 
   Future<void> _handleReviewSection(String sectionKey, bool approved) async {

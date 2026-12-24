@@ -417,7 +417,7 @@ const List<PermissionDef> kPermissionDefs = [
     key: 'mcpPermissions.bpstudio',
     domainId: 'ai',
     label: 'MCP · 专业BP制作（全量知识库）',
-    description: '授权在 Turtle 中跨部门检索全量知识库并使用黄金3套开源风格制作专业 BP（默认关闭，前后端强校验）',
+    description: '授权在 Turtle 中跨部门检索全量知识库并使用 8 套精选风格制作专业 BP（默认关闭，前后端强校验）',
     isHighRisk: true,
     isMcpKey: true,
   ),

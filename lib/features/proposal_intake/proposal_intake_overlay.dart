@@ -157,16 +157,15 @@ class _ProposalIntakeOverlayHostState
       setState(() => _proposalId = target);
     }
     try {
-      final fromChat =
-          widget.chatConversationId > 0 && widget.chatMessageId > 0;
+      final isOriginalProposal = target == widget.proposalId;
       final detail = _service.fetchDetail(
         target,
-        chatConversationId: widget.chatConversationId,
-        chatMessageId: widget.chatMessageId,
+        chatConversationId: isOriginalProposal ? widget.chatConversationId : 0,
+        chatMessageId: isOriginalProposal ? widget.chatMessageId : 0,
       );
       final options = _service.fetchOptions();
       final people = _service.fetchPeople();
-      if (widget.linkedFromApproval || fromChat) {
+      if (widget.linkedFromApproval) {
         final result = await Future.wait([detail, options, people]);
         if (!mounted) return;
         setState(() {
@@ -185,7 +184,11 @@ class _ProposalIntakeOverlayHostState
         detail,
         options,
         people,
-        _service.fetchList(actionable: true, pageSize: 100),
+        _service
+            .fetchList(actionable: true, pageSize: 100)
+            .catchError(
+              (_) => const ProposalIntakeListResult(items: [], total: 0),
+            ),
       ]);
       if (!mounted) return;
       setState(() {
@@ -310,7 +313,7 @@ class _ProposalIntakeOverlayHostState
     }
     final row = _row!;
     final fromApproval = widget.linkedFromApproval;
-    final fromChat = widget.chatConversationId > 0 && widget.chatMessageId > 0;
+    final isOriginalProposal = _proposalId == widget.proposalId;
     return ProposalIntakeForm(
       key: ValueKey('overlay-form-$_formSession'),
       row: row,
@@ -332,12 +335,12 @@ class _ProposalIntakeOverlayHostState
       onError: (message) =>
           showProposalCenterToast(context, message, error: true),
       onDeleted: widget.onClose,
-      chatConversationId: widget.chatConversationId,
-      chatMessageId: widget.chatMessageId,
-      onNext: fromApproval || fromChat
+      chatConversationId: isOriginalProposal ? widget.chatConversationId : 0,
+      chatMessageId: isOriginalProposal ? widget.chatMessageId : 0,
+      onNext: fromApproval
           ? null
           : () => unawaited(_goNext(afterDecision: false)),
-      onAfterFinalDecision: fromApproval || fromChat
+      onAfterFinalDecision: fromApproval
           ? null
           : (id) {
               WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -345,7 +348,7 @@ class _ProposalIntakeOverlayHostState
                 unawaited(_goNext(afterDecision: true));
               });
             },
-      nextCount: fromApproval || fromChat
+      nextCount: fromApproval
           ? 0
           : _actionQueue.where((item) => item.id != row.id).length,
       nextBusy: _nextBusy,

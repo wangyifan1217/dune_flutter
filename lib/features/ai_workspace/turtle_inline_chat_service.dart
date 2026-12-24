@@ -309,9 +309,6 @@ class TurtleInlineChatService {
     if (_shushangVerifyMcp != null) {
       unawaited(_shushangVerifyMcp.close());
     }
-    if (_bpMcp != null) {
-      unawaited(_bpMcp.close());
-    }
     _kbMcp.close();
     _meetingMcp.close();
     _qianjiMcp.close();

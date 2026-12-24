@@ -204,6 +204,28 @@ class TurtleProModeController extends ChangeNotifier {
   String _submittingStage = '';
   String get submittingStage => _submittingStage;
 
+  final Map<String, ({String stage, String detail, int stepIndex})>
+  _pendingSubmissions = {};
+
+  ({String stage, String detail, int stepIndex})? pendingSubmissionFor(
+    String pendingId,
+  ) => _pendingSubmissions[pendingId];
+
+  void _updatePendingSubmission(
+    String pendingId, {
+    required String stage,
+    String detail = '',
+    required int stepIndex,
+  }) {
+    _pendingSubmissions[pendingId] = (
+      stage: stage,
+      detail: detail,
+      stepIndex: stepIndex,
+    );
+    _submittingStage = stage;
+    notifyListeners();
+  }
+
   final Map<String, TurtlePptJob> _continueFromByConversation =
       <String, TurtlePptJob>{};
   TurtlePptJob? _pendingContinueJob;
@@ -467,8 +489,57 @@ class TurtleProModeController extends ChangeNotifier {
     return 'text/plain';
   }
 
-  /// Intercepts chat send when Pro Mode is active, submits the DSH job, and
-  /// writes both the user turn and the inline Pro Job Card into the conversation.
+  static bool _isStyleRefFileName(String fileName) {
+    final lower = fileName.toLowerCase();
+    return lower.endsWith('.pdf') ||
+        lower.endsWith('.html') ||
+        lower.endsWith('.htm');
+  }
+
+  /// Strips Pro Mode header/attachment lines from a previous user message so we
+  /// can extract the clean business topic for follow-up turns.
+  static String _stripProMessageMeta(String raw) {
+    final lines = raw.split(RegExp(r'\r?\n'));
+    final kept = <String>[];
+    for (final line in lines) {
+      final t = line.trim();
+      if (t.isEmpty) continue;
+      if (t.startsWith('[✦ 专业') && t.endsWith(']')) continue;
+      if (t.startsWith('📎 ') || t.startsWith('🖼️ ')) continue;
+      kept.add(t);
+    }
+    return kept.join('\n').trim();
+  }
+
+  /// Returns a substantive prior user prompt from this conversation when the
+  /// current instruction is a short follow-up or style-imitation prompt (e.g.
+  /// "参考这个pdf的风格做一版").
+  static String? _extractPriorTopicPrompt(
+    String currentInstruction,
+    List<String> recentUserPrompts,
+  ) {
+    if (recentUserPrompts.isEmpty) return null;
+    final looksLikeFollowUp =
+        currentInstruction.length <= 45 ||
+        RegExp(
+          r'参考|仿照|模仿|按这个|用这个|风格|模板|样式|重做|再做一版|改一版|换个|继续',
+        ).hasMatch(currentInstruction);
+    if (!looksLikeFollowUp) return null;
+
+    for (var i = recentUserPrompts.length - 1; i >= 0; i--) {
+      final cleaned = _stripProMessageMeta(recentUserPrompts[i]);
+      if (cleaned.isEmpty || cleaned == currentInstruction) continue;
+      // Skip purely generic follow-up turns without a topic.
+      if (cleaned.length < 6) continue;
+      return cleaned.length > 360 ? '${cleaned.substring(0, 360)}…' : cleaned;
+    }
+    return null;
+  }
+
+  /// Intercepts chat send when Pro Mode is active: immediately echoes the user
+  /// message and a live pending progress card into the conversation stream so
+  /// the composer clears right away, then parses attachments and submits the
+  /// DSH job asynchronously, updating the card in-place when ready.
   Future<bool> handleInterceptSend(
     BuildContext context,
     EmbeddedComposerSendRequest request,
@@ -489,17 +560,186 @@ class TurtleProModeController extends ChangeNotifier {
       return false;
     }
 
-    _submitting = true;
-    _submittingStage = request.documents.isNotEmpty
+    // Snapshot composer options before clearing one-shot attachments.
+    final pickedSourceName = _pickedSourceName;
+    final pickedSourceBytes = _pickedSourceBytes;
+    final hasPptxDoc = request.documents.any(
+      (d) => d.fileName.toLowerCase().endsWith('.pptx'),
+    );
+    final parent = (pickedSourceBytes == null && !hasPptxDoc)
+        ? (_continueFromByConversation[request.conversationId] ??
+              _pendingContinueJob)
+        : null;
+    final selectedSkill = _selectedSkill;
+    final selectedKbScope = _selectedKbScope;
+    final useKbEvidence = _useKbEvidence;
+    final kbQuery = _kbQuery.trim();
+    final targetPageCount = _targetPageCount;
+    final scopePages = _parseScopePages();
+
+    // Build immediate user message content so attachments appear in-stream right away.
+    String? previewSourceName = pickedSourceName;
+    final previewStyleRefs = <String>[];
+    final previewOtherDocs = <String>[];
+    final previewImages = <String>[];
+    for (final doc in request.documents) {
+      final lower = doc.fileName.toLowerCase();
+      if (lower.endsWith('.pptx')) {
+        previewSourceName = doc.fileName;
+      } else if (_isImageFileName(doc.fileName)) {
+        previewImages.add(doc.fileName);
+      } else if (_isStyleRefFileName(doc.fileName)) {
+        previewStyleRefs.add(doc.fileName);
+      } else {
+        previewOtherDocs.add(doc.fileName);
+      }
+    }
+    for (final imgPath in request.imagePaths) {
+      if (!imgPath.startsWith('data:')) {
+        previewImages.add(_baseName(imgPath));
+      }
+    }
+
+    final userTags = <String>['✦ 专业 · ${opt.shortLabel}'];
+    if (parent != null) {
+      userTags.add('续改 v${parent.version}');
+    } else if (previewSourceName != null) {
+      userTags.add('局部精修');
+    } else if (previewStyleRefs.isNotEmpty) {
+      userTags.add('风格参考生成');
+    } else {
+      userTags.add('从零生成');
+    }
+    final attachmentLines = <String>[];
+    if (previewSourceName != null && parent == null) {
+      attachmentLines.add('📎 原稿：$previewSourceName');
+    }
+    for (final name in previewStyleRefs) {
+      attachmentLines.add('📎 风格/内容参考：$name');
+    }
+    for (final name in previewOtherDocs) {
+      attachmentLines.add('📎 参考文档：$name');
+    }
+    if (previewImages.isNotEmpty) {
+      attachmentLines.add('🖼️ 配图：${previewImages.join('、')}');
+    }
+    final userContent = [
+      '[${userTags.join(' · ')}]',
+      ...attachmentLines,
+      instruction,
+    ].join('\n');
+
+    final shortTitle = instruction.replaceAll(RegExp(r'\s+'), ' ');
+    final convTitle =
+        '${opt.shortLabel}: ${shortTitle.length > 18 ? '${shortTitle.substring(0, 18)}…' : shortTitle}';
+
+    final pendingId = 'pending_${DateTime.now().microsecondsSinceEpoch}';
+    final initialStage = previewStyleRefs.isNotEmpty
+        ? '正在读取「${previewStyleRefs.first}」并提取视觉风格…'
+        : request.documents.isNotEmpty
         ? '正在解析附件与参考文档…'
-        : '正在准备任务参数…';
-    notifyListeners();
+        : '正在准备「${opt.title}」任务…';
+
+    // Clear one-shot state immediately so composer is fresh for next message.
+    _pickedSourceName = null;
+    _pickedSourceBytes = null;
+    _continueFromByConversation.remove(request.conversationId);
+    _pendingContinueJob = null;
+    if (_scopePages.isNotEmpty) {
+      _scopePages = '';
+    }
+
+    _submitting = true;
+    _updatePendingSubmission(
+      pendingId,
+      stage: initialStage,
+      detail: previewStyleRefs.isNotEmpty
+          ? '已识别风格参考文件：${previewStyleRefs.join('、')}'
+          : '',
+      stepIndex: 0,
+    );
+
+    final pendingJson = jsonEncode(<String, dynamic>{
+      'pendingId': pendingId,
+      'title': opt.title,
+      'capability': opt.id,
+      'stage': initialStage,
+    });
+    final pendingAssistantContent =
+        '已收到请求，正在准备 **${opt.title}** 任务…\n'
+        '<!--turtle_pro_pending:$pendingJson-->';
+
+    // Capture a mounted-guarded toast callback before the async gap.
+    void showErrorToast(String msg) {
+      if (context.mounted) {
+        showDunesToast(context, msg, kind: DunesToastKind.error);
+      }
+    }
+
+    final String assistantMessageId;
     try {
-      String? sourceFileName = _pickedSourceName;
-      Uint8List? sourceBytes = _pickedSourceBytes;
+      assistantMessageId = await request.appendMessages(
+        userContent: userContent,
+        assistantContent: pendingAssistantContent,
+        conversationTitle: convTitle,
+      );
+    } catch (e) {
+      _pendingSubmissions.remove(pendingId);
+      _submitting = false;
+      _submittingStage = '';
+      notifyListeners();
+      showErrorToast('发送消息失败：$e');
+      return false;
+    }
+
+    // Run heavy attachment parsing, style prep, KB retrieval and job creation
+    // asynchronously so the composer clears immediately.
+    unawaited(
+      _runProSubmitAsync(
+        onErrorToast: showErrorToast,
+        request: request,
+        opt: opt,
+        instruction: instruction,
+        convTitle: convTitle,
+        pendingId: pendingId,
+        assistantMessageId: assistantMessageId,
+        pickedSourceName: pickedSourceName,
+        pickedSourceBytes: pickedSourceBytes,
+        parent: parent,
+        selectedSkill: selectedSkill,
+        selectedKbScope: selectedKbScope,
+        useKbEvidence: useKbEvidence,
+        kbQuery: kbQuery,
+        targetPageCount: targetPageCount,
+        scopePages: scopePages,
+      ),
+    );
+    return true;
+  }
+
+  Future<void> _runProSubmitAsync({
+    required void Function(String message) onErrorToast,
+    required EmbeddedComposerSendRequest request,
+    required TurtleProModeOption opt,
+    required String instruction,
+    required String convTitle,
+    required String pendingId,
+    required String assistantMessageId,
+    required String? pickedSourceName,
+    required Uint8List? pickedSourceBytes,
+    required TurtlePptJob? parent,
+    required String selectedSkill,
+    required String selectedKbScope,
+    required bool useKbEvidence,
+    required String kbQuery,
+    required int? targetPageCount,
+    required List<int> scopePages,
+  }) async {
+    try {
+      String? sourceFileName = pickedSourceName;
+      Uint8List? sourceBytes = pickedSourceBytes;
       final assets = <({String name, Uint8List bytes})>[];
       final referenceEvidence = <Map<String, dynamic>>[];
-      final referenceDocNames = <String>[];
       ({String name, Uint8List bytes})? styleReference;
       var totalRefChars = 0;
 
@@ -510,14 +750,7 @@ class TurtleProModeController extends ChangeNotifier {
           if (await f.exists()) {
             final bytes = await f.readAsBytes();
             if (bytes.length > 50 * 1024 * 1024) {
-              if (context.mounted) {
-                showDunesToast(
-                  context,
-                  '${doc.fileName} 超过 50MB 上限',
-                  kind: DunesToastKind.error,
-                );
-              }
-              return false;
+              throw Exception('${doc.fileName} 超过 50MB 上限');
             }
             if (bytes.isNotEmpty) {
               sourceFileName = doc.fileName;
@@ -535,10 +768,7 @@ class TurtleProModeController extends ChangeNotifier {
         } else {
           // Capture raw bytes for PDF / HTML so server can extract visual style
           // DNA (color palette, dark/light tone, font) alongside text content.
-          if (styleReference == null &&
-              (lower.endsWith('.pdf') ||
-                  lower.endsWith('.html') ||
-                  lower.endsWith('.htm'))) {
+          if (styleReference == null && _isStyleRefFileName(doc.fileName)) {
             final f = File(doc.path);
             if (await f.exists()) {
               final rawBytes = await f.readAsBytes();
@@ -547,58 +777,37 @@ class TurtleProModeController extends ChangeNotifier {
               }
             }
           }
-          // Reference documents (PDF, DOCX, TXT, MD, CSV, HTML, etc.): extract text
-          // and pass as high-priority user_attachment evidence so DSH can read
-          // and imitate their structure and content.
-          try {
-            final extracted = await DocumentTextExtractor.extractResolved(
-              path: doc.path,
-              mime: _inferDocumentMime(doc.fileName, doc.mime),
-              name: doc.fileName,
-            );
-            var text = extracted.text.trim();
-            final isUnreadablePdf =
-                text.isEmpty ||
-                text == '[PDF] Unable to extract text from file.' ||
-                text.startsWith('[[Failed to read PDF:');
-            if (isUnreadablePdf) {
-              if (styleReference == null) {
-                if (context.mounted) {
-                  showDunesToast(
-                    context,
-                    '「${doc.fileName}」无法提取文字（可能是纯图片扫描件 PDF），请转文字版或截图上传',
-                    kind: DunesToastKind.error,
-                  );
-                }
-                return false;
-              }
-              referenceDocNames.add('${doc.fileName}（视觉风格参考）');
-              continue;
-            }
-            final remaining = 10500 - totalRefChars;
-            if (remaining > 200) {
-              if (text.length > remaining) {
-                text = '${text.substring(0, remaining)}\n...(已截断)';
-              }
-              totalRefChars += text.length;
-              referenceDocNames.add(doc.fileName);
-              referenceEvidence.add(<String, dynamic>{
-                'id': 'ref_${referenceEvidence.length + 1}',
-                'source_ref': '用户上传参考文档: ${doc.fileName}',
-                'scope': 'user_attachment',
-                'status': 'uploaded',
-                'excerpt': text,
-              });
-            }
-          } catch (e) {
-            if (context.mounted) {
-              showDunesToast(
-                context,
-                '读取参考文档「${doc.fileName}」失败：$e',
-                kind: DunesToastKind.error,
+          final extracted = await DocumentTextExtractor.extractResolved(
+            path: doc.path,
+            mime: _inferDocumentMime(doc.fileName, doc.mime),
+            name: doc.fileName,
+          );
+          var text = extracted.text.trim();
+          final isUnreadablePdf =
+              text.isEmpty ||
+              text == '[PDF] Unable to extract text from file.' ||
+              text.startsWith('[[Failed to read PDF:');
+          if (isUnreadablePdf) {
+            if (styleReference == null) {
+              throw Exception(
+                '「${doc.fileName}」无法提取文字（可能是纯图片扫描件 PDF），请转文字版或截图上传',
               );
             }
-            return false;
+            continue;
+          }
+          final remaining = 10500 - totalRefChars;
+          if (remaining > 200) {
+            if (text.length > remaining) {
+              text = '${text.substring(0, remaining)}\n...(已截断)';
+            }
+            totalRefChars += text.length;
+            referenceEvidence.add(<String, dynamic>{
+              'id': 'ref_${referenceEvidence.length + 1}',
+              'source_ref': '用户上传参考文档: ${doc.fileName}',
+              'scope': 'user_attachment',
+              'status': 'uploaded',
+              'excerpt': text,
+            });
           }
         }
       }
@@ -613,60 +822,90 @@ class TurtleProModeController extends ChangeNotifier {
         assets.add((name: _baseName(imgPath), bytes: bytes));
       }
 
-      final parent = sourceBytes == null
-          ? (_continueFromByConversation[request.conversationId] ??
-                _pendingContinueJob)
-          : null;
-      final isCreate = parent == null && sourceBytes == null;
-      final effectiveInstruction =
-          isCreate && _targetPageCount != null && !instruction.contains('页')
-          ? '$instruction（约 $_targetPageCount 页）'
+      final effectiveParent = sourceBytes == null ? parent : null;
+      final isCreate = effectiveParent == null && sourceBytes == null;
+      var effectiveInstruction =
+          isCreate && targetPageCount != null && !instruction.contains('页')
+          ? '$instruction（约 $targetPageCount 页）'
           : instruction;
-      final keySeed = parent != null
-          ? 'parent_${parent.jobId}'
+
+      // Preserve the ongoing conversation's topic when the user sends a short
+      // follow-up like "参考这个pdf的风格做一版" without repeating the whole brief.
+      final priorTopic = effectiveParent == null
+          ? _extractPriorTopicPrompt(instruction, request.recentUserPrompts)
+          : null;
+      var effectiveKbQuery = kbQuery;
+      if (priorTopic != null) {
+        effectiveInstruction =
+            '$effectiveInstruction\n\n'
+            '【当前对话历史需求参考（请延续以下业务主题，同时结合本次指令与新上传文件）】\n'
+            '$priorTopic';
+        if (effectiveKbQuery.isEmpty) {
+          effectiveKbQuery = priorTopic;
+        }
+      }
+
+      final keySeed = effectiveParent != null
+          ? 'parent_${effectiveParent.jobId}'
           : isCreate
           ? 'create_${effectiveInstruction.hashCode}'
           : '${sourceFileName}_${sourceBytes!.length}';
 
-      _submittingStage = _useKbEvidence
-          ? '正在检索知识库并提交「${opt.title}」任务…'
+      final hasUploadFiles =
+          (sourceBytes != null && sourceBytes.isNotEmpty) ||
+          (styleReference != null && styleReference.bytes.isNotEmpty) ||
+          assets.isNotEmpty;
+      final submitStage = hasUploadFiles
+          ? '正在上传文件并提交「${opt.title}」任务…'
           : '正在提交「${opt.title}」任务到隔离沙箱…';
-      notifyListeners();
+      _updatePendingSubmission(
+        pendingId,
+        stage: submitStage,
+        detail: priorTopic != null ? '已自动关联当前会话主题上下文' : '',
+        stepIndex: 1,
+      );
 
       final api = TurtlePptJobsApi(session);
       final targetCapability = opt.id == 'ppt'
           ? (isCreate ? 'ppt_create' : 'ppt_edit')
           : opt.id;
+      var lastPct = -1;
       final job = await api.submitJob(
-        sourceFileName: isCreate || parent != null ? null : sourceFileName,
-        sourceBytes: isCreate || parent != null ? null : sourceBytes,
-        parentJobId: parent?.jobId ?? '',
+        sourceFileName: isCreate || effectiveParent != null
+            ? null
+            : sourceFileName,
+        sourceBytes: isCreate || effectiveParent != null ? null : sourceBytes,
+        parentJobId: effectiveParent?.jobId ?? '',
         instruction: effectiveInstruction,
         capability: targetCapability,
-        skill: _selectedSkill,
-        kbScope: _selectedKbScope,
-        useKbEvidence: _useKbEvidence,
-        kbQuery: _kbQuery.trim(),
-        scopePages: isCreate ? const <int>[] : _parseScopePages(),
+        skill: selectedSkill,
+        kbScope: selectedKbScope,
+        useKbEvidence: useKbEvidence,
+        kbQuery: effectiveKbQuery,
+        scopePages: isCreate ? const <int>[] : scopePages,
         assets: assets,
         evidence: referenceEvidence,
         styleReference: styleReference,
         idempotencyKey:
             '${keySeed}_${DateTime.now().millisecondsSinceEpoch ~/ 5000}',
+        onUploadProgress: hasUploadFiles
+            ? (progress) {
+                final pct = (progress * 100).round().clamp(0, 100);
+                if (pct == lastPct || (pct < 100 && (pct - lastPct).abs() < 5)) {
+                  return;
+                }
+                lastPct = pct;
+                _updatePendingSubmission(
+                  pendingId,
+                  stage: pct >= 100
+                      ? '文件已上传，正在创建沙箱任务…'
+                      : '正在上传文件并提交任务（$pct%）…',
+                  detail: priorTopic != null ? '已自动关联当前会话主题上下文' : '',
+                  stepIndex: pct >= 100 ? 2 : 1,
+                );
+              }
+            : null,
       );
-
-      // Clear one-shot source file, continuation & scope pages after successful submit.
-      _pickedSourceName = null;
-      _pickedSourceBytes = null;
-      _continueFromByConversation.remove(request.conversationId);
-      _pendingContinueJob = null;
-      if (_scopePages.isNotEmpty) {
-        _scopePages = '';
-      }
-
-      final shortTitle = instruction.replaceAll(RegExp(r'\s+'), ' ');
-      final convTitle =
-          '${opt.shortLabel}: ${shortTitle.length > 18 ? '${shortTitle.substring(0, 18)}…' : shortTitle}';
 
       TurtleProJobMonitor.instance.track(
         session,
@@ -674,30 +913,6 @@ class TurtleProModeController extends ChangeNotifier {
         conversationId: request.conversationId,
         title: convTitle,
       );
-
-      final userTags = <String>['✦ 专业 · ${opt.shortLabel}'];
-      if (parent != null) {
-        userTags.add('续改 v${parent.version}');
-      } else if (sourceFileName != null) {
-        userTags.add('局部精修');
-      } else {
-        userTags.add('从零生成');
-      }
-      final attachmentLines = <String>[];
-      if (sourceFileName != null && parent == null) {
-        attachmentLines.add('📎 原稿：$sourceFileName');
-      }
-      for (final refName in referenceDocNames) {
-        attachmentLines.add('📎 参考文档：$refName');
-      }
-      if (assets.isNotEmpty) {
-        attachmentLines.add('🖼️ 配图：${assets.map((a) => a.name).join('、')}');
-      }
-      final userContent = [
-        '[${userTags.join(' · ')}]',
-        ...attachmentLines,
-        instruction,
-      ].join('\n');
 
       final markerJson = jsonEncode(<String, dynamic>{
         'jobId': job.jobId,
@@ -710,28 +925,29 @@ class TurtleProModeController extends ChangeNotifier {
           '已提交 **${opt.title}** 任务，正在隔离沙箱中执行，你可以继续对话或离开页面。\n'
           '<!--turtle_pro_job:$markerJson-->';
 
-      await request.appendMessages(
-        userContent: userContent,
-        assistantContent: assistantContent,
-        conversationTitle: convTitle,
-      );
-      if (context.mounted) {
-        showDunesToast(context, '已提交「${opt.title}」任务，可在对话中查看实时进度');
-      }
-      return true;
-    } catch (e) {
-      if (context.mounted) {
-        showDunesToast(
-          context,
-          '提交专业任务失败：$e',
-          kind: DunesToastKind.error,
-        );
-      }
-      return false;
-    } finally {
+      _pendingSubmissions.remove(pendingId);
       _submitting = false;
       _submittingStage = '';
       notifyListeners();
+
+      await request.updateAssistantMessage(
+        assistantMessageId,
+        assistantContent,
+      );
+    } catch (e) {
+      _pendingSubmissions.remove(pendingId);
+      _submitting = false;
+      _submittingStage = '';
+      notifyListeners();
+
+      final errMsg = e.toString().replaceFirst(RegExp(r'^Exception:\s*'), '');
+      try {
+        await request.updateAssistantMessage(
+          assistantMessageId,
+          '⚠️ 提交 **${opt.title}** 任务失败：$errMsg\n\n请调整说明或重新上传文件后再试。',
+        );
+      } catch (_) {}
+      onErrorToast('提交专业任务失败：$errMsg');
     }
   }
 }
@@ -2093,12 +2309,39 @@ class TurtleProJobMessageCard extends StatefulWidget {
     dotAll: true,
   );
 
+  static final RegExp _kPendingMarkerRe = RegExp(
+    r'<!--turtle_pro_pending:(\{.*?\})-->',
+    dotAll: true,
+  );
+
   static Widget? maybeBuild(
     BuildContext context, {
     required AuthSession session,
     required String rawMessageContent,
     TurtleProModeController? controller,
   }) {
+    final pendingMatch = _kPendingMarkerRe.firstMatch(rawMessageContent);
+    if (pendingMatch != null) {
+      try {
+        final decoded = jsonDecode(pendingMatch.group(1)!);
+        if (decoded is Map) {
+          final pendingId = (decoded['pendingId'] ?? '').toString().trim();
+          final title = (decoded['title'] ?? 'PPT 制作与精修').toString().trim();
+          final fallbackStage = (decoded['stage'] ?? '正在准备任务…')
+              .toString()
+              .trim();
+          if (pendingId.isNotEmpty) {
+            return _TurtleProPendingCard(
+              key: ValueKey<String>('turtle_pro_pending:$pendingId'),
+              pendingId: pendingId,
+              title: title.isEmpty ? 'PPT 制作与精修' : title,
+              fallbackStage: fallbackStage,
+              controller: controller,
+            );
+          }
+        }
+      } catch (_) {}
+    }
     final m = _kMarkerRe.firstMatch(rawMessageContent);
     if (m == null) return null;
     try {
@@ -2129,6 +2372,7 @@ class TurtleProJobMessageCard extends StatefulWidget {
 class _TurtleProJobMessageCardState extends State<TurtleProJobMessageCard>
     with WidgetsBindingObserver {
   static const List<({String id, String label})> _kSteps = [
+    (id: 'retrieving_kb', label: '查知识库'),
     (id: 'queued', label: '排队'),
     (id: 'inspecting', label: '读原稿'),
     (id: 'planning_with_dsh', label: 'DSH规划'),
@@ -2241,7 +2485,7 @@ class _TurtleProJobMessageCardState extends State<TurtleProJobMessageCard>
 
   int _stepIndexFor(TurtlePptJob job) {
     if (job.isSucceeded) return _kSteps.length - 1;
-    if (job.step == 'repairing_with_dsh') return 3;
+    if (job.step == 'repairing_with_dsh') return 4;
     final idx = _kSteps.indexWhere((s) => s.id == job.step);
     return idx >= 0 ? idx : 0;
   }
@@ -2909,6 +3153,224 @@ class _TurtleProJobMessageCardState extends State<TurtleProJobMessageCard>
           ],
         ],
       ],
+    );
+  }
+}
+
+/// In-stream live progress card shown immediately after the user hits Send,
+/// while attachments are parsed, style DNA is prepared, KB is queried, and the
+/// DSH sandbox job is created. Morphs into [TurtleProJobMessageCard] in-place.
+class _TurtleProPendingCard extends StatelessWidget {
+  const _TurtleProPendingCard({
+    super.key,
+    required this.pendingId,
+    required this.title,
+    required this.fallbackStage,
+    this.controller,
+  });
+
+  final String pendingId;
+  final String title;
+  final String fallbackStage;
+  final TurtleProModeController? controller;
+
+  static const List<String> _kPendingSteps = ['解析附件', '风格与资料', '创建任务'];
+
+  @override
+  Widget build(BuildContext context) {
+    final ctrl = controller;
+    if (ctrl == null) {
+      return _buildCard(context, stage: fallbackStage, detail: '', stepIndex: 0, active: false);
+    }
+    return ListenableBuilder(
+      listenable: ctrl,
+      builder: (context, _) {
+        final state = ctrl.pendingSubmissionFor(pendingId);
+        if (state == null) {
+          return _buildCard(
+            context,
+            stage: '任务提交已中断，请重新发送',
+            detail: '',
+            stepIndex: 0,
+            active: false,
+          );
+        }
+        return _buildCard(
+          context,
+          stage: state.stage,
+          detail: state.detail,
+          stepIndex: state.stepIndex,
+          active: true,
+        );
+      },
+    );
+  }
+
+  Widget _buildCard(
+    BuildContext context, {
+    required String stage,
+    required String detail,
+    required int stepIndex,
+    required bool active,
+  }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bg = isDark ? const Color(0xFF171B24) : const Color(0xFFFDFDFF);
+    final border = isDark ? const Color(0xFF2B3140) : const Color(0xFFE3E7F4);
+    final textPrimary = isDark
+        ? const Color(0xFFF1F5F9)
+        : const Color(0xFF0F172A);
+    final muted = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+
+    return Container(
+      margin: const EdgeInsets.only(top: 6),
+      constraints: const BoxConstraints(maxWidth: 520),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: border, width: 1),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [kTurtleProAccent, kTurtleProAccentEnd],
+                  ),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Icon(
+                  Icons.slideshow_rounded,
+                  size: 16,
+                  color: Colors.white,
+                ),
+              ),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: textPrimary,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: (active ? kTurtleProAccent : muted).withValues(
+                    alpha: isDark ? 0.24 : 0.12,
+                  ),
+                  borderRadius: BorderRadius.circular(99),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (active) ...[
+                      const SizedBox(
+                        width: 10,
+                        height: 10,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 1.6,
+                          color: kTurtleProAccent,
+                        ),
+                      ),
+                      const SizedBox(width: 5),
+                    ],
+                    Text(
+                      active ? '准备中' : '已中断',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: active ? kTurtleProAccent : muted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (active) ...[
+            const SizedBox(height: 10),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(99),
+              child: LinearProgressIndicator(
+                minHeight: 4,
+                color: kTurtleProAccent,
+                backgroundColor: kTurtleProAccent.withValues(alpha: 0.14),
+              ),
+            ),
+          ],
+          const SizedBox(height: 8),
+          Text(
+            stage,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: active ? kTurtleProAccent : muted,
+            ),
+          ),
+          if (detail.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              detail,
+              style: TextStyle(fontSize: 11, color: muted),
+            ),
+          ],
+          if (active) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                for (int i = 0; i < _kPendingSteps.length; i++) ...[
+                  if (i > 0)
+                    Expanded(
+                      child: Container(
+                        height: 2,
+                        margin: const EdgeInsets.symmetric(horizontal: 6),
+                        color: i <= stepIndex
+                            ? kTurtleProAccent
+                            : border.withValues(alpha: 0.8),
+                      ),
+                    ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        i < stepIndex
+                            ? Icons.check_circle_rounded
+                            : i == stepIndex
+                            ? Icons.radio_button_checked_rounded
+                            : Icons.radio_button_unchecked_rounded,
+                        size: 14,
+                        color: i <= stepIndex ? kTurtleProAccent : muted,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        _kPendingSteps[i],
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: i == stepIndex
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          color: i <= stepIndex ? textPrimary : muted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

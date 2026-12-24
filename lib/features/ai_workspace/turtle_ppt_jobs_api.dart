@@ -1,9 +1,35 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
 import '../auth/auth_session.dart';
+
+class _ProgressMultipartRequest extends http.MultipartRequest {
+  _ProgressMultipartRequest(super.method, super.url, {this.onProgress});
+
+  final void Function(double progress)? onProgress;
+
+  @override
+  http.ByteStream finalize() {
+    final byteStream = super.finalize();
+    final cb = onProgress;
+    if (cb == null) return byteStream;
+    final total = contentLength;
+    var sent = 0;
+    final transformer = StreamTransformer<List<int>, List<int>>.fromHandlers(
+      handleData: (data, sink) {
+        sent += data.length;
+        if (total > 0) {
+          cb((sent / total).clamp(0.0, 1.0));
+        }
+        sink.add(data);
+      },
+    );
+    return http.ByteStream(byteStream.transform(transformer));
+  }
+}
 
 class TurtlePptJobException implements Exception {
   const TurtlePptJobException(this.message);
@@ -349,13 +375,12 @@ class TurtlePptJobsApi {
     List<Map<String, dynamic>> evidence = const <Map<String, dynamic>>[],
     ({String name, Uint8List bytes})? styleReference,
     String idempotencyKey = '',
+    void Function(double progress)? onUploadProgress,
   }) async {
     final uri = Uri.parse('$_base/conversations/turtle/ppt-jobs');
-    final body = jsonEncode(<String, dynamic>{
+    final meta = <String, dynamic>{
       if (sourceFileName != null && sourceFileName.isNotEmpty)
         'sourceFileName': sourceFileName,
-      if (sourceBytes != null && sourceBytes.isNotEmpty)
-        'sourceBase64': base64Encode(sourceBytes),
       if (parentJobId.isNotEmpty) 'parentJobId': parentJobId,
       'instruction': instruction,
       'capability': capability,
@@ -365,25 +390,48 @@ class TurtlePptJobsApi {
       if (kbQuery.isNotEmpty) 'kbQuery': kbQuery,
       if (scopePages.isNotEmpty) 'scopePages': scopePages,
       if (operations.isNotEmpty) 'operations': operations,
-      if (assets.isNotEmpty)
-        'assets': [
-          for (final a in assets)
-            <String, String>{
-              'name': a.name,
-              'base64': base64Encode(a.bytes),
-            },
-        ],
       if (evidence.isNotEmpty) 'evidence': evidence,
-      if (styleReference != null && styleReference.bytes.isNotEmpty)
-        'styleReference': <String, String>{
-          'name': styleReference.name,
-          'base64': base64Encode(styleReference.bytes),
-        },
       if (idempotencyKey.isNotEmpty) 'idempotencyKey': idempotencyKey,
-    });
-    final resp = await http
-        .post(uri, headers: _headers, body: body)
-        .timeout(const Duration(seconds: 60));
+    };
+
+    final req = _ProgressMultipartRequest(
+      'POST',
+      uri,
+      onProgress: onUploadProgress,
+    );
+    req.headers['Authorization'] = 'Bearer ${session.token}';
+    req.fields['payload'] = jsonEncode(meta);
+    if (sourceBytes != null && sourceBytes.isNotEmpty) {
+      req.files.add(
+        http.MultipartFile.fromBytes(
+          'source_file',
+          sourceBytes,
+          filename: (sourceFileName != null && sourceFileName.isNotEmpty)
+              ? sourceFileName
+              : 'input.pptx',
+        ),
+      );
+    }
+    if (styleReference != null && styleReference.bytes.isNotEmpty) {
+      req.files.add(
+        http.MultipartFile.fromBytes(
+          'style_reference',
+          styleReference.bytes,
+          filename: styleReference.name,
+        ),
+      );
+    }
+    for (final a in assets) {
+      if (a.bytes.isEmpty) continue;
+      req.files.add(
+        http.MultipartFile.fromBytes('assets', a.bytes, filename: a.name),
+      );
+    }
+
+    final streamed = await req.send().timeout(const Duration(seconds: 180));
+    final resp = await http.Response.fromStream(
+      streamed,
+    ).timeout(const Duration(seconds: 60));
     if (resp.statusCode != 202 && resp.statusCode != 200) {
       throw TurtlePptJobException(_extractError(resp.bodyBytes, resp.statusCode));
     }

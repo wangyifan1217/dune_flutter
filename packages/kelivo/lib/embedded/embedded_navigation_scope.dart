@@ -37,19 +37,33 @@ class EmbeddedComposerSendRequest {
     required this.text,
     required this.imagePaths,
     required this.documents,
+    this.recentUserPrompts = const <String>[],
     required this.appendMessages,
+    required this.updateAssistantMessage,
   });
 
   final String conversationId;
   final String text;
   final List<String> imagePaths;
   final List<EmbeddedComposerDocument> documents;
-  final Future<void> Function({
+
+  /// Up to the last few user message texts in this conversation (before this
+  /// send), so Pro Mode follow-ups like "参考这个pdf的风格做一版" can preserve
+  /// the ongoing topic/context instead of losing it.
+  final List<String> recentUserPrompts;
+
+  /// Appends a user+assistant message pair and returns the assistant message ID
+  /// so async work can update that assistant bubble in-place.
+  final Future<String> Function({
     required String userContent,
     required String assistantContent,
     String? conversationTitle,
   })
   appendMessages;
+
+  /// Updates an existing assistant message in-place and refreshes the chat view.
+  final Future<void> Function(String messageId, String content)
+  updateAssistantMessage;
 }
 
 /// Exposes the host's return action without making Kelivo depend on the host.

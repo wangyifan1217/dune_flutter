@@ -1905,6 +1905,14 @@ class HomePageController extends ChangeNotifier {
       if (targetConv == null || !_context.mounted) {
         return ChatInputSubmissionResult.rejected;
       }
+      final recentUserPrompts = _chatService
+          .getMessages(targetConv.id)
+          .where((m) => m.role == 'user' && m.content.trim().isNotEmpty)
+          .map((m) => m.content.trim())
+          .toList(growable: false);
+      final recentTail = recentUserPrompts.length > 3
+          ? recentUserPrompts.sublist(recentUserPrompts.length - 3)
+          : recentUserPrompts;
       final handled = await embeddedScope!.onInterceptSend!(
         _context,
         EmbeddedComposerSendRequest(
@@ -1920,6 +1928,7 @@ class HomePageController extends ChangeNotifier {
                 ),
               )
               .toList(growable: false),
+          recentUserPrompts: recentTail,
           appendMessages: ({
             required String userContent,
             required String assistantContent,
@@ -1936,14 +1945,15 @@ class HomePageController extends ChangeNotifier {
                 timestamp: now,
               ),
             );
+            final assistantMessage = ChatMessage(
+              role: 'assistant',
+              content: assistantContent,
+              conversationId: targetConv.id,
+              timestamp: now.add(const Duration(milliseconds: 1)),
+            );
             await _chatService.addMessageDirectly(
               targetConv.id,
-              ChatMessage(
-                role: 'assistant',
-                content: assistantContent,
-                conversationId: targetConv.id,
-                timestamp: now.add(const Duration(milliseconds: 1)),
-              ),
+              assistantMessage,
             );
             if (conversationTitle != null &&
                 conversationTitle.trim().isNotEmpty &&
@@ -1955,6 +1965,12 @@ class HomePageController extends ChangeNotifier {
                 conversationTitle.trim(),
               );
             }
+            await _viewModel.reloadConversationIfCurrent(targetConv.id);
+            notifyListeners();
+            return assistantMessage.id;
+          },
+          updateAssistantMessage: (messageId, content) async {
+            await _chatService.updateMessage(messageId, content: content);
             await _viewModel.reloadConversationIfCurrent(targetConv.id);
             notifyListeners();
           },

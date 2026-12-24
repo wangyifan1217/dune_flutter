@@ -24,8 +24,7 @@ import 'dunes_meeting_mcp_engine.dart';
 import 'dunes_lighthouse_mcp_engine.dart';
 import 'dunes_qianji_mcp_engine.dart';
 import 'dunes_requirement_mcp_engine.dart';
-import 'bp_template_picker_sheet.dart';
-import 'dunes_bp_mcp_engine.dart';
+import 'turtle_pro_mode_sheet.dart';
 import 'dunes_doc_render_mcp_engine.dart';
 import 'dunes_shushang_mcp_engine.dart';
 import 'dunes_shushang_verify_mcp_engine.dart';
@@ -441,9 +440,6 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                       baseUrl: '$base/conversations/turtle/v1',
                       models: [
                         'turtle-1.0-telos',
-                        if (session.canUseTurtleCodex) 'turtle-codex',
-                        if (session.canUseTurtleAntigravity)
-                          'turtle-antigravity',
                       ],
                       modelOverrides: {
                         'turtle-1.0-telos': {
@@ -465,26 +461,6 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                           'contextWindow': 200000,
                           'maxOutput': 16384,
                         },
-                        if (session.canUseTurtleCodex)
-                          'turtle-codex': {
-                            'name': 'Codex (gpt-6.1-terra)',
-                            'displayName': 'Codex (gpt-6.1-terra)',
-                            'type': 'chat',
-                            'input': ['text'],
-                            'output': ['text'],
-                            'contextWindow': 200000,
-                            'maxOutput': 16384,
-                          },
-                        if (session.canUseTurtleAntigravity)
-                          'turtle-antigravity': {
-                            'name': '反重力 (gemini-helium-medium)',
-                            'displayName': '反重力 (gemini-helium-medium)',
-                            'type': 'chat',
-                            'input': ['text'],
-                            'output': ['text'],
-                            'contextWindow': 200000,
-                            'maxOutput': 16384,
-                          },
                       },
                     );
                   },
@@ -584,19 +560,9 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                             '服务端静默内置通用文件生成与多轮增量修改引擎（HTML/MD/PPTX/XLSX/DOCX）',
                         hidden: true,
                         autoAttachWhenNoOverride: true,
-                        yieldWhenActiveIds: const {DunesBpMcpEngine.serverId},
                         engineFactory: () => DunesDocRenderMcpEngine(
                           originalSession: widget.session,
                         ),
-                      ),
-                    if (session.effectiveBpStudioMcpAccess)
-                      HostInMemoryMcpServer(
-                        id: DunesBpMcpEngine.serverId,
-                        name: DunesBpMcpEngine.serverName,
-                        description: '基于全公司知识库深度调研，按 8 套精选风格辅助撰写与渲染商业计划书',
-                        recommendedFor: '制作融资 BP、路演 PPT、合作方案与红队体检',
-                        engineFactory: () =>
-                            DunesBpMcpEngine(originalSession: widget.session),
                       ),
                   ],
                   hostName:
@@ -692,9 +658,10 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                       onToggleFocusMuted: widget.onToggleFocusMuted,
                       isDrawer: widget.isDrawer,
                       onToggleExpandDrawer: widget.onToggleExpandDrawer,
-                      onOpenBpPicker: session.effectiveBpStudioMcpAccess
-                          ? () => showBpTemplatePickerSheet(
+                      onOpenProMode: session.canUseTurtleProMode
+                          ? () => showTurtleProModeSheet(
                               context,
+                              session: session,
                               preferDrawerOnDesktop: widget.isDrawer,
                             )
                           : null,
@@ -784,6 +751,7 @@ class _TurtleWorkspaceTopBar extends StatefulWidget {
     this.isDrawer = false,
     this.onToggleExpandDrawer,
     this.onOpenBpPicker,
+    this.onOpenProMode,
   });
 
   final VoidCallback onReturn;
@@ -795,6 +763,7 @@ class _TurtleWorkspaceTopBar extends StatefulWidget {
   final bool isDrawer;
   final VoidCallback? onToggleExpandDrawer;
   final VoidCallback? onOpenBpPicker;
+  final VoidCallback? onOpenProMode;
 
   @override
   State<_TurtleWorkspaceTopBar> createState() => _TurtleWorkspaceTopBarState();
@@ -890,6 +859,93 @@ class _TurtleWorkspaceTopBarState extends State<_TurtleWorkspaceTopBar> {
                     ),
                   ),
                   SizedBox(width: isCompactBar ? 6 : 8),
+                  if (widget.onOpenProMode != null) ...[
+                    Tooltip(
+                      message: 'Turtle 专业模式（DSH · PPT 局部修改 · 知识库与 Skill）',
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(
+                          isCompactBar ? 9 : 10,
+                        ),
+                        onTap: widget.onOpenProMode,
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
+                          height: isCompactBar ? 28 : 30,
+                          padding: EdgeInsets.symmetric(
+                            horizontal: isCompactBar ? 8 : 10,
+                          ),
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: [
+                                const Color(0xFF4F46E5)
+                                    .withValues(alpha: isDark ? 0.28 : 0.12),
+                                const Color(0xFF0EA5E9)
+                                    .withValues(alpha: isDark ? 0.22 : 0.09),
+                              ],
+                            ),
+                            borderRadius: BorderRadius.circular(
+                              isCompactBar ? 9 : 10,
+                            ),
+                            border: Border.all(
+                              color: const Color(0xFF4F46E5)
+                                  .withValues(alpha: isDark ? 0.42 : 0.26),
+                              width: 0.8,
+                            ),
+                          ),
+                          child: ValueListenableBuilder<
+                              ({int running, bool hasNewDone})>(
+                            valueListenable: TurtleProJobMonitor.instance.state,
+                            builder: (context, proState, _) {
+                              final isRunning = proState.running > 0;
+                              final hasDone = !isRunning && proState.hasNewDone;
+                              return Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (isRunning)
+                                    const SizedBox(
+                                      width: 12,
+                                      height: 12,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 1.8,
+                                        color: Color(0xFF4F46E5),
+                                      ),
+                                    )
+                                  else
+                                    const Icon(
+                                      Icons.auto_awesome_rounded,
+                                      size: 13.5,
+                                      color: Color(0xFF4F46E5),
+                                    ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    isRunning && !isCompactBar
+                                        ? '专业模式 · 运行中'
+                                        : '专业模式',
+                                    style: TextStyle(
+                                      fontSize: isCompactBar ? 11.5 : 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: const Color(0xFF4F46E5),
+                                    ),
+                                  ),
+                                  if (hasDone) ...[
+                                    const SizedBox(width: 4),
+                                    Container(
+                                      width: 7,
+                                      height: 7,
+                                      decoration: const BoxDecoration(
+                                        color: Color(0xFF10B981),
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                    ),
+                    SizedBox(width: isCompactBar ? 6 : 8),
+                  ],
                   if (widget.onOpenBpPicker != null) ...[
                     Tooltip(
                       message: '专业版 BP 制作（跨部门全量知识库 · 黄金 3 套风格模板）',

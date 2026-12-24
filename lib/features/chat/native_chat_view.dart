@@ -57,6 +57,7 @@ import '../meeting/meeting_minutes_chat_share.dart';
 import '../meeting/native_meeting_detail_page.dart';
 import '../payroll/payroll_report_share_card.dart';
 import '../profile/work_profile_chat_share.dart';
+import '../profile/tag4/tag4_dune_board.dart' show DuneChatCard, DuneShare;
 import '../kpi/kpi_score_summary_card.dart';
 import '../hr_performance/hr_performance_chat_card.dart';
 import '../kpi/kpi_summary_person_sheet.dart';
@@ -10409,6 +10410,10 @@ class _NativeChatViewState extends State<NativeChatView>
         onTap: () => _openDailyReportPersonShare(m.payload),
       );
     }
+    final duneShare = DuneShare.parse(m.payload);
+    if (duneShare != null) {
+      return DuneChatCard(share: duneShare, service: _service);
+    }
     final workProfileShare = WorkProfileChatShare.fromPayload(m.payload);
     if (workProfileShare != null) {
       return WorkProfileChatShareCard(
@@ -10865,6 +10870,7 @@ class _NativeChatViewState extends State<NativeChatView>
             return e.payload != null;
           }
           return e.payload?['forward'] is Map ||
+              e.payload?[DuneShare.key] is Map ||
               e.payload?['workProfileShareCard'] is Map;
         })
         .toList(growable: false);
@@ -10877,6 +10883,10 @@ class _NativeChatViewState extends State<NativeChatView>
   }
 
   Widget _buildForwardEntryContent(_ForwardEntry e, {required bool mine}) {
+    final duneShare = DuneShare.parse(e.payload);
+    if (duneShare != null) {
+      return DuneChatCard(share: duneShare, service: _service);
+    }
     final workProfileShare = WorkProfileChatShare.fromPayload(e.payload);
     if (workProfileShare != null) {
       return WorkProfileChatShareCard(
@@ -12750,6 +12760,7 @@ class _NativeChatViewState extends State<NativeChatView>
                                                 final useTextBubbleMenu =
                                                     textMessage &&
                                                     !isForwardMessage &&
+                                                    m.payload?[DuneShare.key] == null &&
                                                     !isRobotMarkdown;
                                                 final canShowActions =
                                                     !_messageMultiSelectMode &&
@@ -12925,6 +12936,7 @@ class _NativeChatViewState extends State<NativeChatView>
                                                   row = _ChatSwipeToQuote(
                                                     enabled:
                                                         canShowActions &&
+                                                        m.payload?[DuneShare.key] == null &&
                                                         _conversation
                                                                 ?.dissolved !=
                                                             true,

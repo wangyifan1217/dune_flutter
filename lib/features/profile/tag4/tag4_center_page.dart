@@ -496,6 +496,8 @@ class _Tag4CenterPageState extends State<Tag4CenterPage>
     masked: _masked,
     selfUserId: widget.session.userId,
     avatarService: _avatarService,
+    loadCards: _service.loadPersonCards,
+    loadHistory: _service.loadPersonHistory,
     loadYear: (perspective, onProgress) => _service.loadYear(
       year: _currentMonthDate().year,
       perspective: perspective,

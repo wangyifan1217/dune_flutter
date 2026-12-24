@@ -12,6 +12,7 @@ class NativeContact {
     this.enabled = true,
     this.avatarPreset,
     this.avatarObjectKey,
+    this.avatarUrl,
     this.imStatus = '',
     this.imStatusText = '',
     this.imStatusIcon = '',
@@ -28,6 +29,7 @@ class NativeContact {
   final bool enabled;
   final String? avatarPreset;
   final String? avatarObjectKey;
+  final String? avatarUrl;
   final String imStatus;
   final String imStatusText;
   final String imStatusIcon;
@@ -51,6 +53,7 @@ class NativeContact {
     bool? enabled,
     String? avatarPreset,
     String? avatarObjectKey,
+    String? avatarUrl,
     String? imStatus,
     String? imStatusText,
     String? imStatusIcon,
@@ -67,6 +70,7 @@ class NativeContact {
       enabled: enabled ?? this.enabled,
       avatarPreset: avatarPreset ?? this.avatarPreset,
       avatarObjectKey: avatarObjectKey ?? this.avatarObjectKey,
+      avatarUrl: avatarUrl ?? this.avatarUrl,
       imStatus: imStatus ?? this.imStatus,
       imStatusText: imStatusText ?? this.imStatusText,
       imStatusIcon: imStatusIcon ?? this.imStatusIcon,

@@ -86,6 +86,72 @@ void main() {
     });
   }
 
+  test('底宽刚好压到指定行数', () {
+    expect(duneHeapBase(4, 4), 1);
+    expect(duneHeapBase(4, 2), 3);
+    expect(duneHeapBase(4, 1), isNull);
+    expect(duneHeapBase(0, 1), 1);
+  });
+
+  for (final width in const [284.0, 337.0]) {
+    for (final count in const [1, 4, 12, 60, 100, 250]) {
+      test('手机紧凑版 $width 宽 $count 人不重叠、不出界、不超高', () {
+        final score = buildCompactScoreDune(
+          crowd(count),
+          width: width,
+          maxSand: 255,
+          maxPitch: 34,
+        );
+        expectTidy(score, count);
+        expect(score.height, lessThanOrEqualTo(308));
+
+        final groups = buildCompactPileDune(
+          [
+            for (var g = 0; g < 5; g++)
+              if ([
+                    for (var i = g; i < count; i += 5) 'p:$i',
+                  ]
+                  case final ids when ids.isNotEmpty)
+                DunePile(
+                  key: 'g:$g',
+                  title: '组$g',
+                  subtitle: '${ids.length} 人',
+                  grainIds: ids,
+                ),
+          ],
+          width: width,
+          maxHeight: 337,
+          maxPitch: 34,
+          minPitch: 15,
+          minCellWidth: 64,
+        );
+        expectTidy(groups, count);
+        if (count <= 100) expect(groups.height, lessThanOrEqualTo(337));
+      });
+    }
+  }
+
+  test('手机上人少时画布跟着变矮，不留大片空天', () {
+    final scene = buildCompactPileDune(
+      const [
+        DunePile(
+          key: 'g:1',
+          title: '千机组',
+          subtitle: '4 人',
+          grainIds: ['a', 'b', 'c', 'd'],
+        ),
+      ],
+      width: 337,
+      maxHeight: 250,
+      maxPitch: 62,
+      minPitch: 15,
+      minCellWidth: 64,
+    );
+    expectTidy(scene, 4);
+    expect(scene.height, lessThan(200));
+    expect(scene.slots['a']!.size, greaterThan(50));
+  });
+
   test('没有分的人单独成堆，不当 0 分', () {
     final scene = buildScoreDune(
       [

@@ -1,10 +1,13 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show setEquals;
+import 'package:flutter/gestures.dart' show LongPressGestureRecognizer;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart'
     show CustomPainterSemantics, SemanticsBuilderCallback;
 import 'package:flutter/semantics.dart' show SemanticsProperties;
+import 'package:flutter/services.dart' show HapticFeedback;
 
 import 'tag4_dune_avatar.dart';
 import 'tag4_dune_layout.dart';
@@ -16,8 +19,10 @@ class DuneSpeck {
     required this.color,
     this.ink = Colors.white,
     this.label = '',
+    this.compactLabel,
     this.detail = '',
     this.tooltip = '',
+    this.note = '',
     this.avatar,
     this.dimmed = false,
     this.hollow = false,
@@ -31,8 +36,12 @@ class DuneSpeck {
   /// 有头像时画头像，沙粒够大再在下面写姓名；没设置头像或还没下载好时，
   /// 退回文字：够大写全名，不够大写第一个字。
   final String label;
+  final String? compactLabel;
   final String detail;
   final String tooltip;
+
+  /// 放大镜里的第二行：档位和小组。
+  final String note;
   final DuneAvatar? avatar;
 
   /// 被筛选掉：变淡但不消失，保持沙丘整体形状。
@@ -60,6 +69,8 @@ class Tag4DuneStage extends StatefulWidget {
     this.activeLabels = const {},
     this.onTapSpeck,
     this.onTapLabel,
+    this.onSwipe,
+    this.onLens,
   });
 
   final DuneScene scene;
@@ -74,6 +85,13 @@ class Tag4DuneStage extends StatefulWidget {
   final Set<String> activeLabels;
   final ValueChanged<String>? onTapSpeck;
   final ValueChanged<String>? onTapLabel;
+
+  /// 左右滑：1 是下一个，-1 是上一个。
+  final ValueChanged<int>? onSwipe;
+
+  /// 传了才能按住滑动找人：手指经过谁就放大谁，松手选中。
+  /// 每次松手后回调一次。
+  final VoidCallback? onLens;
 
   @override
   State<Tag4DuneStage> createState() => _Tag4DuneStageState();
@@ -127,14 +145,22 @@ class _Sprite {
 }
 
 class _Tag4DuneStageState extends State<Tag4DuneStage>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   static const double staggerShare = 0.26;
 
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1000),
+    duration: const Duration(milliseconds: 640),
   )..addStatusListener(_onStatus);
+  late final AnimationController _pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 280),
+  );
+  Set<String> _pulsing = const {};
   final ValueNotifier<String?> _hovered = ValueNotifier<String?>(null);
+
+  /// 按住滑动时手指下面的人。
+  final ValueNotifier<String?> _lens = ValueNotifier<String?>(null);
   final _DuneTextCache _texts = _DuneTextCache();
   Map<String, _Sprite> _sprites = {};
   bool _started = false;
@@ -153,6 +179,8 @@ class _Tag4DuneStageState extends State<Tag4DuneStage>
   @override
   void didUpdateWidget(covariant Tag4DuneStage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _pulseNew(oldWidget.primaryIds, widget.primaryIds);
+    _pulseNew(oldWidget.secondaryIds, widget.secondaryIds);
     final sceneChanged = !identical(oldWidget.scene, widget.scene);
     if (!sceneChanged && identical(oldWidget.specks, widget.specks)) return;
     final onlyResized =
@@ -165,7 +193,9 @@ class _Tag4DuneStageState extends State<Tag4DuneStage>
   @override
   void dispose() {
     _controller.dispose();
+    _pulse.dispose();
     _hovered.dispose();
+    _lens.dispose();
     _texts.dispose();
     super.dispose();
   }
@@ -238,6 +268,67 @@ class _Tag4DuneStageState extends State<Tag4DuneStage>
     }
   }
 
+  /// 新选中的那个人跳一下，换到谁一眼能看见。
+  void _pulseNew(Set<String> before, Set<String> after) {
+    if (_reduceMotion || after.length != 1 || setEquals(before, after)) return;
+    _pulsing = after;
+    _pulse.forward(from: 0);
+  }
+
+  void _moveLens(Offset point) {
+    String? found;
+    var best = double.infinity;
+    for (final speck in widget.specks) {
+      // 正在筛选时只在筛出来的人里找。
+      final slot = speck.dimmed ? null : widget.scene.slots[speck.id];
+      if (slot == null) continue;
+      final dx = slot.centerX - point.dx;
+      final dy = slot.centerY - point.dy;
+      final distance = dx * dx + dy * dy;
+      if (distance < best) {
+        best = distance;
+        found = speck.id;
+      }
+    }
+    // 手指滑出去很远就当放弃，松手不选人。
+    final next = best <= 72 * 72 ? found : null;
+    if (next == _lens.value) return;
+    _lens.value = next;
+    if (next != null) HapticFeedback.selectionClick();
+  }
+
+  void _endLens({required bool pick}) {
+    final id = _lens.value;
+    _lens.value = null;
+    if (!pick) return;
+    if (id != null) widget.onTapSpeck?.call(id);
+    widget.onLens?.call();
+  }
+
+  Map<Type, GestureRecognizerFactory> get _lensGestures => {
+    if (widget.onLens != null)
+      LongPressGestureRecognizer:
+          GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
+            () => LongPressGestureRecognizer(
+              // 比系统长按短一点；手指先动的话还是页面滚动或左右滑。
+              duration: const Duration(milliseconds: 220),
+            ),
+            (recognizer) => recognizer
+              ..onLongPressStart = ((details) =>
+                  _moveLens(details.localPosition))
+              ..onLongPressMoveUpdate = ((details) =>
+                  _moveLens(details.localPosition))
+              ..onLongPressEnd = ((_) => _endLens(pick: true))
+              ..onLongPressCancel = (() => _endLens(pick: false)),
+          ),
+  };
+
+  void _swipe(DragEndDetails details) {
+    final speed = details.primaryVelocity ?? 0;
+    if (speed.abs() < 240) return;
+    widget.onSwipe!(speed < 0 ? 1 : -1);
+  }
+
   /// 手指比沙粒大，取最近的一粒；离得太远就当没点中。
   String? _nearest(Offset point, {double reach = 24}) {
     String? found;
@@ -264,13 +355,12 @@ class _Tag4DuneStageState extends State<Tag4DuneStage>
       tween: Tween<double>(end: scene.height),
       duration: _reduceMotion
           ? Duration.zero
-          : const Duration(milliseconds: 620),
+          : const Duration(milliseconds: 380),
       curve: Curves.easeOutCubic,
-      builder: (context, height, child) =>
-          ClipRect(
-            clipper: const _DuneStageClip(),
-            child: SizedBox(width: scene.width, height: height, child: child),
-          ),
+      builder: (context, height, child) => ClipRect(
+        clipper: const _DuneStageClip(),
+        child: SizedBox(width: scene.width, height: height, child: child),
+      ),
       child: OverflowBox(
         alignment: Alignment.topCenter,
         minHeight: scene.height,
@@ -291,23 +381,29 @@ class _Tag4DuneStageState extends State<Tag4DuneStage>
                 onHover: (event) =>
                     _hovered.value = _nearest(event.localPosition, reach: 10),
                 onExit: (_) => _hovered.value = null,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTapUp: widget.onTapSpeck == null
-                      ? null
-                      : (details) {
-                          final id = _nearest(details.localPosition);
-                          if (id != null) widget.onTapSpeck!(id);
-                        },
-                  child: RepaintBoundary(
-                    child: CustomPaint(
-                      painter: _DuneGrainPainter(
-                        state: this,
-                        scene: scene,
-                        textStyle: textStyle,
-                        primary: widget.primaryIds,
-                        secondary: widget.secondaryIds,
-                        onTap: widget.onTapSpeck,
+                child: RawGestureDetector(
+                  // 读屏直接用每个人自己的点按，不需要长按。
+                  excludeFromSemantics: true,
+                  gestures: _lensGestures,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onHorizontalDragEnd: widget.onSwipe == null ? null : _swipe,
+                    onTapUp: widget.onTapSpeck == null
+                        ? null
+                        : (details) {
+                            final id = _nearest(details.localPosition);
+                            if (id != null) widget.onTapSpeck!(id);
+                          },
+                    child: RepaintBoundary(
+                      child: CustomPaint(
+                        painter: _DuneGrainPainter(
+                          state: this,
+                          scene: scene,
+                          textStyle: textStyle,
+                          primary: widget.primaryIds,
+                          secondary: widget.secondaryIds,
+                          onTap: widget.onTapSpeck,
+                        ),
                       ),
                     ),
                   ),
@@ -343,6 +439,25 @@ class _Tag4DuneStageState extends State<Tag4DuneStage>
                 ),
               ),
             ),
+            // 放大卡片单独一层，盖在组名上面。
+            if (widget.onLens != null)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: RepaintBoundary(
+                    child: CustomPaint(
+                      painter: _DuneGrainPainter(
+                        state: this,
+                        scene: scene,
+                        textStyle: textStyle,
+                        primary: const {},
+                        secondary: const {},
+                        onTap: null,
+                        lensOnly: true,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
           ],
         ),
       ),
@@ -405,13 +520,14 @@ class _Tag4DuneStageState extends State<Tag4DuneStage>
   }
 }
 
-/// 只裁掉底部：画布变高的过程中不盖住下面的图例，左右的选中圈仍能露出来。
+/// 只裁掉底部：画布变高的过程中不盖住下面的图例，左右的选中圈仍能露出来；
+/// 上面留得多，最高一排的放大卡片可以盖到按钮上。
 class _DuneStageClip extends CustomClipper<Rect> {
   const _DuneStageClip();
 
   @override
   Rect getClip(Size size) =>
-      Rect.fromLTRB(-24, -24, size.width + 24, size.height);
+      Rect.fromLTRB(-24, -120, size.width + 24, size.height);
 
   @override
   bool shouldReclip(covariant _DuneStageClip oldClipper) => false;
@@ -522,11 +638,17 @@ class _DuneGrainPainter extends CustomPainter {
     required this.primary,
     required this.secondary,
     required this.onTap,
+    this.lensOnly = false,
   }) : super(
          repaint: Listenable.merge([
-           state._controller,
-           state._hovered,
-           DuneAvatarStore.instance,
+           if (lensOnly)
+             state._lens
+           else ...[
+             state._controller,
+             state._hovered,
+             state._pulse,
+             DuneAvatarStore.instance,
+           ],
          ]),
        );
 
@@ -537,9 +659,17 @@ class _DuneGrainPainter extends CustomPainter {
   final Set<String> secondary;
   final ValueChanged<String>? onTap;
 
+  /// 只画按住滑动时的放大卡片。
+  final bool lensOnly;
+
   @override
   void paint(Canvas canvas, Size size) {
     final t = state._controller.value;
+    if (lensOnly) {
+      final looked = state._sprites[state._lens.value];
+      if (looked != null) _lensCard(canvas, size, looked.speck, looked.at(t));
+      return;
+    }
     final groundPaint = Paint()
       ..isAntiAlias = false
       ..color = _kGround.withValues(alpha: (t * 2).clamp(0.0, 1.0));
@@ -553,15 +683,25 @@ class _DuneGrainPainter extends CustomPainter {
     // 选中的最后画，圈不会被旁边的沙粒压住。
     final marked = <(String, _Sprite)>[];
     state._sprites.forEach((id, sprite) {
-      if (!sprite.leaving &&
-          (primary.contains(id) || secondary.contains(id))) {
+      if (!sprite.leaving && (primary.contains(id) || secondary.contains(id))) {
         marked.add((id, sprite));
       } else {
         _grain(canvas, sprite.speck, sprite.at(t));
       }
     });
+    final bump = 0.24 * math.sin(math.pi * state._pulse.value);
     for (final (id, sprite) in marked) {
-      final pose = sprite.at(t);
+      var pose = sprite.at(t);
+      if (bump > 0.001 && state._pulsing.contains(id)) {
+        final grow = pose.size * bump;
+        pose = _Pose(
+          pose.x - grow / 2,
+          pose.y - grow / 2,
+          pose.size + grow,
+          pose.opacity,
+          pose.color,
+        );
+      }
       final second = secondary.contains(id);
       final solo = (second ? secondary : primary).length == 1;
       _ring(canvas, pose, second ? kDuneGold : Colors.white, solo ? 3 : 1.6);
@@ -572,6 +712,67 @@ class _DuneGrainPainter extends CustomPainter {
     final sprite = hovered == null ? null : state._sprites[hovered];
     if (sprite != null && sprite.speck.tooltip.isNotEmpty) {
       _tooltip(canvas, size, sprite.speck.tooltip, sprite.at(t));
+    }
+  }
+
+  /// 手指上方的放大卡片：头像、姓名、分数、档位和小组。
+  void _lensCard(Canvas canvas, Size size, DuneSpeck speck, _Pose pose) {
+    _ring(canvas, pose, kDuneGold, 2.5);
+    _grain(
+      canvas,
+      speck,
+      _Pose(pose.x, pose.y, pose.size, 1, pose.color),
+      plain: true,
+    );
+    const width = 186.0;
+    const height = 66.0;
+    const face = 50.0;
+    final left = (pose.x + pose.size / 2 - width / 2)
+        .clamp(0.0, math.max(0.0, size.width - width))
+        .toDouble();
+    // 离手指远一点，不被挡住。
+    final top = pose.y - height - 26;
+    final card = RRect.fromRectAndRadius(
+      Rect.fromLTWH(left, top, width, height),
+      const Radius.circular(15),
+    );
+    canvas
+      ..drawRRect(card.inflate(1.5), Paint()..color = kDuneGold)
+      ..drawRRect(card, Paint()..color = const Color(0xFF17112A));
+    _grain(
+      canvas,
+      speck,
+      _Pose(left + 8, top + 8, face, 1, speck.color),
+      plain: true,
+    );
+    final textLeft = left + 8 + face + 10;
+    final room = left + width - 10 - textLeft;
+    void line(String text, Color color, int weight, double fontSize, double y) {
+      final painter = state._texts.get(text, color, textStyle, weight);
+      final shown = math.min(
+        room,
+        painter.width * fontSize / _DuneTextCache.baseSize,
+      );
+      _text(
+        canvas,
+        text,
+        color,
+        weight: weight,
+        fontSize: fontSize,
+        maxWidth: room,
+        center: Offset(textLeft + shown / 2, y),
+      );
+    }
+
+    line(
+      speck.detail.isEmpty ? speck.label : '${speck.label}  ${speck.detail}',
+      Colors.white,
+      600,
+      16,
+      top + 23,
+    );
+    if (speck.note.isNotEmpty) {
+      line(speck.note, const Color(0xFFD9D0F2), 500, 12, top + 45);
     }
   }
 
@@ -587,12 +788,19 @@ class _DuneGrainPainter extends CustomPainter {
     canvas.drawRRect(_shape(pose, 1.5), paint);
   }
 
-  void _grain(Canvas canvas, DuneSpeck speck, _Pose pose) {
+  /// [plain]：放大卡片里用，只画头像，不写名字和红点。
+  void _grain(
+    Canvas canvas,
+    DuneSpeck speck,
+    _Pose pose, {
+    bool plain = false,
+  }) {
     if (pose.opacity <= 0.01 || pose.size <= 0.5) return;
     final shape = _shape(pose);
     canvas.drawRRect(
       shape,
-      Paint()..color = pose.color.withValues(alpha: pose.color.a * pose.opacity),
+      Paint()
+        ..color = pose.color.withValues(alpha: pose.color.a * pose.opacity),
     );
     if (speck.hollow) {
       canvas.drawRRect(
@@ -608,13 +816,15 @@ class _DuneGrainPainter extends CustomPainter {
         ? null
         : DuneAvatarStore.instance.imageOf(avatar);
     if (image != null) {
-      _avatar(canvas, speck, pose, image);
+      _avatar(canvas, speck, pose, image, plain: plain);
     } else if (speck.label.isNotEmpty && pose.size >= 14) {
       // 透明度按 1/8 取整，淡入淡出时不会撑爆文字缓存。
       final alpha = (pose.opacity * 8).round() / 8;
       final ink = speck.ink.withValues(alpha: alpha);
-      final full = pose.size >= 40;
-      final name = full ? speck.label : speck.label.characters.first;
+      final full = !plain && pose.size >= 40;
+      final name = full
+          ? speck.label
+          : (speck.compactLabel ?? speck.label.characters.first);
       final showDetail = full && speck.detail.isNotEmpty;
       final centerX = pose.x + pose.size / 2;
       final centerY = pose.y + pose.size / 2;
@@ -623,9 +833,14 @@ class _DuneGrainPainter extends CustomPainter {
         name,
         ink,
         weight: 600,
-        fontSize: full ? math.min(15, pose.size * 0.27) : pose.size * 0.5,
+        fontSize: full
+            ? math.min(15, pose.size * 0.27)
+            : pose.size * (name.length > 2 ? 0.37 : 0.5),
         maxWidth: pose.size * 0.92,
-        center: Offset(centerX, showDetail ? centerY - pose.size * 0.14 : centerY),
+        center: Offset(
+          centerX,
+          showDetail ? centerY - pose.size * 0.14 : centerY,
+        ),
       );
       if (showDetail) {
         _text(
@@ -639,8 +854,8 @@ class _DuneGrainPainter extends CustomPainter {
         );
       }
     }
-    if (speck.alert && !speck.dimmed) {
-      final dot = (pose.size * 0.3).clamp(5.0, 11.0);
+    if (speck.alert && !speck.dimmed && !plain) {
+      final dot = (pose.size * 0.2).clamp(4.0, 8.0);
       final rect = Rect.fromLTWH(
         pose.x + pose.size - dot * 0.6,
         pose.y - dot * 0.4,
@@ -657,21 +872,23 @@ class _DuneGrainPainter extends CustomPainter {
   }
 
   /// 头像贴在沙粒中间，四周露出的底色就是档位颜色。
-  /// 沙粒够大时头像上移，下面写姓名和分数。
-  void _avatar(Canvas canvas, DuneSpeck speck, _Pose pose, ui.Image image) {
+  /// 沙粒够大时头像只裁掉底边、宽度不变，下面写姓名和分数。
+  void _avatar(
+    Canvas canvas,
+    DuneSpeck speck,
+    _Pose pose,
+    ui.Image image, {
+    required bool plain,
+  }) {
     final frame = (pose.size * 0.08).clamp(1.5, 3.5);
-    final named = pose.size >= 40 && speck.label.isNotEmpty;
+    final named = !plain && pose.size >= 40 && speck.label.isNotEmpty;
     final caption = named ? pose.size * 0.25 : 0.0;
-    final side = pose.size - frame * 2 - caption;
+    final side = pose.size - frame * 2;
+    final visible = (side - caption) / side;
     canvas.drawImageRect(
       image,
-      Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
-      Rect.fromLTWH(
-        pose.x + (pose.size - side) / 2,
-        pose.y + frame,
-        side,
-        side,
-      ),
+      Rect.fromLTWH(0, 0, image.width.toDouble(), image.height * visible),
+      Rect.fromLTWH(pose.x + frame, pose.y + frame, side, side * visible),
       Paint()
         ..filterQuality = FilterQuality.medium
         ..color = Colors.white.withValues(alpha: pose.opacity),
@@ -749,31 +966,34 @@ class _DuneGrainPainter extends CustomPainter {
 
   /// 画布里的沙粒对读屏也要可读、可点。
   @override
-  SemanticsBuilderCallback get semanticsBuilder => (size) => [
-    for (final sprite in state._sprites.values)
-      if (!sprite.leaving && sprite.speck.tooltip.isNotEmpty)
-        CustomPainterSemantics(
-          rect: Rect.fromLTWH(
-            sprite.to.x,
-            sprite.to.y,
-            sprite.to.size,
-            sprite.to.size,
-          ),
-          properties: SemanticsProperties(
-            label: sprite.speck.tooltip,
-            textDirection: TextDirection.ltr,
-            button: onTap != null,
-            selected:
-                primary.contains(sprite.speck.id) ||
-                secondary.contains(sprite.speck.id),
-            onTap: onTap == null ? null : () => onTap!(sprite.speck.id),
-          ),
-        ),
-  ];
+  SemanticsBuilderCallback? get semanticsBuilder => lensOnly
+      ? null
+      : (size) => [
+          for (final sprite in state._sprites.values)
+            if (!sprite.leaving && sprite.speck.tooltip.isNotEmpty)
+              CustomPainterSemantics(
+                rect: Rect.fromLTWH(
+                  sprite.to.x,
+                  sprite.to.y,
+                  sprite.to.size,
+                  sprite.to.size,
+                ),
+                properties: SemanticsProperties(
+                  label: sprite.speck.tooltip,
+                  textDirection: TextDirection.ltr,
+                  button: onTap != null,
+                  selected:
+                      primary.contains(sprite.speck.id) ||
+                      secondary.contains(sprite.speck.id),
+                  onTap: onTap == null ? null : () => onTap!(sprite.speck.id),
+                ),
+              ),
+        ];
 
   @override
   bool shouldRepaint(covariant _DuneGrainPainter oldDelegate) => true;
 
   @override
-  bool shouldRebuildSemantics(covariant _DuneGrainPainter oldDelegate) => true;
+  bool shouldRebuildSemantics(covariant _DuneGrainPainter oldDelegate) =>
+      !lensOnly;
 }

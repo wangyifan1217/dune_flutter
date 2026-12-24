@@ -147,6 +147,7 @@ class ContactService {
           .toString(),
       roleCodes: roleCodes,
       enabled: raw['enabled'] != false,
+      avatarUrl: raw['avatarUrl']?.toString().trim(),
       avatarPreset: (raw['avatarPreset'] ?? '').toString().trim().isEmpty
           ? null
           : (raw['avatarPreset'] ?? '').toString(),

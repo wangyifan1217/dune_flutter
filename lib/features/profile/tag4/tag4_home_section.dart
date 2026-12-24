@@ -7,9 +7,11 @@ import '../../../core/theme/dunes_island.dart';
 import '../../../core/theme/dunes_theme.dart';
 import '../../../core/widgets/dunes_month_picker.dart';
 import '../../auth/auth_session.dart';
+import '../../contacts/contact_models.dart';
 import '../../conversation/conversation_service.dart';
 import '../../shell/dunes_toast.dart';
 import 'tag4_dune_board.dart';
+import 'tag4_finder.dart';
 import 'tag4_models.dart';
 import 'tag4_privacy_lock.dart';
 import 'tag4_service.dart';
@@ -56,6 +58,19 @@ class _Tag4HomeSectionState extends State<Tag4HomeSection>
   bool _failed = false;
   int _request = 0;
 
+  /// 看过的视角和月份留在内存里，切回来不再等。只在这个页面活着时有效。
+  static const Duration _freshFor = Duration(minutes: 5);
+  static const int _maxRecent = 12;
+  final Tag4Finder _finder = Tag4Finder();
+  final Map<
+    (Tag4Perspective, String, int?),
+    ({Tag4MonthSnapshot data, DateTime at})
+  >
+  _recent = {};
+
+  /// 公司视角第一次打开时先摆出来的头像。
+  List<NativeContact> _preview = const [];
+
   bool _unlocked = false;
   Timer? _lockTimer;
 
@@ -74,6 +89,20 @@ class _Tag4HomeSectionState extends State<Tag4HomeSection>
     // 和标签四页面一致：默认上个月，工资与绩效已归档。
     _month = DateTime(now.year, now.month - 1);
     unawaited(_load());
+    if (_view == Tag4Perspective.executive) unawaited(_loadPreview());
+  }
+
+  /// 通讯录比算分快得多，而且和 [_load] 共用同一次请求。
+  Future<void> _loadPreview() async {
+    try {
+      final people = await _service.loadSwitchablePeople();
+      if (!mounted || _data != null || _view != Tag4Perspective.executive) {
+        return;
+      }
+      setState(() => _preview = people);
+    } catch (_) {
+      // 拿不到就继续显示「正在堆沙丘」。
+    }
   }
 
   @override
@@ -96,6 +125,7 @@ class _Tag4HomeSectionState extends State<Tag4HomeSection>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _lockTimer?.cancel();
+    _finder.dispose();
     super.dispose();
   }
 
@@ -103,6 +133,14 @@ class _Tag4HomeSectionState extends State<Tag4HomeSection>
     final request = ++_request;
     final view = _view;
     final subject = view == Tag4Perspective.personal ? _subject : null;
+    final key = (view, _monthKey, subject?.userId);
+    if (force) _recent.clear();
+    final recent = _recent[key];
+    if (recent != null && DateTime.now().difference(recent.at) < _freshFor) {
+      setState(() => _show(recent.data));
+      unawaited(_warmOthers(request));
+      return;
+    }
     _loading = true;
     _failed = false;
     try {
@@ -113,22 +151,16 @@ class _Tag4HomeSectionState extends State<Tag4HomeSection>
         forceRefresh: force,
       );
       if (!mounted || request != _request) return;
-      // 组织接口没通时别的数据拼不出完整人数，按失败处理，不显示残缺的沙丘。
-      final complete =
-          view == Tag4Perspective.personal ||
-          snapshot.loadedSources.contains('组织与四维证据');
-      if (!snapshot.access.allows(view) || !complete) {
+      if (!_usable(snapshot, view)) {
         setState(() {
           _loading = false;
           _failed = true;
         });
         return;
       }
-      setState(() {
-        _data = snapshot;
-        _canViewAs = snapshot.access.canViewAs;
-        _loading = false;
-      });
+      _remember(key, snapshot);
+      setState(() => _show(snapshot));
+      unawaited(_warmOthers(request));
     } catch (_) {
       if (!mounted || request != _request) return;
       if (subject != null) {
@@ -143,8 +175,58 @@ class _Tag4HomeSectionState extends State<Tag4HomeSection>
     }
   }
 
+  // 组织接口没通时别的数据拼不出完整人数，按失败处理，不显示残缺的沙丘。
+  bool _usable(Tag4MonthSnapshot snapshot, Tag4Perspective view) =>
+      snapshot.access.allows(view) &&
+      (view == Tag4Perspective.personal ||
+          snapshot.loadedSources.contains('组织与四维证据'));
+
+  void _show(Tag4MonthSnapshot snapshot) {
+    _data = snapshot;
+    _canViewAs = snapshot.access.canViewAs;
+    _loading = false;
+    _failed = false;
+  }
+
+  void _remember(
+    (Tag4Perspective, String, int?) key,
+    Tag4MonthSnapshot snapshot,
+  ) {
+    _recent.remove(key);
+    _recent[key] = (data: snapshot, at: DateTime.now());
+    while (_recent.length > _maxRecent) {
+      _recent.remove(_recent.keys.first);
+    }
+  }
+
+  /// 当前视角显示出来以后，趁空把同一个月的其他视角也取好，点过去直接飞。
+  /// 一次只取一个；期间换了月份或视角就停。
+  Future<void> _warmOthers(int request) async {
+    final monthKey = _monthKey;
+    for (final view in _views.reversed) {
+      if (!mounted || request != _request) return;
+      final key = (view, monthKey, null);
+      final recent = _recent[key];
+      if (recent != null && DateTime.now().difference(recent.at) < _freshFor) {
+        continue;
+      }
+      try {
+        final snapshot = await _service.loadMonth(
+          monthKey: monthKey,
+          perspective: view,
+        );
+        if (!mounted || request != _request) return;
+        if (_usable(snapshot, view)) _remember(key, snapshot);
+      } catch (_) {
+        // 预取失败不提示，真的点过去时会重新加载。
+      }
+    }
+  }
+
   void _switchTo(Tag4Perspective view, {Tag4Subject? subject}) {
     final target = subject?.userId == widget.session.userId ? null : subject;
+    // 换了视角，之前搜的人和选的部门不一定还在。
+    _finder.reset();
     setState(() {
       _view = view;
       _subject = target;
@@ -158,6 +240,16 @@ class _Tag4HomeSectionState extends State<Tag4HomeSection>
     if (view == _view) return;
     HapticFeedback.selectionClick();
     _switchTo(view);
+  }
+
+  /// 本人视角没有别人可找，先切到能看到最多人的视角。
+  void _find() {
+    if (_view == Tag4Perspective.personal) {
+      _selectView(_views.last);
+    } else {
+      HapticFeedback.selectionClick();
+    }
+    _finder.show();
   }
 
   void _setMonth(DateTime month) {
@@ -232,12 +324,38 @@ class _Tag4HomeSectionState extends State<Tag4HomeSection>
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) =>
+        _content(context, compact: constraints.maxWidth < 820),
+  );
+
+  Widget _content(BuildContext context, {required bool compact}) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _toolbar(context),
-        const SizedBox(height: 10),
+        ListenableBuilder(
+          listenable: _finder,
+          builder: (context, _) => AnimatedSwitcher(
+            duration: MediaQuery.maybeDisableAnimationsOf(context) ?? false
+                ? Duration.zero
+                : const Duration(milliseconds: 200),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            child: _finder.open
+                ? Tag4FinderBar(
+                    key: const ValueKey<String>('finder'),
+                    finder: _finder,
+                    height: compact ? 36 : 42,
+                  )
+                // 切换时要占满整行，不然会往中间缩。
+                : SizedBox(
+                    key: const ValueKey<String>('toolbar'),
+                    width: double.infinity,
+                    child: _toolbar(context, compact),
+                  ),
+          ),
+        ),
+        SizedBox(height: compact ? 8 : 10),
         if (_failed) ...[_retry(context), const SizedBox(height: 8)],
         Tag4DuneBoard(
           perspective: _view,
@@ -245,8 +363,12 @@ class _Tag4HomeSectionState extends State<Tag4HomeSection>
           loading: _loading,
           masked: _masked,
           embedded: true,
+          finder: _finder,
+          preview: _view == Tag4Perspective.executive ? _preview : const [],
           selfUserId: widget.session.userId,
           avatarService: _avatars,
+          loadCards: _service.loadPersonCards,
+          loadHistory: _service.loadPersonHistory,
           loadYear: (perspective, onProgress) => _service.loadYear(
             year: _month.year,
             perspective: perspective,
@@ -302,7 +424,8 @@ class _Tag4HomeSectionState extends State<Tag4HomeSection>
     ],
   );
 
-  Widget _toolbar(BuildContext context) {
+  /// 手机上压成一行：视角用短名字，月份点开选，不放左右箭头。
+  Widget _toolbar(BuildContext context, bool compact) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final ink = dark ? Colors.white : const Color(0xFF5A458F);
     final fill = dark
@@ -315,11 +438,17 @@ class _Tag4HomeSectionState extends State<Tag4HomeSection>
         IconButton(
           tooltip: tooltip,
           onPressed: onTap,
-          icon: Icon(data, size: 19),
+          icon: Icon(data, size: compact ? 18 : 19),
           color: ink,
           disabledColor: ink.withValues(alpha: 0.3),
-          constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+          constraints: BoxConstraints(
+            minWidth: compact ? 34 : 40,
+            minHeight: compact ? 36 : 40,
+          ),
           padding: EdgeInsets.zero,
+          style: const ButtonStyle(
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
         );
 
     return Wrap(
@@ -337,7 +466,29 @@ class _Tag4HomeSectionState extends State<Tag4HomeSection>
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
-              children: [for (final view in _views) _viewTab(view, dark)],
+              children: [
+                for (final view in _views) _viewTab(view, dark, compact),
+                Container(
+                  width: 1,
+                  height: 16,
+                  margin: const EdgeInsets.only(left: 3),
+                  color: ink.withValues(alpha: 0.2),
+                ),
+                IconButton(
+                  tooltip: '找人、选部门',
+                  onPressed: _find,
+                  icon: const Icon(Icons.search_rounded, size: 20),
+                  color: ink,
+                  constraints: BoxConstraints(
+                    minWidth: compact ? 35 : 40,
+                    minHeight: compact ? 30 : 36,
+                  ),
+                  padding: EdgeInsets.zero,
+                  style: const ButtonStyle(
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                ),
+              ],
             ),
           ),
         Container(
@@ -348,34 +499,51 @@ class _Tag4HomeSectionState extends State<Tag4HomeSection>
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              icon(
-                Icons.chevron_left_rounded,
-                '上个月',
-                () => _setMonth(DateTime(_month.year, _month.month - 1)),
-              ),
+              if (!compact)
+                icon(
+                  Icons.chevron_left_rounded,
+                  '上个月',
+                  () => _setMonth(DateTime(_month.year, _month.month - 1)),
+                ),
               TextButton(
                 onPressed: () => unawaited(_pickMonth()),
                 style: TextButton.styleFrom(
                   foregroundColor: ink,
-                  minimumSize: const Size(0, 40),
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  minimumSize: Size(0, compact ? 36 : 40),
+                  padding: compact
+                      ? const EdgeInsets.only(left: 12, right: 4)
+                      : const EdgeInsets.symmetric(horizontal: 4),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
-                child: Text(
-                  _monthKey,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      !compact
+                          ? _monthKey
+                          : _month.year == now.year
+                          ? '${_month.month} 月'
+                          : '${_month.year % 100} 年 ${_month.month} 月',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    if (compact)
+                      const Icon(Icons.arrow_drop_down_rounded, size: 20),
+                  ],
                 ),
               ),
-              icon(
-                Icons.chevron_right_rounded,
-                '下个月',
-                canNext
-                    ? () => _setMonth(DateTime(_month.year, _month.month + 1))
-                    : null,
-              ),
+              if (!compact)
+                icon(
+                  Icons.chevron_right_rounded,
+                  '下个月',
+                  canNext
+                      ? () =>
+                            _setMonth(DateTime(_month.year, _month.month + 1))
+                      : null,
+                ),
               icon(
                 _masked
                     ? Icons.visibility_off_outlined
@@ -395,7 +563,7 @@ class _Tag4HomeSectionState extends State<Tag4HomeSection>
     );
   }
 
-  Widget _viewTab(Tag4Perspective view, bool dark) {
+  Widget _viewTab(Tag4Perspective view, bool dark, bool compact) {
     final on = view == _view;
     return Semantics(
       button: true,
@@ -406,8 +574,10 @@ class _Tag4HomeSectionState extends State<Tag4HomeSection>
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 200),
           curve: Curves.easeOutCubic,
-          constraints: const BoxConstraints(minHeight: 36),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+          constraints: BoxConstraints(minHeight: compact ? 30 : 36),
+          padding: compact
+              ? const EdgeInsets.symmetric(horizontal: 10, vertical: 6)
+              : const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
           decoration: BoxDecoration(
             gradient: on ? kDunesIslandPillGradient : null,
             borderRadius: BorderRadius.circular(11),
@@ -415,9 +585,9 @@ class _Tag4HomeSectionState extends State<Tag4HomeSection>
           ),
           child: Text(
             switch (view) {
-              Tag4Perspective.personal => '员工本人',
-              Tag4Perspective.manager => '主管团队',
-              Tag4Perspective.executive => '公司视角',
+              Tag4Perspective.personal => compact ? '本人' : '员工本人',
+              Tag4Perspective.manager => compact ? '团队' : '主管团队',
+              Tag4Perspective.executive => compact ? '公司' : '公司视角',
             },
             style: TextStyle(
               fontSize: 13,

@@ -7,7 +7,7 @@ import 'package:dunes_app/features/profile/tag4/tag4_dune_avatar.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  final service = ConversationService(
+  late final service = ConversationService(
     session: AuthSession.fromJson(const {
       'userId': 1,
       'apiBase': 'http://localhost:8080',

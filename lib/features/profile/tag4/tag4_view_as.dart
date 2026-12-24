@@ -73,8 +73,8 @@ class Tag4SubjectBar extends StatelessWidget {
           child: InkWell(
             onTap: onPick,
             child: Container(
-              constraints: const BoxConstraints(minHeight: 40),
-              padding: const EdgeInsets.symmetric(horizontal: 13),
+              constraints: const BoxConstraints(minHeight: 36),
+              padding: const EdgeInsets.symmetric(horizontal: 12),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -110,7 +110,7 @@ class Tag4SubjectBar extends StatelessWidget {
             onPressed: onReset,
             style: TextButton.styleFrom(
               foregroundColor: Colors.white,
-              minimumSize: const Size(0, 40),
+              minimumSize: const Size(0, 36),
               padding: const EdgeInsets.symmetric(horizontal: 12),
             ),
             child: const Text('回到自己', style: TextStyle(fontSize: 13)),

@@ -12,6 +12,7 @@ import '../../tasks/task_api.dart';
 import '../../tasks/task_models.dart';
 import '../work_profile_service.dart';
 import 'tag4_dune_people.dart';
+import 'tag4_lighthouse.dart';
 import 'tag4_models.dart';
 import 'tag4_overview.dart';
 
@@ -136,7 +137,9 @@ class Tag4Service {
         )
       else
         Future<Object?>.value(null),
-      _safe<List<HrPerformanceRecord>>(() => _hrPerf.records(monthKey, 'mine')),
+      _safe<List<HrPerformanceRecord>>(
+        () => _hrPerf.records(tag4PerformanceMonth(monthKey), 'mine'),
+      ),
     ]);
 
     final meMap = results[0] as Map<String, dynamic>?;
@@ -151,7 +154,10 @@ class Tag4Service {
 
     final myProfile = _extractMyProfile(meMap, null);
     final myHrRecord = _findHrRecord(hrRecords, session.userId);
-    final grade = _resolveGrade(myHrRecord, myProfile);
+    final grade = _resolveGrade(
+      myHrRecord,
+      tag4PerformanceMonth(monthKey) == monthKey ? myProfile : null,
+    );
     final coefficient = _resolveCoefficient(myHrRecord, grade);
     final rewardPenaltyRecords = _buildPersonalRewardPenalties(
       importedRows: (personalPayroll?['rewards'] as List? ?? const [])
@@ -187,9 +193,110 @@ class Tag4Service {
   Future<List<NativeContact>>? _contactsRequest;
   String? _activeMonth;
   var _requests = <(Tag4Perspective, int, int?), Future<Tag4MonthSnapshot>>{};
-  final _monthlyData =
-      <(Tag4Perspective, int?), Future<_Tag4MonthlyData>>{};
+  final _monthlyData = <(Tag4Perspective, int?), Future<_Tag4MonthlyData>>{};
   Future<WorkProfileTeamSnapshot?>? _teamProfileFallback;
+  final _personCards =
+      <(String, Tag4Perspective, int?), Future<Tag4PersonCards>>{};
+  final _histories = <(String, int), Future<List<Tag4HistoryPoint>>>{};
+
+  /// 某个视角里所有人的灯塔情况。灯塔在另一个库，比沙丘慢，
+  /// 所以单独取：沙丘先出来，取到后再补进卡片。
+  Future<Tag4PersonCards> loadPersonCards(
+    Tag4Perspective perspective,
+    Tag4MonthSnapshot data,
+  ) {
+    final personal = perspective == Tag4Perspective.personal;
+    final viewAs = personal && data.subjectUserId != session.userId
+        ? data.subjectUserId
+        : null;
+    final key = (data.monthKey, perspective, viewAs);
+    return _personCards.putIfAbsent(key, () async {
+      try {
+        return await Tag4PersonCards.fetch(
+          session,
+          month: data.monthKey,
+          scopeView: switch (perspective) {
+            Tag4Perspective.personal => 'personal',
+            Tag4Perspective.manager => 'team',
+            Tag4Perspective.executive => 'all',
+          },
+          viewAs: viewAs,
+        );
+      } catch (_) {
+        _personCards.remove(key);
+        rethrow;
+      }
+    });
+  }
+
+  /// IM 中按读者的权限重新获取数据。只保留卡片内成员，不能把读者
+  /// 自己团队里其他人的数据合入分享，也不能拿发送人的权限读明细。
+  Future<Tag4PersonCards> loadSharedCards(
+    Tag4Perspective view,
+    Tag4MonthSnapshot data,
+  ) async {
+    final access = resolveSessionAccess(session);
+    final ids = switch (view) {
+      Tag4Perspective.personal => {data.subjectUserId},
+      Tag4Perspective.manager => data.teamMembers.map((m) => m.userId).toSet(),
+      Tag4Perspective.executive =>
+        data.companyDirectory.map((m) => m.userId).toSet(),
+    };
+    const forbidden = Tag4PersonCards(status: Tag4LighthouseStatus.forbidden);
+    if (!access.allows(view) || ids.isEmpty || ids.any((id) => id <= 0))
+      return forbidden;
+    final records = _loadHrRecords(
+      tag4PerformanceMonth(data.monthKey),
+      view,
+      viewAs:
+          view == Tag4Perspective.personal &&
+              data.subjectUserId != session.userId
+          ? data.subjectUserId
+          : null,
+    );
+    final cards = await _safe(() => loadPersonCards(view, data));
+    final performance = <int, Tag4Performance>{
+      if (cards != null)
+        for (final e in cards.performance.entries)
+          if (ids.contains(e.key)) e.key: e.value,
+    };
+    for (final record in await records) {
+      if (ids.contains(record.userId))
+        performance.putIfAbsent(
+          record.userId,
+          () => Tag4Performance.fromRecord(record),
+        );
+    }
+    return Tag4PersonCards(
+      status: cards?.status ?? Tag4LighthouseStatus.unavailable,
+      lighthouse: {
+        if (cards != null)
+          for (final e in cards.lighthouse.entries)
+            if (ids.contains(e.key)) e.key: e.value,
+      },
+      performance: performance,
+    );
+  }
+
+  /// 点开某个人时才取他近 6 个月的走势。
+  Future<List<Tag4HistoryPoint>> loadPersonHistory(
+    int userId,
+    String monthKey,
+  ) {
+    final key = (monthKey, userId);
+    return _histories.putIfAbsent(key, () async {
+      try {
+        return await Tag4PersonCards.fetchHistory(
+          session,
+          month: monthKey,
+          userId: userId,
+        );
+      } catch (_) {
+        _histories.remove(key);
+        rethrow;
+      }
+    });
+  }
 
   /// 拉取指定月份（工资/绩效/甘特）及近 30/60/90 天滚动窗口（四维算法）的标签四快照。
   ///
@@ -212,6 +319,8 @@ class Tag4Service {
       _activeMonth = monthKey;
       _requests = {};
       _monthlyData.clear();
+      _personCards.clear();
+      _histories.clear();
       _contactsRequest = null;
       _teamProfileFallback = null;
     }
@@ -377,7 +486,8 @@ class Tag4Service {
         : _ParsedPayrollRow(
             userId: subjectId,
             name: userName,
-            department: viewed?.profile.departmentName ?? session.departmentName,
+            department:
+                viewed?.profile.departmentName ?? session.departmentName,
             netSalary: _toDouble(importedAmounts['实发金额']),
             grossSalary: _grossSalary(importedAmounts),
             bonusTotal: 0,
@@ -386,7 +496,10 @@ class Tag4Service {
             hasPayslip: importedAmounts.containsKey('实发金额'),
           );
 
-    final grade = _resolveGrade(myHrRecord, myProfile);
+    final grade = _resolveGrade(
+      myHrRecord,
+      tag4PerformanceMonth(monthKey) == monthKey ? myProfile : null,
+    );
     final coefficient = _resolveCoefficient(myHrRecord, grade);
     final observedOnTime = _onTimeRate(mineTasks, parsed);
     final taskOnTimeRate = observedOnTime ?? 0;
@@ -429,6 +542,7 @@ class Tag4Service {
     );
 
     final directory = _buildCompanyDirectory(
+      useProfileGrade: tag4PerformanceMonth(monthKey) == monthKey,
       allowedIds: allowedIds,
       overview: overview,
       teamPeople: teamSnap?.people ?? const <WorkProfileSafePerson>[],
@@ -556,6 +670,9 @@ class Tag4Service {
       companyAlerts: companyAlerts,
       companyGantt: companyGantt,
       companyDirectory: directory,
+      performance: myHrRecord == null
+          ? null
+          : Tag4Performance.fromRecord(myHrRecord),
     );
     return snapshot;
   }
@@ -606,10 +723,8 @@ class Tag4Service {
           : overview.teamUserIds;
       final (payroll, records) = await (
         _safe(
-          () => PayslipService(session).scopedPayroll(
-            key,
-            scopeView: scopeView,
-          ),
+          () =>
+              PayslipService(session).scopedPayroll(key, scopeView: scopeView),
         ),
         _loadHrRecords(key, perspective),
       ).wait;
@@ -656,11 +771,7 @@ class Tag4Service {
         final tasks = tasksByUser[userId]?.values ?? const <TaskItem>[];
         final counts = _taskCounts(tasks);
         return (
-          onTime: _onTimeRate(
-            tasks,
-            DateTime(year),
-            until: DateTime(year + 1),
-          ),
+          onTime: _onTimeRate(tasks, DateTime(year), until: DateTime(year + 1)),
           done: counts.done,
           total: counts.total,
           overdue: counts.overdue,
@@ -698,11 +809,12 @@ class Tag4Service {
       ),
       when(isSelf, () => _monthTasks('mine', month)),
       when(!isPersonal, _loadContactsCached),
-      when(
-        isPersonal,
-        () => payroll.personalPayroll(monthKey, viewAs: viewAs),
+      when(isPersonal, () => payroll.personalPayroll(monthKey, viewAs: viewAs)),
+      _loadHrRecords(
+        tag4PerformanceMonth(monthKey),
+        perspective,
+        viewAs: viewAs,
       ),
-      _loadHrRecords(monthKey, perspective, viewAs: viewAs),
       when(perspective == Tag4Perspective.executive, _hrPerf.alerts),
       when(
         !isPersonal,
@@ -748,7 +860,11 @@ class Tag4Service {
     };
     for (final scope in scopes) {
       final records = await _safe(() => _hrPerf.records(monthKey, scope));
-      if (records != null && records.isNotEmpty) return records;
+      // 没权限会报错（null）才往下试；'all' 正常返回空就是当月没有考核，
+      // 更小的范围也不会有，不再多等两次请求。
+      if (records != null && (records.isNotEmpty || scope == 'all')) {
+        return records;
+      }
     }
     return const [];
   }
@@ -1144,6 +1260,7 @@ class Tag4Service {
   }
 
   List<Tag4TeamMember> _buildCompanyDirectory({
+    bool useProfileGrade = true,
     required Set<int> allowedIds,
     required Tag4Overview? overview,
     required List<WorkProfileSafePerson> teamPeople,
@@ -1180,7 +1297,7 @@ class Tag4Service {
         contact?.displayName,
         payroll?.name,
       ], '成员 #$id');
-      final grade = _resolveGrade(hr, profile);
+      final grade = _resolveGrade(hr, useProfileGrade ? profile : null);
       final onTime = _onTimeRate(tasksByUser[id]?.values ?? const [], month);
       final counts = _taskCounts(tasksByUser[id]?.values ?? const []);
       final overdue = profile?.taskOverdue ?? counts.overdue;
@@ -1236,8 +1353,10 @@ class Tag4Service {
                     : '已同步至沙丘组织名录'),
           needsAttention: needsAttention,
           recentRecord: net > 0 ? '本月有激励' : (net < 0 ? '本月有扣减' : '本月无净奖惩变动'),
+          avatarUrl: contact?.avatarUrl,
           avatarPreset: contact?.avatarPreset,
           avatarObjectKey: contact?.avatarObjectKey,
+          performance: hr == null ? null : Tag4Performance.fromRecord(hr),
         ),
       );
     }

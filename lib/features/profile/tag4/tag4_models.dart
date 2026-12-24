@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../work_profile_service.dart';
+import 'tag4_dune_people.dart' show tag4IsLowGrade;
+import 'tag4_lighthouse.dart';
 
 const String tag4CenterScreenId = 'B2TAG4';
 
@@ -189,6 +191,7 @@ class Tag4TeamMember {
     this.avatarPreset,
     this.avatarObjectKey,
     this.avatarUrl,
+    this.performance,
   });
 
   final String id;
@@ -218,6 +221,45 @@ class Tag4TeamMember {
   final String? avatarPreset;
   final String? avatarObjectKey;
   final String? avatarUrl;
+
+  /// 当月绩效考核的环节、得分和指标；没有记录或没有权限为 null。
+  final Tag4Performance? performance;
+
+  /// 人事接口没给到这个人的结果时，用授权补充的结果把档位补齐。
+  Tag4TeamMember withPerformance(Tag4Performance extra) {
+    final graded = extra.grade.isNotEmpty;
+    return Tag4TeamMember(
+      id: id,
+      userId: userId,
+      departmentId: departmentId,
+      hasPayroll: hasPayroll,
+      scoringProfile: scoringProfile,
+      hasOnTimeData: hasOnTimeData,
+      rewardTotal: rewardTotal,
+      penaltyTotal: penaltyTotal,
+      taskDone: taskDone,
+      taskTotal: taskTotal,
+      taskOverdue: taskOverdue,
+      name: name,
+      role: role,
+      department: department,
+      grade: graded ? extra.grade : grade,
+      coefficient: graded ? extra.coefficient ?? coefficient : coefficient,
+      netSalary: netSalary,
+      rewardPenaltyNet: rewardPenaltyNet,
+      onTimeRate: onTimeRate,
+      tags: tags,
+      highlight: highlight,
+      needsAttention:
+          needsAttention || (graded && tag4IsLowGrade(extra.grade)),
+      recentRecord: recentRecord,
+      dimensions: dimensions,
+      avatarPreset: avatarPreset,
+      avatarObjectKey: avatarObjectKey,
+      avatarUrl: avatarUrl,
+      performance: extra,
+    );
+  }
 }
 
 class Tag4PendingDecision {
@@ -414,9 +456,13 @@ class Tag4MonthSnapshot {
     required this.companyAlerts,
     required this.companyGantt,
     required this.companyDirectory,
+    this.performance,
   });
 
   final String monthKey;
+
+  /// 个人视角里这个人当月的绩效考核；其他视角在各成员身上。
+  final Tag4Performance? performance;
   final String monthLabel;
   final int totalDays;
   final int todayDay;

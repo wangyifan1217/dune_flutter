@@ -9,16 +9,20 @@ import 'package:flutter_svg/flutter_svg.dart';
 import '../../../core/widgets/cached_network_image.dart';
 import '../../conversation/conversation_service.dart';
 import '../../workbench/native_avatar_presets.dart';
+import 'tag4_dune_avatar_disk.dart';
 
 /// 一粒沙用哪张头像。取图顺序和 [ImUserAvatar] 一致：
 /// 直链 > objectKey > 系统预设；都没有就是没设置过头像。
 @immutable
 class DuneAvatar {
-  const DuneAvatar._(this.key, {this.url, this.svg});
+  const DuneAvatar._(this.key, {this.url, this.svg, this.fileKey});
 
   final String key;
   final String? url;
   final String? svg;
+
+  /// 本机缓存用的名字。直链可能带会过期的签名，只有 objectKey 才稳定。
+  final String? fileKey;
 
   static DuneAvatar? resolve({
     required ConversationService service,
@@ -32,20 +36,21 @@ class DuneAvatar {
     }
 
     final rawKey = (objectKey ?? '').trim();
+    final fileKey = rawKey.isEmpty || isUrl(rawKey) ? null : rawKey;
     final direct = (url ?? '').trim();
     final source = direct.isNotEmpty ? direct : (isUrl(rawKey) ? rawKey : '');
     if (source.isNotEmpty) {
       final address = isUrl(source)
           ? source
           : service.mediaProxyUrl(source, bucket: 'user-avatars');
-      return DuneAvatar._(address, url: address);
+      return DuneAvatar._(address, url: address, fileKey: fileKey);
     }
     if (rawKey.isNotEmpty) {
       final cached = dunesAvatarResolvedUrlCache[rawKey] ?? '';
       final address = cached.isNotEmpty
           ? cached
           : service.mediaProxyUrl(rawKey, bucket: 'user-avatars');
-      return DuneAvatar._(address, url: address);
+      return DuneAvatar._(address, url: address, fileKey: fileKey);
     }
     final id = (preset ?? '').trim();
     final svg = id.isEmpty ? null : nativeAvatarPresetSvg(id);
@@ -70,7 +75,7 @@ class DuneAvatarStore extends ChangeNotifier {
 
   static const int _side = 128;
   static const int _capacity = 600;
-  static const int _parallel = 8;
+  static const int _parallel = 12;
   static const Duration _retryAfter = Duration(minutes: 1);
 
   final LinkedHashMap<String, ui.Image> _images =
@@ -79,6 +84,7 @@ class DuneAvatarStore extends ChangeNotifier {
   final Set<String> _pending = <String>{};
   final Map<String, DateTime> _failedAt = <String, DateTime>{};
   int _running = 0;
+  bool _notifying = false;
 
   /// 已经可以画的头像；还没下载好或失败返回 null。
   ui.Image? imageOf(DuneAvatar avatar) => _images[avatar.key];
@@ -112,15 +118,23 @@ class DuneAvatarStore extends ChangeNotifier {
 
   Future<void> _loadOne(DuneAvatar avatar) async {
     try {
-      final image = avatar.svg != null
-          ? await _fromSvg(avatar.svg!)
-          : await _fromNetwork(avatar.url!);
+      final ui.Image image;
+      if (avatar.svg != null) {
+        image = await _fromSvg(avatar.svg!);
+      } else if (await _fromFile(avatar) case final saved?) {
+        image = saved;
+      } else {
+        image = await _fromNetwork(avatar.url!);
+        final key = avatar.fileKey;
+        // 存的是副本，内存里那张随时可能被淘汰。
+        if (key != null) unawaited(_save(key, image.clone()));
+      }
       _failedAt.remove(avatar.key);
       _images[avatar.key] = image;
       while (_images.length > _capacity) {
         _images.remove(_images.keys.first)?.dispose();
       }
-      notifyListeners();
+      _notify();
     } catch (_) {
       // 下载失败就先显示姓氏，一分钟后再次用到时重试。
       _failedAt[avatar.key] = DateTime.now();
@@ -128,6 +142,48 @@ class DuneAvatarStore extends ChangeNotifier {
       _pending.remove(avatar.key);
       _running--;
       _pump();
+    }
+  }
+
+  /// 一批头像往往前后脚到，合到一起再通知，画布一帧只重画一次。
+  void _notify() {
+    if (_notifying) return;
+    _notifying = true;
+    Timer(const Duration(milliseconds: 16), () {
+      _notifying = false;
+      notifyListeners();
+    });
+  }
+
+  Future<ui.Image?> _fromFile(DuneAvatar avatar) async {
+    final key = avatar.fileKey;
+    if (key == null) return null;
+    final bytes = await readDuneAvatarFile(key);
+    if (bytes == null) return null;
+    try {
+      final codec = await ui.instantiateImageCodec(bytes);
+      try {
+        return (await codec.getNextFrame()).image;
+      } finally {
+        codec.dispose();
+      }
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _save(String key, ui.Image image) async {
+    try {
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (data == null) return;
+      await writeDuneAvatarFile(
+        key,
+        data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+      );
+    } catch (_) {
+      // 存不下来就下次再下载。
+    } finally {
+      image.dispose();
     }
   }
 

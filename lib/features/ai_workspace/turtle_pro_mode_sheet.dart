@@ -33,17 +33,67 @@ class TurtleProJobMonitor {
   final Set<String> _trackedJobIds = <String>{};
   final Map<String, String> _jobConversationIds = <String, String>{};
   final Map<String, String> _jobTitles = <String, String>{};
+  final Map<String, ValueNotifier<TurtlePptJob?>> _jobNotifiers =
+      <String, ValueNotifier<TurtlePptJob?>>{};
   String? _latestConversationId;
   String? _latestTitle;
   Timer? _bgTimer;
+  bool _pollInFlight = false;
+  int _consecutiveErrors = 0;
   AuthSession? _session;
+  String? _ownerKey;
+  int _sessionEpoch = 0;
   bool _sheetOpen = false;
+
+  ValueNotifier<TurtlePptJob?> jobNotifier(String jobId) =>
+      _jobNotifiers.putIfAbsent(jobId, () => ValueNotifier<TurtlePptJob?>(null));
+
+  void publishJob(TurtlePptJob job) {
+    final n = _jobNotifiers[job.jobId];
+    if (n != null) {
+      n.value = job;
+    }
+  }
+
+  static String _ownerKeyFor(AuthSession session) =>
+      '${session.apiBase.trim()}|${session.userId}';
 
   String? get latestConversationId => _latestConversationId;
 
   String? get latestTitle => _latestTitle;
 
   String? conversationIdForJob(String jobId) => _jobConversationIds[jobId];
+
+  void resetForSession(AuthSession? next) {
+    _sessionEpoch++;
+    _bgTimer?.cancel();
+    _bgTimer = null;
+    _pollInFlight = false;
+    _consecutiveErrors = 0;
+    _trackedJobIds.clear();
+    _jobConversationIds.clear();
+    _jobTitles.clear();
+    for (final n in _jobNotifiers.values) {
+      n.value = null;
+    }
+    _jobNotifiers.clear();
+    _latestConversationId = null;
+    _latestTitle = null;
+    _session = next;
+    _ownerKey = next == null ? null : _ownerKeyFor(next);
+    state.value = (running: 0, hasNewDone: false);
+    completedEvent.value = null;
+  }
+
+  void updateSession(AuthSession next) {
+    final nextKey = _ownerKeyFor(next);
+    if (_ownerKey != null && _ownerKey != nextKey) {
+      resetForSession(next);
+      return;
+    }
+    _session = next;
+    _ownerKey = nextKey;
+  }
 
   void clearNewDoneBadge() {
     if (state.value.hasNewDone) {
@@ -65,7 +115,12 @@ class TurtleProJobMonitor {
     String? title,
   }) {
     if (jobId.isEmpty) return;
+    final nextKey = _ownerKeyFor(session);
+    if (_ownerKey != null && _ownerKey != nextKey) {
+      resetForSession(session);
+    }
     _session = session;
+    _ownerKey = nextKey;
     _trackedJobIds.add(jobId);
     if (conversationId != null && conversationId.trim().isNotEmpty) {
       _jobConversationIds[jobId] = conversationId.trim();
@@ -92,7 +147,12 @@ class TurtleProJobMonitor {
   }
 
   void syncFromJobs(AuthSession session, List<TurtlePptJob> jobs) {
+    final nextKey = _ownerKeyFor(session);
+    if (_ownerKey != null && _ownerKey != nextKey) {
+      resetForSession(session);
+    }
     _session = session;
+    _ownerKey = nextKey;
     final active = jobs.where((j) => !j.isTerminal).map((j) => j.jobId).toSet();
     _trackedJobIds
       ..clear()
@@ -110,26 +170,42 @@ class TurtleProJobMonitor {
   }
 
   void _ensureTimer() {
-    if (_bgTimer != null) return;
-    _bgTimer = Timer.periodic(const Duration(seconds: 3), (_) async {
-      final session = _session;
-      if (session == null || _trackedJobIds.isEmpty) {
-        _bgTimer?.cancel();
-        _bgTimer = null;
-        return;
-      }
+    if (_bgTimer != null || _pollInFlight || _trackedJobIds.isEmpty) return;
+    final delaySec = _consecutiveErrors <= 0
+        ? 3
+        : (3 * (1 << _consecutiveErrors.clamp(0, 3))).clamp(3, 24);
+    _bgTimer = Timer(Duration(seconds: delaySec), _runPollTick);
+  }
+
+  Future<void> _runPollTick() async {
+    _bgTimer = null;
+    final epoch = _sessionEpoch;
+    final session = _session;
+    if (session == null || _trackedJobIds.isEmpty) {
+      return;
+    }
+    _pollInFlight = true;
+    var hadError = false;
+    try {
       final api = TurtlePptJobsApi(session);
       final doneNow = <String>[];
       final succeededNow = <String>[];
       for (final id in _trackedJobIds.toList(growable: false)) {
+        if (_sessionEpoch != epoch) return;
         try {
           final j = await api.getJob(id);
+          if (_sessionEpoch != epoch) return;
+          publishJob(j);
           if (j.isTerminal) {
             doneNow.add(id);
             if (j.isSucceeded) succeededNow.add(id);
           }
-        } catch (_) {}
+        } catch (_) {
+          hadError = true;
+        }
       }
+      if (_sessionEpoch != epoch) return;
+      _consecutiveErrors = hadError ? (_consecutiveErrors + 1).clamp(0, 4) : 0;
       if (doneNow.isNotEmpty) {
         _trackedJobIds.removeAll(doneNow);
         state.value = (
@@ -145,12 +221,115 @@ class TurtleProJobMonitor {
           );
         }
       }
-      if (_trackedJobIds.isEmpty) {
-        _bgTimer?.cancel();
-        _bgTimer = null;
+    } finally {
+      _pollInFlight = false;
+      if (_sessionEpoch == epoch && _trackedJobIds.isNotEmpty) {
+        _ensureTimer();
       }
-    });
+    }
   }
+}
+
+String mimeTypeForProDeliverable(String fileName) {
+  final lower = fileName.trim().toLowerCase();
+  if (lower.endsWith('.pdf')) return 'application/pdf';
+  if (lower.endsWith('.html') || lower.endsWith('.htm')) {
+    return 'text/html; charset=utf-8';
+  }
+  return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+}
+
+String _driveSpaceScopeLabel(DriveSpace space) {
+  final kind = space.kind.trim().toLowerCase();
+  if (kind == 'personal') return '个人空间';
+  if (kind == 'team' || kind == 'department' || kind == 'dept') {
+    return '团队共享空间';
+  }
+  if (kind == 'company' || kind == 'public' || kind == 'org') {
+    return '全员共享空间';
+  }
+  return '共享空间';
+}
+
+/// Resolves the target Drive space for saving a Pro deliverable.
+/// - Uses writable personal space directly when available.
+/// - Never silently falls back to a shared/team space: prompts the user to
+///   explicitly pick a target space (with shared scope clearly labeled).
+/// - Returns null if no writable space exists or the user cancels.
+Future<DriveSpace?> pickWritableDriveSpaceForProSave(
+  BuildContext context,
+  List<DriveSpace> spaces,
+) async {
+  final editable = spaces.where((s) => s.canEdit).toList(growable: false);
+  if (editable.isEmpty) return null;
+  for (final s in editable) {
+    if (s.kind.trim().toLowerCase() == 'personal') {
+      return s;
+    }
+  }
+  if (!context.mounted) return null;
+  return showDialog<DriveSpace>(
+    context: context,
+    barrierDismissible: true,
+    builder: (dialogCtx) {
+      return AlertDialog(
+        title: const Text('选择保存到的微盘空间'),
+        content: SizedBox(
+          width: 400,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                '当前账号没有可写入的个人微盘空间。为避免误存至共享目录，请手动选择目标空间（取消则不会上传）：',
+                style: TextStyle(fontSize: 13),
+              ),
+              const SizedBox(height: 12),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 280),
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: editable.length,
+                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  itemBuilder: (_, idx) {
+                    final s = editable[idx];
+                    final scopeLabel = _driveSpaceScopeLabel(s);
+                    return ListTile(
+                      dense: true,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      leading: const Icon(Icons.folder_shared_outlined),
+                      title: Text(
+                        s.name.isNotEmpty ? s.name : '未命名空间 #${s.id}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: Text(
+                        s.description.isNotEmpty
+                            ? '$scopeLabel · ${s.description}'
+                            : scopeLabel,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      onTap: () => Navigator.of(dialogCtx).pop(s),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(null),
+            child: const Text('取消'),
+          ),
+        ],
+      );
+    },
+  );
 }
 
 /// Opens the Turtle Pro Mode (DSH) workspace as a side drawer on desktop or
@@ -622,24 +801,21 @@ class _TurtleProModeSheetState extends State<_TurtleProModeSheet> {
     setState(() => _savingToDrive = true);
     final drive = NativeDriveService(session: widget.session);
     try {
-      showDunesToast(context, '正在上传到沙丘微盘…');
       final spaces = await drive.fetchSpaces();
-      DriveSpace? target;
-      for (final s in spaces) {
-        if (s.kind.toLowerCase() == 'personal' && s.canEdit) {
-          target = s;
-          break;
-        }
-      }
-      target ??= spaces
-          .where((s) => s.canEdit)
-          .cast<DriveSpace?>()
-          .firstWhere((s) => s != null, orElse: () => null);
-      if (target == null) {
+      final hasAnyWritable = spaces.any((s) => s.canEdit);
+      if (!hasAnyWritable) {
         if (mounted) {
           showDunesToast(context, '未找到可写入的微盘空间', kind: DunesToastKind.error);
         }
         return;
+      }
+      if (!mounted) return;
+      final target = await pickWritableDriveSpaceForProSave(context, spaces);
+      if (target == null || !target.canEdit) {
+        return;
+      }
+      if (mounted) {
+        showDunesToast(context, '正在上传到微盘「${target.name}」…');
       }
       final bytes = await _api.downloadFile(
         jobId: job.jobId,
@@ -650,8 +826,7 @@ class _TurtleProModeSheetState extends State<_TurtleProModeSheet> {
         spaceId: target.id,
         bytes: bytes,
         fileName: fileName,
-        mimeType:
-            'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        mimeType: mimeTypeForProDeliverable(fileName),
       );
       if (mounted) {
         showDunesToast(context, '已存入微盘「${target.name}」：$fileName');

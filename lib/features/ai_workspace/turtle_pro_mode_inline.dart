@@ -12,11 +12,19 @@ import 'package:flutter/material.dart';
 
 import '../auth/auth_session.dart';
 import '../chat/file_download.dart';
-import '../drive/native_drive_models.dart';
 import '../drive/native_drive_service.dart';
 import '../shell/dunes_toast.dart';
+import 'turtle_context_sanitizer.dart'
+    show TurtleContextSanitizer, TurtleEffectiveContextEntry;
+import 'turtle_dsh_tasks_api.dart'
+    show TurtleDshTaskRecord, TurtleDshTasksApi, TurtleProExecutionPolicy;
 import 'turtle_ppt_jobs_api.dart';
-import 'turtle_pro_mode_sheet.dart' show TurtleProJobMonitor;
+import 'turtle_pro_plan_approval_card.dart' show TurtleProPlanApprovalCard;
+import 'turtle_pro_mode_sheet.dart'
+    show
+        TurtleProJobMonitor,
+        mimeTypeForProDeliverable,
+        pickWritableDriveSpaceForProSave;
 
 const Color kTurtleProAccent = Color(0xFF4F46E5);
 const Color kTurtleProAccentEnd = Color(0xFF0EA5E9);
@@ -185,6 +193,99 @@ class TurtleProModeController extends ChangeNotifier {
   String _kbQuery = '';
   String get kbQuery => _kbQuery;
 
+  /// Whether from-scratch Pro Mode creations first brainstorm & confirm an
+  /// outline (`plan_first`) before launching heavy PPT/HTML/PDF rendering.
+  bool _planFirstEnabled = true;
+  bool get planFirstEnabled => _planFirstEnabled;
+
+  final Map<String, _PendingApprovedPlanSpec> _pendingPlanSpecs =
+      <String, _PendingApprovedPlanSpec>{};
+
+  bool hasPendingPlanSpec(String dshJobId) =>
+      _pendingPlanSpecs.containsKey(dshJobId);
+
+  Future<void> cancelPendingPlan(String dshJobId) async {
+    final spec = _pendingPlanSpecs.remove(dshJobId);
+    try {
+      await TurtleDshTasksApi(session).cancelTask(dshJobId);
+    } catch (_) {}
+    if (spec != null) {
+      await spec.updateAssistantMessage(
+        spec.assistantMessageId,
+        '已取消「${spec.optTitle}」大纲共创任务。',
+      );
+    }
+  }
+
+  /// Called when the user clicks "确认方案，开始生成" on [TurtleProPlanApprovalCard].
+  /// Launches the actual PPT/HTML/PDF rendering with the approved outline &
+  /// original attachments, then morphs the chat bubble into [TurtleProJobMessageCard].
+  Future<void> executeApprovedPlan({
+    required String dshJobId,
+    required String approvedPlanText,
+  }) async {
+    final spec = _pendingPlanSpecs.remove(dshJobId);
+    // Clean up temporary plan copy on sdk-adapter
+    unawaited(
+      TurtleDshTasksApi(session).cancelTask(dshJobId).catchError((_) async {
+        return const TurtleDshTaskRecord(
+          jobId: '',
+          attemptId: '',
+          requestId: '',
+          preset: 'standard',
+          phase: 'cancelled',
+          stateVersion: 0,
+          seq: 0,
+          deliveryAck: false,
+        );
+      }),
+    );
+    if (spec == null) return;
+
+    final finalInstruction = [
+      spec.originalInstruction,
+      '',
+      '【用户已确认定稿的方案大纲（请严格按此大纲与已核实数据执行生成）】',
+      approvedPlanText.trim(),
+    ].join('\n');
+
+    final api = TurtlePptJobsApi(session);
+    final job = await api.submitJob(
+      sourceFileName: null,
+      sourceBytes: null,
+      parentJobId: '',
+      instruction: finalInstruction,
+      capability: spec.targetCapability,
+      skill: spec.selectedSkill,
+      kbScope: spec.selectedKbScope,
+      useKbEvidence: spec.useKbEvidence,
+      kbQuery: spec.kbQuery,
+      scopePages: const <int>[],
+      assets: spec.assets,
+      evidence: spec.referenceEvidence,
+      styleReference: spec.styleReference,
+      idempotencyKey:
+          'plan_exec_${dshJobId}_${DateTime.now().millisecondsSinceEpoch ~/ 5000}',
+    );
+    TurtleProJobMonitor.instance.track(
+      session,
+      job.jobId,
+      conversationId: spec.conversationId,
+      title: spec.optTitle,
+    );
+    final markerPayload = jsonEncode(<String, dynamic>{
+      'jobId': job.jobId,
+      'title': spec.optTitle,
+      'capability': spec.targetCapability,
+      'conversationId': spec.conversationId,
+    });
+    await spec.updateAssistantMessage(
+      spec.assistantMessageId,
+      '大纲已定稿，已启动 **${spec.optTitle}** 正式生成（任务号 `${job.jobId}`）：\n'
+      '<!--turtle_pro_job:$markerPayload-->',
+    );
+  }
+
   /// Optional page-count hint when creating a PPT from scratch (null = auto).
   int? _targetPageCount;
   int? get targetPageCount => _targetPageCount;
@@ -231,17 +332,40 @@ class TurtleProModeController extends ChangeNotifier {
   TurtlePptJob? _pendingContinueJob;
 
   void updateSession(AuthSession next) {
-    final changed =
+    final identityChanged =
         next.userId != session.userId ||
-        next.apiBase != session.apiBase ||
-        next.token != session.token;
+        next.apiBase.trim() != session.apiBase.trim();
+    final tokenChanged = next.token != session.token;
     session = next;
-    if (changed) {
+    if (identityChanged) {
+      _catalog = null;
+      _catalogError = null;
+      _loadingCatalog = false;
+      _activeCapabilityId = null;
+      _selectedKbScope = 'authorized';
+      _scopePages = '';
+      _kbQuery = '';
+      _targetPageCount = null;
+      _planFirstEnabled = true;
+      _pendingPlanSpecs.clear();
+      _pickedSourceName = null;
+      _pickedSourceBytes = null;
+      _submitting = false;
+      _submittingStage = '';
+      _pendingSubmissions.clear();
+      _continueFromByConversation.clear();
+      _pendingContinueJob = null;
+      TurtleProJobMonitor.instance.resetForSession(next);
+      notifyListeners();
+      return;
+    }
+    if (tokenChanged) {
       _catalog = null;
       _catalogError = null;
       if (!next.canUseTurtleProMode && _activeCapabilityId != null) {
         _activeCapabilityId = null;
       }
+      TurtleProJobMonitor.instance.updateSession(next);
       notifyListeners();
     }
   }
@@ -319,12 +443,14 @@ class TurtleProModeController extends ChangeNotifier {
     String? kbQuery,
     int? targetPageCount,
     bool clearTargetPageCount = false,
+    bool? planFirstEnabled,
   }) {
     if (kbScope != null) _selectedKbScope = kbScope;
     if (useKbEvidence != null) _useKbEvidence = useKbEvidence;
     if (skill != null) _selectedSkill = skill;
     if (scopePages != null) _scopePages = scopePages;
     if (kbQuery != null) _kbQuery = kbQuery;
+    if (planFirstEnabled != null) _planFirstEnabled = planFirstEnabled;
     if (clearTargetPageCount) {
       _targetPageCount = null;
     } else if (targetPageCount != null) {
@@ -829,13 +955,37 @@ class TurtleProModeController extends ChangeNotifier {
           ? '$instruction（约 $targetPageCount 页）'
           : instruction;
 
+      // V5 A01: Build minimal necessary context strictly from effective local
+      // history (loadSelectedContextMessages), never raw full history.
+      final effectiveEntries = request.effectiveContextMessages
+          .map(
+            (m) => TurtleEffectiveContextEntry(
+              role: m.role,
+              content: m.content,
+              isCompressionSummary: m.isCompressionSummary,
+              isOpaqueNativeCompaction: m.isOpaqueNativeCompaction,
+            ),
+          )
+          .toList(growable: false);
+      final proCtx = TurtleContextSanitizer.buildEffectiveProContext(
+        effectiveEntries,
+        maxChars: 6000,
+        maxTailMessages: 6,
+      );
+
       // Preserve the ongoing conversation's topic when the user sends a short
       // follow-up like "参考这个pdf的风格做一版" without repeating the whole brief.
       final priorTopic = effectiveParent == null
           ? _extractPriorTopicPrompt(instruction, request.recentUserPrompts)
           : null;
       var effectiveKbQuery = kbQuery;
-      if (priorTopic != null) {
+      if (proCtx.hasContext) {
+        effectiveInstruction =
+            '$effectiveInstruction\n\n${proCtx.contextBlock}';
+        if (effectiveKbQuery.isEmpty && priorTopic != null) {
+          effectiveKbQuery = priorTopic;
+        }
+      } else if (priorTopic != null) {
         effectiveInstruction =
             '$effectiveInstruction\n\n'
             '【当前对话历史需求参考（请延续以下业务主题，同时结合本次指令与新上传文件）】\n'
@@ -858,17 +1008,82 @@ class TurtleProModeController extends ChangeNotifier {
       final submitStage = hasUploadFiles
           ? '正在上传文件并提交「${opt.title}」任务…'
           : '正在提交「${opt.title}」任务到隔离沙箱…';
+      final stageDetail = proCtx.hasMissingOlderBackground
+          ? proCtx.warnings.first
+          : proCtx.usedSummary
+          ? '已关联本地压缩摘要与近期有效上下文'
+          : (priorTopic != null ? '已自动关联当前会话主题上下文' : '');
       _updatePendingSubmission(
         pendingId,
         stage: submitStage,
-        detail: priorTopic != null ? '已自动关联当前会话主题上下文' : '',
+        detail: stageDetail,
         stepIndex: 1,
       );
 
-      final api = TurtlePptJobsApi(session);
       final targetCapability = opt.id == 'ppt'
           ? (isCreate ? 'ppt_create' : 'ppt_edit')
           : opt.id;
+      final execMode = isCreate
+          ? TurtleProExecutionPolicy.decideExecutionMode(
+              instruction: instruction,
+              planFirstEnabled: _planFirstEnabled,
+              hasParentJob: effectiveParent != null,
+              scopePages: scopePages,
+            )
+          : 'direct';
+
+      // Two-phase workflow: for broad from-scratch creations, enter `plan_first`
+      // so the user can brainstorm & iteratively refine the outline before
+      // launching heavy PPT/HTML/PDF rendering.
+      if (execMode == 'plan_first') {
+        _updatePendingSubmission(
+          pendingId,
+          stage: '正在调取授权资料并起草方案大纲（确认后再生成）…',
+          detail: stageDetail,
+          stepIndex: 1,
+        );
+        try {
+          final dshApi = TurtleDshTasksApi(session);
+          final dshTask = await dshApi.submitTask(
+            requestId: 'plan_${pendingId}_${DateTime.now().millisecondsSinceEpoch}',
+            preset: 'standard',
+            prompt: effectiveInstruction,
+            contextVersion: request.contextVersion,
+            allowWebSearch: false,
+            executionMode: 'plan_first',
+          );
+          _pendingPlanSpecs[dshTask.jobId] = _PendingApprovedPlanSpec(
+            conversationId: request.conversationId,
+            assistantMessageId: assistantMessageId,
+            optTitle: opt.title,
+            targetCapability: targetCapability,
+            selectedSkill: selectedSkill,
+            selectedKbScope: selectedKbScope,
+            useKbEvidence: useKbEvidence,
+            kbQuery: effectiveKbQuery,
+            assets: assets,
+            referenceEvidence: referenceEvidence,
+            styleReference: styleReference,
+            originalInstruction: effectiveInstruction,
+            updateAssistantMessage: request.updateAssistantMessage,
+          );
+          final planMarker = jsonEncode(<String, dynamic>{
+            'dshJobId': dshTask.jobId,
+            'title': opt.title,
+            'conversationId': request.conversationId,
+          });
+          await request.updateAssistantMessage(
+            assistantMessageId,
+            '已进入 **${opt.title} · 方案共创模式**，请先审阅并打磨大纲，确认后再开始正式生成：\n'
+            '<!--turtle_pro_plan:$planMarker-->',
+          );
+          return;
+        } catch (_) {
+          // Graceful fallback to direct /ppt-jobs if DSH plan_first switch is disabled
+        }
+      }
+
+      final api = TurtlePptJobsApi(session);
       var lastPct = -1;
       final job = await api.submitJob(
         sourceFileName: isCreate || effectiveParent != null
@@ -1607,6 +1822,17 @@ class TurtleProComposerBanner extends StatelessWidget {
                     controller.selectedKbScope != 'authorized',
                 onTap: () => _showAdvancedOptionsDialog(context, controller),
               ),
+              // 2b. Plan-First brainstorm toggle
+              optionChip(
+                icon: controller.planFirstEnabled
+                    ? Icons.forum_outlined
+                    : Icons.bolt_rounded,
+                label: controller.planFirstEnabled ? '先打磨大纲' : '直接生成',
+                highlighted: controller.planFirstEnabled,
+                onTap: () => controller.updateOptions(
+                  planFirstEnabled: !controller.planFirstEnabled,
+                ),
+              ),
               // 3. Page count (when creating from scratch) OR Scope pages (when editing)
               if (!isEditContext && opt.supportsScopePages) ...[
                 optionChip(
@@ -2314,12 +2540,38 @@ class TurtleProJobMessageCard extends StatefulWidget {
     dotAll: true,
   );
 
+  static final RegExp _kPlanMarkerRe = RegExp(
+    r'<!--turtle_pro_plan:(\{.*?\})-->',
+    dotAll: true,
+  );
+
   static Widget? maybeBuild(
     BuildContext context, {
     required AuthSession session,
     required String rawMessageContent,
     TurtleProModeController? controller,
   }) {
+    final planMatch = _kPlanMarkerRe.firstMatch(rawMessageContent);
+    if (planMatch != null) {
+      try {
+        final decoded = jsonDecode(planMatch.group(1)!);
+        if (decoded is Map) {
+          final dshJobId = (decoded['dshJobId'] ?? '').toString().trim();
+          final title = (decoded['title'] ?? 'PPT 制作与精修').toString().trim();
+          final convId = (decoded['conversationId'] ?? '').toString().trim();
+          if (dshJobId.isNotEmpty) {
+            return _TurtleProPlanLiveCard(
+              key: ValueKey<String>('turtle_pro_plan:$dshJobId'),
+              session: session,
+              dshJobId: dshJobId,
+              title: title.isEmpty ? 'PPT 制作与精修' : title,
+              conversationId: convId.isEmpty ? null : convId,
+              controller: controller,
+            );
+          }
+        }
+      } catch (_) {}
+    }
     final pendingMatch = _kPendingMarkerRe.firstMatch(rawMessageContent);
     if (pendingMatch != null) {
       try {
@@ -2385,6 +2637,7 @@ class _TurtleProJobMessageCardState extends State<TurtleProJobMessageCard>
   late TurtlePptJob? _job = widget.initialJob;
   String? _loadError;
   Timer? _pollTimer;
+  int _pollEpoch = 0;
   bool _paused = false;
   bool _downloading = false;
   bool _savingToDrive = false;
@@ -2395,22 +2648,62 @@ class _TurtleProJobMessageCardState extends State<TurtleProJobMessageCard>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _attachMonitorListener(widget.jobId);
     if (_job == null || !_job!.isTerminal) {
       _fetchAndPoll();
+    }
+  }
+
+  ValueNotifier<TurtlePptJob?>? _monitorNotifier;
+
+  void _attachMonitorListener(String jobId) {
+    _detachMonitorListener();
+    final n = TurtleProJobMonitor.instance.jobNotifier(jobId);
+    _monitorNotifier = n;
+    n.addListener(_onMonitorJobUpdate);
+  }
+
+  void _detachMonitorListener() {
+    _monitorNotifier?.removeListener(_onMonitorJobUpdate);
+    _monitorNotifier = null;
+  }
+
+  void _onMonitorJobUpdate() {
+    final latest = _monitorNotifier?.value;
+    if (!mounted || latest == null || latest.jobId != widget.jobId) return;
+    setState(() {
+      _job = latest;
+      _loadError = null;
+    });
+    if (latest.isTerminal) {
+      _pollTimer?.cancel();
+      _pollTimer = null;
     }
   }
 
   @override
   void didUpdateWidget(covariant TurtleProJobMessageCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.session.token != widget.session.token ||
-        oldWidget.session.apiBase != widget.session.apiBase) {
+    final identityChanged =
+        oldWidget.session.userId != widget.session.userId ||
+        oldWidget.session.apiBase.trim() != widget.session.apiBase.trim();
+    if (identityChanged || oldWidget.session.token != widget.session.token) {
       _api = TurtlePptJobsApi(widget.session);
     }
+    if (identityChanged) {
+      _pollEpoch++;
+      _pollTimer?.cancel();
+      _pollTimer = null;
+      _job = null;
+      _loadError = null;
+      return;
+    }
     if (oldWidget.jobId != widget.jobId) {
+      _pollEpoch++;
       _pollTimer?.cancel();
       _job = null;
       _loadError = null;
+      _attachMonitorListener(widget.jobId);
       _fetchAndPoll();
     }
   }
@@ -2433,6 +2726,7 @@ class _TurtleProJobMessageCardState extends State<TurtleProJobMessageCard>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _detachMonitorListener();
     _pollTimer?.cancel();
     super.dispose();
   }
@@ -2441,7 +2735,13 @@ class _TurtleProJobMessageCardState extends State<TurtleProJobMessageCard>
     await _pollOnce();
     if (!mounted || _paused) return;
     if (_job != null && !_job!.isTerminal) {
-      _startPolling();
+      // Single-channel sync (V5.1 T5.2): delegate ongoing polling to
+      // TurtleProJobMonitor instead of running a second overlapping 1.8s timer.
+      TurtleProJobMonitor.instance.track(
+        widget.session,
+        widget.jobId,
+        conversationId: widget.conversationId,
+      );
     }
   }
 
@@ -2461,9 +2761,17 @@ class _TurtleProJobMessageCardState extends State<TurtleProJobMessageCard>
   }
 
   Future<void> _pollOnce() async {
+    final epoch = _pollEpoch;
+    final ownerId = widget.session.userId;
+    final apiBase = widget.session.apiBase.trim();
     try {
       final job = await _api.getJob(widget.jobId);
-      if (!mounted) return;
+      if (!mounted ||
+          _pollEpoch != epoch ||
+          widget.session.userId != ownerId ||
+          widget.session.apiBase.trim() != apiBase) {
+        return;
+      }
       setState(() {
         _job = job;
         _loadError = null;
@@ -2476,7 +2784,12 @@ class _TurtleProJobMessageCardState extends State<TurtleProJobMessageCard>
         );
       }
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted ||
+          _pollEpoch != epoch ||
+          widget.session.userId != ownerId ||
+          widget.session.apiBase.trim() != apiBase) {
+        return;
+      }
       if (_job == null) {
         setState(() => _loadError = e.toString());
       }
@@ -2537,24 +2850,21 @@ class _TurtleProJobMessageCardState extends State<TurtleProJobMessageCard>
     setState(() => _savingToDrive = true);
     final drive = NativeDriveService(session: widget.session);
     try {
-      showDunesToast(context, '正在上传到沙丘微盘…');
       final spaces = await drive.fetchSpaces();
-      DriveSpace? target;
-      for (final s in spaces) {
-        if (s.kind.toLowerCase() == 'personal' && s.canEdit) {
-          target = s;
-          break;
-        }
-      }
-      target ??= spaces
-          .where((s) => s.canEdit)
-          .cast<DriveSpace?>()
-          .firstWhere((s) => s != null, orElse: () => null);
-      if (target == null) {
+      final hasAnyWritable = spaces.any((s) => s.canEdit);
+      if (!hasAnyWritable) {
         if (mounted) {
           showDunesToast(context, '未找到可写入的微盘空间', kind: DunesToastKind.error);
         }
         return;
+      }
+      if (!mounted) return;
+      final target = await pickWritableDriveSpaceForProSave(context, spaces);
+      if (target == null || !target.canEdit) {
+        return;
+      }
+      if (mounted) {
+        showDunesToast(context, '正在上传到微盘「${target.name}」…');
       }
       final bytes = await _api.downloadFile(
         jobId: job.jobId,
@@ -2565,8 +2875,7 @@ class _TurtleProJobMessageCardState extends State<TurtleProJobMessageCard>
         spaceId: target.id,
         bytes: bytes,
         fileName: fileName,
-        mimeType:
-            'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        mimeType: mimeTypeForProDeliverable(fileName),
       );
       if (mounted) {
         showDunesToast(context, '已存入微盘「${target.name}」：$fileName');
@@ -2587,9 +2896,14 @@ class _TurtleProJobMessageCardState extends State<TurtleProJobMessageCard>
       final updated = await _api.cancelJob(job.jobId);
       _pollTimer?.cancel();
       TurtleProJobMonitor.instance.untrack(job.jobId);
+      TurtleProJobMonitor.instance.publishJob(updated);
       if (mounted) {
         setState(() => _job = updated);
-        showDunesToast(context, '已取消任务');
+        if (updated.isSucceeded) {
+          showDunesToast(context, '任务已完成，仍可打开成品');
+        } else {
+          showDunesToast(context, '已取消任务');
+        }
       }
     } catch (e) {
       if (mounted) {
@@ -3370,6 +3684,289 @@ class _TurtleProPendingCard extends StatelessWidget {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+class _PendingApprovedPlanSpec {
+  const _PendingApprovedPlanSpec({
+    required this.conversationId,
+    required this.assistantMessageId,
+    required this.optTitle,
+    required this.targetCapability,
+    required this.selectedSkill,
+    required this.selectedKbScope,
+    required this.useKbEvidence,
+    required this.kbQuery,
+    required this.assets,
+    required this.referenceEvidence,
+    required this.styleReference,
+    required this.originalInstruction,
+    required this.updateAssistantMessage,
+  });
+
+  final String conversationId;
+  final String assistantMessageId;
+  final String optTitle;
+  final String targetCapability;
+  final String selectedSkill;
+  final String selectedKbScope;
+  final bool useKbEvidence;
+  final String kbQuery;
+  final List<({String name, Uint8List bytes})> assets;
+  final List<Map<String, dynamic>> referenceEvidence;
+  final ({String name, Uint8List bytes})? styleReference;
+  final String originalInstruction;
+  final Future<void> Function(String messageId, String content)
+  updateAssistantMessage;
+}
+
+/// Live in-chat card for `<!--turtle_pro_plan:...-->`:
+/// Polls `TurtleDshTasksApi` during `plan_first` & `revise-plan`, displays
+/// [TurtleProPlanApprovalCard] for unlimited user refinement rounds, and
+/// morphs into [TurtleProJobMessageCard] once the user confirms.
+class _TurtleProPlanLiveCard extends StatefulWidget {
+  const _TurtleProPlanLiveCard({
+    super.key,
+    required this.session,
+    required this.dshJobId,
+    required this.title,
+    this.conversationId,
+    this.controller,
+  });
+
+  final AuthSession session;
+  final String dshJobId;
+  final String title;
+  final String? conversationId;
+  final TurtleProModeController? controller;
+
+  @override
+  State<_TurtleProPlanLiveCard> createState() => _TurtleProPlanLiveCardState();
+}
+
+class _TurtleProPlanLiveCardState extends State<_TurtleProPlanLiveCard> {
+  late TurtleDshTasksApi _api = TurtleDshTasksApi(widget.session);
+  TurtleDshTaskRecord? _record;
+  String _planText = '';
+  int _loadedPlanVersion = 0;
+  String? _error;
+  bool _busy = false;
+  Timer? _pollTimer;
+  int _pollEpoch = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _pollOnce();
+  }
+
+  @override
+  void didUpdateWidget(covariant _TurtleProPlanLiveCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final idChanged =
+        oldWidget.session.userId != widget.session.userId ||
+        oldWidget.session.apiBase.trim() != widget.session.apiBase.trim();
+    if (idChanged || oldWidget.session.token != widget.session.token) {
+      _api = TurtleDshTasksApi(widget.session);
+    }
+    if (idChanged || oldWidget.dshJobId != widget.dshJobId) {
+      _pollEpoch++;
+      _pollTimer?.cancel();
+      _record = null;
+      _planText = '';
+      _loadedPlanVersion = 0;
+      _error = null;
+      if (!idChanged) _pollOnce();
+    }
+  }
+
+  @override
+  void dispose() {
+    _pollEpoch++;
+    _pollTimer?.cancel();
+    super.dispose();
+  }
+
+  void _schedulePoll() {
+    _pollTimer?.cancel();
+    _pollTimer = Timer(const Duration(seconds: 2), _pollOnce);
+  }
+
+  Future<void> _pollOnce() async {
+    final epoch = _pollEpoch;
+    try {
+      final rec = await _api.getTask(widget.dshJobId);
+      if (!mounted || _pollEpoch != epoch) return;
+      String nextText = _planText;
+      int nextVer = _loadedPlanVersion;
+      if (rec.isAwaitingPlanApproval && rec.planVersion > _loadedPlanVersion) {
+        final raw = await _api.downloadResult(widget.dshJobId);
+        if (!mounted || _pollEpoch != epoch) return;
+        try {
+          final parsed = jsonDecode(utf8.decode(raw));
+          if (parsed is Map && parsed['text'] is String) {
+            nextText = (parsed['text'] as String).trim();
+          }
+        } catch (_) {
+          nextText = utf8.decode(raw, allowMalformed: true).trim();
+        }
+        nextVer = rec.planVersion;
+      }
+      setState(() {
+        _record = rec;
+        _planText = nextText;
+        _loadedPlanVersion = nextVer;
+        _error = null;
+        if (rec.isAwaitingPlanApproval || rec.isTerminal) {
+          _busy = false;
+        }
+      });
+      if (!rec.isAwaitingPlanApproval && !rec.isTerminal) {
+        _schedulePoll();
+      }
+    } catch (e) {
+      if (!mounted || _pollEpoch != epoch) return;
+      setState(() {
+        _error = e.toString();
+        _busy = false;
+      });
+    }
+  }
+
+  Future<void> _handleRevise(String feedback) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await _api.revisePlan(jobId: widget.dshJobId, feedback: feedback);
+      if (!mounted) return;
+      _schedulePoll();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = '修订大纲失败：$e';
+      });
+    }
+  }
+
+  Future<void> _handleConfirm() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final ctrl = widget.controller;
+      if (ctrl != null && ctrl.hasPendingPlanSpec(widget.dshJobId)) {
+        await ctrl.executeApprovedPlan(
+          dshJobId: widget.dshJobId,
+          approvedPlanText: _planText,
+        );
+      } else {
+        await _api.confirmPlan(jobId: widget.dshJobId);
+        if (mounted) _schedulePoll();
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = '启动生成失败：$e';
+      });
+    }
+  }
+
+  Future<void> _handleCancel() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final ctrl = widget.controller;
+      if (ctrl != null && ctrl.hasPendingPlanSpec(widget.dshJobId)) {
+        await ctrl.cancelPendingPlan(widget.dshJobId);
+      } else {
+        await _api.cancelTask(widget.dshJobId);
+      }
+      if (mounted) {
+        setState(() => _busy = false);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = '取消失败：$e';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rec = _record;
+    if (_error != null) {
+      return Card(
+        margin: const EdgeInsets.symmetric(vertical: 8),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Text(
+            '方案共创异常：$_error',
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        ),
+      );
+    }
+    if (rec != null && rec.isAwaitingPlanApproval && _planText.isNotEmpty) {
+      return TurtleProPlanApprovalCard(
+        planVersion: rec.planVersion,
+        planText: _planText,
+        busy: _busy,
+        onRevise: _handleRevise,
+        onConfirm: _handleConfirm,
+        onCancel: _handleCancel,
+      );
+    }
+    if (rec != null && rec.phase == 'cancelled') {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 6),
+        child: Text('已取消方案共创。', style: TextStyle(fontSize: 12.5)),
+      );
+    }
+    if (rec != null && rec.phase == 'failed') {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Text(
+          '方案起草失败（${rec.errorCode ?? 'ERROR'}），请重试。',
+          style: TextStyle(
+            fontSize: 12.5,
+            color: Theme.of(context).colorScheme.error,
+          ),
+        ),
+      );
+    }
+    return Card(
+      margin: const EdgeInsets.symmetric(vertical: 8),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          children: [
+            const SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                _loadedPlanVersion > 0
+                    ? '正在按你的意见打磨第 ${_loadedPlanVersion + 1} 版方案大纲…'
+                    : '正在调取授权知识库与经营数据，起草「${widget.title}」方案大纲…',
+                style: const TextStyle(fontSize: 13),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

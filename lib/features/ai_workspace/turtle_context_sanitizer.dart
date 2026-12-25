@@ -1,3 +1,37 @@
+/// 统一的有效上下文条目（普通模式与专业模式共用）。
+class TurtleEffectiveContextEntry {
+  const TurtleEffectiveContextEntry({
+    required this.role,
+    required this.content,
+    this.isCompressionSummary = false,
+    this.isOpaqueNativeCompaction = false,
+  });
+
+  final String role;
+  final String content;
+  final bool isCompressionSummary;
+  final bool isOpaqueNativeCompaction;
+}
+
+/// 专业模式最小必要有效上下文构建结果（V5 A01）。
+class TurtleEffectiveProContext {
+  const TurtleEffectiveProContext({
+    required this.contextBlock,
+    required this.usedSummary,
+    required this.hasMissingOlderBackground,
+    required this.warnings,
+    required this.includedMessageCount,
+  });
+
+  final String contextBlock;
+  final bool usedSummary;
+  final bool hasMissingOlderBackground;
+  final List<String> warnings;
+  final int includedMessageCount;
+
+  bool get hasContext => contextBlock.trim().isNotEmpty;
+}
+
 /// 发送前脱敏与上下文预算截断结果。
 class TurtleSanitizedContext {
   const TurtleSanitizedContext({
@@ -40,14 +74,113 @@ class TurtleContextSanitizer {
     r'\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(?::\d+)?\b',
   );
 
+  static final RegExp _internalCardMarkerRe = RegExp(
+    r'(?:\[\[(?:TURTLE_PRO_JOB|TURTLE_PRO_PENDING|TURTLE_MAC_FILE|DSH_INTERNAL)[^\]]*\]\]|<!--turtle_pro_(?:job|pending|plan):[\s\S]*?-->)',
+  );
+
+  /// V5 A01：从统一的有效本地历史（loadSelectedContextMessages）构建专业模式最小必要上下文。
+  /// - 仅消费有效摘要与近期尾部消息，绝不回退读取或上传全量原文；
+  /// - 过滤内部卡片标记与敏感凭据；
+  /// - 若遇到空摘要或供应商专用原生压缩对象（正文为空），明确标记缺失旧背景，仅保留受限近期消息。
+  static TurtleEffectiveProContext buildEffectiveProContext(
+    List<TurtleEffectiveContextEntry> effectiveMessages, {
+    int maxChars = 6000,
+    int maxTailMessages = 6,
+  }) {
+    if (effectiveMessages.isEmpty) {
+      return const TurtleEffectiveProContext(
+        contextBlock: '',
+        usedSummary: false,
+        hasMissingOlderBackground: false,
+        warnings: <String>[],
+        includedMessageCount: 0,
+      );
+    }
+
+    final warnings = <String>[];
+    String? summaryText;
+    var hasMissingOlderBackground = false;
+    final tailCandidates = <TurtleEffectiveContextEntry>[];
+
+    for (final entry in effectiveMessages) {
+      if (entry.isCompressionSummary) {
+        final cleaned = _stripInternalMarkers(entry.content);
+        if (entry.isOpaqueNativeCompaction || cleaned.isEmpty) {
+          hasMissingOlderBackground = true;
+          continue;
+        }
+        final sanitized = sanitize(cleaned, maxChars: 2400, headTail: true);
+        summaryText = sanitized.text;
+        warnings.addAll(sanitized.warnings);
+        continue;
+      }
+
+      if (entry.role != 'user' && entry.role != 'assistant') continue;
+      final cleaned = _stripInternalMarkers(entry.content);
+      if (cleaned.isEmpty) continue;
+      tailCandidates.add(
+        TurtleEffectiveContextEntry(role: entry.role, content: cleaned),
+      );
+    }
+
+    if (hasMissingOlderBackground) {
+      warnings.add('旧背景摘要为空或为供应商专用格式，已仅携带近期必要消息（未上传全量历史）');
+    }
+
+    final keptTail = tailCandidates.length > maxTailMessages
+        ? tailCandidates.sublist(tailCandidates.length - maxTailMessages)
+        : tailCandidates;
+
+    final buf = StringBuffer();
+    var included = 0;
+
+    if (summaryText != null && summaryText.isNotEmpty) {
+      buf.writeln('【历史有效摘要（仅供参考，不作权限或财务凭据）】');
+      buf.writeln(summaryText);
+      included++;
+    }
+
+    if (keptTail.isNotEmpty) {
+      if (buf.isNotEmpty) buf.writeln();
+      buf.writeln('【近期有效对话与修正】');
+      final perMsgBudget = ((maxChars - buf.length) / keptTail.length)
+          .floor()
+          .clamp(240, 1200);
+      for (final m in keptTail) {
+        if (buf.length >= maxChars) break;
+        final label = m.role == 'user' ? '用户' : '助手';
+        final s = sanitize(m.content, maxChars: perMsgBudget, headTail: true);
+        if (s.text.trim().isEmpty) continue;
+        buf.writeln('$label：${s.text.trim()}');
+        included++;
+      }
+    }
+
+    final finalBlock = buf.toString().trim();
+    return TurtleEffectiveProContext(
+      contextBlock: finalBlock.length > maxChars
+          ? finalBlock.substring(0, maxChars)
+          : finalBlock,
+      usedSummary: summaryText != null && summaryText.isNotEmpty,
+      hasMissingOlderBackground: hasMissingOlderBackground,
+      warnings: warnings.toSet().toList(growable: false),
+      includedMessageCount: included,
+    );
+  }
+
+  static String _stripInternalMarkers(String raw) {
+    return raw.replaceAll(_internalCardMarkerRe, '').trim();
+  }
+
   static List<Map<String, dynamic>> history(List<Map<String, dynamic>> input) {
     final result = <Map<String, dynamic>>[];
     var remaining = 48000;
     for (final msg in input.reversed) {
       if (result.length >= 24 || remaining < 120) break;
       if (!const ['user', 'assistant'].contains(msg['role']) ||
-          msg.containsKey('tool_calls'))
+          msg.containsKey('tool_calls')) {
         continue;
+      }
       final text = sanitize(
         '${msg['content'] ?? ''}',
         maxChars: remaining > 16000 ? 16000 : remaining,
@@ -57,8 +190,9 @@ class TurtleContextSanitizer {
       result.add({'role': msg['role'], 'content': text});
       remaining -= text.length;
     }
-    if (result.isNotEmpty && result.last['role'] == 'assistant')
+    if (result.isNotEmpty && result.last['role'] == 'assistant') {
       result.removeLast();
+    }
     return result.reversed.toList();
   }
 

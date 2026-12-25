@@ -1905,14 +1905,47 @@ class HomePageController extends ChangeNotifier {
       if (targetConv == null || !_context.mounted) {
         return ChatInputSubmissionResult.rejected;
       }
-      final recentUserPrompts = _chatService
-          .getMessages(targetConv.id)
-          .where((m) => m.role == 'user' && m.content.trim().isNotEmpty)
-          .map((m) => m.content.trim())
-          .toList(growable: false);
+      final effectiveMessages = await _chatService.loadSelectedContextMessages(
+        targetConv.id,
+        limit: 64,
+      );
+      if (!_context.mounted) {
+        return ChatInputSubmissionResult.rejected;
+      }
+      const summaryPrefix = 'context-summary:';
+      final effectiveEntries = <EmbeddedEffectiveContextMessage>[];
+      final recentUserPrompts = <String>[];
+      final versionParts = <String>[];
+      for (final m in effectiveMessages) {
+        final isSummary = m.id.startsWith(summaryPrefix);
+        final trimmed = m.content.trim();
+        final isOpaqueNative = isSummary && trimmed.isEmpty;
+        versionParts.add('${m.id}:${trimmed.length}');
+        if (isSummary) {
+          effectiveEntries.add(
+            EmbeddedEffectiveContextMessage(
+              role: m.role,
+              content: trimmed,
+              isCompressionSummary: true,
+              isOpaqueNativeCompaction: isOpaqueNative,
+            ),
+          );
+          continue;
+        }
+        if (trimmed.isEmpty) continue;
+        effectiveEntries.add(
+          EmbeddedEffectiveContextMessage(role: m.role, content: trimmed),
+        );
+        if (m.role == 'user') {
+          recentUserPrompts.add(trimmed);
+        }
+      }
       final recentTail = recentUserPrompts.length > 3
           ? recentUserPrompts.sublist(recentUserPrompts.length - 3)
           : recentUserPrompts;
+      final contextVersion = versionParts.isEmpty
+          ? 'empty'
+          : 'ctx_${versionParts.join('|').hashCode.toUnsigned(32).toRadixString(16)}';
       final handled = await embeddedScope!.onInterceptSend!(
         _context,
         EmbeddedComposerSendRequest(
@@ -1929,6 +1962,8 @@ class HomePageController extends ChangeNotifier {
               )
               .toList(growable: false),
           recentUserPrompts: recentTail,
+          effectiveContextMessages: effectiveEntries,
+          contextVersion: contextVersion,
           appendMessages: ({
             required String userContent,
             required String assistantContent,

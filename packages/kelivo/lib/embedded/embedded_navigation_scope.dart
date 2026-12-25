@@ -31,6 +31,20 @@ class EmbeddedComposerDocument {
 
 /// Payload passed to the host when a custom composer mode (e.g. Pro Mode)
 /// intercepts a user send inside the chat stream.
+class EmbeddedEffectiveContextMessage {
+  const EmbeddedEffectiveContextMessage({
+    required this.role,
+    required this.content,
+    this.isCompressionSummary = false,
+    this.isOpaqueNativeCompaction = false,
+  });
+
+  final String role;
+  final String content;
+  final bool isCompressionSummary;
+  final bool isOpaqueNativeCompaction;
+}
+
 class EmbeddedComposerSendRequest {
   const EmbeddedComposerSendRequest({
     required this.conversationId,
@@ -38,6 +52,8 @@ class EmbeddedComposerSendRequest {
     required this.imagePaths,
     required this.documents,
     this.recentUserPrompts = const <String>[],
+    this.effectiveContextMessages = const <EmbeddedEffectiveContextMessage>[],
+    this.contextVersion = '',
     required this.appendMessages,
     required this.updateAssistantMessage,
   });
@@ -47,10 +63,18 @@ class EmbeddedComposerSendRequest {
   final List<String> imagePaths;
   final List<EmbeddedComposerDocument> documents;
 
-  /// Up to the last few user message texts in this conversation (before this
-  /// send), so Pro Mode follow-ups like "参考这个pdf的风格做一版" can preserve
-  /// the ongoing topic/context instead of losing it.
+  /// Up to the last few effective user message texts in this conversation
+  /// (derived from loadSelectedContextMessages, never raw getMessages).
   final List<String> recentUserPrompts;
+
+  /// Effective local context messages resolved via the same pipeline as normal
+  /// chat (loadSelectedContextMessages / ContextHistory), honoring clears,
+  /// compression summaries, undo, branches, and version selections.
+  final List<EmbeddedEffectiveContextMessage> effectiveContextMessages;
+
+  /// Deterministic fingerprint of the effective context snapshot used for this
+  /// send so the backend control plane can bind the task to this context version.
+  final String contextVersion;
 
   /// Appends a user+assistant message pair and returns the assistant message ID
   /// so async work can update that assistant bubble in-place.

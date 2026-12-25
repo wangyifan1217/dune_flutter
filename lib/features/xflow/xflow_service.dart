@@ -1755,6 +1755,21 @@ class XflowService {
     );
   }
 
+  Future<Map<String, dynamic>> transferTodo({
+    required int todoId,
+    required int targetUserId,
+    required String reason,
+  }) async {
+    return await _request(
+      '/todos/$todoId/transfer',
+      method: 'POST',
+      body: <String, dynamic>{
+        'targetUserId': targetUserId,
+        'reason': reason,
+      },
+    );
+  }
+
   Future<Map<String, dynamic>> completeTask({
     required int todoId,
     String action = '',
@@ -2699,6 +2714,7 @@ class XflowService {
               (map['updatedAt'] ?? map['createdAt'] ?? '').toString(),
             ),
             raw: map,
+            allowTransfer: map['allowTransfer'] == true,
           ),
         );
       }

@@ -292,8 +292,11 @@ class TurtleDshTasksApi {
   final http.Client _client;
 
   Uri _uri(String path, [Map<String, String>? query]) {
-    final base = session.apiBase.replaceAll(RegExp(r'/+$'), '');
-    final full = '$base/api/v1/conversations/turtle/dsh-tasks$path';
+    var base = session.apiBase.replaceAll(RegExp(r'/+$'), '');
+    if (!base.endsWith('/api/v1')) {
+      base = '$base/api/v1';
+    }
+    final full = '$base/conversations/turtle/dsh-tasks$path';
     return Uri.parse(full).replace(queryParameters: query);
   }
 
@@ -312,19 +315,21 @@ class TurtleDshTasksApi {
     bool allowWebSearch = false,
     String executionMode = 'direct',
   }) async {
-    final resp = await _client.post(
-      _uri(''),
-      headers: _headers,
-      body: jsonEncode(<String, dynamic>{
-        'request_id': requestId,
-        'preset': preset,
-        'prompt': prompt,
-        'context_version': contextVersion,
-        'base_file_version': baseFileVersion,
-        'allow_web_search': allowWebSearch,
-        'execution_mode': executionMode,
-      }),
-    );
+    final resp = await _client
+        .post(
+          _uri(''),
+          headers: _headers,
+          body: jsonEncode(<String, dynamic>{
+            'request_id': requestId,
+            'preset': preset,
+            'prompt': prompt,
+            'context_version': contextVersion,
+            'base_file_version': baseFileVersion,
+            'allow_web_search': allowWebSearch,
+            'execution_mode': executionMode,
+          }),
+        )
+        .timeout(const Duration(seconds: 120));
     if (resp.statusCode != 200 && resp.statusCode != 202) {
       throw Exception('submitTask failed (${resp.statusCode}): ${resp.body}');
     }
@@ -334,10 +339,12 @@ class TurtleDshTasksApi {
   }
 
   Future<TurtleDshTaskRecord> getTask(String jobId, {int afterSeq = 0}) async {
-    final resp = await _client.get(
-      _uri('/$jobId', afterSeq > 0 ? {'after_seq': '$afterSeq'} : null),
-      headers: _headers,
-    );
+    final resp = await _client
+        .get(
+          _uri('/$jobId', afterSeq > 0 ? {'after_seq': '$afterSeq'} : null),
+          headers: _headers,
+        )
+        .timeout(const Duration(seconds: 30));
     if (resp.statusCode != 200) {
       throw Exception('getTask failed (${resp.statusCode}): ${resp.body}');
     }
@@ -347,11 +354,9 @@ class TurtleDshTasksApi {
   }
 
   Future<TurtleDshTaskRecord> cancelTask(String jobId) async {
-    final resp = await _client.post(
-      _uri('/$jobId/cancel'),
-      headers: _headers,
-      body: '{}',
-    );
+    final resp = await _client
+        .post(_uri('/$jobId/cancel'), headers: _headers, body: '{}')
+        .timeout(const Duration(seconds: 30));
     if (resp.statusCode != 200) {
       throw Exception('cancelTask failed (${resp.statusCode}): ${resp.body}');
     }
@@ -365,14 +370,16 @@ class TurtleDshTasksApi {
     required String requestId,
     required Map<String, dynamic> decision,
   }) async {
-    final resp = await _client.post(
-      _uri('/$jobId/approval'),
-      headers: _headers,
-      body: jsonEncode(<String, dynamic>{
-        'request_id': requestId,
-        'decision': decision,
-      }),
-    );
+    final resp = await _client
+        .post(
+          _uri('/$jobId/approval'),
+          headers: _headers,
+          body: jsonEncode(<String, dynamic>{
+            'request_id': requestId,
+            'decision': decision,
+          }),
+        )
+        .timeout(const Duration(seconds: 30));
     if (resp.statusCode != 200) {
       throw Exception(
         'submitApproval failed (${resp.statusCode}): ${resp.body}',
@@ -384,7 +391,9 @@ class TurtleDshTasksApi {
   }
 
   Future<Uint8List> downloadResult(String jobId) async {
-    final resp = await _client.get(_uri('/$jobId/result'), headers: _headers);
+    final resp = await _client
+        .get(_uri('/$jobId/result'), headers: _headers)
+        .timeout(const Duration(seconds: 600));
     if (resp.statusCode != 200) {
       throw Exception(
         'downloadResult failed (${resp.statusCode}): ${resp.body}',
@@ -397,11 +406,13 @@ class TurtleDshTasksApi {
     required String jobId,
     required int resultVersion,
   }) async {
-    final resp = await _client.post(
-      _uri('/$jobId/ack'),
-      headers: _headers,
-      body: jsonEncode(<String, dynamic>{'result_version': resultVersion}),
-    );
+    final resp = await _client
+        .post(
+          _uri('/$jobId/ack'),
+          headers: _headers,
+          body: jsonEncode(<String, dynamic>{'result_version': resultVersion}),
+        )
+        .timeout(const Duration(seconds: 30));
     if (resp.statusCode != 200) {
       throw Exception('ackDelivery failed (${resp.statusCode}): ${resp.body}');
     }
@@ -417,14 +428,16 @@ class TurtleDshTasksApi {
     required String feedback,
     bool allowWebSearch = false,
   }) async {
-    final resp = await _client.post(
-      _uri('/$jobId/revise-plan'),
-      headers: _headers,
-      body: jsonEncode(<String, dynamic>{
-        'feedback': feedback,
-        'allow_web_search': allowWebSearch,
-      }),
-    );
+    final resp = await _client
+        .post(
+          _uri('/$jobId/revise-plan'),
+          headers: _headers,
+          body: jsonEncode(<String, dynamic>{
+            'feedback': feedback,
+            'allow_web_search': allowWebSearch,
+          }),
+        )
+        .timeout(const Duration(seconds: 120));
     if (resp.statusCode != 200 && resp.statusCode != 202) {
       throw Exception('revisePlan failed (${resp.statusCode}): ${resp.body}');
     }
@@ -439,14 +452,16 @@ class TurtleDshTasksApi {
     String finalNote = '',
     bool allowWebSearch = false,
   }) async {
-    final resp = await _client.post(
-      _uri('/$jobId/confirm-plan'),
-      headers: _headers,
-      body: jsonEncode(<String, dynamic>{
-        'final_note': finalNote,
-        'allow_web_search': allowWebSearch,
-      }),
-    );
+    final resp = await _client
+        .post(
+          _uri('/$jobId/confirm-plan'),
+          headers: _headers,
+          body: jsonEncode(<String, dynamic>{
+            'final_note': finalNote,
+            'allow_web_search': allowWebSearch,
+          }),
+        )
+        .timeout(const Duration(seconds: 120));
     if (resp.statusCode != 200 && resp.statusCode != 202) {
       throw Exception('confirmPlan failed (${resp.statusCode}): ${resp.body}');
     }

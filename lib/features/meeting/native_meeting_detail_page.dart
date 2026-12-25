@@ -35,9 +35,14 @@ import 'native_meeting_service.dart';
 
 import '../shell/dunes_toast.dart';
 enum _MeetingBarAction {
+  splitTasks,
   openExternal,
   forward,
   saveDrive,
+  uploadKb,
+  exportMarkdown,
+  exportPlainText,
+  exportPdf,
   rename,
   refresh,
   delete,
@@ -1441,6 +1446,12 @@ class _NativeMeetingDetailPageState extends State<NativeMeetingDetailPage> {
     final d = _detail;
     final summaryOnly = widget.summaryOnly;
     final readOnly = widget.readOnly;
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    final compactAppBar = !isDesktopCommOnly;
+    // 移动端窄屏或放大字体时，把「拆任务」收入右上角更多菜单，避免挤压标题或盖住返回箭头。
+    final foldSplitTasksInMenu =
+        compactAppBar && (screenWidth < 390 || textScale > 1.1);
 
     return Scaffold(
       backgroundColor: DunesColors.resolve(
@@ -1450,7 +1461,12 @@ class _NativeMeetingDetailPageState extends State<NativeMeetingDetailPage> {
       ),
       appBar: AppBar(
         leading: BackButton(onPressed: widget.onBack),
-        title: Text(summaryOnly ? '会议摘要' : '会议纪要'),
+        titleSpacing: compactAppBar ? 0 : null,
+        title: Text(
+          summaryOnly ? '会议摘要' : '会议纪要',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
         actions: [
           if (d != null) ...[
             Center(
@@ -1460,79 +1476,30 @@ class _NativeMeetingDetailPageState extends State<NativeMeetingDetailPage> {
                   label: 'AI 分析',
                   compact: true,
                   tooltip: '把本场会议纪要交给 Turtle 深度分析核心结论、风险分歧与行动项',
-                  onTap: () {
-                    final summaryText = _summaryDisplayMarkdown(d, includeMeta: true);
-                    final prompt = StringBuffer()
-                      ..writeln('【沙丘会议纪要上下文】')
-                      ..writeln('会议标题：${d.title}')
-                      ..writeln('会议 ID：${widget.meetingId}');
-                    if (summaryText.isNotEmpty) {
-                      prompt
-                        ..writeln('会议摘要：')
-                        ..writeln(summaryText);
-                    } else {
-                      prompt.writeln(
-                        '（未附带摘要正文，请先调用 dunes_meeting_get_detail(meetingId: ${widget.meetingId}) 读取完整纪要。）',
-                      );
-                    }
-                    prompt.writeln(
-                      '\n请帮我对这份会议纪要进行深度 AI 分析：\n'
-                      '1）核心议题与关键结论；\n'
-                      '2）已达成的决策与待确认的分歧/风险点；\n'
-                      '3）行动项清单（明确负责人与时间节点，若我后续需要建千机任务再调用建任务工具）。',
-                    );
-                    TurtleBridge.instance.ask(
-                      context,
-                      TurtleContextRequest(
-                        source: 'meeting',
-                        objectKey: '${widget.meetingId}',
-                        autoSend: true,
-                        title: 'AI 分析 · ${d.title}',
-                        prompt: prompt.toString(),
-                      ),
-                    );
-                  },
+                  onTap: () => _askTurtleAnalyze(d),
                 ),
               ),
             ),
-            Center(
-              child: Padding(
-                padding: const EdgeInsets.only(right: 4),
-                child: TurtleAskButton(
-                  label: '拆任务',
-                  compact: true,
-                  tooltip: '把本场会议纪要交给 Turtle 提炼待办并生成千机任务',
-                  onTap: () {
-                    final summaryText = _summaryDisplayMarkdown(d, includeMeta: true);
-                    final prompt = StringBuffer()
-                      ..writeln('【沙丘会议纪要上下文】')
-                      ..writeln('会议标题：${d.title}')
-                      ..writeln('会议 ID：${widget.meetingId}');
-                    if (summaryText.isNotEmpty) {
-                      prompt
-                        ..writeln('会议摘要：')
-                        ..writeln(
-                          summaryText,
-                        );
-                    }
-                    prompt.writeln(
-                      '\n请帮我提炼本场会议的核心结论与全部行动项，并优先调用 dunes_task_batch_create_draft（仅使用原文明确的负责人、截止日与优先级，缺失项留空待确认，无行动项时不调用工具）一次性生成可勾选的「批量创建千机任务」待确认清单。',
-                    );
-                    TurtleBridge.instance.ask(
-                      context,
-                      TurtleContextRequest(
-                        source: 'meeting', objectKey:'${widget.meetingId}', autoSend:true,batchTasks:true,
-                        title: '会议拆任务 · ${d.title}',
-                        prompt: prompt.toString(),
-                      ),
-                    );
-                  },
+            if (!foldSplitTasksInMenu)
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 4),
+                  child: TurtleAskButton(
+                    label: '拆任务',
+                    compact: true,
+                    tooltip: '把本场会议纪要交给 Turtle 提炼待办并生成千机任务',
+                    onTap: () => _askTurtleSplitTasks(d),
+                  ),
                 ),
               ),
-            ),
           ],
-          if (!summaryOnly && !isDesktopCommOnly)
-            _buildAppDetailMenu(d, readOnly)
+          if (compactAppBar)
+            _buildAppDetailMenu(
+              d,
+              readOnly,
+              summaryOnly: summaryOnly,
+              includeSplitTasks: foldSplitTasksInMenu,
+            )
           else if (!summaryOnly) ...[
             if (d != null && MeetingMinutesExport.canExport(d)) ...[
               IconButton(
@@ -1587,7 +1554,8 @@ class _NativeMeetingDetailPageState extends State<NativeMeetingDetailPage> {
                 tooltip: '删除',
               ),
           ],
-          if (summaryOnly &&
+          if (isDesktopCommOnly &&
+              summaryOnly &&
               d != null &&
               MeetingMinutesExport.canExport(d)) ...[
             IconButton(
@@ -1629,7 +1597,7 @@ class _NativeMeetingDetailPageState extends State<NativeMeetingDetailPage> {
                     ),
             ),
             IconButton(
-              tooltip: isDesktopCommOnly ? '打开' : '用其他应用打开',
+              tooltip: '打开',
               onPressed:
                   (_savingToDrive ||
                       _uploadingSummaryToKb ||
@@ -1652,7 +1620,7 @@ class _NativeMeetingDetailPageState extends State<NativeMeetingDetailPage> {
               ],
             ),
           ],
-          if (summaryOnly || isDesktopCommOnly)
+          if (isDesktopCommOnly)
             IconButton(
               onPressed: _load,
               icon: const Icon(Icons.refresh_rounded),
@@ -1943,20 +1911,100 @@ class _NativeMeetingDetailPageState extends State<NativeMeetingDetailPage> {
     return ownerId != null && ownerId > 0 && ownerId == widget.session.userId;
   }
 
-  Widget _buildAppDetailMenu(NativeMeetingDetail? d, bool readOnly) {
+  void _askTurtleAnalyze(NativeMeetingDetail d) {
+    final summaryText = _summaryDisplayMarkdown(d, includeMeta: true);
+    final prompt = StringBuffer()
+      ..writeln('【沙丘会议纪要上下文】')
+      ..writeln('会议标题：${d.title}')
+      ..writeln('会议 ID：${widget.meetingId}');
+    if (summaryText.isNotEmpty) {
+      prompt
+        ..writeln('会议摘要：')
+        ..writeln(summaryText);
+    } else {
+      prompt.writeln(
+        '（未附带摘要正文，请先调用 dunes_meeting_get_detail(meetingId: ${widget.meetingId}) 读取完整纪要。）',
+      );
+    }
+    prompt.writeln(
+      '\n请帮我对这份会议纪要进行深度 AI 分析：\n'
+      '1）核心议题与关键结论；\n'
+      '2）已达成的决策与待确认的分歧/风险点；\n'
+      '3）行动项清单（明确负责人与时间节点，若我后续需要建千机任务再调用建任务工具）。',
+    );
+    TurtleBridge.instance.ask(
+      context,
+      TurtleContextRequest(
+        source: 'meeting',
+        objectKey: '${widget.meetingId}',
+        autoSend: true,
+        title: 'AI 分析 · ${d.title}',
+        prompt: prompt.toString(),
+      ),
+    );
+  }
+
+  void _askTurtleSplitTasks(NativeMeetingDetail d) {
+    final summaryText = _summaryDisplayMarkdown(d, includeMeta: true);
+    final prompt = StringBuffer()
+      ..writeln('【沙丘会议纪要上下文】')
+      ..writeln('会议标题：${d.title}')
+      ..writeln('会议 ID：${widget.meetingId}');
+    if (summaryText.isNotEmpty) {
+      prompt
+        ..writeln('会议摘要：')
+        ..writeln(summaryText);
+    }
+    prompt.writeln(
+      '\n请帮我提炼本场会议的核心结论与全部行动项，并优先调用 dunes_task_batch_create_draft（仅使用原文明确的负责人、截止日与优先级，缺失项留空待确认，无行动项时不调用工具）一次性生成可勾选的「批量创建千机任务」待确认清单。',
+    );
+    TurtleBridge.instance.ask(
+      context,
+      TurtleContextRequest(
+        source: 'meeting',
+        objectKey: '${widget.meetingId}',
+        autoSend: true,
+        batchTasks: true,
+        title: '会议拆任务 · ${d.title}',
+        prompt: prompt.toString(),
+      ),
+    );
+  }
+
+  Widget _buildAppDetailMenu(
+    NativeMeetingDetail? d,
+    bool readOnly, {
+    required bool summaryOnly,
+    bool includeSplitTasks = false,
+  }) {
     final canExport = d != null && MeetingMinutesExport.canExport(d);
     final busy = _detailActionsBusy;
+    final showSplitTasks =
+        includeSplitTasks &&
+        d != null &&
+        kEnableTurtleQuickAsk &&
+        widget.session.effectiveTurtleAccess;
     return PopupMenuButton<_MeetingBarAction>(
       tooltip: '更多',
       icon: const Icon(Icons.more_vert),
       onSelected: (action) {
         switch (action) {
+          case _MeetingBarAction.splitTasks:
+            if (d != null) _askTurtleSplitTasks(d);
           case _MeetingBarAction.openExternal:
             unawaited(_openSummaryWithOtherApp());
           case _MeetingBarAction.forward:
             unawaited(_forwardMeetingMinutes());
           case _MeetingBarAction.saveDrive:
             unawaited(_saveMeetingToDrive());
+          case _MeetingBarAction.uploadKb:
+            unawaited(_confirmUploadSummaryToKb());
+          case _MeetingBarAction.exportMarkdown:
+            unawaited(_exportSummary(MeetingExportFormat.markdown));
+          case _MeetingBarAction.exportPlainText:
+            unawaited(_exportSummary(MeetingExportFormat.plainText));
+          case _MeetingBarAction.exportPdf:
+            unawaited(_exportSummary(MeetingExportFormat.pdf));
           case _MeetingBarAction.rename:
             unawaited(_renameMeeting());
           case _MeetingBarAction.refresh:
@@ -1966,6 +2014,12 @@ class _NativeMeetingDetailPageState extends State<NativeMeetingDetailPage> {
         }
       },
       itemBuilder: (context) => [
+        if (showSplitTasks)
+          _detailMenuItem(
+            value: _MeetingBarAction.splitTasks,
+            icon: Icons.auto_awesome_rounded,
+            label: '拆任务',
+          ),
         if (canExport) ...[
           _detailMenuItem(
             value: _MeetingBarAction.openExternal,
@@ -1973,12 +2027,13 @@ class _NativeMeetingDetailPageState extends State<NativeMeetingDetailPage> {
             label: '用其他应用打开',
             enabled: !busy,
           ),
-          _detailMenuItem(
-            value: _MeetingBarAction.forward,
-            icon: Icons.forward_outlined,
-            label: '转发',
-            enabled: !busy,
-          ),
+          if (!summaryOnly)
+            _detailMenuItem(
+              value: _MeetingBarAction.forward,
+              icon: Icons.forward_outlined,
+              label: '转发',
+              enabled: !busy,
+            ),
           _detailMenuItem(
             value: _MeetingBarAction.saveDrive,
             icon: _driveSaved
@@ -1987,8 +2042,40 @@ class _NativeMeetingDetailPageState extends State<NativeMeetingDetailPage> {
             label: _driveSaved ? '再次存入微盘' : '存入微盘',
             enabled: !busy,
           ),
+          if (summaryOnly) ...[
+            _detailMenuItem(
+              value: _MeetingBarAction.uploadKb,
+              icon: _isKbUploadStale(d)
+                  ? Icons.cloud_sync_outlined
+                  : _kbUploaded
+                  ? Icons.cloud_done_outlined
+                  : Icons.cloud_upload_outlined,
+              label: _kbUploaded
+                  ? (_isKbUploadStale(d) ? '更新我的知识库' : '重新存入知识库')
+                  : '存入我的知识库',
+              enabled: !busy,
+            ),
+            _detailMenuItem(
+              value: _MeetingBarAction.exportMarkdown,
+              icon: Icons.download_outlined,
+              label: '下载 Markdown',
+              enabled: !busy,
+            ),
+            _detailMenuItem(
+              value: _MeetingBarAction.exportPlainText,
+              icon: Icons.download_outlined,
+              label: '下载 文本',
+              enabled: !busy,
+            ),
+            _detailMenuItem(
+              value: _MeetingBarAction.exportPdf,
+              icon: Icons.download_outlined,
+              label: '下载 PDF',
+              enabled: !busy,
+            ),
+          ],
         ],
-        if (_canRenameTitle(d))
+        if (!summaryOnly && _canRenameTitle(d))
           _detailMenuItem(
             value: _MeetingBarAction.rename,
             icon: Icons.drive_file_rename_outline,
@@ -2000,7 +2087,7 @@ class _NativeMeetingDetailPageState extends State<NativeMeetingDetailPage> {
           icon: Icons.refresh_rounded,
           label: '刷新',
         ),
-        if (!readOnly) ...[
+        if (!summaryOnly && !readOnly) ...[
           const PopupMenuDivider(),
           _detailMenuItem(
             value: _MeetingBarAction.delete,

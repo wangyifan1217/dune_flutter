@@ -7,7 +7,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/http/session_http.dart';
 import '../auth/auth_session.dart';
 import '../auth/auth_session_coordinator.dart';
-import 'turtle_mac_file_actions.dart';
 
 class _SmartPriorityItem {
   const _SmartPriorityItem({
@@ -31,7 +30,6 @@ class _SmartPriorityItem {
 
 /// P1-1 个性化智能首页动态区（零模型调用、规则排序、按账号隔离）：
 /// - 「今天先做什么」：合并本人待办审批 + 逾期/近期千机任务，最多展示 3 项，支持关闭推荐
-/// - 「继续上次工作」：展示最近生成的文档/BP（含进行中与版本），支持一键预览/下载或接着改
 class TurtleSmartHomeSection extends StatefulWidget {
   const TurtleSmartHomeSection({
     super.key,
@@ -50,7 +48,6 @@ class _TurtleSmartHomeSectionState extends State<TurtleSmartHomeSection> {
   static const Duration _reqTimeout = Duration(seconds: 6);
 
   List<_SmartPriorityItem> _priorities = const [];
-  List<RecentTurtleFile> _recentFiles = const [];
   Set<String> _dismissedIds = const {};
   bool _loading = false;
   DateTime? _updatedAt;
@@ -75,7 +72,6 @@ class _TurtleSmartHomeSectionState extends State<TurtleSmartHomeSection> {
     if (_scopeKey != _loadedScopeKey) {
       _loadedScopeKey = _scopeKey;
       _priorities = const [];
-      _recentFiles = const [];
       _dismissedIds = const {};
       _updatedAt = null;
       unawaited(_loadAll());
@@ -100,14 +96,12 @@ class _TurtleSmartHomeSectionState extends State<TurtleSmartHomeSection> {
     final results = await Future.wait<dynamic>([
       _fetchPendingTodos(current),
       _fetchMyTasks(current),
-      _fetchRecentFiles(current),
     ]);
 
     if (!mounted || _scopeKey != _loadedScopeKey) return;
 
     final todoItems = results[0] as List<_SmartPriorityItem>;
     final taskItems = results[1] as List<_SmartPriorityItem>;
-    final files = results[2] as List<RecentTurtleFile>;
 
     final combined = <_SmartPriorityItem>[...todoItems, ...taskItems]
       ..sort((a, b) => b.score.compareTo(a.score));
@@ -118,7 +112,6 @@ class _TurtleSmartHomeSectionState extends State<TurtleSmartHomeSection> {
           .where((item) => !dismissed.contains(item.id))
           .take(3)
           .toList(growable: false);
-      _recentFiles = files.take(3).toList(growable: false);
       _updatedAt = DateTime.now();
       _loading = false;
     });
@@ -253,25 +246,6 @@ class _TurtleSmartHomeSectionState extends State<TurtleSmartHomeSection> {
     }
   }
 
-  Future<List<RecentTurtleFile>> _fetchRecentFiles(AuthSession session) async {
-    final rows = <RecentTurtleFile>[];
-    await Future.wait([
-      for (final isDoc in [
-        true,
-        if (session.effectiveBpStudioMcpAccess) false,
-      ])
-        () async {
-          try {
-            rows.addAll(
-              await recentTurtleFiles(session, isDoc).timeout(_reqTimeout),
-            );
-          } catch (_) {}
-        }(),
-    ]);
-    rows.sort((a, b) => b.updated.compareTo(a.updated));
-    return rows;
-  }
-
   String _updatedLabel() {
     final dt = _updatedAt;
     if (dt == null) return '';
@@ -282,7 +256,7 @@ class _TurtleSmartHomeSectionState extends State<TurtleSmartHomeSection> {
 
   @override
   Widget build(BuildContext context) {
-    if (_priorities.isEmpty && _recentFiles.isEmpty) {
+    if (_priorities.isEmpty) {
       return const SizedBox.shrink();
     }
     final cs = Theme.of(context).colorScheme;
@@ -321,42 +295,6 @@ class _TurtleSmartHomeSectionState extends State<TurtleSmartHomeSection> {
                     onDismiss: () => unawaited(
                       _dismissPriority(_priorities[i].id),
                     ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
-        if (_priorities.isNotEmpty && _recentFiles.isNotEmpty)
-          const SizedBox(height: 14),
-        if (_recentFiles.isNotEmpty) ...[
-          _SectionHeader(
-            icon: Icons.history_rounded,
-            title: '继续上次工作',
-            trailing: _priorities.isEmpty ? _updatedLabel() : '',
-            loading: _priorities.isEmpty && _loading,
-            onRefresh: _priorities.isEmpty ? _loadAll : null,
-          ),
-          const SizedBox(height: 8),
-          Container(
-            decoration: BoxDecoration(
-              color: cardBg,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: border, width: 0.8),
-            ),
-            child: Column(
-              children: [
-                for (var i = 0; i < _recentFiles.length; i++) ...[
-                  if (i > 0) Divider(height: 1, thickness: 0.6, color: border),
-                  _RecentFileRow(
-                    item: _recentFiles[i],
-                    session: widget.session,
-                    onContinueEdit: () {
-                      final f = _recentFiles[i].file;
-                      widget.onSelectPrompt(
-                        '请基于我之前生成的文件「${f.baseName}」（fileId=${f.taskId}），先简要列出当前结构并告诉我如何修改：',
-                      );
-                    },
                   ),
                 ],
               ],
@@ -521,139 +459,6 @@ class _PriorityRow extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _RecentFileRow extends StatelessWidget {
-  const _RecentFileRow({
-    required this.item,
-    required this.session,
-    required this.onContinueEdit,
-  });
-
-  final RecentTurtleFile item;
-  final AuthSession session;
-  final VoidCallback onContinueEdit;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final f = item.file;
-    final canOpen = !f.isPendingJob;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-      child: Row(
-        children: [
-          Container(
-            width: 30,
-            height: 30,
-            decoration: BoxDecoration(
-              color: cs.primaryContainer.withValues(alpha: 0.55),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            alignment: Alignment.center,
-            child: Text(
-              f.shortTag,
-              style: TextStyle(
-                fontSize: 9.5,
-                fontWeight: FontWeight.w800,
-                color: cs.primary,
-              ),
-            ),
-          ),
-          const SizedBox(width: 9),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        f.baseName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: cs.onSurface,
-                        ),
-                      ),
-                    ),
-                    if (f.version != null && f.version! > 0) ...[
-                      const SizedBox(width: 5),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 5,
-                          vertical: 1,
-                        ),
-                        decoration: BoxDecoration(
-                          color: cs.primaryContainer.withValues(alpha: 0.7),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Text(
-                          'v${f.version}',
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
-                            color: cs.onPrimaryContainer,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  f.isPendingJob
-                      ? '后台生成中…'
-                      : '${f.typeLabel}${f.sizeLabel.isNotEmpty ? ' · ${f.sizeLabel}' : ''}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
-                ),
-              ],
-            ),
-          ),
-          if (canOpen) ...[
-            const SizedBox(width: 6),
-            TextButton(
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                minimumSize: Size.zero,
-              ),
-              onPressed: () {
-                if (f.isHtml) {
-                  unawaited(previewTurtleMacHtmlFile(context, session, f));
-                } else {
-                  unawaited(
-                    saveTurtleMacFilesLocally(context, session, [f]),
-                  );
-                }
-              },
-              child: Text(
-                f.isHtml ? '预览' : '下载',
-                style: const TextStyle(fontSize: 12),
-              ),
-            ),
-            if (f.isDocRender)
-              TextButton(
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  minimumSize: Size.zero,
-                ),
-                onPressed: onContinueEdit,
-                child: const Text('接着改', style: TextStyle(fontSize: 12)),
-              ),
-          ],
-        ],
       ),
     );
   }

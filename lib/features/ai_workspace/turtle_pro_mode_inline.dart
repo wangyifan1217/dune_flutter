@@ -9,6 +9,7 @@ import 'package:Kelivo/embedded/embedded_view.dart'
     show EmbeddedComposerSendRequest;
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../auth/auth_session.dart';
 import '../chat/file_download.dart';
@@ -19,7 +20,16 @@ import 'turtle_context_sanitizer.dart'
 import 'turtle_dsh_tasks_api.dart'
     show TurtleDshTaskRecord, TurtleDshTasksApi, TurtleProExecutionPolicy;
 import 'turtle_ppt_jobs_api.dart';
+import 'turtle_pro_intent_router.dart';
+import 'turtle_pro_pdf_merger.dart' show mergeTurtleProPdfDocuments;
 import 'turtle_pro_plan_approval_card.dart' show TurtleProPlanApprovalCard;
+import 'turtle_pro_project_panel.dart' show TurtleProProjectScopePill;
+import 'turtle_pro_project_store.dart';
+import 'turtle_pro_prompt_templates.dart'
+    show
+        TurtleProPromptTemplate,
+        TurtleProPromptTemplateStore,
+        showTurtleProPromptPicker;
 import 'turtle_pro_mode_sheet.dart'
     show
         TurtleProJobMonitor,
@@ -65,7 +75,7 @@ class TurtleProModeOption {
     title: 'PPT 制作与精修',
     description: '上传 .pptx 局部修改并校验结构，或不传原稿直接结合知识库从零生成',
     icon: Icons.slideshow_rounded,
-    hintText: '输入 PPT 需求（可附带 .pptx 原稿局部精修，或直接描述从零生成）…',
+    hintText: '先随便聊需求或查资料，满意后说「生成第 1 页」或点 AI 回复下的生成按钮…',
     badge: 'DSH',
     enabled: true,
     supportsScopePages: true,
@@ -90,7 +100,7 @@ class TurtleProModeOption {
           title: 'PPT 制作与精修',
           description: '上传 .pptx 局部修改并校验结构，或不传原稿直接结合知识库从零生成',
           icon: Icons.slideshow_rounded,
-          hintText: '输入 PPT 需求（可附带 .pptx 原稿局部精修，或直接描述从零生成）…',
+          hintText: '先随便聊需求或查资料，满意后说「生成第 1 页」或点 AI 回复下的生成按钮…',
           badge: pptCaps.first.engine.isNotEmpty
               ? pptCaps.first.engine.toUpperCase()
               : 'DSH',
@@ -117,7 +127,7 @@ class TurtleProModeOption {
     final lower = cap.id.toLowerCase();
     IconData icon = Icons.auto_awesome_rounded;
     String shortLabel = cap.title;
-    String hintText = '输入「${cap.title}」任务需求…';
+    String hintText = '先聊结构与内容，满意后说「生成本页」或点 AI 回复下的生成按钮…';
     List<String> exts = const <String>[];
     if (lower.contains('html')) {
       icon = Icons.web_rounded;
@@ -153,6 +163,7 @@ class TurtleProModeOption {
       badge: cap.engine.isNotEmpty ? cap.engine.toUpperCase() : 'PRO',
       enabled: cap.enabled,
       comingSoon: cap.comingSoon,
+      supportsScopePages: lower.contains('html') || lower.contains('pdf'),
       acceptedSourceExtensions: exts,
     );
   }
@@ -161,9 +172,113 @@ class TurtleProModeOption {
 /// Manages in-chat Turtle Pro Mode selection, advanced options, per-conversation
 /// continuation state, and job submission directly into the Kelivo message stream.
 class TurtleProModeController extends ChangeNotifier {
-  TurtleProModeController({required this.session});
+  static const String _prefsKeyPrefix = 'turtle_pro_mode_prefs_v1_';
+
+  TurtleProModeController({required this.session}) {
+    unawaited(TurtleProProjectStore.instance.ensureLoadedForSession(session));
+    unawaited(_restorePersistedPrefs(session));
+  }
+
+  String _prefsKeyFor(AuthSession s) =>
+      '$_prefsKeyPrefix${s.apiBase.trim()}|${s.userId}';
+
+  Future<void> _restorePersistedPrefs(AuthSession targetSession) async {
+    await TurtleProPromptTemplateStore.instance.ensureLoadedForSession(
+      targetSession,
+    );
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_prefsKeyFor(targetSession));
+      if (raw == null || raw.isEmpty) return;
+      // Guard against account switch during async read.
+      if (session.userId != targetSession.userId ||
+          session.apiBase.trim() != targetSession.apiBase.trim()) {
+        return;
+      }
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return;
+      final cap = decoded['activeCapabilityId']?.toString().trim();
+      if (cap != null && cap.isNotEmpty && session.canUseTurtleProMode) {
+        _activeCapabilityId = cap;
+      }
+      final skill = decoded['selectedSkill']?.toString().trim();
+      if (skill != null && skill.isNotEmpty) {
+        _selectedSkill = skill;
+      }
+      final kbScope = decoded['selectedKbScope']?.toString().trim();
+      if (kbScope != null && kbScope.isNotEmpty) {
+        _selectedKbScope = kbScope;
+      }
+      if (decoded['useKbEvidence'] is bool) {
+        _useKbEvidence = decoded['useKbEvidence'] as bool;
+      }
+      if (decoded['useWebSearch'] is bool) {
+        _useWebSearch = decoded['useWebSearch'] as bool;
+      }
+      if (decoded['planFirstEnabled'] is bool) {
+        _planFirstEnabled = decoded['planFirstEnabled'] as bool;
+      }
+      if (decoded['targetPageCount'] is num) {
+        _targetPageCount = (decoded['targetPageCount'] as num).toInt();
+      }
+      final tplId = decoded['selectedPromptTemplateId']?.toString().trim();
+      if (tplId != null && tplId.isNotEmpty) {
+        for (final t in TurtleProPromptTemplateStore.instance.allTemplates) {
+          if (t.id == tplId) {
+            _selectedPromptTemplate = t;
+            break;
+          }
+        }
+      }
+      notifyListeners();
+      if (_activeCapabilityId != null) {
+        unawaited(ensureCatalogLoaded());
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _persistPrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _prefsKeyFor(session),
+        jsonEncode(<String, dynamic>{
+          'activeCapabilityId': _activeCapabilityId,
+          'selectedSkill': _selectedSkill,
+          'selectedKbScope': _selectedKbScope,
+          'useKbEvidence': _useKbEvidence,
+          'useWebSearch': _useWebSearch,
+          'planFirstEnabled': _planFirstEnabled,
+          'targetPageCount': _targetPageCount,
+          'selectedPromptTemplateId': _selectedPromptTemplate?.id,
+        }),
+      );
+    } catch (_) {}
+  }
 
   AuthSession session;
+
+  /// One-shot pinned AI reply text set when the user clicks "生成本页" / "直接生成整份"
+  /// under a specific historical AI message so we never accidentally use a different turn.
+  String? _pinnedReplyContext;
+  void setPinnedReplyContext(String? text) {
+    final t = text?.trim();
+    _pinnedReplyContext = (t == null || t.isEmpty) ? null : t;
+  }
+
+  /// Callback registered by host (`KelivoHost`) to trigger an auto-sent composer
+  /// prompt from the Project Panel's "生成本页" action.
+  ValueChanged<String>? _quickPromptDispatcher;
+  void bindQuickPromptDispatcher(ValueChanged<String>? dispatcher) {
+    _quickPromptDispatcher = dispatcher;
+  }
+
+  bool dispatchQuickPrompt(String prompt) {
+    final fn = _quickPromptDispatcher;
+    if (fn == null || prompt.trim().isEmpty) return false;
+    fn(prompt.trim());
+    return true;
+  }
 
   TurtleProCatalog? _catalog;
   TurtleProCatalog? get catalog => _catalog;
@@ -184,8 +299,27 @@ class TurtleProModeController extends ChangeNotifier {
   bool _useKbEvidence = true;
   bool get useKbEvidence => _useKbEvidence;
 
+  bool _useWebSearch = false;
+  bool get useWebSearch => _useWebSearch;
+
+  void toggleWebSearch() {
+    _useWebSearch = !_useWebSearch;
+    notifyListeners();
+    unawaited(_persistPrefs());
+  }
+
   String _selectedSkill = 'auto';
   String get selectedSkill => _selectedSkill;
+
+  TurtleProPromptTemplate? _selectedPromptTemplate;
+  TurtleProPromptTemplate? get selectedPromptTemplate =>
+      _selectedPromptTemplate;
+
+  void selectPromptTemplate(TurtleProPromptTemplate? template) {
+    _selectedPromptTemplate = template;
+    notifyListeners();
+    unawaited(_persistPrefs());
+  }
 
   String _scopePages = '';
   String get scopePages => _scopePages;
@@ -202,10 +336,12 @@ class TurtleProModeController extends ChangeNotifier {
       <String, _PendingApprovedPlanSpec>{};
 
   bool hasPendingPlanSpec(String dshJobId) =>
-      _pendingPlanSpecs.containsKey(dshJobId);
+      _pendingPlanSpecs.containsKey(dshJobId) ||
+      TurtleProProjectStore.instance.hasPendingPlan(dshJobId);
 
   Future<void> cancelPendingPlan(String dshJobId) async {
     final spec = _pendingPlanSpecs.remove(dshJobId);
+    await TurtleProProjectStore.instance.removePendingPlan(dshJobId);
     try {
       await TurtleDshTasksApi(session).cancelTask(dshJobId);
     } catch (_) {}
@@ -219,12 +355,16 @@ class TurtleProModeController extends ChangeNotifier {
 
   /// Called when the user clicks "确认方案，开始生成" on [TurtleProPlanApprovalCard].
   /// Launches the actual PPT/HTML/PDF rendering with the approved outline &
-  /// original attachments, then morphs the chat bubble into [TurtleProJobMessageCard].
-  Future<void> executeApprovedPlan({
+  /// original attachments (recovering from persisted [TurtleProProjectStore] if
+  /// the app restarted), then morphs the chat bubble into [TurtleProJobMessageCard].
+  Future<TurtlePptJob?> executeApprovedPlan({
     required String dshJobId,
     required String approvedPlanText,
   }) async {
     final spec = _pendingPlanSpecs.remove(dshJobId);
+    final persisted = await TurtleProProjectStore.instance.removePendingPlan(
+      dshJobId,
+    );
     // Clean up temporary plan copy on sdk-adapter
     unawaited(
       TurtleDshTasksApi(session).cancelTask(dshJobId).catchError((_) async {
@@ -240,10 +380,26 @@ class TurtleProModeController extends ChangeNotifier {
         );
       }),
     );
-    if (spec == null) return;
+    if (spec == null && persisted == null) return null;
+
+    final origInstruction =
+        spec?.originalInstruction ?? persisted!.originalInstruction;
+    final optTitle = spec?.optTitle ?? persisted!.optTitle;
+    final targetCapability =
+        spec?.targetCapability ?? persisted!.targetCapability;
+    final selectedSkill = spec?.selectedSkill ?? persisted!.selectedSkill;
+    final selectedKbScope = spec?.selectedKbScope ?? persisted!.selectedKbScope;
+    final useKbEvidence = spec?.useKbEvidence ?? persisted!.useKbEvidence;
+    final kbQuery = spec?.kbQuery ?? persisted!.kbQuery;
+    final useWebSearch = persisted?.useWebSearch ?? _useWebSearch;
+    final assets = spec?.assets ?? const <({String name, Uint8List bytes})>[];
+    final referenceEvidence =
+        spec?.referenceEvidence ?? persisted!.referenceEvidence;
+    final styleReference = spec?.styleReference;
+    final conversationId = spec?.conversationId ?? persisted!.conversationId;
 
     final finalInstruction = [
-      spec.originalInstruction,
+      origInstruction,
       '',
       '【用户已确认定稿的方案大纲（请严格按此大纲与已核实数据执行生成）】',
       approvedPlanText.trim(),
@@ -255,35 +411,446 @@ class TurtleProModeController extends ChangeNotifier {
       sourceBytes: null,
       parentJobId: '',
       instruction: finalInstruction,
-      capability: spec.targetCapability,
-      skill: spec.selectedSkill,
-      kbScope: spec.selectedKbScope,
-      useKbEvidence: spec.useKbEvidence,
-      kbQuery: spec.kbQuery,
+      capability: targetCapability,
+      skill: selectedSkill,
+      kbScope: selectedKbScope,
+      useKbEvidence: useKbEvidence,
+      kbQuery: kbQuery,
+      useWebSearch: useWebSearch,
       scopePages: const <int>[],
-      assets: spec.assets,
-      evidence: spec.referenceEvidence,
-      styleReference: spec.styleReference,
+      assets: assets,
+      evidence: referenceEvidence,
+      styleReference: styleReference,
       idempotencyKey:
           'plan_exec_${dshJobId}_${DateTime.now().millisecondsSinceEpoch ~/ 5000}',
     );
     TurtleProJobMonitor.instance.track(
       session,
       job.jobId,
-      conversationId: spec.conversationId,
-      title: spec.optTitle,
+      conversationId: conversationId,
+      title: optTitle,
     );
     final markerPayload = jsonEncode(<String, dynamic>{
       'jobId': job.jobId,
-      'title': spec.optTitle,
-      'capability': spec.targetCapability,
-      'conversationId': spec.conversationId,
+      'title': optTitle,
+      'capability': targetCapability,
+      'conversationId': conversationId,
     });
-    await spec.updateAssistantMessage(
-      spec.assistantMessageId,
-      '大纲已定稿，已启动 **${spec.optTitle}** 正式生成（任务号 `${job.jobId}`）：\n'
-      '<!--turtle_pro_job:$markerPayload-->',
-    );
+    if (spec != null) {
+      await spec.updateAssistantMessage(
+        spec.assistantMessageId,
+        '大纲已定稿，已启动 **$optTitle** 正式生成（任务号 `${job.jobId}`）：\n'
+        '<!--turtle_pro_job:$markerPayload-->',
+      );
+    }
+    return job;
+  }
+
+  /// Downloads and opens a single page's artifact directly from [TurtleProProjectPanel].
+  Future<void> openProjectPageArtifact(
+    BuildContext context, {
+    required TurtleProProject project,
+    required TurtleProPage page,
+  }) async {
+    final artId = page.currentArtifactId;
+    final art = artId == null ? null : project.artifacts[artId];
+    if (art == null || art.jobId.isEmpty || art.storedName.isEmpty) {
+      if (context.mounted) {
+        showDunesToast(context, '该页面尚未生成可打开的成品', kind: DunesToastKind.error);
+      }
+      return;
+    }
+    try {
+      final bytes = await TurtlePptJobsApi(
+        session,
+      ).downloadFile(jobId: art.jobId, storedName: art.storedName);
+      final saved = await saveBytesAsFile(bytes, art.storedName);
+      if (saved != null && saved.isNotEmpty) {
+        try {
+          await openLocalFile(saved);
+        } catch (_) {}
+      } else if (context.mounted) {
+        showDunesToast(context, '已开始下载 ${art.storedName}');
+      }
+    } catch (e) {
+      if (context.mounted) {
+        showDunesToast(
+          context,
+          '打开成品失败：${e.toString().replaceFirst(RegExp(r'^Exception:\s*'), '')}',
+          kind: DunesToastKind.error,
+        );
+      }
+    }
+  }
+
+  /// V6 §6/§7 deterministic merge triggered from [TurtleProProjectPanel].
+  /// - All PPTX pages -> server `/ppt-jobs/merge` (python-pptx lossless slide merge).
+  /// - All HTML pages -> deterministic multi-slide HTML deck (isolated per-page
+  ///   frames with 0 CSS conflict and 0 LLM rewrite), saved & opened immediately.
+  Future<TurtlePptJob?> mergeProjectPages(
+    BuildContext? context, {
+    required TurtleProProject project,
+    required List<TurtleProPage> pages,
+    required bool exportPdf,
+  }) async {
+    void toast(String msg, {bool error = false}) {
+      if (context != null && context.mounted) {
+        if (error) {
+          showDunesToast(context, msg, kind: DunesToastKind.error);
+        } else {
+          showDunesToast(context, msg);
+        }
+      }
+    }
+    final pageInputs = <Map<String, dynamic>>[];
+    final entries = <TurtleProManifestEntry>[];
+    final artifacts = <TurtleProArtifact>[];
+    for (final p in pages) {
+      final artId = p.currentArtifactId;
+      final art = artId == null ? null : project.artifacts[artId];
+      if (art == null || art.jobId.isEmpty || art.storedName.isEmpty) {
+        toast(
+          '第 ${project.pageNumberOf(p.pageId)} 页缺少可合并的服务端成品，请先生成本页',
+          error: true,
+        );
+        return null;
+      }
+      artifacts.add(art);
+      pageInputs.add(<String, dynamic>{
+        'page_id': p.pageId,
+        'artifact_revision': art.version,
+        'input_ref': '${art.jobId}/${art.storedName}',
+        if (art.sha256.isNotEmpty) 'sha256': art.sha256,
+      });
+      entries.add(
+        TurtleProManifestEntry(
+          pageId: p.pageId,
+          artifactId: art.artifactId,
+          artifactVersion: art.version,
+          sha256: art.sha256,
+          jobId: art.jobId,
+        ),
+      );
+    }
+
+    final fileTypes = artifacts.map((a) => a.fileType.toLowerCase()).toSet();
+    if (fileTypes.length > 1) {
+      toast(
+        '所选页面包含多种格式（${fileTypes.map((e) => e.toUpperCase()).join(' / ')}），请统一格式后再合并',
+        error: true,
+      );
+      return null;
+    }
+
+    final singleFormat = fileTypes.length == 1 ? fileTypes.first : 'pptx';
+    final requestedFormat = exportPdf ? 'pdf' : singleFormat;
+
+    // Step 1: Always prefer server-side deterministic merge on dunes-dsh-ppt-runner
+    // (1s lossless merge, native vector PDF, enters "最近生成" & cross-device sync).
+    try {
+      final reqId =
+          'merge_${project.projectId}_r${project.revision}_${requestedFormat}_${DateTime.now().millisecondsSinceEpoch ~/ 3000}';
+      final job = await TurtlePptJobsApi(session).mergePages(
+        requestId: reqId,
+        projectId: project.projectId,
+        orderRevision: project.revision,
+        pages: pageInputs,
+        format: requestedFormat,
+        rewriteContent: false,
+      );
+      TurtleProJobMonitor.instance.track(
+        session,
+        job.jobId,
+        conversationId: project.conversationId,
+        title: '${project.title} · 无损合并稿',
+      );
+      final exportArt = TurtleProArtifact(
+        artifactId: 'art_${job.jobId}',
+        sourceRevisionId: 'merge_r${project.revision}',
+        fileType: requestedFormat,
+        size: job.size,
+        sha256: job.sha256,
+        generatorVersion: 'deterministic_merge_v6',
+        jobId: job.jobId,
+        storedName: job.storedName,
+        version: project.manifests.length + 1,
+        createdAtMs: DateTime.now().millisecondsSinceEpoch,
+      );
+      await TurtleProProjectStore.instance.recordManifest(
+        projectId: project.projectId,
+        manifest: TurtleProManifest(
+          manifestId: 'mf_${job.jobId}',
+          mergeVersion: project.manifests.length + 1,
+          orderRevision: project.revision,
+          entries: entries,
+          outputFormat: requestedFormat,
+          exportArtifactId: exportArt.artifactId,
+          createdAtMs: DateTime.now().millisecondsSinceEpoch,
+        ),
+        exportArtifact: exportArt,
+      );
+      final pdfErr = job.summary?['pdf_error']?.toString() ?? '';
+      toast(
+        pdfErr.isNotEmpty
+            ? '服务端已完成无损合并（共 ${job.touchedPages.length} 页）；$pdfErr'
+            : '服务端已完成无损合并（共 ${job.touchedPages.length} 页，未改写内容），可在「最近生成」打开或下载',
+      );
+      return job;
+    } catch (serverErr) {
+      // If server runner does not yet support HTML/PDF deterministic merge,
+      // gracefully fall back to client-side lossless merge so it never breaks!
+      if (singleFormat == 'pptx') {
+        toast(
+          '合并失败：${serverErr.toString().replaceFirst(RegExp(r'^Exception:\s*'), '')}',
+          error: true,
+        );
+        return null;
+      }
+    }
+
+    // Fallback 1: Deterministic multi-slide HTML deck merge (0 CSS conflict)
+    if (singleFormat == 'html') {
+      try {
+        final api = TurtlePptJobsApi(session);
+        final htmlDocs = <({String title, String html})>[];
+        for (int i = 0; i < pages.length; i++) {
+          final bytes = await api.downloadFile(
+            jobId: artifacts[i].jobId,
+            storedName: artifacts[i].storedName,
+          );
+          htmlDocs.add((
+            title: pages[i].title,
+            html: utf8.decode(bytes, allowMalformed: true),
+          ));
+        }
+        final mergedHtml = _buildMergedHtmlDeck(
+          projectTitle: project.title,
+          slides: htmlDocs,
+        );
+        final outBytes = Uint8List.fromList(utf8.encode(mergedHtml));
+        final safeTitle = project.title
+            .replaceAll(RegExp(r'[\\/:*?"<>|\s]+'), '_')
+            .trim();
+        final fileName =
+            '${safeTitle.isEmpty ? 'turtle_deck' : safeTitle}_merged_${pages.length}P.html';
+        final saved = await saveBytesAsFile(outBytes, fileName);
+        if (saved != null && saved.isNotEmpty) {
+          try {
+            await openLocalFile(saved);
+          } catch (_) {}
+        }
+        final mergeId = 'html_merge_${DateTime.now().millisecondsSinceEpoch}';
+        final exportArt = TurtleProArtifact(
+          artifactId: 'art_$mergeId',
+          sourceRevisionId: 'merge_r${project.revision}',
+          fileType: 'html',
+          size: outBytes.length,
+          generatorVersion: 'deterministic_html_merge_v6',
+          storedName: fileName,
+          version: project.manifests.length + 1,
+          createdAtMs: DateTime.now().millisecondsSinceEpoch,
+        );
+        await TurtleProProjectStore.instance.recordManifest(
+          projectId: project.projectId,
+          manifest: TurtleProManifest(
+            manifestId: 'mf_$mergeId',
+            mergeVersion: project.manifests.length + 1,
+            orderRevision: project.revision,
+            entries: entries,
+            outputFormat: 'html',
+            exportArtifactId: exportArt.artifactId,
+            createdAtMs: DateTime.now().millisecondsSinceEpoch,
+          ),
+          exportArtifact: exportArt,
+        );
+        toast(
+          exportPdf
+              ? '已无损合并 ${pages.length} 页 HTML 演示稿并打开（可在浏览器按 Ctrl+P / 顶部打印按钮保存 PDF）'
+              : '已无损合并 ${pages.length} 页 HTML 演示稿并打开（零改写、样式完全隔离）',
+        );
+        return null;
+      } catch (e) {
+        toast(
+          'HTML 合并失败：${e.toString().replaceFirst(RegExp(r'^Exception:\s*'), '')}',
+          error: true,
+        );
+        return null;
+      }
+    }
+
+    // Fallback 2: Client-side multi-page PDF merge
+    if (singleFormat == 'pdf') {
+      try {
+        final api = TurtlePptJobsApi(session);
+        final pdfDocs = <Uint8List>[];
+        for (int i = 0; i < pages.length; i++) {
+          final bytes = await api.downloadFile(
+            jobId: artifacts[i].jobId,
+            storedName: artifacts[i].storedName,
+          );
+          pdfDocs.add(bytes);
+        }
+        final merged = await mergeTurtleProPdfDocuments(pdfDocs);
+        final safeTitle = project.title
+            .replaceAll(RegExp(r'[\\/:*?"<>|\s]+'), '_')
+            .trim();
+        final fileName =
+            '${safeTitle.isEmpty ? 'turtle_deck' : safeTitle}_merged_${merged.totalPages}P.pdf';
+        final saved = await saveBytesAsFile(merged.bytes, fileName);
+        if (saved != null && saved.isNotEmpty) {
+          try {
+            await openLocalFile(saved);
+          } catch (_) {}
+        }
+        final mergeId = 'pdf_merge_${DateTime.now().millisecondsSinceEpoch}';
+        final exportArt = TurtleProArtifact(
+          artifactId: 'art_$mergeId',
+          sourceRevisionId: 'merge_r${project.revision}',
+          fileType: 'pdf',
+          size: merged.bytes.length,
+          sha256: merged.sha256Hex,
+          generatorVersion: 'deterministic_pdf_merge_v6',
+          storedName: fileName,
+          version: project.manifests.length + 1,
+          createdAtMs: DateTime.now().millisecondsSinceEpoch,
+        );
+        await TurtleProProjectStore.instance.recordManifest(
+          projectId: project.projectId,
+          manifest: TurtleProManifest(
+            manifestId: 'mf_$mergeId',
+            mergeVersion: project.manifests.length + 1,
+            orderRevision: project.revision,
+            entries: entries,
+            outputFormat: 'pdf',
+            exportArtifactId: exportArt.artifactId,
+            createdAtMs: DateTime.now().millisecondsSinceEpoch,
+          ),
+          exportArtifact: exportArt,
+        );
+        toast('已合并 ${pages.length} 份 PDF（共 ${merged.totalPages} 页），已保存并打开');
+        return null;
+      } catch (e) {
+        toast(
+          'PDF 合并失败：${e.toString().replaceFirst(RegExp(r'^Exception:\s*'), '')}',
+          error: true,
+        );
+        return null;
+      }
+    }
+    return null;
+  }
+
+  /// V6 §7.3 Explicit DSH beautify & unify merge:
+  /// Runs DSH to add cover/agenda, unify typography/theme, and polish slide
+  /// transitions into a brand-new deliverable without modifying individual pages.
+  Future<TurtlePptJob?> beautifyMergedProjectPages(
+    BuildContext? context, {
+    required TurtleProProject project,
+    required List<TurtleProPage> pages,
+  }) async {
+    void toast(String msg, {bool error = false}) {
+      if (context != null && context.mounted) {
+        if (error) {
+          showDunesToast(context, msg, kind: DunesToastKind.error);
+        } else {
+          showDunesToast(context, msg);
+        }
+      }
+    }
+    final api = TurtlePptJobsApi(session);
+    final formats = <String>{};
+    final pageNotes = <String>[];
+    Uint8List? firstPptxBytes;
+    String? firstPptxName;
+    final evidenceRefs = <Map<String, dynamic>>[];
+
+    for (var i = 0; i < pages.length; i++) {
+      final p = pages[i];
+      final art = p.currentArtifactId == null
+          ? null
+          : project.artifacts[p.currentArtifactId!];
+      if (art == null) continue;
+      formats.add(art.fileType.toLowerCase());
+      final rev = p.confirmedRevId != null
+          ? project.revisions[p.confirmedRevId!]
+          : (p.draftRevId != null ? project.revisions[p.draftRevId!] : null);
+      pageNotes.add(
+        '第 ${i + 1} 页「${p.title}」（成品任务 ${art.jobId}，格式 ${art.fileType.toUpperCase()}）'
+        '${rev != null && rev.content.trim().isNotEmpty ? '：\n${rev.content.trim()}' : ''}',
+      );
+      if (art.fileType.toLowerCase() == 'html') {
+        try {
+          final raw = await api.downloadFile(
+            jobId: art.jobId,
+            storedName: art.storedName,
+          );
+          final text = utf8.decode(raw, allowMalformed: true);
+          evidenceRefs.add(<String, dynamic>{
+            'source_ref': '第 ${i + 1} 页 HTML 原稿 (${art.storedName})',
+            'content': text.length > 12000 ? text.substring(0, 12000) : text,
+          });
+        } catch (_) {}
+      } else if (art.fileType.toLowerCase() == 'pptx' &&
+          firstPptxBytes == null) {
+        try {
+          firstPptxBytes = await api.downloadFile(
+            jobId: art.jobId,
+            storedName: art.storedName,
+          );
+          firstPptxName = art.storedName;
+        } catch (_) {}
+      }
+    }
+
+    final primaryFmt = formats.length == 1 ? formats.first : 'pptx';
+    final targetCap = primaryFmt == 'html'
+        ? 'html_deck'
+        : primaryFmt == 'pdf'
+        ? 'pdf_deck'
+        : 'ppt_create';
+
+    final beautifyInstruction = [
+      '请基于以下已逐页定稿的 ${pages.length} 个页面，由 DSH 合并并统一美化成一份完整的高品质成品（项目：${project.title}）：',
+      '1）保留每页已确认的核心结论、真实数据与口径，严禁编造或篡改已核实数字；',
+      '2）统一全稿配色体系、字体层级、版式网格与视觉风格；',
+      '3）自动补充精致的封面页、目录页、页码及结束页，并顺畅优化页间逻辑过渡。',
+      '',
+      '【已定稿页面清单（按顺序）】',
+      ...pageNotes,
+    ].join('\n');
+
+    try {
+      final job = await api.submitJob(
+        sourceFileName: targetCap == 'ppt_create' ? null : firstPptxName,
+        sourceBytes: targetCap == 'ppt_create' ? null : firstPptxBytes,
+        parentJobId: '',
+        instruction: beautifyInstruction,
+        capability: targetCap,
+        skill: _selectedSkill,
+        kbScope: _selectedKbScope,
+        useKbEvidence: false,
+        scopePages: const <int>[],
+        evidence: evidenceRefs,
+        idempotencyKey:
+            'dsh_beautify_${project.projectId}_r${project.revision}_${DateTime.now().millisecondsSinceEpoch ~/ 5000}',
+      );
+      TurtleProJobMonitor.instance.track(
+        session,
+        job.jobId,
+        conversationId: project.conversationId,
+        title: '${project.title} · DSH 统一美化整稿',
+      );
+      toast(
+        '已提交 DSH 统一美化合并任务（共 ${pages.length} 页基础内容，原单页保留不变），可在右上角「最近生成」查看进度',
+      );
+      return job;
+    } catch (e) {
+      toast(
+        '提交 DSH 统一美化失败：${e.toString().replaceFirst(RegExp(r'^Exception:\s*'), '')}',
+        error: true,
+      );
+      return null;
+    }
   }
 
   /// Optional page-count hint when creating a PPT from scratch (null = auto).
@@ -347,6 +914,7 @@ class TurtleProModeController extends ChangeNotifier {
       _kbQuery = '';
       _targetPageCount = null;
       _planFirstEnabled = true;
+      _selectedPromptTemplate = null;
       _pendingPlanSpecs.clear();
       _pickedSourceName = null;
       _pickedSourceBytes = null;
@@ -356,6 +924,8 @@ class TurtleProModeController extends ChangeNotifier {
       _continueFromByConversation.clear();
       _pendingContinueJob = null;
       TurtleProJobMonitor.instance.resetForSession(next);
+      unawaited(TurtleProProjectStore.instance.ensureLoadedForSession(next));
+      unawaited(_restorePersistedPrefs(next));
       notifyListeners();
       return;
     }
@@ -424,6 +994,7 @@ class TurtleProModeController extends ChangeNotifier {
     if (_activeCapabilityId == id) return;
     _activeCapabilityId = id;
     notifyListeners();
+    unawaited(_persistPrefs());
     if (id != null) {
       unawaited(ensureCatalogLoaded());
     }
@@ -433,6 +1004,7 @@ class TurtleProModeController extends ChangeNotifier {
     if (_activeCapabilityId == null) return;
     _activeCapabilityId = null;
     notifyListeners();
+    unawaited(_persistPrefs());
   }
 
   void updateOptions({
@@ -457,6 +1029,7 @@ class TurtleProModeController extends ChangeNotifier {
       _targetPageCount = targetPageCount;
     }
     notifyListeners();
+    unawaited(_persistPrefs());
   }
 
   Future<void> pickSourcePptx(
@@ -530,7 +1103,14 @@ class TurtleProModeController extends ChangeNotifier {
     } else {
       _pendingContinueJob = job;
     }
-    _activeCapabilityId ??= 'ppt';
+    final lowerName = job.fileName.toLowerCase();
+    if (job.capability == 'html_create' || lowerName.endsWith('.html')) {
+      _activeCapabilityId = 'html_create';
+    } else if (job.capability == 'pdf_create' || lowerName.endsWith('.pdf')) {
+      _activeCapabilityId = 'pdf_create';
+    } else {
+      _activeCapabilityId ??= 'ppt';
+    }
     if (job.skill.isNotEmpty) _selectedSkill = job.skill;
     if (job.kbScope.isNotEmpty) _selectedKbScope = job.kbScope;
     notifyListeners();
@@ -672,7 +1252,12 @@ class TurtleProModeController extends ChangeNotifier {
   ) async {
     final opt = activeOption;
     if (opt == null || !session.canUseTurtleProMode) return false;
-    if (_submitting) return false;
+    if (_submitting) {
+      if (context.mounted) {
+        showDunesToast(context, '正在提交上一个专业任务，请稍候…');
+      }
+      return true;
+    }
 
     final instruction = request.text.trim();
     if (instruction.isEmpty) {
@@ -696,9 +1281,54 @@ class TurtleProModeController extends ChangeNotifier {
         ? (_continueFromByConversation[request.conversationId] ??
               _pendingContinueJob)
         : null;
+
+    // V6 §2: Default allows continuous multi-turn Q&A / discussion / research
+    // inside Pro Mode without creating a file-rendering job. Only intercept
+    // when the user explicitly commands render/edit/merge/export, locks/confirms
+    // a page, or attaches a .pptx / continues an existing version.
+    final quickIntent = TurtleProIntentRouter.parse(instruction);
+    final hasExplicitEditContext =
+        pickedSourceBytes != null || hasPptxDoc || parent != null;
+    final isLocalPageCommand =
+        quickIntent.kind == TurtleProIntentKind.lockPage ||
+        quickIntent.kind == TurtleProIntentKind.unlockPage ||
+        quickIntent.kind == TurtleProIntentKind.confirmCopy;
+    if (!quickIntent.triggersFileJob &&
+        !isLocalPageCommand &&
+        !hasExplicitEditContext) {
+      // Do not auto-create a project on short casual greetings like "你好" / "谢谢".
+      final cleaned = instruction.replaceAll(RegExp(r'\s+'), ' ').trim();
+      final isCasualGreeting =
+          cleaned.length < 6 ||
+          RegExp(r'^(?:你好|您好|hi|hello|在吗|谢谢|好的|ok|嗯|哈喽)[！!。.？?]*$', caseSensitive: false)
+              .hasMatch(cleaned);
+      if (!isCasualGreeting &&
+          TurtleProProjectStore.instance.activeProjectForConversation(
+                request.conversationId,
+              ) ==
+              null) {
+        unawaited(
+          TurtleProProjectStore.instance
+              .ensureLoadedForSession(session)
+              .then(
+                (_) => TurtleProProjectStore.instance
+                    .ensureProjectForConversation(
+                      conversationId: request.conversationId,
+                      fallbackTitle: cleaned.length > 24
+                          ? cleaned.substring(0, 24)
+                          : cleaned,
+                    ),
+              ),
+        );
+      }
+      return false;
+    }
     final selectedSkill = _selectedSkill;
     final selectedKbScope = _selectedKbScope;
     final useKbEvidence = _useKbEvidence;
+    final useWebSearch =
+        _useWebSearch ||
+        RegExp(r'联网|查一下|搜一下|搜索一下|帮我查|最新数据|实时数据|外部资料').hasMatch(instruction);
     final kbQuery = _kbQuery.trim();
     final targetPageCount = _targetPageCount;
     final scopePages = _parseScopePages();
@@ -835,6 +1465,7 @@ class TurtleProModeController extends ChangeNotifier {
         selectedSkill: selectedSkill,
         selectedKbScope: selectedKbScope,
         useKbEvidence: useKbEvidence,
+        useWebSearch: useWebSearch,
         kbQuery: kbQuery,
         targetPageCount: targetPageCount,
         scopePages: scopePages,
@@ -857,6 +1488,7 @@ class TurtleProModeController extends ChangeNotifier {
     required String selectedSkill,
     required String selectedKbScope,
     required bool useKbEvidence,
+    required bool useWebSearch,
     required String kbQuery,
     required int? targetPageCount,
     required List<int> scopePages,
@@ -1020,10 +1652,307 @@ class TurtleProModeController extends ChangeNotifier {
         stepIndex: 1,
       );
 
+      final parsedIntent = TurtleProIntentRouter.parse(instruction);
+      final effectiveUseWebSearch =
+          !parsedIntent.disallowWebSearch &&
+          (useWebSearch || parsedIntent.requestWebSearch);
+
+      // Ensure a local V6 project exists for this conversation so pages, drafts,
+      // confirmations, locks, and versions persist across days and restarts.
+      await TurtleProProjectStore.instance.ensureLoadedForSession(session);
+      final fallbackProjTitle = instruction.replaceAll(RegExp(r'\s+'), ' ').trim();
+      final activeProject = await TurtleProProjectStore.instance
+          .ensureProjectForConversation(
+            conversationId: request.conversationId,
+            fallbackTitle: fallbackProjTitle.length > 24
+                ? fallbackProjTitle.substring(0, 24)
+                : fallbackProjTitle,
+          );
+
+      // V6 §2: Handle explicit lock/unlock, copy-only confirmation, and hard
+      // discussion guards ("先别生成", "怎么生成", "明天再改") WITHOUT burning a
+      // file rendering job.
+      if (parsedIntent.kind == TurtleProIntentKind.lockPage ||
+          parsedIntent.kind == TurtleProIntentKind.unlockPage) {
+        final targetIds = TurtleProIntentRouter.resolveTargetPageIds(
+          activeProject,
+          parsedIntent,
+        );
+        final lock = parsedIntent.kind == TurtleProIntentKind.lockPage;
+        for (final pid in targetIds) {
+          await TurtleProProjectStore.instance.setPageLocked(
+            activeProject.projectId,
+            pid,
+            lock,
+          );
+        }
+        final labels = targetIds
+            .map((id) => '第 ${activeProject.pageNumberOf(id)} 页')
+            .join('、');
+        _pendingSubmissions.remove(pendingId);
+        _submitting = false;
+        _submittingStage = '';
+        notifyListeners();
+        await request.updateAssistantMessage(
+          assistantMessageId,
+          lock
+              ? '已锁定 **$labels**（锁定页可调整顺序，但不会被自动改写或删除，需先解锁再修改）。'
+              : '已解锁 **$labels**，现在可以继续修改文案或重新生成。',
+        );
+        return;
+      }
+
+      if (parsedIntent.kind == TurtleProIntentKind.confirmCopy) {
+        final targetIds = TurtleProIntentRouter.resolveTargetPageIds(
+          activeProject,
+          parsedIntent,
+        );
+        if (targetIds.isNotEmpty) {
+          final pid = targetIds.first;
+          final page = activeProject.pages[pid];
+          if (page != null && page.draftRevId != null) {
+            await TurtleProProjectStore.instance.confirmPageRevision(
+              projectId: activeProject.projectId,
+              pageId: pid,
+            );
+          }
+          final num = activeProject.pageNumberOf(pid);
+          _pendingSubmissions.remove(pendingId);
+          _submitting = false;
+          _submittingStage = '';
+          notifyListeners();
+          await request.updateAssistantMessage(
+            assistantMessageId,
+            '已保存并确认 **${activeProject.title} · 第 $num 页** 的文案版本（未触发文件渲染）。\n\n'
+            '如需立即出图，可回复「生成第 $num 页」或点击页面面板中的「生成本页」。',
+          );
+          return;
+        }
+      }
+
+      if (!parsedIntent.triggersFileJob && parsedIntent.guardReason.isNotEmpty) {
+        final targetIds = TurtleProIntentRouter.resolveTargetPageIds(
+          activeProject,
+          parsedIntent,
+        );
+        if (targetIds.isNotEmpty) {
+          final pid = targetIds.first;
+          final page = activeProject.pages[pid];
+          if (page != null && !page.locked) {
+            await TurtleProProjectStore.instance.addDraftRevision(
+              projectId: activeProject.projectId,
+              pageId: pid,
+              content: instruction,
+            );
+          }
+        }
+        _pendingSubmissions.remove(pendingId);
+        _submitting = false;
+        _submittingStage = '';
+        notifyListeners();
+        await request.updateAssistantMessage(
+          assistantMessageId,
+          '已记录你的想法到当前项目 **${activeProject.title}**（${parsedIntent.guardReason}，未创建文件生成任务）。\n\n'
+          '需要正式出稿时，直接回复「生成第 1 页」或「按这版直接生成」即可。',
+        );
+        return;
+      }
+
+      // V6 §2/§6: Natural-language merge / export ("把两页合并，先不要美化" / "合并并导出 PDF")
+      // routes directly to deterministic lossless merge instead of burning an LLM rewrite!
+      if (parsedIntent.kind == TurtleProIntentKind.merge ||
+          parsedIntent.kind == TurtleProIntentKind.exportOnly) {
+        final targetPages = parsedIntent.explicitPageNumbers.isNotEmpty
+            ? <TurtleProPage>[
+                for (final n in parsedIntent.explicitPageNumbers)
+                  if (n >= 1 && n <= activeProject.pageOrder.length)
+                    if (activeProject.pages[activeProject.pageOrder[n - 1]] !=
+                        null)
+                      activeProject.pages[activeProject.pageOrder[n - 1]]!,
+              ]
+            : activeProject.activePages;
+        final missingPages = targetPages
+            .where((p) => p.currentArtifactId == null)
+            .toList(growable: false);
+        _pendingSubmissions.remove(pendingId);
+        _submitting = false;
+        _submittingStage = '';
+        notifyListeners();
+        if (targetPages.isEmpty) {
+          await request.updateAssistantMessage(
+            assistantMessageId,
+            '当前项目 **${activeProject.title}** 还没有可合并的页面。请先逐页生成后再合并。',
+          );
+          return;
+        }
+        if (missingPages.isNotEmpty) {
+          final nums = missingPages
+              .map((p) => '第 ${activeProject.pageNumberOf(p.pageId)} 页')
+              .join('、');
+          await request.updateAssistantMessage(
+            assistantMessageId,
+            '以下页面尚未生成成品，按规则不会静默跳过：**$nums**。\n\n请先补齐这些页面，或在「项目面板」中多选已生成的页面后再合并。',
+          );
+          return;
+        }
+        final wantsBeautify =
+            !parsedIntent.preserveNoBeautify &&
+            RegExp(r'统一美化|美化一下|统一风格|补封面|加封面').hasMatch(instruction);
+        if (wantsBeautify) {
+          final bJob = await beautifyMergedProjectPages(
+            null,
+            project: activeProject,
+            pages: targetPages,
+          );
+          if (bJob != null) {
+            final mj = jsonEncode(<String, dynamic>{
+              'jobId': bJob.jobId,
+              'capability': bJob.capability,
+              'title': '${activeProject.title} · DSH 统一美化整稿',
+              'version': bJob.version,
+              'conversationId': request.conversationId,
+            });
+            await request.updateAssistantMessage(
+              assistantMessageId,
+              '已按你的要求启动 **DSH 统一美化合并**（共 ${targetPages.length} 页基础内容，原单页保留不变）：\n'
+              '<!--turtle_pro_job:$mj-->',
+            );
+          } else {
+            await request.updateAssistantMessage(
+              assistantMessageId,
+              '未能启动 DSH 统一美化合并，请稍后在「项目面板」重试。',
+            );
+          }
+          return;
+        }
+        final mJob = await mergeProjectPages(
+          null,
+          project: activeProject,
+          pages: targetPages,
+          exportPdf: parsedIntent.exportPdf,
+        );
+        if (mJob != null) {
+          final mj = jsonEncode(<String, dynamic>{
+            'jobId': mJob.jobId,
+            'capability': mJob.capability,
+            'title': '${activeProject.title} · 无损合并稿',
+            'version': mJob.version,
+            'conversationId': request.conversationId,
+          });
+          await request.updateAssistantMessage(
+            assistantMessageId,
+            '已完成 **无损合并**（共 ${targetPages.length} 页，按项目顺序拼接、未改写任何页面内容）：\n'
+            '<!--turtle_pro_job:$mj-->',
+          );
+        } else {
+          final orderDesc = targetPages
+              .map((p) => 'P${activeProject.pageNumberOf(p.pageId)} ${p.title}')
+              .join(' → ');
+          await request.updateAssistantMessage(
+            assistantMessageId,
+            '已完成 **无损合并**（共 ${targetPages.length} 页，零改写）：\n- 页面顺序：$orderDesc\n- 已自动保存并打开合并后的文件。',
+          );
+        }
+        return;
+      }
+
+      final isSinglePageRender =
+          parsedIntent.kind == TurtleProIntentKind.renderSinglePage ||
+          _selectedPromptTemplate?.id == 'tpl_one_pager';
+
+      // V6 §4: Resolve & bind the exact target page BEFORE submitting so
+      // Page 2 NEVER overwrites Page 1 and the panel immediately shows "制作中".
+      final projStore = TurtleProProjectStore.instance;
+      var boundProject =
+          projStore.projectById(activeProject.projectId) ?? activeProject;
+      String? boundPageId;
+      if (parsedIntent.explicitPageNumbers.length == 1) {
+        final pageNum = parsedIntent.explicitPageNumbers.first;
+        while (boundProject.pageOrder.length < pageNum && pageNum <= 50) {
+          await projStore.addPage(boundProject.projectId, select: false);
+          boundProject =
+              projStore.projectById(boundProject.projectId) ?? boundProject;
+        }
+        if (pageNum <= boundProject.pageOrder.length) {
+          boundPageId = boundProject.pageOrder[pageNum - 1];
+        }
+      } else if (isSinglePageRender) {
+        final curPage = boundProject.activePage;
+        final isExplicitRewrite =
+            effectiveParent != null ||
+            RegExp(r'重做|重新生成|改一下|修改本页|修改当前页|覆盖').hasMatch(instruction);
+        if (curPage == null) {
+          final created = await projStore.addPage(boundProject.projectId);
+          boundProject =
+              projStore.projectById(boundProject.projectId) ?? boundProject;
+          boundPageId = created?.pageId;
+        } else if (curPage.currentArtifactId != null && !isExplicitRewrite) {
+          // Active page already has a finished artifact and this is a brand-new
+          // single-page creation -> auto-create the next page (P2, P3...)!
+          final created = await projStore.addPage(boundProject.projectId);
+          boundProject =
+              projStore.projectById(boundProject.projectId) ?? boundProject;
+          boundPageId = created?.pageId ?? curPage.pageId;
+        } else {
+          boundPageId = curPage.pageId;
+        }
+      } else {
+        boundPageId =
+            boundProject.activePageId ??
+            (boundProject.pageOrder.isNotEmpty
+                ? boundProject.pageOrder.first
+                : null);
+      }
+
+      if (boundPageId != null &&
+          boundProject.pages[boundPageId]?.locked == true) {
+        final lockedNum = boundProject.pageNumberOf(boundPageId);
+        _pendingSubmissions.remove(pendingId);
+        _submitting = false;
+        _submittingStage = '';
+        notifyListeners();
+        await request.updateAssistantMessage(
+          assistantMessageId,
+          '🔒 **第 $lockedNum 页** 当前已锁定，无法直接修改或覆盖。请先在右侧「项目面板」解锁该页，或新建下一页继续制作。',
+        );
+        return;
+      }
+
+      if (boundPageId != null) {
+        final curPage = boundProject.pages[boundPageId];
+        final isGenericTitle =
+            curPage == null ||
+            RegExp(r'^第\s*\d+\s*页$').hasMatch(curPage.title.trim());
+        final inferredTitle = isGenericTitle
+            ? _inferPageTitle(
+                pinnedReply: _pinnedReplyContext,
+                instruction: instruction,
+              )
+            : null;
+        await projStore.markPageRendering(
+          projectId: boundProject.projectId,
+          pageId: boundPageId,
+          title: inferredTitle,
+        );
+      }
+
+      final tplPrompt = _selectedPromptTemplate;
+      final pinnedReply = _pinnedReplyContext;
+      _pinnedReplyContext = null;
+      final withPinned = (pinnedReply != null && pinnedReply.isNotEmpty)
+          ? '$effectiveInstruction\n\n【用户点选采用的目标文案/大纲（请严格按此版本执行，不要误用其他轮次）】\n$pinnedReply'
+          : effectiveInstruction;
+      final withTemplate = tplPrompt != null
+          ? '$withPinned\n\n【场景结构与内容口径模板：${tplPrompt.title}】\n${tplPrompt.prompt}'
+          : withPinned;
+      final effectiveInstructionWithV6 = isSinglePageRender
+          ? '$withTemplate\n\n【单页严格交付约束（V6）】仅生成 1 页目标页面，不要额外添加封面页、目录页或尾页。'
+          : withTemplate;
+
       final targetCapability = opt.id == 'ppt'
           ? (isCreate ? 'ppt_create' : 'ppt_edit')
           : opt.id;
-      final execMode = isCreate
+      final execMode = (isCreate && !isSinglePageRender)
           ? TurtleProExecutionPolicy.decideExecutionMode(
               instruction: instruction,
               planFirstEnabled: _planFirstEnabled,
@@ -1047,9 +1976,9 @@ class TurtleProModeController extends ChangeNotifier {
           final dshTask = await dshApi.submitTask(
             requestId: 'plan_${pendingId}_${DateTime.now().millisecondsSinceEpoch}',
             preset: 'standard',
-            prompt: effectiveInstruction,
+            prompt: effectiveInstructionWithV6,
             contextVersion: request.contextVersion,
-            allowWebSearch: false,
+            allowWebSearch: effectiveUseWebSearch,
             executionMode: 'plan_first',
           );
           _pendingPlanSpecs[dshTask.jobId] = _PendingApprovedPlanSpec(
@@ -1064,8 +1993,34 @@ class TurtleProModeController extends ChangeNotifier {
             assets: assets,
             referenceEvidence: referenceEvidence,
             styleReference: styleReference,
-            originalInstruction: effectiveInstruction,
+            originalInstruction: effectiveInstructionWithV6,
             updateAssistantMessage: request.updateAssistantMessage,
+          );
+          // Persist pending plan so app restarts can still recover & execute (V6 §1).
+          await TurtleProProjectStore.instance.savePendingPlan(
+            TurtleProPersistedPlanSpec(
+              dshJobId: dshTask.jobId,
+              accountScope: TurtleProProjectStore.scopeForSession(session),
+              conversationId: request.conversationId,
+              assistantMessageId: assistantMessageId,
+              optTitle: opt.title,
+              targetCapability: targetCapability,
+              selectedSkill: selectedSkill,
+              selectedKbScope: selectedKbScope,
+              useKbEvidence: useKbEvidence,
+              kbQuery: effectiveKbQuery,
+              originalInstruction: effectiveInstructionWithV6,
+              createdAtMs: DateTime.now().millisecondsSinceEpoch,
+              projectId: activeProject.projectId,
+              pageId: activeProject.activePageId ?? '',
+              targetPageCount: parsedIntent.requestedTotalPages ?? _targetPageCount,
+              singlePageOnly: isSinglePageRender,
+              useWebSearch: effectiveUseWebSearch,
+              referenceEvidence: referenceEvidence,
+              styleReference: styleReference == null
+                  ? null
+                  : <String, dynamic>{'name': styleReference.name},
+            ),
           );
           final planMarker = jsonEncode(<String, dynamic>{
             'dshJobId': dshTask.jobId,
@@ -1077,9 +2032,25 @@ class TurtleProModeController extends ChangeNotifier {
             '已进入 **${opt.title} · 方案共创模式**，请先审阅并打磨大纲，确认后再开始正式生成：\n'
             '<!--turtle_pro_plan:$planMarker-->',
           );
+          _pendingSubmissions.remove(pendingId);
+          _submitting = false;
+          _submittingStage = '';
+          notifyListeners();
           return;
-        } catch (_) {
-          // Graceful fallback to direct /ppt-jobs if DSH plan_first switch is disabled
+        } catch (planErr) {
+          // NEVER silently fall back to launching a heavy direct file job when
+          // the user explicitly chose "先打磨大纲" (V6 §2)!
+          _pendingSubmissions.remove(pendingId);
+          _submitting = false;
+          _submittingStage = '';
+          notifyListeners();
+          final msg = planErr.toString().replaceFirst(RegExp(r'^Exception:\s*'), '');
+          await request.updateAssistantMessage(
+            assistantMessageId,
+            '⚠️ 启动「先打磨大纲」失败：$msg\n\n'
+            '为避免误消耗生成任务，未自动触发正式生成。你可以在聊天中直接讨论大纲，或切换为「直接生成」后重试。',
+          );
+          return;
         }
       }
 
@@ -1091,12 +2062,14 @@ class TurtleProModeController extends ChangeNotifier {
             : sourceFileName,
         sourceBytes: isCreate || effectiveParent != null ? null : sourceBytes,
         parentJobId: effectiveParent?.jobId ?? '',
-        instruction: effectiveInstruction,
+        instruction: effectiveInstructionWithV6,
         capability: targetCapability,
         skill: selectedSkill,
         kbScope: selectedKbScope,
         useKbEvidence: useKbEvidence,
         kbQuery: effectiveKbQuery,
+        useWebSearch: effectiveUseWebSearch,
+        webQuery: effectiveKbQuery.isNotEmpty ? effectiveKbQuery : instruction,
         scopePages: isCreate ? const <int>[] : scopePages,
         assets: assets,
         evidence: referenceEvidence,
@@ -1135,6 +2108,8 @@ class TurtleProModeController extends ChangeNotifier {
         'title': opt.title,
         'version': job.version,
         'conversationId': request.conversationId,
+        'projectId': boundProject.projectId,
+        'pageId': ?boundPageId,
       });
       final assistantContent =
           '已提交 **${opt.title}** 任务，正在隔离沙箱中执行，你可以继续对话或离开页面。\n'
@@ -1191,6 +2166,7 @@ class TurtleProModeTriggerButton extends StatelessWidget {
           alpha: isDark ? 0.32 : 0.26,
         );
 
+        final isCompactMobile = MediaQuery.sizeOf(context).width < 600;
         return Tooltip(
           message: isActive ? '当前：${activeOpt.title}' : '切换专业模式',
           child: InkWell(
@@ -1198,8 +2174,10 @@ class TurtleProModeTriggerButton extends StatelessWidget {
             onTap: () => _openCapabilityPicker(context),
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 160),
-              height: 30,
-              padding: const EdgeInsets.symmetric(horizontal: 9),
+              height: isCompactMobile ? 28 : 30,
+              padding: EdgeInsets.symmetric(
+                horizontal: isCompactMobile ? 7 : 9,
+              ),
               decoration: BoxDecoration(
                 color: isActive ? null : Colors.transparent,
                 gradient: isActive
@@ -1218,22 +2196,22 @@ class TurtleProModeTriggerButton extends StatelessWidget {
                 children: [
                   Icon(
                     isActive ? activeOpt.icon : Icons.auto_awesome_outlined,
-                    size: 14,
+                    size: isCompactMobile ? 13 : 14,
                     color: isActive ? Colors.white : inactiveFg,
                   ),
-                  const SizedBox(width: 4),
+                  SizedBox(width: isCompactMobile ? 3 : 4),
                   Text(
                     isActive ? activeOpt.shortLabel : '专业',
                     style: TextStyle(
-                      fontSize: 12,
+                      fontSize: isCompactMobile ? 11.5 : 12,
                       fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
                       color: isActive ? Colors.white : inactiveFg,
                     ),
                   ),
-                  const SizedBox(width: 2),
+                  const SizedBox(width: 1),
                   Icon(
                     Icons.keyboard_arrow_down_rounded,
-                    size: 14,
+                    size: isCompactMobile ? 13 : 14,
                     color: isActive
                         ? Colors.white.withValues(alpha: 0.9)
                         : inactiveFg,
@@ -1761,13 +2739,10 @@ class TurtleProComposerBanner extends StatelessWidget {
                   backgroundColor: kTurtleProAccent.withValues(alpha: 0.14),
                 ),
               ],
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 7, 10, 7),
-                child: Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
+              Builder(
+                builder: (context) {
+                  final isCompactMobile = MediaQuery.sizeOf(context).width < 600;
+                  final chipItems = <Widget>[
               // Active capability badge with quick exit
               Container(
                 padding: const EdgeInsets.fromLTRB(8, 3, 4, 3),
@@ -1806,12 +2781,107 @@ class TurtleProComposerBanner extends StatelessWidget {
                   ],
                 ),
               ),
+              if (conversationId != null && conversationId!.trim().isNotEmpty)
+                TurtleProProjectScopePill(
+                  conversationId: conversationId!.trim(),
+                  onRequestRenderPage: (project, page) {
+                    final pageNum = project.pageNumberOf(page.pageId);
+                    final rev = page.confirmedRevId != null
+                        ? project.revisions[page.confirmedRevId!]
+                        : (page.draftRevId != null
+                              ? project.revisions[page.draftRevId!]
+                              : null);
+                    unawaited(
+                      TurtleProProjectStore.instance.setActivePage(
+                        project.projectId,
+                        page.pageId,
+                      ),
+                    );
+                    if (rev != null && rev.content.trim().isNotEmpty) {
+                      controller.setPinnedReplyContext(rev.content.trim());
+                    }
+                    final prompt = page.currentArtifactId != null
+                        ? '重新生成第 $pageNum 页「${page.title}」（仅 1 页）'
+                        : '生成第 $pageNum 页「${page.title}」（仅 1 页）';
+                    final sent = controller.dispatchQuickPrompt(prompt);
+                    if (!sent && context.mounted) {
+                      showDunesToast(
+                        context,
+                        '已选中第 $pageNum 页，直接在输入框发送「生成第 $pageNum 页」即可',
+                      );
+                    }
+                  },
+                  onOpenPageArtifact: (project, page) {
+                    unawaited(
+                      controller.openProjectPageArtifact(
+                        context,
+                        project: project,
+                        page: page,
+                      ),
+                    );
+                  },
+                  onOpenLatestMerged: (project, manifest) {
+                    final art = project.artifacts[manifest.exportArtifactId];
+                    if (art == null) return;
+                    if (art.jobId.isNotEmpty && art.storedName.isNotEmpty) {
+                      unawaited(
+                        controller.openProjectPageArtifact(
+                          context,
+                          project: project,
+                          page: TurtleProPage(
+                            pageId: manifest.manifestId,
+                            title: '${project.title} · 整稿',
+                            currentArtifactId: art.artifactId,
+                          ),
+                        ),
+                      );
+                    } else if (context.mounted) {
+                      showDunesToast(
+                        context,
+                        '该本地合并文件已保存到下载目录（${art.storedName}）',
+                      );
+                    }
+                  },
+                  onRequestMerge: (project, pages, {required exportPdf}) {
+                    unawaited(
+                      controller.mergeProjectPages(
+                        context,
+                        project: project,
+                        pages: pages,
+                        exportPdf: exportPdf,
+                      ),
+                    );
+                  },
+                  onRequestDshBeautifyMerge: (project, pages) {
+                    unawaited(
+                      controller.beautifyMergedProjectPages(
+                        context,
+                        project: project,
+                        pages: pages,
+                      ),
+                    );
+                  },
+                ),
               // 1. Style / Skill quick picker
               optionChip(
                 icon: Icons.palette_outlined,
                 label: '风格：${controller.selectedSkillLabel()}',
                 highlighted: controller.selectedSkill != 'auto',
                 onTap: () => _showSkillPicker(context, controller),
+              ),
+              // 1b. Scene Prompt Template picker (searchable + categorized + custom)
+              optionChip(
+                icon: Icons.auto_fix_high_rounded,
+                label: controller.selectedPromptTemplate == null
+                    ? '模板：自由'
+                    : '模板：${controller.selectedPromptTemplate!.title.length > 8 ? '${controller.selectedPromptTemplate!.title.substring(0, 8)}…' : controller.selectedPromptTemplate!.title}',
+                highlighted: controller.selectedPromptTemplate != null,
+                onTap: () => showTurtleProPromptPicker(
+                  context: context,
+                  session: controller.session,
+                  current: controller.selectedPromptTemplate,
+                  onSelect: controller.selectPromptTemplate,
+                ),
               ),
               // 2. KB Scope quick picker
               optionChip(
@@ -1832,6 +2902,14 @@ class TurtleProComposerBanner extends StatelessWidget {
                 onTap: () => controller.updateOptions(
                   planFirstEnabled: !controller.planFirstEnabled,
                 ),
+              ),
+              // 2.5. Web Search quick toggle
+              optionChip(
+                icon: Icons.public_rounded,
+                label: controller.useWebSearch ? '联网：开' : '联网：关',
+                highlighted: controller.useWebSearch,
+                showArrow: false,
+                onTap: controller.toggleWebSearch,
               ),
               // 3. Page count (when creating from scratch) OR Scope pages (when editing)
               if (!isEditContext && opt.supportsScopePages) ...[
@@ -1952,8 +3030,53 @@ class TurtleProComposerBanner extends StatelessWidget {
                   highlighted: controller.scopePages.trim().isNotEmpty,
                   onTap: () => _showAdvancedOptionsDialog(context, controller),
                 ),
-            ],
-          ),
+                  ];
+                  if (isCompactMobile) {
+                    return Stack(
+                      children: [
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          padding: const EdgeInsets.fromLTRB(10, 7, 26, 7),
+                          child: Row(
+                            children: [
+                              for (int i = 0; i < chipItems.length; i++) ...[
+                                if (i > 0) const SizedBox(width: 7),
+                                chipItems[i],
+                              ],
+                            ],
+                          ),
+                        ),
+                        // Right-edge fade hint so mobile users know the chip strip scrolls horizontally.
+                        Positioned(
+                          right: 0,
+                          top: 0,
+                          bottom: 0,
+                          width: 24,
+                          child: IgnorePointer(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.centerLeft,
+                                  end: Alignment.centerRight,
+                                  colors: [bg.withValues(alpha: 0), bg],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
+                  }
+                  return Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 7, 10, 7),
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: chipItems,
+                    ),
+                  );
+                },
               ),
             ],
           ),
@@ -1962,130 +3085,572 @@ class TurtleProComposerBanner extends StatelessWidget {
     );
   }
 
+  Future<void> _showProResponsiveModal({
+    required BuildContext context,
+    required double desktopMaxWidth,
+    double desktopMaxHeight = 580,
+    required Widget Function(BuildContext modalCtx, bool isDesktop) builder,
+  }) async {
+    FocusScope.of(context).unfocus();
+    final isDesktop = MediaQuery.sizeOf(context).width >= 680;
+    if (!isDesktop) {
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: (sheetCtx) => Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.viewInsetsOf(sheetCtx).bottom,
+          ),
+          child: builder(sheetCtx, false),
+        ),
+      );
+      return;
+    }
+
+    await showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: '关闭弹窗',
+      barrierColor: Colors.black.withValues(alpha: 0.36),
+      transitionDuration: const Duration(milliseconds: 160),
+      transitionBuilder: (ctx, anim, _, child) {
+        final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
+        return FadeTransition(
+          opacity: curved,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.96, end: 1.0).animate(curved),
+            child: child,
+          ),
+        );
+      },
+      pageBuilder: (dialogCtx, _, _) {
+        final maxH = (MediaQuery.sizeOf(dialogCtx).height * 0.82).clamp(
+          320.0,
+          desktopMaxHeight,
+        );
+        return Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: desktopMaxWidth,
+                maxHeight: maxH,
+              ),
+              child: Material(
+                color: Colors.transparent,
+                child: builder(dialogCtx, true),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  ({Color swatch, String tag}) _skillVisualMeta(String skillId) {
+    final id = skillId.toLowerCase();
+    if (id == 'auto') {
+      return (swatch: kTurtleProAccent, tag: '推荐');
+    }
+    if (id.contains('anthropic') || id.contains('pptx')) {
+      return (swatch: const Color(0xFF2563EB), tag: '稳排版');
+    }
+    if (id.contains('mckinsey') || id.contains('bp')) {
+      return (swatch: const Color(0xFF0F766E), tag: '麦肯锡');
+    }
+    if (id.contains('master')) {
+      return (swatch: const Color(0xFF059669), tag: '原生可编辑');
+    }
+    if (id.contains('baoyu')) {
+      return (swatch: const Color(0xFF7C3AED), tag: '视觉叙事');
+    }
+    if (id.contains('guizang')) {
+      return (swatch: const Color(0xFFD97706), tag: '暖白克制');
+    }
+    if (id.contains('huashu')) {
+      return (swatch: const Color(0xFFE11D48), tag: '设计感');
+    }
+    return (swatch: const Color(0xFF0EA5E9), tag: '风格');
+  }
+
   Future<void> _showSkillPicker(
     BuildContext context,
     TurtleProModeController controller,
   ) async {
-    FocusScope.of(context).unfocus();
     unawaited(controller.ensureCatalogLoaded());
-    await showModalBottomSheet<void>(
+    await _showProResponsiveModal(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (sheetCtx) {
-        final isDark = Theme.of(sheetCtx).brightness == Brightness.dark;
+      desktopMaxWidth: 660,
+      desktopMaxHeight: 560,
+      builder: (modalCtx, isDesktop) {
+        final isDark = Theme.of(modalCtx).brightness == Brightness.dark;
         final bg = isDark ? const Color(0xFF161922) : Colors.white;
+        final cardBg = isDark
+            ? const Color(0xFF1D2230)
+            : const Color(0xFFF8FAFC);
         final border = isDark
             ? const Color(0xFF2B3140)
-            : const Color(0xFFE6EAF2);
+            : const Color(0xFFE5EAF2);
         final textPrimary = isDark
             ? const Color(0xFFF1F5F9)
             : const Color(0xFF0F172A);
         final muted = isDark
             ? const Color(0xFF94A3B8)
             : const Color(0xFF64748B);
-        return Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 480, maxHeight: 520),
-            child: ListenableBuilder(
-              listenable: controller,
-              builder: (_, _) {
-                final allSkills = controller.catalog?.skills ?? const [];
-                final activeId = controller.activeCapabilityId ?? 'ppt';
-                final isHtml = activeId.toLowerCase().contains('html');
-                final skills = allSkills.where((sk) {
-                  if (sk.category.isEmpty ||
-                      sk.category == 'auto' ||
-                      sk.category == 'design') {
-                    return true;
-                  }
-                  return isHtml ? sk.category == 'html' : sk.category == 'ppt';
-                }).toList(growable: false);
-                return Container(
-                  decoration: BoxDecoration(
-                    color: bg,
-                    borderRadius: const BorderRadius.vertical(
-                      top: Radius.circular(20),
-                    ),
-                    border: Border.all(color: border),
+
+        return ListenableBuilder(
+          listenable: controller,
+          builder: (_, _) {
+            final allSkills = controller.catalog?.skills ?? const [];
+            final activeId = controller.activeCapabilityId ?? 'ppt';
+            final isHtml = activeId.toLowerCase().contains('html');
+            final skills = allSkills.where((sk) {
+              if (sk.category.isEmpty ||
+                  sk.category == 'auto' ||
+                  sk.category == 'design') {
+                return true;
+              }
+              return isHtml ? sk.category == 'html' : sk.category == 'ppt';
+            }).toList(growable: false);
+
+            Widget buildSkillCard(TurtleProSkill sk) {
+              final selected = controller.selectedSkill == sk.id;
+              final meta = _skillVisualMeta(sk.id);
+              return Material(
+                color: selected
+                    ? kTurtleProAccent.withValues(alpha: isDark ? 0.18 : 0.07)
+                    : cardBg,
+                borderRadius: BorderRadius.circular(12),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  hoverColor: kTurtleProAccent.withValues(
+                    alpha: isDark ? 0.12 : 0.05,
                   ),
-                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
-                  child: SafeArea(
-                    top: false,
+                  onTap: () {
+                    controller.updateOptions(skill: sk.id);
+                    Navigator.of(modalCtx).pop();
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: selected
+                            ? kTurtleProAccent.withValues(alpha: 0.7)
+                            : border,
+                        width: selected ? 1.4 : 0.9,
+                      ),
+                    ),
                     child: Column(
-                      mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Center(
-                          child: Container(
-                            width: 36,
-                            height: 4,
-                            margin: const EdgeInsets.only(bottom: 10),
-                            decoration: BoxDecoration(
-                              color: border,
-                              borderRadius: BorderRadius.circular(99),
+                        Row(
+                          children: [
+                            Container(
+                              width: 10,
+                              height: 10,
+                              decoration: BoxDecoration(
+                                color: meta.swatch,
+                                borderRadius: BorderRadius.circular(3),
+                              ),
+                            ),
+                            const SizedBox(width: 7),
+                            Expanded(
+                              child: Text(
+                                sk.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: textPrimary,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            if (selected)
+                              const Icon(
+                                Icons.check_circle_rounded,
+                                size: 17,
+                                color: kTurtleProAccent,
+                              )
+                            else
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 1.5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: meta.swatch.withValues(
+                                    alpha: isDark ? 0.22 : 0.10,
+                                  ),
+                                  borderRadius: BorderRadius.circular(99),
+                                ),
+                                child: Text(
+                                  meta.tag,
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w600,
+                                    color: meta.swatch,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        if (sk.description.isNotEmpty) ...[
+                          const SizedBox(height: 5),
+                          Text(
+                            sk.description,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              height: 1.4,
+                              color: muted,
                             ),
                           ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }
+
+            return Container(
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: isDesktop
+                    ? BorderRadius.circular(18)
+                    : const BorderRadius.vertical(top: Radius.circular(20)),
+                border: Border.all(color: border),
+                boxShadow: isDesktop
+                    ? [
+                        BoxShadow(
+                          color: Colors.black.withValues(
+                            alpha: isDark ? 0.45 : 0.14,
+                          ),
+                          blurRadius: 32,
+                          offset: const Offset(0, 14),
                         ),
-                        Text(
-                          '选择 PPT 风格 / Skill',
+                      ]
+                    : null,
+              ),
+              child: SafeArea(
+                top: false,
+                bottom: !isDesktop,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (!isDesktop)
+                      Center(
+                        child: Container(
+                          width: 36,
+                          height: 4,
+                          margin: const EdgeInsets.only(top: 10, bottom: 4),
+                          decoration: BoxDecoration(
+                            color: border,
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                        ),
+                      ),
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        18,
+                        isDesktop ? 16 : 8,
+                        12,
+                        12,
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 32,
+                            height: 32,
+                            decoration: BoxDecoration(
+                              color: kTurtleProAccent.withValues(
+                                alpha: isDark ? 0.22 : 0.10,
+                              ),
+                              borderRadius: BorderRadius.circular(9),
+                            ),
+                            child: const Icon(
+                              Icons.palette_outlined,
+                              size: 17,
+                              color: kTurtleProAccent,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '选择视觉风格 / Skill',
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                    color: textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 1),
+                                Text(
+                                  '点击即刻生效，也可在后续对话中随时切换风格',
+                                  style: TextStyle(fontSize: 11.5, color: muted),
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: '关闭',
+                            onPressed: () => Navigator.of(modalCtx).pop(),
+                            icon: Icon(
+                              Icons.close_rounded,
+                              size: 19,
+                              color: muted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Divider(height: 1, color: border),
+                    if (skills.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 28),
+                        child: Center(
+                          child: controller.loadingCatalog
+                              ? const CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: kTurtleProAccent,
+                                )
+                              : Text(
+                                  '暂无可选风格，将使用智能匹配',
+                                  style: TextStyle(fontSize: 12.5, color: muted),
+                                ),
+                        ),
+                      )
+                    else
+                      Flexible(
+                        child: Scrollbar(
+                          thumbVisibility: isDesktop,
+                          child: SingleChildScrollView(
+                            padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+                            child: isDesktop
+                                ? LayoutBuilder(
+                                    builder: (_, constraints) {
+                                      const spacing = 10.0;
+                                      final itemW =
+                                          (constraints.maxWidth - spacing) / 2;
+                                      return Wrap(
+                                        spacing: spacing,
+                                        runSpacing: spacing,
+                                        children: [
+                                          for (final sk in skills)
+                                            SizedBox(
+                                              width: itemW,
+                                              child: buildSkillCard(sk),
+                                            ),
+                                        ],
+                                      );
+                                    },
+                                  )
+                                : Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      for (int i = 0; i < skills.length; i++) ...[
+                                        if (i > 0) const SizedBox(height: 8),
+                                        buildSkillCard(skills[i]),
+                                      ],
+                                    ],
+                                  ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _showPageCountPicker(
+    BuildContext context,
+    TurtleProModeController controller,
+  ) async {
+    const choices = <({int? count, String label, String desc})>[
+      (count: null, label: '自动决定', desc: '按内容复杂度智能规划页数'),
+      (count: 1, label: '仅 1 页（单页）', desc: 'V6 单页精做，不加封面/尾页'),
+      (count: 8, label: '约 8 页', desc: '精炼速览 / 短汇报'),
+      (count: 12, label: '约 12 页', desc: '标准商业计划书 / 复盘'),
+      (count: 16, label: '约 16 页', desc: '深度方案 / 客户提案'),
+      (count: 20, label: '约 20 页', desc: '完整路演 / 年度汇报'),
+    ];
+    await _showProResponsiveModal(
+      context: context,
+      desktopMaxWidth: 460,
+      desktopMaxHeight: 420,
+      builder: (modalCtx, isDesktop) {
+        final isDark = Theme.of(modalCtx).brightness == Brightness.dark;
+        final bg = isDark ? const Color(0xFF161922) : Colors.white;
+        final cardBg = isDark
+            ? const Color(0xFF1D2230)
+            : const Color(0xFFF8FAFC);
+        final border = isDark
+            ? const Color(0xFF2B3140)
+            : const Color(0xFFE5EAF2);
+        final textPrimary = isDark
+            ? const Color(0xFFF1F5F9)
+            : const Color(0xFF0F172A);
+        final muted = isDark
+            ? const Color(0xFF94A3B8)
+            : const Color(0xFF64748B);
+
+        return Container(
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: isDesktop
+                ? BorderRadius.circular(18)
+                : const BorderRadius.vertical(top: Radius.circular(20)),
+            border: Border.all(color: border),
+            boxShadow: isDesktop
+                ? [
+                    BoxShadow(
+                      color: Colors.black.withValues(
+                        alpha: isDark ? 0.45 : 0.14,
+                      ),
+                      blurRadius: 32,
+                      offset: const Offset(0, 14),
+                    ),
+                  ]
+                : null,
+          ),
+          child: SafeArea(
+            top: false,
+            bottom: !isDesktop,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (!isDesktop)
+                  Center(
+                    child: Container(
+                      width: 36,
+                      height: 4,
+                      margin: const EdgeInsets.only(top: 10, bottom: 4),
+                      decoration: BoxDecoration(
+                        color: border,
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                    ),
+                  ),
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    18,
+                    isDesktop ? 14 : 8,
+                    12,
+                    10,
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 30,
+                        height: 30,
+                        decoration: BoxDecoration(
+                          color: kTurtleProAccent.withValues(
+                            alpha: isDark ? 0.22 : 0.10,
+                          ),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Icon(
+                          Icons.layers_outlined,
+                          size: 16,
+                          color: kTurtleProAccent,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          '期望页数',
                           style: TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w700,
                             color: textPrimary,
                           ),
                         ),
-                        const SizedBox(height: 10),
-                        if (skills.isEmpty)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 20),
-                            child: Center(
-                              child: controller.loadingCatalog
-                                  ? const CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: kTurtleProAccent,
-                                    )
-                                  : Text(
-                                      '暂无可选风格，将使用智能匹配',
-                                      style: TextStyle(
-                                        fontSize: 12.5,
-                                        color: muted,
-                                      ),
-                                    ),
-                            ),
-                          )
-                        else
-                          Flexible(
-                            child: ListView.separated(
-                              shrinkWrap: true,
-                              itemCount: skills.length,
-                              separatorBuilder: (_, _) =>
-                                  const SizedBox(height: 6),
-                              itemBuilder: (_, i) {
-                                final sk = skills[i];
-                                final selected =
-                                    controller.selectedSkill == sk.id;
-                                return InkWell(
-                                  borderRadius: BorderRadius.circular(12),
+                      ),
+                      IconButton(
+                        tooltip: '关闭',
+                        onPressed: () => Navigator.of(modalCtx).pop(),
+                        icon: Icon(
+                          Icons.close_rounded,
+                          size: 19,
+                          color: muted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Divider(height: 1, color: border),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+                  child: LayoutBuilder(
+                    builder: (_, constraints) {
+                      const spacing = 8.0;
+                      final itemW = isDesktop
+                          ? (constraints.maxWidth - spacing) / 2
+                          : constraints.maxWidth;
+                      return Wrap(
+                        spacing: spacing,
+                        runSpacing: spacing,
+                        children: [
+                          for (final c in choices)
+                            SizedBox(
+                              width: itemW,
+                              child: Material(
+                                color: controller.targetPageCount == c.count
+                                    ? kTurtleProAccent.withValues(
+                                        alpha: isDark ? 0.18 : 0.08,
+                                      )
+                                    : cardBg,
+                                borderRadius: BorderRadius.circular(10),
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(10),
                                   onTap: () {
-                                    controller.updateOptions(skill: sk.id);
-                                    Navigator.of(sheetCtx).pop();
+                                    if (c.count == null) {
+                                      controller.updateOptions(
+                                        clearTargetPageCount: true,
+                                      );
+                                    } else {
+                                      controller.updateOptions(
+                                        targetPageCount: c.count,
+                                      );
+                                    }
+                                    Navigator.of(modalCtx).pop();
                                   },
                                   child: Container(
-                                    padding: const EdgeInsets.all(11),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 11,
+                                      vertical: 9,
+                                    ),
                                     decoration: BoxDecoration(
-                                      color: selected
-                                          ? kTurtleProAccent.withValues(
-                                              alpha: isDark ? 0.20 : 0.08,
-                                            )
-                                          : Colors.transparent,
-                                      borderRadius: BorderRadius.circular(12),
+                                      borderRadius: BorderRadius.circular(10),
                                       border: Border.all(
-                                        color: selected
+                                        color:
+                                            controller.targetPageCount ==
+                                                c.count
                                             ? kTurtleProAccent.withValues(
-                                                alpha: 0.5,
+                                                alpha: 0.7,
                                               )
                                             : border,
+                                        width:
+                                            controller.targetPageCount ==
+                                                c.count
+                                            ? 1.3
+                                            : 0.9,
                                       ),
                                     ),
                                     child: Row(
@@ -2096,131 +3661,45 @@ class TurtleProComposerBanner extends StatelessWidget {
                                                 CrossAxisAlignment.start,
                                             children: [
                                               Text(
-                                                sk.title,
+                                                c.label,
                                                 style: TextStyle(
-                                                  fontSize: 13,
+                                                  fontSize: 12.5,
                                                   fontWeight: FontWeight.w700,
                                                   color: textPrimary,
                                                 ),
                                               ),
-                                              if (sk.description.isNotEmpty) ...[
-                                                const SizedBox(height: 3),
-                                                Text(
-                                                  sk.description,
-                                                  style: TextStyle(
-                                                    fontSize: 11.5,
-                                                    color: muted,
-                                                  ),
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                c.desc,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  color: muted,
                                                 ),
-                                              ],
+                                              ),
                                             ],
                                           ),
                                         ),
-                                        if (selected)
+                                        if (controller.targetPageCount ==
+                                            c.count)
                                           const Icon(
                                             Icons.check_circle_rounded,
-                                            size: 18,
+                                            size: 16,
                                             color: kTurtleProAccent,
                                           ),
                                       ],
                                     ),
                                   ),
-                                );
-                              },
+                                ),
+                              ),
                             ),
-                          ),
-                      ],
-                    ),
+                        ],
+                      );
+                    },
                   ),
-                );
-              },
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  Future<void> _showPageCountPicker(
-    BuildContext context,
-    TurtleProModeController controller,
-  ) async {
-    FocusScope.of(context).unfocus();
-    const choices = <int?>[null, 8, 12, 16, 20];
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (sheetCtx) {
-        final isDark = Theme.of(sheetCtx).brightness == Brightness.dark;
-        final bg = isDark ? const Color(0xFF161922) : Colors.white;
-        final border = isDark
-            ? const Color(0xFF2B3140)
-            : const Color(0xFFE6EAF2);
-        final textPrimary = isDark
-            ? const Color(0xFFF1F5F9)
-            : const Color(0xFF0F172A);
-        return Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: Container(
-              decoration: BoxDecoration(
-                color: bg,
-                borderRadius: const BorderRadius.vertical(
-                  top: Radius.circular(20),
                 ),
-                border: Border.all(color: border),
-              ),
-              padding: const EdgeInsets.fromLTRB(18, 12, 18, 20),
-              child: SafeArea(
-                top: false,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Center(
-                      child: Container(
-                        width: 36,
-                        height: 4,
-                        margin: const EdgeInsets.only(bottom: 12),
-                        decoration: BoxDecoration(
-                          color: border,
-                          borderRadius: BorderRadius.circular(99),
-                        ),
-                      ),
-                    ),
-                    Text(
-                      '期望页数（从零生成）',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final c in choices)
-                          ChoiceChip(
-                            label: Text(c == null ? '自动决定' : '约 $c 页'),
-                            selected: controller.targetPageCount == c,
-                            onSelected: (_) {
-                              if (c == null) {
-                                controller.updateOptions(
-                                  clearTargetPageCount: true,
-                                );
-                              } else {
-                                controller.updateOptions(targetPageCount: c);
-                              }
-                              Navigator.of(sheetCtx).pop();
-                            },
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
+              ],
             ),
           ),
         );
@@ -2233,23 +3712,14 @@ class TurtleProComposerBanner extends StatelessWidget {
     TurtleProModeController controller,
   ) async {
     unawaited(controller.ensureCatalogLoaded());
-    await showModalBottomSheet<void>(
+    await _showProResponsiveModal(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (sheetCtx) => Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.viewInsetsOf(sheetCtx).bottom,
-        ),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 480),
-            child: _ProAdvancedOptionsSheet(
-              controller: controller,
-              onClose: () => Navigator.of(sheetCtx).pop(),
-            ),
-          ),
-        ),
+      desktopMaxWidth: 540,
+      desktopMaxHeight: 620,
+      builder: (modalCtx, isDesktop) => _ProAdvancedOptionsSheet(
+        controller: controller,
+        isDesktopDialog: isDesktop,
+        onClose: () => Navigator.of(modalCtx).pop(),
       ),
     );
   }
@@ -2259,10 +3729,12 @@ class _ProAdvancedOptionsSheet extends StatefulWidget {
   const _ProAdvancedOptionsSheet({
     required this.controller,
     required this.onClose,
+    this.isDesktopDialog = false,
   });
 
   final TurtleProModeController controller;
   final VoidCallback onClose;
+  final bool isDesktopDialog;
 
   @override
   State<_ProAdvancedOptionsSheet> createState() =>
@@ -2303,39 +3775,65 @@ class _ProAdvancedOptionsSheetState extends State<_ProAdvancedOptionsSheet> {
         final scopes = cat?.kbScopes ?? const <TurtleProKBScope>[];
         final skills = cat?.skills ?? const <TurtleProSkill>[];
 
+        final isDesktop = widget.isDesktopDialog;
         return Container(
           decoration: BoxDecoration(
             color: bg,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+            borderRadius: isDesktop
+                ? BorderRadius.circular(18)
+                : const BorderRadius.vertical(top: Radius.circular(20)),
             border: Border.all(color: border),
+            boxShadow: isDesktop
+                ? [
+                    BoxShadow(
+                      color: Colors.black.withValues(
+                        alpha: isDark ? 0.45 : 0.14,
+                      ),
+                      blurRadius: 32,
+                      offset: const Offset(0, 14),
+                    ),
+                  ]
+                : null,
           ),
-          padding: const EdgeInsets.fromLTRB(18, 12, 18, 20),
+          padding: EdgeInsets.fromLTRB(18, isDesktop ? 16 : 12, 18, 20),
           child: SafeArea(
             top: false,
+            bottom: !isDesktop,
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Center(
-                    child: Container(
-                      width: 36,
-                      height: 4,
-                      margin: const EdgeInsets.only(bottom: 12),
-                      decoration: BoxDecoration(
-                        color: border,
-                        borderRadius: BorderRadius.circular(99),
+                  if (!isDesktop)
+                    Center(
+                      child: Container(
+                        width: 36,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: 12),
+                        decoration: BoxDecoration(
+                          color: border,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
                       ),
                     ),
-                  ),
                   Row(
                     children: [
-                      const Icon(
-                        Icons.tune_rounded,
-                        size: 18,
-                        color: kTurtleProAccent,
+                      Container(
+                        width: 30,
+                        height: 30,
+                        decoration: BoxDecoration(
+                          color: kTurtleProAccent.withValues(
+                            alpha: isDark ? 0.22 : 0.10,
+                          ),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Icon(
+                          Icons.tune_rounded,
+                          size: 16,
+                          color: kTurtleProAccent,
+                        ),
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 10),
                       Expanded(
                         child: Text(
                           '${opt?.title ?? '专业模式'} · 高级选项',
@@ -2346,10 +3844,21 @@ class _ProAdvancedOptionsSheetState extends State<_ProAdvancedOptionsSheet> {
                           ),
                         ),
                       ),
-                      TextButton(
-                        onPressed: widget.onClose,
-                        child: const Text('完成'),
-                      ),
+                      if (isDesktop)
+                        IconButton(
+                          tooltip: '关闭',
+                          onPressed: widget.onClose,
+                          icon: Icon(
+                            Icons.close_rounded,
+                            size: 19,
+                            color: muted,
+                          ),
+                        )
+                      else
+                        TextButton(
+                          onPressed: widget.onClose,
+                          child: const Text('完成'),
+                        ),
                     ],
                   ),
                   const SizedBox(height: 12),
@@ -2427,18 +3936,49 @@ class _ProAdvancedOptionsSheetState extends State<_ProAdvancedOptionsSheet> {
                         runSpacing: 8,
                         children: [
                           for (final s in scopes)
-                            ChoiceChip(
-                              label: Text(
-                                s.available ? s.title : '${s.title}（未开通）',
-                                style: const TextStyle(fontSize: 12),
-                              ),
-                              selected:
-                                  widget.controller.selectedKbScope == s.id,
-                              onSelected: s.available
-                                  ? (_) => widget.controller.updateOptions(
-                                      kbScope: s.id,
-                                    )
-                                  : null,
+                            Builder(
+                              builder: (_) {
+                                final isSel =
+                                    widget.controller.selectedKbScope == s.id;
+                                final selFg = isDark
+                                    ? const Color(0xFFC7D2FE)
+                                    : kTurtleProAccent;
+                                return ChoiceChip(
+                                  label: Text(
+                                    s.available ? s.title : '${s.title}（未开通）',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: isSel
+                                          ? FontWeight.w600
+                                          : FontWeight.w500,
+                                      color: !s.available
+                                          ? muted
+                                          : (isSel ? selFg : textPrimary),
+                                    ),
+                                  ),
+                                  selected: isSel,
+                                  backgroundColor: cardBg,
+                                  selectedColor: kTurtleProAccent.withValues(
+                                    alpha: isDark ? 0.24 : 0.11,
+                                  ),
+                                  checkmarkColor: selFg,
+                                  side: BorderSide(
+                                    color: isSel
+                                        ? kTurtleProAccent.withValues(
+                                            alpha: 0.65,
+                                          )
+                                        : border,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  onSelected: s.available
+                                      ? (_) => widget.controller.updateOptions(
+                                          kbScope: s.id,
+                                        )
+                                      : null,
+                                );
+                              },
                             ),
                         ],
                       ),
@@ -2486,14 +4026,42 @@ class _ProAdvancedOptionsSheetState extends State<_ProAdvancedOptionsSheet> {
                       runSpacing: 8,
                       children: [
                         for (final sk in skills)
-                          ChoiceChip(
-                            label: Text(
-                              sk.title.split('（').first,
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                            selected: widget.controller.selectedSkill == sk.id,
-                            onSelected: (_) =>
-                                widget.controller.updateOptions(skill: sk.id),
+                          Builder(
+                            builder: (_) {
+                              final isSel =
+                                  widget.controller.selectedSkill == sk.id;
+                              final selFg = isDark
+                                  ? const Color(0xFFC7D2FE)
+                                  : kTurtleProAccent;
+                              return ChoiceChip(
+                                label: Text(
+                                  sk.title.split('（').first,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: isSel
+                                        ? FontWeight.w600
+                                        : FontWeight.w500,
+                                    color: isSel ? selFg : textPrimary,
+                                  ),
+                                ),
+                                selected: isSel,
+                                backgroundColor: cardBg,
+                                selectedColor: kTurtleProAccent.withValues(
+                                  alpha: isDark ? 0.24 : 0.11,
+                                ),
+                                checkmarkColor: selFg,
+                                side: BorderSide(
+                                  color: isSel
+                                      ? kTurtleProAccent.withValues(alpha: 0.65)
+                                      : border,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                onSelected: (_) => widget.controller
+                                    .updateOptions(skill: sk.id),
+                              );
+                            },
                           ),
                       ],
                     ),
@@ -2517,6 +4085,8 @@ class TurtleProJobMessageCard extends StatefulWidget {
     required this.jobId,
     required this.title,
     this.conversationId,
+    this.projectId,
+    this.pageId,
     this.controller,
     this.initialJob,
     this.onAfterContinueSelected,
@@ -2526,6 +4096,8 @@ class TurtleProJobMessageCard extends StatefulWidget {
   final String jobId;
   final String title;
   final String? conversationId;
+  final String? projectId;
+  final String? pageId;
   final TurtleProModeController? controller;
   final TurtlePptJob? initialJob;
   final VoidCallback? onAfterContinueSelected;
@@ -2603,12 +4175,16 @@ class TurtleProJobMessageCard extends StatefulWidget {
       if (jobId.isEmpty) return null;
       final title = (decoded['title'] ?? 'PPT 制作与精修').toString().trim();
       final convId = (decoded['conversationId'] ?? '').toString().trim();
+      final projId = (decoded['projectId'] ?? '').toString().trim();
+      final pageId = (decoded['pageId'] ?? '').toString().trim();
       return TurtleProJobMessageCard(
         key: ValueKey<String>('turtle_pro_job:$jobId'),
         session: session,
         jobId: jobId,
         title: title.isEmpty ? 'PPT 制作与精修' : title,
         conversationId: convId.isEmpty ? null : convId,
+        projectId: projId.isEmpty ? null : projId,
+        pageId: pageId.isEmpty ? null : pageId,
         controller: controller,
       );
     } catch (_) {
@@ -2678,7 +4254,141 @@ class _TurtleProJobMessageCardState extends State<TurtleProJobMessageCard>
     if (latest.isTerminal) {
       _pollTimer?.cancel();
       _pollTimer = null;
+      unawaited(_syncJobToProjectStore(latest));
     }
+  }
+
+  Future<void> _syncJobToProjectStore(TurtlePptJob job) async {
+    final convId = widget.conversationId?.trim() ?? '';
+    if (convId.isEmpty) return;
+    final store = TurtleProProjectStore.instance;
+    await store.ensureLoadedForSession(widget.session);
+
+    var project = (widget.projectId != null && widget.projectId!.isNotEmpty)
+        ? store.projectById(widget.projectId!)
+        : null;
+    project ??= store.activeProjectForConversation(convId);
+
+    // Extract ONLY the user's raw first-part instruction (strip appended
+    // "【近期有效对话与修正】" and "【单页严格交付约束（V6）】" blocks!).
+    final rawUserInstruction = job.instruction.split('\n\n【').first.trim();
+
+    if (project == null) {
+      if (!job.isSucceeded) return;
+      final cleanTitle = rawUserInstruction
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+      final title = cleanTitle.isEmpty
+          ? (job.fileName.isNotEmpty ? job.fileName : '未命名创作项目')
+          : (cleanTitle.length > 24 ? cleanTitle.substring(0, 24) : cleanTitle);
+      project = await store.ensureProjectForConversation(
+        conversationId: convId,
+        fallbackTitle: title,
+      );
+    }
+
+    var resolvedProject = project;
+    final artId = 'art_${job.jobId}';
+    if (job.isSucceeded && resolvedProject.artifacts.containsKey(artId)) {
+      return;
+    }
+
+    // 1. Prefer exact pageId bound at submit time (stored in marker).
+    String? targetPageId;
+    if (widget.pageId != null &&
+        widget.pageId!.isNotEmpty &&
+        resolvedProject.pages.containsKey(widget.pageId!)) {
+      targetPageId = widget.pageId!;
+    }
+
+    // 2. Fallback for older jobs without marker pageId: parse explicit page
+    // number ONLY from rawUserInstruction (never from appended history!).
+    if (targetPageId == null) {
+      final explicitNums = TurtleProIntentRouter.parseExplicitPageNumbers(
+        rawUserInstruction,
+      );
+      if (explicitNums.length == 1) {
+        final pageNum = explicitNums.first;
+        while (resolvedProject.pageOrder.length < pageNum && pageNum <= 50) {
+          await store.addPage(resolvedProject.projectId, select: false);
+          resolvedProject =
+              store.projectById(resolvedProject.projectId) ?? resolvedProject;
+        }
+        if (pageNum <= resolvedProject.pageOrder.length) {
+          targetPageId = resolvedProject.pageOrder[pageNum - 1];
+        }
+      }
+    }
+
+    // 3. Fallback to active page, BUT if active page ALREADY holds a DIFFERENT
+    // job's artifact and this is a brand-new job (parentJobId empty), auto-add
+    // the next page (P2, P3...) so it NEVER silently overwrites P1!
+    if (targetPageId == null) {
+      final candId =
+          resolvedProject.activePageId ??
+          (resolvedProject.pageOrder.isNotEmpty
+              ? resolvedProject.pageOrder.first
+              : null);
+      if (candId != null) {
+        final candPage = resolvedProject.pages[candId];
+        final existingArt = candPage?.currentArtifactId == null
+            ? null
+            : resolvedProject.artifacts[candPage!.currentArtifactId!];
+        final isDifferentNewJob =
+            job.isSucceeded &&
+            existingArt != null &&
+            existingArt.jobId.isNotEmpty &&
+            existingArt.jobId != job.jobId &&
+            job.parentJobId.isEmpty;
+        if (isDifferentNewJob) {
+          final created = await store.addPage(resolvedProject.projectId);
+          resolvedProject =
+              store.projectById(resolvedProject.projectId) ?? resolvedProject;
+          targetPageId = created?.pageId ?? candId;
+        } else {
+          targetPageId = candId;
+        }
+      }
+    }
+
+    if (targetPageId == null) return;
+    final page = resolvedProject.pages[targetPageId];
+    if (page == null || page.isDeleted) return;
+
+    if (!job.isSucceeded) {
+      if (job.status == 'failed') {
+        await store.applyPageRenderResult(
+          projectId: resolvedProject.projectId,
+          pageId: targetPageId,
+          baseRevisionId: page.confirmedRevId ?? page.draftRevId ?? '',
+          failed: true,
+        );
+      }
+      return;
+    }
+
+    final lowerName = job.storedName.toLowerCase();
+    final fileType = lowerName.endsWith('.pdf')
+        ? 'pdf'
+        : lowerName.endsWith('.html')
+        ? 'html'
+        : 'pptx';
+    await store.applyPageRenderResult(
+      projectId: resolvedProject.projectId,
+      pageId: targetPageId,
+      baseRevisionId: page.confirmedRevId ?? page.draftRevId ?? '',
+      artifact: TurtleProArtifact(
+        artifactId: artId,
+        sourceRevisionId: page.confirmedRevId ?? page.draftRevId ?? '',
+        fileType: fileType,
+        size: job.size,
+        sha256: job.sha256,
+        jobId: job.jobId,
+        storedName: job.storedName,
+        version: job.version,
+        createdAtMs: DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
   }
 
   @override
@@ -2776,6 +4486,9 @@ class _TurtleProJobMessageCardState extends State<TurtleProJobMessageCard>
         _job = job;
         _loadError = null;
       });
+      if (job.isTerminal) {
+        unawaited(_syncJobToProjectStore(job));
+      }
       if (!job.isTerminal) {
         TurtleProJobMonitor.instance.track(
           widget.session,
@@ -3205,73 +4918,81 @@ class _TurtleProJobMessageCardState extends State<TurtleProJobMessageCard>
             ),
           ),
           const SizedBox(height: 10),
-          Row(
-            children: [
-              for (int i = 0; i < _kSteps.length; i++) ...[
-                if (i > 0)
-                  Expanded(
-                    child: Container(
-                      height: 2,
-                      color: i <= stepIdx
-                          ? kTurtleProAccent
-                          : border.withValues(alpha: 0.8),
-                    ),
-                  ),
-                Column(
-                  children: [
-                    Container(
-                      width: 18,
-                      height: 18,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: i < stepIdx
-                            ? kTurtleProAccent
-                            : i == stepIdx
-                            ? kTurtleProAccent.withValues(alpha: 0.18)
-                            : Colors.transparent,
-                        border: Border.all(
-                          color: i <= stepIdx ? kTurtleProAccent : border,
-                          width: 1.4,
+          LayoutBuilder(
+            builder: (_, constraints) {
+              final narrowCard = constraints.maxWidth < 340;
+              return Row(
+                children: [
+                  for (int i = 0; i < _kSteps.length; i++) ...[
+                    if (i > 0)
+                      Expanded(
+                        child: Container(
+                          height: 2,
+                          color: i <= stepIdx
+                              ? kTurtleProAccent
+                              : border.withValues(alpha: 0.8),
                         ),
                       ),
-                      child: i < stepIdx
-                          ? const Icon(
-                              Icons.check_rounded,
-                              size: 11,
-                              color: Colors.white,
-                            )
-                          : i == stepIdx
-                          ? Center(
-                              child: Container(
-                                width: 6,
-                                height: 6,
-                                decoration: const BoxDecoration(
-                                  color: kTurtleProAccent,
-                                  shape: BoxShape.circle,
-                                ),
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: narrowCard ? 15 : 18,
+                          height: narrowCard ? 15 : 18,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: i < stepIdx
+                                ? kTurtleProAccent
+                                : i == stepIdx
+                                ? kTurtleProAccent.withValues(alpha: 0.18)
+                                : Colors.transparent,
+                            border: Border.all(
+                              color: i <= stepIdx ? kTurtleProAccent : border,
+                              width: 1.4,
+                            ),
+                          ),
+                          child: i < stepIdx
+                              ? Icon(
+                                  Icons.check_rounded,
+                                  size: narrowCard ? 9 : 11,
+                                  color: Colors.white,
+                                )
+                              : i == stepIdx
+                              ? Center(
+                                  child: Container(
+                                    width: narrowCard ? 5 : 6,
+                                    height: narrowCard ? 5 : 6,
+                                    decoration: const BoxDecoration(
+                                      color: kTurtleProAccent,
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                )
+                              : null,
+                        ),
+                        if (!narrowCard) ...[
+                          const SizedBox(height: 4),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              _kSteps[i].label,
+                              maxLines: 1,
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: i == stepIdx
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                                color: i <= stepIdx ? textPrimary : muted,
                               ),
-                            )
-                          : null,
-                    ),
-                    const SizedBox(height: 4),
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        _kSteps[i].label,
-                        maxLines: 1,
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: i == stepIdx
-                              ? FontWeight.w700
-                              : FontWeight.w500,
-                          color: i <= stepIdx ? textPrimary : muted,
-                        ),
-                      ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ],
-                ),
-              ],
-            ],
+                ],
+              );
+            },
           ),
           const SizedBox(height: 10),
           Align(
@@ -3753,12 +5474,15 @@ class _TurtleProPlanLiveCardState extends State<_TurtleProPlanLiveCard> {
   int _loadedPlanVersion = 0;
   String? _error;
   bool _busy = false;
+  String? _launchedJobId;
+  int _consecutivePollErrors = 0;
   Timer? _pollTimer;
   int _pollEpoch = 0;
 
   @override
   void initState() {
     super.initState();
+    unawaited(TurtleProProjectStore.instance.ensureLoadedForSession(widget.session));
     _pollOnce();
   }
 
@@ -3814,6 +5538,7 @@ class _TurtleProPlanLiveCardState extends State<_TurtleProPlanLiveCard> {
         }
         nextVer = rec.planVersion;
       }
+      _consecutivePollErrors = 0;
       setState(() {
         _record = rec;
         _planText = nextText;
@@ -3828,6 +5553,13 @@ class _TurtleProPlanLiveCardState extends State<_TurtleProPlanLiveCard> {
       }
     } catch (e) {
       if (!mounted || _pollEpoch != epoch) return;
+      _consecutivePollErrors++;
+      // Tolerate transient mobile network hiccups/timeouts before giving up.
+      if (_consecutivePollErrors <= 3) {
+        _pollTimer?.cancel();
+        _pollTimer = Timer(const Duration(seconds: 3), _pollOnce);
+        return;
+      }
       setState(() {
         _error = e.toString();
         _busy = false;
@@ -3863,10 +5595,16 @@ class _TurtleProPlanLiveCardState extends State<_TurtleProPlanLiveCard> {
     try {
       final ctrl = widget.controller;
       if (ctrl != null && ctrl.hasPendingPlanSpec(widget.dshJobId)) {
-        await ctrl.executeApprovedPlan(
+        final job = await ctrl.executeApprovedPlan(
           dshJobId: widget.dshJobId,
           approvedPlanText: _planText,
         );
+        if (mounted && job != null) {
+          setState(() {
+            _launchedJobId = job.jobId;
+            _busy = false;
+          });
+        }
       } else {
         await _api.confirmPlan(jobId: widget.dshJobId);
         if (mounted) _schedulePoll();
@@ -3904,6 +5642,15 @@ class _TurtleProPlanLiveCardState extends State<_TurtleProPlanLiveCard> {
 
   @override
   Widget build(BuildContext context) {
+    if (_launchedJobId != null && _launchedJobId!.isNotEmpty) {
+      return TurtleProJobMessageCard(
+        session: widget.session,
+        jobId: _launchedJobId!,
+        title: widget.title,
+        controller: widget.controller,
+        conversationId: widget.conversationId,
+      );
+    }
     final rec = _record;
     if (_error != null) {
       return Card(
@@ -3970,4 +5717,138 @@ class _TurtleProPlanLiveCardState extends State<_TurtleProPlanLiveCard> {
       ),
     );
   }
+}
+
+/// Extracts a concise, readable slide title from a pinned AI reply's first
+/// Markdown heading or a user instruction so pages in the board aren't all
+/// labeled generic "第 1 页 / 第 2 页".
+String? _inferPageTitle({String? pinnedReply, required String instruction}) {
+  if (pinnedReply != null && pinnedReply.trim().isNotEmpty) {
+    for (final rawLine in pinnedReply.split(RegExp(r'\r?\n'))) {
+      var line = rawLine.trim();
+      if (line.isEmpty) continue;
+      final heading = RegExp(r'^#{1,4}\s+(.+)$').firstMatch(line);
+      if (heading != null) {
+        line = heading.group(1)!.trim();
+      } else if (line.startsWith('**') && line.endsWith('**') && line.length > 4) {
+        line = line.substring(2, line.length - 2).trim();
+      } else {
+        continue;
+      }
+      line = line
+          .replaceAll(RegExp(r'[*`#]'), '')
+          .replaceFirst(RegExp(r'^(?:第\s*[一二三四五六七八九十\d]+\s*页|P\d+|\d+P)[：:\s·\-—]*', caseSensitive: false), '')
+          .trim();
+      if (line.length >= 2) {
+        return line.length > 18 ? '${line.substring(0, 18)}…' : line;
+      }
+    }
+  }
+  final cleaned = instruction
+      .replaceAll(RegExp(r'按上面这版(?:内容|大纲与内容)[，,\s]*'), '')
+      .replaceAll(RegExp(r'(?:单独)?(?:重新)?(?:生成|制作|做出来|做出|出一下)(?:第\s*[一二三四五六七八九十\d]+\s*页|本页|当前页|这一页|\d+\s*P|P\d+)(?:（仅\s*1\s*页）)?[，,\s]*', caseSensitive: false), '')
+      .trim();
+  if (cleaned.length >= 2) {
+    return cleaned.length > 18 ? '${cleaned.substring(0, 18)}…' : cleaned;
+  }
+  return null;
+}
+
+/// Deterministic multi-slide HTML deck merger (V6 §7):
+/// Isolates every single-page HTML artifact inside its own full-viewport
+/// `<iframe srcdoc>` so CSS/fonts/scripts NEVER collide across pages and
+/// zero LLM rewriting occurs. Supports arrow keys, click navigation,
+/// fullscreen, and print-to-PDF.
+String _buildMergedHtmlDeck({
+  required String projectTitle,
+  required List<({String title, String html})> slides,
+}) {
+  String escHtml(String s) => s
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;');
+
+  final safeTitle = escHtml(
+    projectTitle.trim().isEmpty ? 'Turtle 演示文稿' : projectTitle.trim(),
+  );
+  final slidesJson = jsonEncode(
+    slides
+        .map((s) => <String, String>{'title': s.title, 'html': s.html})
+        .toList(growable: false),
+  ).replaceAll('</', '<\\/');
+
+  return '''<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>$safeTitle</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; background: #0f172a; color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; overflow: hidden; }
+  .stage { position: fixed; inset: 0 0 52px 0; display: flex; align-items: center; justify-content: center; background: #0b1120; }
+  iframe.slide-frame { width: 100%; height: 100%; border: 0; background: #ffffff; display: none; }
+  iframe.slide-frame.active { display: block; }
+  .toolbar { position: fixed; left: 0; right: 0; bottom: 0; height: 52px; background: #111827; border-top: 1px solid #1f2937; display: flex; align-items: center; justify-content: space-between; padding: 0 18px; gap: 12px; }
+  .title { font-size: 13px; font-weight: 600; color: #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 36vw; }
+  .controls { display: flex; align-items: center; gap: 8px; }
+  button { background: #1f2937; color: #f8fafc; border: 1px solid #374151; border-radius: 8px; padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer; }
+  button:hover:not(:disabled) { background: #4f46e5; border-color: #6366f1; }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+  .counter { font-size: 12.5px; font-weight: 700; min-width: 64px; text-align: center; color: #c7d2fe; }
+  @media print {
+    html, body { height: auto; overflow: visible; background: #ffffff; }
+    .toolbar { display: none !important; }
+    .stage { position: static; display: block; background: #ffffff; }
+    iframe.slide-frame { display: block !important; width: 100vw; height: 100vh; page-break-after: always; break-after: page; }
+  }
+</style>
+</head>
+<body>
+  <div class="stage" id="stage"></div>
+  <div class="toolbar">
+    <div class="title">$safeTitle</div>
+    <div class="controls">
+      <button id="prevBtn" onclick="go(-1)">← 上一页</button>
+      <span class="counter" id="counter">1 / ${slides.length}</span>
+      <button id="nextBtn" onclick="go(1)">下一页 →</button>
+      <button onclick="toggleFs()">全屏</button>
+      <button onclick="window.print()">打印 / 存 PDF</button>
+    </div>
+  </div>
+<script>
+const SLIDES = $slidesJson;
+const stage = document.getElementById('stage');
+const frames = SLIDES.map((s, idx) => {
+  const f = document.createElement('iframe');
+  f.className = 'slide-frame' + (idx === 0 ? ' active' : '');
+  f.srcdoc = s.html;
+  f.title = s.title || ('Slide ' + (idx + 1));
+  stage.appendChild(f);
+  return f;
+});
+let cur = 0;
+function render() {
+  frames.forEach((f, i) => f.classList.toggle('active', i === cur));
+  document.getElementById('counter').textContent = (cur + 1) + ' / ' + frames.length;
+  document.getElementById('prevBtn').disabled = cur <= 0;
+  document.getElementById('nextBtn').disabled = cur >= frames.length - 1;
+}
+function go(delta) {
+  const next = cur + delta;
+  if (next >= 0 && next < frames.length) { cur = next; render(); }
+}
+function toggleFs() {
+  if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+  else document.exitFullscreen?.();
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') { e.preventDefault(); go(1); }
+  else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); go(-1); }
+});
+render();
+</script>
+</body>
+</html>''';
 }

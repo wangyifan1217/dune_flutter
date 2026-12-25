@@ -13,6 +13,9 @@ import '../conversation/conversation_models.dart';
 import '../conversation/conversation_service.dart';
 import '../conversation/inbox_widgets.dart';
 import '../shell/dunes_toast.dart';
+import '../tasks/task_chat_share.dart';
+import '../tasks/task_chat_share_card.dart';
+import '../xflow/approval_chat_share.dart';
 import 'chat_file_preview_page.dart';
 import 'chat_media_widgets.dart';
 import 'chat_pdf_preview.dart';
@@ -27,10 +30,14 @@ class NativeFavoritesPage extends StatefulWidget {
     super.key,
     required this.session,
     required this.onBack,
+    this.onOpenApprovalShare,
+    this.onOpenTaskShare,
   });
 
   final AuthSession session;
   final VoidCallback onBack;
+  final ValueChanged<ApprovalChatShare>? onOpenApprovalShare;
+  final ValueChanged<TaskChatShare>? onOpenTaskShare;
 
   @override
   State<NativeFavoritesPage> createState() => _NativeFavoritesPageState();
@@ -48,6 +55,7 @@ class _NativeFavoritesPageState extends State<NativeFavoritesPage> {
   String? _error;
   String _query = '';
   List<NativeMessageFavorite> _items = const <NativeMessageFavorite>[];
+  final Map<int, double> _downloadingProgress = <int, double>{};
 
   @override
   void initState() {
@@ -221,7 +229,7 @@ class _NativeFavoritesPageState extends State<NativeFavoritesPage> {
     }
 
     if (isDesktopCommOnly) {
-      await _openFileOnDesktop(payload, fileName, item.conversationId);
+      await _openFileOnDesktop(item.id, payload, fileName, item.conversationId);
       return;
     }
 
@@ -232,15 +240,21 @@ class _NativeFavoritesPageState extends State<NativeFavoritesPage> {
       payload: payload,
       fileName: fileName,
       conversationId: item.conversationId,
+      saveToKbSession: widget.session,
       saveToDriveSession: widget.session,
     );
   }
 
   Future<void> _openFileOnDesktop(
+    int favoriteId,
     Map<String, dynamic> payload,
     String fileName,
     int conversationId,
   ) async {
+    if (_downloadingProgress.containsKey(favoriteId)) {
+      _toast('正在下载，请稍候…');
+      return;
+    }
     final cacheKey = () {
       final objectKey = (payload['objectKey'] ?? '').toString().trim();
       if (objectKey.isNotEmpty) return objectKey;
@@ -261,19 +275,38 @@ class _NativeFavoritesPageState extends State<NativeFavoritesPage> {
       }
     }
 
+    setState(() => _downloadingProgress[favoriteId] = 0);
     try {
       final path = await file_dl.downloadChatAttachment(
-        _service, payload, fileName,
+        _service,
+        payload,
+        fileName,
+        onProgress: (p) {
+          if (!mounted) return;
+          setState(() => _downloadingProgress[favoriteId] = p.clamp(0.0, 1.0));
+        },
         cacheKey: cacheKey.isEmpty ? null : cacheKey,
         conversationId: conversationId,
       );
       if (path != null && path.isNotEmpty) {
-        await file_dl.openLocalFile(path);
+        try {
+          await file_dl.openLocalFile(path);
+        } catch (_) {
+          if (!mounted) return;
+          _toast('已下载到本地，请在文件夹中打开');
+          try {
+            await file_dl.revealLocalFile(path);
+          } catch (_) {}
+        }
       } else {
         _toast('下载完成');
       }
     } catch (e) {
       _toast('打开失败：${friendlyErrorText(e)}', error: true);
+    } finally {
+      if (mounted) {
+        setState(() => _downloadingProgress.remove(favoriteId));
+      }
     }
   }
 
@@ -294,6 +327,174 @@ class _NativeFavoritesPageState extends State<NativeFavoritesPage> {
     _toast('已复制');
   }
 
+  void _openApproval(NativeMessageFavorite item) {
+    final share = ApprovalChatShare.fromPayload(item.payload);
+    if (share == null) {
+      _toast('审批/提案信息不完整', error: true);
+      return;
+    }
+    final open = widget.onOpenApprovalShare;
+    if (open == null) {
+      _toast('当前页面暂不支持打开该单据', error: true);
+      return;
+    }
+    open(
+      item.conversationId > 0 && item.messageId > 0
+          ? share.withChatAnchor(
+              conversationId: item.conversationId,
+              messageId: item.messageId,
+            )
+          : share,
+    );
+  }
+
+  void _openTask(NativeMessageFavorite item) {
+    final share = TaskChatShare.fromPayload(item.payload);
+    if (share == null) {
+      _toast('任务信息不完整', error: true);
+      return;
+    }
+    final open = widget.onOpenTaskShare;
+    if (open == null) {
+      _toast('当前页面暂不支持打开该任务', error: true);
+      return;
+    }
+    open(share);
+  }
+
+  Future<void> _openForward(NativeMessageFavorite item) async {
+    final raw = item.payload?['forward'];
+    if (raw is! Map) {
+      _toast('聊天记录内容为空', error: true);
+      return;
+    }
+    final rawItems = raw['items'];
+    final items = rawItems is List
+        ? rawItems.whereType<Map>().toList(growable: false)
+        : const <Map>[];
+    final title = (raw['title'] ?? '聊天记录').toString().trim();
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      constraints: const BoxConstraints(maxWidth: 560),
+      builder: (ctx) {
+        final bg = DunesColors.resolve(
+          ctx,
+          Colors.white,
+          role: DunesColorRole.surface,
+        );
+        return Container(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.78,
+          ),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 8, 10),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        title.isEmpty ? '聊天记录' : title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: DunesTypography.sans(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w700,
+                          context: ctx,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      icon: const Icon(Icons.close_rounded, size: 20),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              Flexible(
+                child: items.isEmpty
+                    ? const Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Text('暂无记录'),
+                      )
+                    : ListView.separated(
+                        shrinkWrap: true,
+                        padding: const EdgeInsets.all(14),
+                        itemCount: items.length,
+                        separatorBuilder: (_, _) => const Divider(height: 16),
+                        itemBuilder: (_, idx) {
+                          final entry = items[idx];
+                          final sender =
+                              (entry['senderName'] ?? '').toString().trim();
+                          final timeLabel =
+                              (entry['timeLabel'] ?? '').toString().trim();
+                          final text = (entry['text'] ??
+                                  entry['bodyText'] ??
+                                  entry['previewText'] ??
+                                  '')
+                              .toString()
+                              .trim();
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Text(
+                                    sender.isEmpty ? '成员' : sender,
+                                    style: DunesTypography.sans(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: DunesColors.resolve(
+                                        ctx,
+                                        DunesColors.text2,
+                                      ),
+                                      context: ctx,
+                                    ),
+                                  ),
+                                  const Spacer(),
+                                  if (timeLabel.isNotEmpty)
+                                    Text(
+                                      timeLabel,
+                                      style: DunesTypography.sans(
+                                        fontSize: 11.5,
+                                        color: DunesColors.resolve(
+                                          ctx,
+                                          DunesColors.text3,
+                                        ),
+                                        context: ctx,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              SelectableText(
+                                text.isEmpty ? '[消息]' : text,
+                                style: DunesTypography.sans(
+                                  fontSize: 14,
+                                  height: 1.45,
+                                  context: ctx,
+                                ),
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   void _onCardAction(NativeMessageFavorite item, String action) {
     final kind = _favoriteContentKind(item);
     switch (action) {
@@ -301,6 +502,9 @@ class _NativeFavoritesPageState extends State<NativeFavoritesPage> {
         if (kind == 'IMAGE') unawaited(_openImage(item));
         if (kind == 'VIDEO') unawaited(_openVideo(item));
         if (kind == 'FILE') unawaited(_openFile(item));
+        if (kind == 'APPROVAL') _openApproval(item);
+        if (kind == 'TASK') _openTask(item);
+        if (kind == 'FORWARD') unawaited(_openForward(item));
       case 'copy':
         unawaited(_copy(item));
       case 'remove':
@@ -387,10 +591,14 @@ class _NativeFavoritesPageState extends State<NativeFavoritesPage> {
             kind: kind,
             service: _service,
             canCopy: _copyableText(item).isNotEmpty,
+            downloadProgress: _downloadingProgress[item.id],
             onAction: (action) => _onCardAction(item, action),
             onOpenImage: () => unawaited(_openImage(item)),
             onOpenVideo: () => unawaited(_openVideo(item)),
             onOpenFile: () => unawaited(_openFile(item)),
+            onOpenApproval: () => _openApproval(item),
+            onOpenTask: () => _openTask(item),
+            onOpenForward: () => unawaited(_openForward(item)),
           );
         },
       ),
@@ -414,6 +622,10 @@ String _favoriteContentKind(NativeMessageFavorite item) {
   final kind = item.kind.trim().toUpperCase();
   final body = item.bodyText.trim();
   final bodyLower = body.toLowerCase();
+
+  if (ApprovalChatShare.fromPayload(item.payload) != null) return 'APPROVAL';
+  if (TaskChatShare.fromPayload(item.payload) != null) return 'TASK';
+  if (item.payload?['forward'] is Map) return 'FORWARD';
 
   if (kind == 'FILE' || bodyLower.startsWith('[文件]')) return 'FILE';
   if (kind == 'VIDEO' || bodyLower.startsWith('[视频]')) return 'VIDEO';
@@ -474,20 +686,28 @@ class _FavoriteCard extends StatelessWidget {
     required this.kind,
     required this.service,
     required this.canCopy,
+    this.downloadProgress,
     required this.onAction,
     required this.onOpenImage,
     required this.onOpenVideo,
     required this.onOpenFile,
+    required this.onOpenApproval,
+    required this.onOpenTask,
+    required this.onOpenForward,
   });
 
   final NativeMessageFavorite item;
   final String kind;
   final ConversationService service;
   final bool canCopy;
+  final double? downloadProgress;
   final ValueChanged<String> onAction;
   final VoidCallback onOpenImage;
   final VoidCallback onOpenVideo;
   final VoidCallback onOpenFile;
+  final VoidCallback onOpenApproval;
+  final VoidCallback onOpenTask;
+  final VoidCallback onOpenForward;
 
   @override
   Widget build(BuildContext context) {
@@ -609,6 +829,10 @@ class _FavoriteCard extends StatelessWidget {
                       const PopupMenuItem(value: 'open', child: Text('播放视频')),
                     if (kind == 'FILE')
                       const PopupMenuItem(value: 'open', child: Text('打开文件')),
+                    if (kind == 'APPROVAL' ||
+                        kind == 'TASK' ||
+                        kind == 'FORWARD')
+                      const PopupMenuItem(value: 'open', child: Text('查看详情')),
                     if (canCopy)
                       const PopupMenuItem(value: 'copy', child: Text('复制')),
                     const PopupMenuItem(value: 'remove', child: Text('取消收藏')),
@@ -635,6 +859,108 @@ class _FavoriteCard extends StatelessWidget {
 
   Widget _buildContent(BuildContext context) {
     switch (kind) {
+      case 'APPROVAL':
+        final share = ApprovalChatShare.fromPayload(item.payload);
+        if (share == null) {
+          return _selectableBodyText(context, item.previewText);
+        }
+        final statusLabel = switch (share.status.trim().toUpperCase()) {
+          'PENDING' => '审批中',
+          'APPROVED' => '已通过',
+          'REJECTED' => '已驳回',
+          'WITHDRAWN' || 'CANCELLED' => '已撤回',
+          _ => '',
+        };
+        return Align(
+          alignment: Alignment.centerLeft,
+          child: ChatApprovalCard(
+            title: share.title.isNotEmpty ? share.title : item.previewText,
+            statusLabel: share.isProposalIntake || share.isFundingProposal
+                ? ''
+                : statusLabel,
+            subtitle: share.isFundingProposal
+                ? share.fundingCardLine
+                : share.isProposalIntake
+                ? '点击查看提案详情'
+                : '点击查看审批详情',
+            brandLabel: share.isProposalIntake || share.isFundingProposal
+                ? '沙丘提案'
+                : '沙丘审批',
+            onTap: onOpenApproval,
+          ),
+        );
+      case 'TASK':
+        final taskShare = TaskChatShare.fromPayload(item.payload);
+        if (taskShare == null) {
+          return _selectableBodyText(context, item.previewText);
+        }
+        return Align(
+          alignment: Alignment.centerLeft,
+          child: TaskChatShareCard(share: taskShare, onTap: onOpenTask),
+        );
+      case 'FORWARD':
+        final raw = item.payload?['forward'];
+        final rawItems = raw is Map && raw['items'] is List
+            ? (raw['items'] as List).whereType<Map>().toList(growable: false)
+            : const <Map>[];
+        final title = raw is Map && (raw['title'] ?? '').toString().trim().isNotEmpty
+            ? raw['title'].toString().trim()
+            : '聊天记录';
+        return InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: onOpenForward,
+          child: Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(11),
+            decoration: BoxDecoration(
+              color: ImVisualTokens.groupedBackground(context),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: ImVisualTokens.hairlineBorder(context),
+                width: 0.7,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: DunesTypography.sans(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    context: context,
+                  ),
+                ),
+                const SizedBox(height: 5),
+                for (final entry in rawItems.take(3))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: Text(
+                      '${(entry['senderName'] ?? '').toString().trim()}: ${(entry['text'] ?? entry['bodyText'] ?? '[消息]').toString().trim()}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: DunesTypography.sans(
+                        fontSize: 12,
+                        color: DunesColors.resolve(context, DunesColors.text3),
+                        context: context,
+                      ),
+                    ),
+                  ),
+                if (rawItems.length > 3)
+                  Text(
+                    '共 ${rawItems.length} 条记录，点击查看详情',
+                    style: DunesTypography.sans(
+                      fontSize: 11.5,
+                      color: ImVisualTokens.accentText(context),
+                      context: context,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
       case 'IMAGE':
         if (item.payload == null) {
           return _selectableBodyText(context, item.previewText);
@@ -675,6 +1001,7 @@ class _FavoriteCard extends StatelessWidget {
             fileName: fileName,
             mine: false,
             fileSizeBytes: (item.payload?['size'] as num?)?.toInt(),
+            downloadProgress: downloadProgress,
             onTap: onOpenFile,
           ),
         );
@@ -745,6 +1072,12 @@ class _FavoriteCard extends StatelessWidget {
 
   IconData _kindIcon(String kind) {
     switch (kind) {
+      case 'APPROVAL':
+        return Icons.fact_check_outlined;
+      case 'TASK':
+        return Icons.task_alt_rounded;
+      case 'FORWARD':
+        return Icons.forum_outlined;
       case 'IMAGE':
         return Icons.image_outlined;
       case 'FILE':
@@ -761,6 +1094,17 @@ class _FavoriteCard extends StatelessWidget {
 
   String _kindLabel(String kind) {
     switch (kind) {
+      case 'APPROVAL':
+        final share = ApprovalChatShare.fromPayload(item.payload);
+        if (share != null &&
+            (share.isProposalIntake || share.isFundingProposal)) {
+          return '提案';
+        }
+        return '审批';
+      case 'TASK':
+        return '任务';
+      case 'FORWARD':
+        return '聊天记录';
       case 'IMAGE':
         return '图片';
       case 'FILE':

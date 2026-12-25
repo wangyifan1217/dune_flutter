@@ -469,6 +469,14 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                   },
                   composerBannerBuilder: (ctx, conversationId) {
                     if (!session.canUseTurtleProMode) return null;
+                    _proModeController.bindQuickPromptDispatcher((prompt) {
+                      _embeddedPromptNotifier.value = EmbeddedPromptPayload(
+                        id: 'pro_panel_${DateTime.now().microsecondsSinceEpoch}',
+                        prompt: prompt,
+                        autoSend: true,
+                        startNewChat: false,
+                      );
+                    });
                     return TurtleProComposerBanner(
                       controller: _proModeController,
                       conversationId: conversationId,
@@ -494,7 +502,61 @@ class _KelivoHostPageState extends State<KelivoHostPage>
                     );
                   },
                   assistantFooterActionsBuilder: (ctx, messageText) {
+                    final trimmedReply = messageText.trim();
+                    final isProCardMsg =
+                        trimmedReply.contains('<!--turtle_pro_job:') ||
+                        trimmedReply.contains('<!--turtle_pro_pending:') ||
+                        trimmedReply.contains('<!--turtle_pro_plan:') ||
+                        trimmedReply.startsWith('已提交 **') ||
+                        trimmedReply.startsWith('已进入 **') ||
+                        trimmedReply.startsWith('已收到请求') ||
+                        trimmedReply.startsWith('已完成 **无损合并**') ||
+                        trimmedReply.startsWith('已锁定 **') ||
+                        trimmedReply.startsWith('已解锁 **') ||
+                        trimmedReply.startsWith('已保存并确认 **') ||
+                        trimmedReply.startsWith('⚠️ ');
+                    final showProQuickRender =
+                        session.canUseTurtleProMode &&
+                        _proModeController.isProModeActive &&
+                        !isProCardMsg &&
+                        trimmedReply.isNotEmpty;
+                    final capLabel =
+                        _proModeController.activeOption?.shortLabel ?? 'PPT';
                     return [
+                      if (showProQuickRender) ...[
+                        _TurtleReplyActionPill(
+                          icon: Icons.auto_awesome_rounded,
+                          label: '生成本页 $capLabel',
+                          onTap: () {
+                            _proModeController.setPinnedReplyContext(
+                              messageText.trim(),
+                            );
+                            _embeddedPromptNotifier.value =
+                                EmbeddedPromptPayload(
+                                  id: 'pro_page_${DateTime.now().microsecondsSinceEpoch}',
+                                  prompt: '按上面这版内容，单独生成本页（仅 1 页）',
+                                  autoSend: true,
+                                  startNewChat: false,
+                                );
+                          },
+                        ),
+                        _TurtleReplyActionPill(
+                          icon: Icons.slideshow_rounded,
+                          label: '直接生成整份',
+                          onTap: () {
+                            _proModeController.setPinnedReplyContext(
+                              messageText.trim(),
+                            );
+                            _embeddedPromptNotifier.value =
+                                EmbeddedPromptPayload(
+                                  id: 'pro_deck_${DateTime.now().microsecondsSinceEpoch}',
+                                  prompt: '按上面这版大纲与内容，直接生成整份成品',
+                                  autoSend: true,
+                                  startNewChat: false,
+                                );
+                          },
+                        ),
+                      ],
                       if (TurtleBridge.instance.canFillBack)
                         _TurtleReplyActionPill(
                           icon: Icons.reply_rounded,

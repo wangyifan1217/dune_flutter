@@ -5435,6 +5435,9 @@ class _NativeScreenHostState extends State<NativeScreenHost>
         return NativeFavoritesPage(
           session: widget.session,
           onBack: widget.navigation.back,
+          onOpenApprovalShare: (share) =>
+              _openApprovalFromChat(share, from: 'CF'),
+          onOpenTaskShare: (share) => unawaited(_openTaskShareFromChat(share)),
         );
       case 'C10':
         return NativeBroadcastPage(

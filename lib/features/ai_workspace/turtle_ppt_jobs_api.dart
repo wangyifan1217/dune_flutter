@@ -318,7 +318,7 @@ class TurtlePptJobsApi {
     final uri = Uri.parse('$_base/conversations/turtle/pro/catalog');
     final resp = await http
         .get(uri, headers: _headers)
-        .timeout(const Duration(seconds: 10));
+        .timeout(const Duration(seconds: 30));
     if (resp.statusCode != 200) {
       throw TurtlePptJobException(_extractError(resp.bodyBytes, resp.statusCode));
     }
@@ -333,7 +333,7 @@ class TurtlePptJobsApi {
     final uri = Uri.parse('$_base/conversations/turtle/ppt-jobs/access');
     final resp = await http
         .get(uri, headers: _headers)
-        .timeout(const Duration(seconds: 10));
+        .timeout(const Duration(seconds: 30));
     if (resp.statusCode != 200) {
       throw TurtlePptJobException(_extractError(resp.bodyBytes, resp.statusCode));
     }
@@ -350,7 +350,7 @@ class TurtlePptJobsApi {
     );
     final resp = await http
         .get(uri, headers: _headers)
-        .timeout(const Duration(seconds: 15));
+        .timeout(const Duration(seconds: 30));
     if (resp.statusCode != 200) {
       throw TurtlePptJobException(_extractError(resp.bodyBytes, resp.statusCode));
     }
@@ -373,6 +373,8 @@ class TurtlePptJobsApi {
     String kbScope = 'authorized',
     bool useKbEvidence = false,
     String kbQuery = '',
+    bool useWebSearch = false,
+    String webQuery = '',
     List<int> scopePages = const <int>[],
     List<Map<String, dynamic>> operations = const <Map<String, dynamic>>[],
     List<({String name, Uint8List bytes})> assets = const [],
@@ -392,6 +394,8 @@ class TurtlePptJobsApi {
       'kbScope': kbScope,
       if (useKbEvidence) 'useKbEvidence': true,
       if (kbQuery.isNotEmpty) 'kbQuery': kbQuery,
+      if (useWebSearch) 'useWebSearch': true,
+      if (webQuery.isNotEmpty) 'webQuery': webQuery,
       if (scopePages.isNotEmpty) 'scopePages': scopePages,
       if (operations.isNotEmpty) 'operations': operations,
       if (evidence.isNotEmpty) 'evidence': evidence,
@@ -432,10 +436,47 @@ class TurtlePptJobsApi {
       );
     }
 
-    final streamed = await req.send().timeout(const Duration(seconds: 180));
+    final streamed = await req.send().timeout(const Duration(seconds: 600));
     final resp = await http.Response.fromStream(
       streamed,
-    ).timeout(const Duration(seconds: 60));
+    ).timeout(const Duration(seconds: 600));
+    if (resp.statusCode != 202 && resp.statusCode != 200) {
+      throw TurtlePptJobException(_extractError(resp.bodyBytes, resp.statusCode));
+    }
+    return TurtlePptJob.fromJson(_decodeMap(resp.bodyBytes));
+  }
+
+  /// V6 §6 deterministic merge/export endpoint.
+  /// Merges explicitly ordered page artifacts without rewriting slide content.
+  Future<TurtlePptJob> mergePages({
+    required String requestId,
+    required String projectId,
+    required int orderRevision,
+    required List<Map<String, dynamic>> pages,
+    String format = 'pptx',
+    bool rewriteContent = false,
+    String slideSizePolicy = 'letterbox',
+  }) async {
+    final uri = Uri.parse('$_base/conversations/turtle/ppt-jobs/merge');
+    final resp = await http
+        .post(
+          uri,
+          headers: <String, String>{
+            ..._headers,
+            'Content-Type': 'application/json',
+          },
+          body: jsonEncode(<String, dynamic>{
+            'action': 'merge',
+            'request_id': requestId,
+            'project_id': projectId,
+            'order_revision': orderRevision,
+            'pages': pages,
+            'format': format,
+            'rewrite_content': rewriteContent,
+            'slide_size_policy': slideSizePolicy,
+          }),
+        )
+        .timeout(const Duration(seconds: 600));
     if (resp.statusCode != 202 && resp.statusCode != 200) {
       throw TurtlePptJobException(_extractError(resp.bodyBytes, resp.statusCode));
     }
@@ -448,7 +489,7 @@ class TurtlePptJobsApi {
     );
     final resp = await http
         .get(uri, headers: _headers)
-        .timeout(const Duration(seconds: 15));
+        .timeout(const Duration(seconds: 30));
     if (resp.statusCode != 200) {
       throw TurtlePptJobException(_extractError(resp.bodyBytes, resp.statusCode));
     }
@@ -461,7 +502,7 @@ class TurtlePptJobsApi {
     );
     final resp = await http
         .post(uri, headers: _headers)
-        .timeout(const Duration(seconds: 15));
+        .timeout(const Duration(seconds: 30));
     if (resp.statusCode != 200) {
       throw TurtlePptJobException(_extractError(resp.bodyBytes, resp.statusCode));
     }
@@ -474,7 +515,7 @@ class TurtlePptJobsApi {
     );
     final resp = await http
         .post(uri, headers: _headers)
-        .timeout(const Duration(seconds: 15));
+        .timeout(const Duration(seconds: 30));
     if (resp.statusCode != 202 && resp.statusCode != 200) {
       throw TurtlePptJobException(_extractError(resp.bodyBytes, resp.statusCode));
     }
@@ -487,7 +528,7 @@ class TurtlePptJobsApi {
     );
     final resp = await http
         .delete(uri, headers: _headers)
-        .timeout(const Duration(seconds: 15));
+        .timeout(const Duration(seconds: 30));
     if (resp.statusCode != 200 && resp.statusCode != 204) {
       throw TurtlePptJobException(_extractError(resp.bodyBytes, resp.statusCode));
     }
@@ -505,7 +546,7 @@ class TurtlePptJobsApi {
           uri,
           headers: <String, String>{'Authorization': 'Bearer ${session.token}'},
         )
-        .timeout(const Duration(seconds: 90));
+        .timeout(const Duration(seconds: 600));
     if (resp.statusCode != 200) {
       throw TurtlePptJobException(_extractError(resp.bodyBytes, resp.statusCode));
     }

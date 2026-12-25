@@ -68,8 +68,9 @@ enum Tag4DuneState {
 }
 
 extension Tag4DuneMember on Tag4TeamMember {
-  /// 四维综合分：有有效样本的维度取平均。一个都没有就是没有分，不当 0 分。
-  int? get duneScore => tag4AverageScore(dimensions);
+  /// 四维综合分：按岗位画像对有有效样本的维度加权平均。一个都没有就是没有分，不当 0 分。
+  int? get duneScore =>
+      tag4AverageScore(dimensions, profile: scoringProfile);
 
   Tag4DuneState get duneState {
     if (needsAttention) return Tag4DuneState.attention;
@@ -78,11 +79,37 @@ extension Tag4DuneMember on Tag4TeamMember {
   }
 }
 
-int? tag4AverageScore(List<Tag4DimensionScore> dimensions) {
-  final scored = dimensions.where((d) => d.hasData).toList();
-  if (scored.isEmpty) return null;
-  return (scored.fold<int>(0, (sum, d) => sum + d.score) / scored.length)
-      .round();
+int _tag4DimensionWeight(Tag4DimensionKind? kind, String profile) {
+  final weights = switch (profile.trim()) {
+    '交付执行' => const (45, 20, 15, 20),
+    '业务拓展' => const (45, 25, 15, 15),
+    '协同管理' => const (30, 40, 15, 15),
+    '知识运营' => const (35, 20, 25, 20),
+    _ => const (35, 25, 20, 20),
+  };
+  return switch (kind) {
+    Tag4DimensionKind.task => weights.$1,
+    Tag4DimensionKind.collaboration => weights.$2,
+    Tag4DimensionKind.knowledge => weights.$3,
+    Tag4DimensionKind.ai => weights.$4,
+    null => 25,
+  };
+}
+
+int? tag4AverageScore(
+  List<Tag4DimensionScore> dimensions, {
+  String profile = '',
+}) {
+  var weightedSum = 0;
+  var totalWeight = 0;
+  for (final d in dimensions) {
+    if (!d.hasData) continue;
+    final w = _tag4DimensionWeight(d.kind, profile);
+    weightedSum += d.score * w;
+    totalWeight += w;
+  }
+  if (totalWeight <= 0) return null;
+  return (weightedSum / totalWeight).round();
 }
 
 double? _mean(Iterable<num> values) {

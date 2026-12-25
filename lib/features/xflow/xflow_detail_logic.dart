@@ -593,6 +593,13 @@ List<DetailSection> buildFieldSections(
         field.key == 'proposalCode')
       continue;
     var val = fv[field.key];
+    if (field.key == 'departmentId' &&
+        RegExp(r'^\d+$').hasMatch('${val ?? ''}'.trim())) {
+      final deptName = '${fv['departmentName'] ?? ''}'.trim();
+      if (deptName.isNotEmpty) {
+        val = deptName;
+      }
+    }
     if (field.type == 'dynamicList' ||
         field.type == 'matrix' ||
         field.type == 'structuredTable') {

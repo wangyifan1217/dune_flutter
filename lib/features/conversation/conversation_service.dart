@@ -4098,12 +4098,15 @@ class ConversationService {
   static String mediaDirectUrl(Map<String, dynamic>? payload) {
     if (payload == null) return '';
     final objectKey = (payload['objectKey'] ?? '').toString().trim();
-    if (objectKey.isNotEmpty && _isPublicMediaUrlStatic(objectKey))
+    if (objectKey.isNotEmpty && _isPublicMediaUrlStatic(objectKey)) {
       return objectKey;
+    }
     final url = (payload['url'] ?? payload['previewUrl'] ?? '')
         .toString()
         .trim();
     if (url.isNotEmpty && _isPublicMediaUrlStatic(url)) return url;
+    final resolved = resolvePublicStorageUrl(url, objectKey);
+    if (resolved.isNotEmpty) return resolved;
     return '';
   }
 

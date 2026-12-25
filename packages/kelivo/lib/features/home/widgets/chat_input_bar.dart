@@ -5435,22 +5435,17 @@ class _ChatInputBarState extends State<ChatInputBar>
                                                   );
                                                 },
                                               ),
-                                              // Responsive left action bar that overflows into a + menu on desktop
+                                              // Responsive left action bar that overflows into a + menu
                                               Expanded(
                                                 child:
                                                     _buildResponsiveLeftActions(
                                                       context,
                                                     ),
                                               ),
-                                              Flexible(
-                                                child: SingleChildScrollView(
-                                                  scrollDirection:
-                                                      Axis.horizontal,
-                                                  reverse: true,
-                                                  child: Row(
-                                                    mainAxisSize:
-                                                        MainAxisSize.min,
-                                                    children: [
+                                              const SizedBox(width: 4),
+                                              Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
                                                   if (widget
                                                       .showMoreButton) ...[
                                                     _CompactIconButton(
@@ -5544,9 +5539,7 @@ class _ChatInputBarState extends State<ChatInputBar>
                                                       tooltip: widget
                                                           .sendButtonTooltip,
                                                     ),
-                                                  ],
-                                                  ),
-                                                ),
+                                                ],
                                               ),
                                             ],
                                           ),

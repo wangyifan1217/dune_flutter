@@ -558,13 +558,12 @@ Future<void> openLocalFileImpl(String path) async {
       ]);
       if (opened.exitCode == 0) return;
     }
-    final started = await Process.run('cmd', <String>[
-      '/c',
-      'start',
-      '',
+    // 直接走 ShellExec_RunDLL（ShellExecuteW），避免 cmd /c start 解析文件名里的空格、括号 ()、& 等特殊字符失败。
+    final shellExec = await Process.run('rundll32.exe', <String>[
+      'shell32.dll,ShellExec_RunDLL',
       normalized,
-    ], runInShell: false);
-    if (started.exitCode == 0) return;
+    ]);
+    if (shellExec.exitCode == 0) return;
     // explorer 对中文/空格路径兜底；注意 explorer.exe 成功时也常返回 1。
     await Process.run('explorer.exe', <String>[normalized]);
     return;

@@ -2011,9 +2011,17 @@ class HomePageController extends ChangeNotifier {
           },
         ),
       );
-      return handled
-          ? ChatInputSubmissionResult.sent
-          : ChatInputSubmissionResult.rejected;
+      if (handled) {
+        return ChatInputSubmissionResult.sent;
+      }
+      if (!_context.mounted ||
+          (input.text.trim().isEmpty &&
+              input.imagePaths.isEmpty &&
+              input.documents.isEmpty)) {
+        return ChatInputSubmissionResult.rejected;
+      }
+      // Pass through to normal streaming Turtle LLM chat (V6 §2: discussion
+      // & Q&A inside Pro Mode never burn a file-generation job).
     }
     if (input.documents.isNotEmpty) {
       final owner =

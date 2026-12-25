@@ -1,7 +1,7 @@
 ; 与 dist/windows/dunes-setup.iss 保持同一 AppId / 权限，否则升级找不到旧目录。
 #define MyAppName "沙丘"
-#define MyAppVersion "2.3.1"
-#define MyAppBuild "231"
+#define MyAppVersion "2.3.2"
+#define MyAppBuild "232"
 #define MyAppPublisher "沙丘"
 #define MyAppExeName "dunes_app.exe"
 

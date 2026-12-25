@@ -374,6 +374,12 @@ const List<PermissionDef> kPermissionDefs = [
     isHighRisk: true,
   ),
   PermissionDef(
+    key: 'turtleProModeAccess',
+    domainId: 'ai',
+    label: 'Turtle 专业模式（DSH）',
+    description: '授权在 Turtle 中使用专业模式（沙箱 PPT / HTML / PDF 制作与精修，默认关闭）。',
+  ),
+  PermissionDef(
     key: 'computeMonitorAccess',
     domainId: 'ai',
     label: '算力监控',

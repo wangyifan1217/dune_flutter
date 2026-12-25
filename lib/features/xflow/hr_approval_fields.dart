@@ -19,6 +19,25 @@ bool validLaborChangeCount(dynamic value) {
   return count != null && count > 0 && count <= 2147483647;
 }
 
+String formatLaborChangeEmployeeDepartments(dynamic employees) {
+  final list = employees is List
+      ? employees.whereType<Map>()
+      : employees is Map
+      ? [employees]
+      : const <Map>[];
+  final seen = <String>{};
+  final out = <String>[];
+  for (final item in list) {
+    final dept = (item['dept'] ?? item['departmentName'] ?? '')
+        .toString()
+        .trim();
+    if (dept.isNotEmpty && seen.add(dept)) {
+      out.add(dept);
+    }
+  }
+  return out.join('、');
+}
+
 /// Keep IDs for known departments, but allow a free-form name for new teams.
 class HrSearchField extends StatefulWidget {
   const HrSearchField({
@@ -133,7 +152,9 @@ class _HrSearchFieldState extends State<HrSearchField> {
             focusNode: focus,
             style: xfInputTextStyle(context: context),
             decoration: InputDecoration(
-              hintText: multi ? '搜索主体或输入名称，回车添加' : '搜索或直接填写',
+              hintText: widget.field.placeholder.trim().isNotEmpty
+                  ? widget.field.placeholder.trim()
+                  : (multi ? '搜索主体或输入名称，回车添加' : '搜索或直接填写'),
               suffixIcon: IconButton(
                 icon: Icon(open ? Icons.expand_less : Icons.expand_more),
                 onPressed: () {
@@ -164,28 +185,31 @@ class _HrSearchFieldState extends State<HrSearchField> {
           if (open)
             ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 202),
-              child: ListView(
-                shrinkWrap: true,
-                primary: false,
-                padding: EdgeInsets.zero,
-                children: [
-                  if (q.isNotEmpty &&
-                      !options.any((o) => o.label == controller.text.trim()))
-                    ListTile(
-                      dense: true,
-                      leading: const Icon(Icons.add),
-                      title: Text('使用“${controller.text.trim()}”'),
-                      onTap: () => commit(controller.text),
-                    ),
-                  for (final option in options)
-                    ListTile(
-                      dense: true,
-                      title: Text(option.label),
-                      onTap: () => commit(option.value),
-                    ),
-                  if (options.isEmpty && q.isEmpty)
-                    const ListTile(dense: true, title: Text('可直接输入名称')),
-                ],
+              child: Material(
+                type: MaterialType.transparency,
+                child: ListView(
+                  shrinkWrap: true,
+                  primary: false,
+                  padding: EdgeInsets.zero,
+                  children: [
+                    if (q.isNotEmpty &&
+                        !options.any((o) => o.label == controller.text.trim()))
+                      ListTile(
+                        dense: true,
+                        leading: const Icon(Icons.add),
+                        title: Text('使用“${controller.text.trim()}”'),
+                        onTap: () => commit(controller.text),
+                      ),
+                    for (final option in options)
+                      ListTile(
+                        dense: true,
+                        title: Text(option.label),
+                        onTap: () => commit(option.value),
+                      ),
+                    if (options.isEmpty && q.isEmpty)
+                      const ListTile(dense: true, title: Text('可直接输入名称')),
+                  ],
+                ),
               ),
             ),
         ],

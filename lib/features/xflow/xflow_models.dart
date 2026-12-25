@@ -828,6 +828,7 @@ class XflowApprovalStep {
     required this.comment,
     required this.updatedAt,
     required this.raw,
+    this.allowTransfer = false,
   });
 
   final int stepNo;
@@ -838,6 +839,7 @@ class XflowApprovalStep {
   final String comment;
   final DateTime? updatedAt;
   final Map<String, dynamic> raw;
+  final bool allowTransfer;
 }
 
 class XflowApprovalTrail {

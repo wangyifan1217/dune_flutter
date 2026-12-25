@@ -140,7 +140,7 @@ const List<XflowApprovalGroup> _xflowApprovalGroups = [
     id: 'adm-hr',
     category: 'adm',
     title: '人事审批',
-    description: '招聘、入转离、薪酬社保与电脑补贴',
+    description: '招聘、入转离与薪酬社保',
     icon: Icons.badge_outlined,
     templateKeys: [
       'hr-recruitment',
@@ -151,7 +151,6 @@ const List<XflowApprovalGroup> _xflowApprovalGroups = [
       'hr-payroll',
       'hr-social-insurance',
       'hr-social-insurance-supplement',
-      'hr-computer-subsidy',
       'hr-labor-relation-change',
     ],
   ),
@@ -159,13 +158,14 @@ const List<XflowApprovalGroup> _xflowApprovalGroups = [
     id: 'adm-reimbursement',
     category: 'adm',
     title: '内部费用与报销',
-    description: '员工报销、商旅与行政采购',
+    description: '员工报销、商旅、行政采购与电脑补贴',
     icon: Icons.luggage_outlined,
     templateKeys: [
       'electronic-reimbursement',
       'ctrip-travel-approval',
       'finance-admin-procurement',
       'expense',
+      'hr-computer-subsidy',
     ],
   ),
   XflowApprovalGroup(

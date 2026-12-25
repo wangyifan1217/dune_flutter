@@ -1114,8 +1114,12 @@ class _XflowFormRendererState extends State<XflowFormRenderer> {
     final locked =
         field.readonly ||
         field.raw['defaultFrom']?.toString() == 'current_user';
+    final isMultiple =
+        field.raw['multiple'] == true || field.raw['multi'] == true;
     final hint = field.placeholder.isEmpty
-        ? (roleCode == 'TECH' ? '搜索技术审批人' : '搜索姓名/部门')
+        ? (roleCode == 'TECH'
+              ? '搜索技术审批人'
+              : (isMultiple ? '搜索姓名/部门（可多选）' : '搜索姓名/部门'))
         : field.placeholder;
     return _fieldWrap(
       field,
@@ -1126,7 +1130,7 @@ class _XflowFormRendererState extends State<XflowFormRenderer> {
         placeholder: hint,
         readonly: locked,
         roleCode: roleCode,
-        multiple: field.raw['multiple'] == true,
+        multiple: isMultiple,
         onChanged: (v) => widget.onChanged(field.key, v),
       ),
       inRow: inRow,
@@ -1610,6 +1614,12 @@ class _XflowFormRendererState extends State<XflowFormRenderer> {
           '${row['contractDurationYears'] ?? ''}',
         );
       }
+      if (listField.key == 'changeDetails' &&
+          updates.containsKey('employees')) {
+        updates['employeeDepartment'] = formatLaborChangeEmployeeDepartments(
+          updates['employees'],
+        );
+      }
       final next = [
         for (var i = 0; i < groups.length; i++)
           i == index
@@ -1621,6 +1631,17 @@ class _XflowFormRendererState extends State<XflowFormRenderer> {
     }
 
     final group = index < groups.length ? groups[index] : <String, dynamic>{};
+    if (col.raw['hrSearch'] == true && !col.readonly) {
+      return _fieldWrap(
+        col,
+        HrSearchField(
+          key: ValueKey('group-hr-search-${listField.key}-$index-${col.key}'),
+          field: col,
+          value: group[col.key],
+          onChanged: (value) => patch({col.key: value}),
+        ),
+      );
+    }
     if (_isUserField(col)) {
       return _fieldWrap(
         col,
@@ -1631,6 +1652,7 @@ class _XflowFormRendererState extends State<XflowFormRenderer> {
           placeholder: col.placeholder.isEmpty ? '搜索姓名/部门' : col.placeholder,
           readonly: col.readonly,
           roleCode: _userRoleFilter(col),
+          multiple: col.raw['multiple'] == true,
           onChanged: (value) => patch({col.key: value}),
         ),
       );

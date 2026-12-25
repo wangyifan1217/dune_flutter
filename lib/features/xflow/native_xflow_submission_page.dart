@@ -12,6 +12,7 @@ import '../shell/dunes_toast.dart';
 import 'approval_chat_forward.dart';
 import 'approval_chat_share.dart';
 import 'approval_pending_nav.dart';
+import 'approval_transfer_dialog.dart';
 import 'native_b10_page.dart';
 import 'task_todo_actions.dart';
 import 'computer_subsidy.dart';
@@ -477,6 +478,56 @@ class _NativeXflowSubmissionPageState extends State<NativeXflowSubmissionPage> {
     );
     if (!mounted) return;
     showDunesResultOverlay(context, message: '已通过审批', isSuccess: true);
+    widget.onApprovalCompleted?.call();
+    await _goNextPending(afterDecision: true);
+  }
+
+  bool get _canTransferMyTodo {
+    final todo = _myTodo;
+    final trail = _trail;
+    if (todo == null ||
+        todo.id <= 0 ||
+        todo.sourceStepId == null ||
+        trail == null ||
+        widget.session.isExternalUser) {
+      return false;
+    }
+    final targetStepId = todo.sourceStepId!;
+    for (final step in trail.steps) {
+      if (!step.allowTransfer) continue;
+      final rawId = int.tryParse('${step.raw['id'] ?? ''}') ?? 0;
+      if (rawId == targetStepId ||
+          (rawId >= 1000000 && rawId ~/ 1000000 == targetStepId)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  Future<void> _transfer() async {
+    final todo = _myTodo;
+    if (todo == null || !_canTransferMyTodo) return;
+    final exclude = <int>{
+      if (widget.session.userId > 0) widget.session.userId,
+      if ((_trail?.initiatorId ?? 0) > 0) _trail!.initiatorId,
+    };
+    final choice = await showApprovalTransferDialog(
+      context,
+      service: _service,
+      excludeUserIds: exclude,
+    );
+    if (!mounted || choice == null) return;
+    await _service.transferTodo(
+      todoId: todo.id,
+      targetUserId: choice.userId,
+      reason: choice.reason,
+    );
+    if (!mounted) return;
+    showDunesResultOverlay(
+      context,
+      message: '已转签给 ${choice.userName}',
+      isSuccess: true,
+    );
     widget.onApprovalCompleted?.call();
     await _goNextPending(afterDecision: true);
   }
@@ -1008,6 +1059,7 @@ class _NativeXflowSubmissionPageState extends State<NativeXflowSubmissionPage> {
                 key: const ValueKey('xf_det_approve_dock'),
                 onApprove: _approve,
                 onReject: _reject,
+                onTransfer: _canTransferMyTodo ? _transfer : null,
                 compact: keyboardOpen,
               ),
               if (!keyboardOpen)

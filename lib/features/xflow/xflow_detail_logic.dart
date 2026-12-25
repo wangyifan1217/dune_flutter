@@ -329,6 +329,7 @@ String formatFieldValue(XflowField field, dynamic val) {
     case 'proposal':
       return formatProposalDisplay(val);
     case 'user':
+    case 'userSelect':
       return formatUserDisplay(val);
     case 'upload':
       final files = normalizeUploadItems(
@@ -501,6 +502,11 @@ String formatCellDisplay(
         return (o['label'] ?? val).toString();
     }
   }
+  if (col['type']?.toString() == 'user' ||
+      col['type']?.toString() == 'userSelect') {
+    final text = formatUserDisplay(val);
+    return text.isEmpty ? '—' : text;
+  }
   if (val is Map) return formatUserDisplay(val);
   return val.toString();
 }
@@ -599,7 +605,12 @@ List<DetailSection> buildFieldSections(
     if (field.type == 'billCascade') {
       text = '${xflowBillSelectedList(val).length}笔';
     }
+    final isUserField =
+        field.type == 'user' ||
+        field.type == 'userSelect' ||
+        field.raw['dataSource']?.toString() == 'org_user';
     if (!expandable &&
+        !isUserField &&
         val is List &&
         val.isNotEmpty &&
         val.first is Map &&

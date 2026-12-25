@@ -2714,11 +2714,13 @@ class XfDetApproveDock extends StatelessWidget {
     super.key,
     required this.onApprove,
     required this.onReject,
+    this.onTransfer,
     this.compact = false,
   });
 
   final Future<void> Function(String comment) onApprove;
   final Future<void> Function(String comment) onReject;
+  final Future<void> Function()? onTransfer;
   final bool compact;
 
   @override
@@ -2745,6 +2747,7 @@ class XfDetApproveDock extends StatelessWidget {
         child: XfDetApproveCard(
           onApprove: onApprove,
           onReject: onReject,
+          onTransfer: onTransfer,
           compact: compact,
         ),
       ),
@@ -2839,11 +2842,13 @@ class XfDetApproveCard extends StatefulWidget {
     super.key,
     required this.onApprove,
     required this.onReject,
+    this.onTransfer,
     this.compact = false,
   });
 
   final Future<void> Function(String comment) onApprove;
   final Future<void> Function(String comment) onReject;
+  final Future<void> Function()? onTransfer;
   final bool compact;
 
   @override
@@ -2908,6 +2913,25 @@ class _XfDetApproveCardState extends State<XfDetApproveCard> {
       showDunesToast(
         context,
         '${approve ? '通过' : '驳回'}失败：${friendlyErrorText(e)}',
+        kind: DunesToastKind.error,
+      );
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  Future<void> _handleTransfer() async {
+    final fn = widget.onTransfer;
+    if (fn == null || _submitting) return;
+    FocusScope.of(context).unfocus();
+    setState(() => _submitting = true);
+    try {
+      await fn();
+    } catch (e) {
+      if (!mounted) return;
+      showDunesToast(
+        context,
+        '转签失败：${friendlyErrorText(e)}',
         kind: DunesToastKind.error,
       );
     } finally {
@@ -2984,6 +3008,16 @@ class _XfDetApproveCardState extends State<XfDetApproveCard> {
               ),
             ),
           ),
+          if (widget.onTransfer != null) ...[
+            const SizedBox(width: 8),
+            _ApvBtn(
+              label: '转签',
+              icon: Icons.swap_horiz_rounded,
+              neutral: true,
+              loading: _submitting,
+              onPressed: _handleTransfer,
+            ),
+          ],
           const SizedBox(width: 8),
           _ApvBtn(
             label: '驳回',
@@ -3152,6 +3186,16 @@ class _XfDetApproveCardState extends State<XfDetApproveCard> {
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
+              if (widget.onTransfer != null) ...[
+                _ApvBtn(
+                  label: '转签',
+                  icon: Icons.swap_horiz_rounded,
+                  neutral: true,
+                  loading: _submitting,
+                  onPressed: _handleTransfer,
+                ),
+                const SizedBox(width: 8),
+              ],
               _ApvBtn(
                 label: '驳回',
                 icon: Icons.close,
@@ -3182,6 +3226,7 @@ class _ApvBtn extends StatelessWidget {
     required this.onPressed,
     this.approve = false,
     this.reject = false,
+    this.neutral = false,
     this.loading = false,
   });
 
@@ -3190,6 +3235,7 @@ class _ApvBtn extends StatelessWidget {
   final VoidCallback onPressed;
   final bool approve;
   final bool reject;
+  final bool neutral;
   final bool loading;
 
   @override
@@ -3207,11 +3253,19 @@ class _ApvBtn extends StatelessWidget {
           );
     final fg = approve
         ? DunesColors.resolve(context, Colors.white)
+        : neutral
+        ? DunesColors.resolve(context, const Color(0xFF4B3799))
         : DunesColors.resolve(context, DunesColors.coral);
     final border = approve
         ? DunesColors.resolve(
             context,
             const Color(0xFF7054D8),
+            role: DunesColorRole.border,
+          )
+        : neutral
+        ? DunesColors.resolve(
+            context,
+            const Color(0xFFD5CCF0),
             role: DunesColorRole.border,
           )
         : DunesColors.resolve(
@@ -3241,9 +3295,7 @@ class _ApvBtn extends StatelessWidget {
                   height: 14,
                   child: CircularProgressIndicator(
                     strokeWidth: 2,
-                    color: approve
-                        ? DunesColors.resolve(context, Colors.white)
-                        : DunesColors.resolve(context, DunesColors.coral),
+                    color: fg,
                   ),
                 )
               : Row(

@@ -903,6 +903,10 @@ class _NativeXflowFormPageState extends State<NativeXflowFormPage>
       _values['departmentName'] = opt?.label ?? selected;
     }
     if (widget.templateKey == 'hr-onboarding') {
+      if (changedKey == 'hasEmploymentLegalRisk' &&
+          '${_values[changedKey] ?? ''}'.trim() != '是') {
+        _values.remove('employmentLegalRiskDetail');
+      }
       if (changedKey == 'hireDate' || changedKey == 'probationMonths') {
         final rawHire = '${_values['hireDate'] ?? ''}'.trim();
         final rawProb = '${_values['probationMonths'] ?? ''}'.trim();

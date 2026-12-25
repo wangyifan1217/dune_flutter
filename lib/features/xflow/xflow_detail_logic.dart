@@ -329,6 +329,7 @@ String formatFieldValue(XflowField field, dynamic val) {
     case 'proposal':
       return formatProposalDisplay(val);
     case 'user':
+    case 'userSelect':
       return formatUserDisplay(val);
     case 'upload':
       final files = normalizeUploadItems(
@@ -599,7 +600,12 @@ List<DetailSection> buildFieldSections(
     if (field.type == 'billCascade') {
       text = '${xflowBillSelectedList(val).length}笔';
     }
+    final isUserField =
+        field.type == 'user' ||
+        field.type == 'userSelect' ||
+        field.raw['dataSource']?.toString() == 'org_user';
     if (!expandable &&
+        !isUserField &&
         val is List &&
         val.isNotEmpty &&
         val.first is Map &&

@@ -1114,8 +1114,12 @@ class _XflowFormRendererState extends State<XflowFormRenderer> {
     final locked =
         field.readonly ||
         field.raw['defaultFrom']?.toString() == 'current_user';
+    final isMultiple =
+        field.raw['multiple'] == true || field.raw['multi'] == true;
     final hint = field.placeholder.isEmpty
-        ? (roleCode == 'TECH' ? '搜索技术审批人' : '搜索姓名/部门')
+        ? (roleCode == 'TECH'
+              ? '搜索技术审批人'
+              : (isMultiple ? '搜索姓名/部门（可多选）' : '搜索姓名/部门'))
         : field.placeholder;
     return _fieldWrap(
       field,
@@ -1126,7 +1130,7 @@ class _XflowFormRendererState extends State<XflowFormRenderer> {
         placeholder: hint,
         readonly: locked,
         roleCode: roleCode,
-        multiple: field.raw['multiple'] == true,
+        multiple: isMultiple,
         onChanged: (v) => widget.onChanged(field.key, v),
       ),
       inRow: inRow,

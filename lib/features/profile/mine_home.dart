@@ -1452,6 +1452,7 @@ class _MineHomeBodyState extends State<MineHomeBody> {
   _MineTab _tab = _MineTab.done;
   bool _scopeAll = false;
   bool _proposalsOpen = false;
+  bool _proposalTodosOpen = false;
   bool _tasksOpen = false;
   int? _openId;
 
@@ -3878,19 +3879,45 @@ class _MineHomeBodyState extends State<MineHomeBody> {
           tone: _MineTodoTone.steel,
           onTap: widget.onOpenPendingInitiate,
         ),
-      for (final row in _actionable)
-        _MineTodo(
-          kind: '提案',
-          title: _title(row),
-          subtitle: _meta([
-            _kindLabel(row),
-            proposalReviewNowText(proposalIntakeProgressSteps(row: row)),
-          ]),
-          action: '处理',
-          tone: _MineTodoTone.steel,
-          onTap: () => _openProposal(row),
-        ),
+      if (_actionable.isNotEmpty) _proposalTodoGroup(),
     ];
+  }
+
+  _MineTodo _proposalTodoGroup() {
+    final salesCount = _actionable
+        .where((row) => !proposalIntakeIsPurchase(row.kind))
+        .length;
+    final purchaseCount = _actionable.length - salesCount;
+    return _MineTodo(
+      kind: '提案',
+      title: '${_actionable.length} 个提案待处理',
+      subtitle: _meta([
+        if (salesCount > 0) '销售提案 $salesCount',
+        if (purchaseCount > 0) '采购提案 $purchaseCount',
+      ]),
+      action: _proposalTodosOpen ? '收起' : '展开',
+      tone: _MineTodoTone.steel,
+      rowKey: const ValueKey('mine-todo-group-proposals'),
+      expanded: _proposalTodosOpen,
+      onTap: () => setState(() => _proposalTodosOpen = !_proposalTodosOpen),
+      children: [
+        for (final row in _actionable)
+          _MineTodo(
+            kind: _kindLabel(row),
+            title: _title(row),
+            subtitle: proposalReviewNowText(
+              proposalIntakeProgressSteps(row: row),
+            ),
+            action: '处理',
+            tone: proposalIntakeIsPurchase(row.kind)
+                ? _MineTodoTone.steel
+                : _MineTodoTone.purple,
+            rowKey: ValueKey('mine-todo-proposal-${row.id}'),
+            actionKey: ValueKey('mine-todo-proposal-action-${row.id}'),
+            onTap: () => _openProposal(row),
+          ),
+      ],
+    );
   }
 
   Widget _buildTodoList(
@@ -3900,70 +3927,79 @@ class _MineHomeBodyState extends State<MineHomeBody> {
   }) {
     if (todos.isEmpty) return _empty(context, '没有待处理的事项');
     return _divided(context, [
-      for (final todo in todos.take(limit))
-        InkWell(
-          onTap: todo.onTap,
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Row(
-              children: [
-                Container(
-                  width: 36,
-                  height: 36,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: _r(context, todo.tone.soft, DunesColorRole.surface),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    todo.kind,
+      for (final todo in todos.take(limit)) _buildTodoRow(context, todo),
+    ]);
+  }
+
+  Widget _buildTodoRow(BuildContext context, _MineTodo todo) {
+    final expandable = todo.children.isNotEmpty;
+    final row = InkWell(
+      key: todo.rowKey,
+      onTap: todo.onTap,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: _r(context, todo.tone.soft, DunesColorRole.surface),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                todo.kind,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: _r(context, todo.tone.fg),
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    todo.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 11,
+                      fontSize: 14.5,
                       fontWeight: FontWeight.w700,
-                      color: _r(context, todo.tone.fg),
+                      color: _r(context, MinePalette.ink),
                     ),
                   ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        todo.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w700,
-                          color: _r(context, MinePalette.ink),
-                        ),
+                  if (todo.subtitle.isNotEmpty) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      todo.subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: _r(context, MinePalette.ink2),
                       ),
-                      if (todo.subtitle.isNotEmpty) ...[
-                        const SizedBox(height: 3),
-                        Text(
-                          todo.subtitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: _r(context, MinePalette.ink2),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Container(
-                  height: 32,
-                  padding: const EdgeInsets.symmetric(horizontal: 13),
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: _r(context, todo.tone.button),
-                    borderRadius: BorderRadius.circular(11),
-                  ),
-                  child: Text(
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Container(
+              height: 32,
+              padding: EdgeInsets.symmetric(horizontal: expandable ? 11 : 13),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: _r(context, todo.tone.button),
+                borderRadius: BorderRadius.circular(11),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
                     todo.action,
                     style: const TextStyle(
                       fontSize: 12.5,
@@ -3971,12 +4007,152 @@ class _MineHomeBodyState extends State<MineHomeBody> {
                       color: Colors.white,
                     ),
                   ),
-                ),
-              ],
+                  if (expandable) ...[
+                    const SizedBox(width: 2),
+                    Icon(
+                      todo.expanded
+                          ? Icons.expand_less_rounded
+                          : Icons.expand_more_rounded,
+                      size: 16,
+                      color: Colors.white,
+                    ),
+                  ],
+                ],
+              ),
             ),
-          ),
+          ],
         ),
-    ]);
+      ),
+    );
+    if (!expandable) return row;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        row,
+        AnimatedSize(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: todo.expanded
+              ? DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: _r(context, MinePalette.wash, DunesColorRole.surface),
+                    border: Border(
+                      top: BorderSide(
+                        color: _r(
+                          context,
+                          MinePalette.washLine,
+                          DunesColorRole.border,
+                        ),
+                      ),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (var i = 0; i < todo.children.length; i++) ...[
+                        if (i > 0)
+                          Divider(
+                            height: 1,
+                            thickness: 1,
+                            indent: 26,
+                            color: _r(
+                              context,
+                              MinePalette.washLine,
+                              DunesColorRole.border,
+                            ),
+                          ),
+                        _buildTodoChildRow(context, todo.children[i]),
+                      ],
+                    ],
+                  ),
+                )
+              : const SizedBox(width: double.infinity),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTodoChildRow(BuildContext context, _MineTodo child) {
+    return InkWell(
+      key: child.rowKey,
+      onTap: child.onTap,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(26, 10, 14, 10),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+              decoration: BoxDecoration(
+                color: _r(context, child.tone.soft, DunesColorRole.surface),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                child.kind,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w700,
+                  color: _r(context, child.tone.fg),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    child.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: _r(context, MinePalette.ink),
+                    ),
+                  ),
+                  if (child.subtitle.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      child.subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: _r(context, MinePalette.ink2),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Material(
+              color: _r(context, child.tone.button),
+              borderRadius: BorderRadius.circular(9),
+              child: InkWell(
+                key: child.actionKey,
+                borderRadius: BorderRadius.circular(9),
+                onTap: child.onTap,
+                child: Container(
+                  height: 28,
+                  padding: const EdgeInsets.symmetric(horizontal: 11),
+                  alignment: Alignment.center,
+                  child: Text(
+                    child.action,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   // ── 行的公共部分 ──
@@ -4164,6 +4340,10 @@ class _MineTodo {
     required this.action,
     required this.tone,
     required this.onTap,
+    this.rowKey,
+    this.actionKey,
+    this.expanded = false,
+    this.children = const [],
   });
 
   final String kind;
@@ -4172,6 +4352,10 @@ class _MineTodo {
   final String action;
   final _MineTodoTone tone;
   final VoidCallback onTap;
+  final Key? rowKey;
+  final Key? actionKey;
+  final bool expanded;
+  final List<_MineTodo> children;
 }
 
 /// 五类数据池色带。总额为 0 时画一条空轨道。

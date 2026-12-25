@@ -501,6 +501,11 @@ String formatCellDisplay(
         return (o['label'] ?? val).toString();
     }
   }
+  if (col['type']?.toString() == 'user' ||
+      col['type']?.toString() == 'userSelect') {
+    final text = formatUserDisplay(val);
+    return text.isEmpty ? '—' : text;
+  }
   if (val is Map) return formatUserDisplay(val);
   return val.toString();
 }

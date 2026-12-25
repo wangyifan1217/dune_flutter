@@ -1610,6 +1610,12 @@ class _XflowFormRendererState extends State<XflowFormRenderer> {
           '${row['contractDurationYears'] ?? ''}',
         );
       }
+      if (listField.key == 'changeDetails' &&
+          updates.containsKey('employees')) {
+        updates['employeeDepartment'] = formatLaborChangeEmployeeDepartments(
+          updates['employees'],
+        );
+      }
       final next = [
         for (var i = 0; i < groups.length; i++)
           i == index
@@ -1621,6 +1627,17 @@ class _XflowFormRendererState extends State<XflowFormRenderer> {
     }
 
     final group = index < groups.length ? groups[index] : <String, dynamic>{};
+    if (col.raw['hrSearch'] == true && !col.readonly) {
+      return _fieldWrap(
+        col,
+        HrSearchField(
+          key: ValueKey('group-hr-search-${listField.key}-$index-${col.key}'),
+          field: col,
+          value: group[col.key],
+          onChanged: (value) => patch({col.key: value}),
+        ),
+      );
+    }
     if (_isUserField(col)) {
       return _fieldWrap(
         col,
@@ -1631,6 +1648,7 @@ class _XflowFormRendererState extends State<XflowFormRenderer> {
           placeholder: col.placeholder.isEmpty ? '搜索姓名/部门' : col.placeholder,
           readonly: col.readonly,
           roleCode: _userRoleFilter(col),
+          multiple: col.raw['multiple'] == true,
           onChanged: (value) => patch({col.key: value}),
         ),
       );

@@ -774,14 +774,12 @@ class _NativeXflowFormPageState extends State<NativeXflowFormPage>
     }
     try {
       final prefill = await _service.fetchHrPrefill(templateKey: key);
+      _hrError = '';
       if (key == hrLaborChangeKey) {
         for (final k in ['initiatorName', 'departmentName']) {
           _values[k] = prefill[k] ?? _values[k];
         }
-        return fields;
-      }
-      _hrError = '';
-      if (key == computerKey) {
+      } else if (key == computerKey) {
         _values.remove('applicantType');
         for (final k in ['initiatorName', 'departmentName', 'postCategory']) {
           _values[k] = prefill[k] ?? '';
@@ -850,25 +848,49 @@ class _NativeXflowFormPageState extends State<NativeXflowFormPage>
           .where((o) => o.label.isNotEmpty && o.value.isNotEmpty)
           .toList(growable: false);
 
-      return fields
-          .map((f) {
-            final ds = '${f.raw['dataSource'] ?? ''}';
-            final opts = switch (ds) {
-              'org_department' => deptOpts,
-              'org_position' => posOpts,
-              'org_entity' => entityOpts,
-              'my_tasks' => taskOpts,
-              _ => const <XflowFieldOption>[],
-            };
-            if (opts.isEmpty) return f;
-            return XflowField.fromJson({
-              ...f.raw,
-              'options': [
-                for (final o in opts) {'label': o.label, 'value': o.value},
-              ],
-            });
-          })
-          .toList(growable: false);
+      XflowField applyOpts(XflowField f) {
+        final ds = '${f.raw['dataSource'] ?? ''}';
+        final opts = switch (ds) {
+          'org_department' => deptOpts,
+          'org_position' => posOpts,
+          'org_entity' => entityOpts,
+          'my_tasks' => taskOpts,
+          _ => const <XflowFieldOption>[],
+        };
+        var raw = f.raw;
+        if (opts.isNotEmpty) {
+          raw = {
+            ...raw,
+            'options': [
+              for (final o in opts) {'label': o.label, 'value': o.value},
+            ],
+          };
+        }
+        final cols = raw['columns'];
+        if (cols is List && cols.isNotEmpty) {
+          var colsChanged = false;
+          final nextCols = [
+            for (final item in cols)
+              if (item is Map)
+                () {
+                  final col = XflowField.fromJson(
+                    Map<String, dynamic>.from(item),
+                  );
+                  final nextCol = applyOpts(col);
+                  if (!identical(nextCol, col)) colsChanged = true;
+                  return nextCol.raw;
+                }()
+              else
+                item,
+          ];
+          if (colsChanged) {
+            raw = {...raw, 'columns': nextCols};
+          }
+        }
+        return identical(raw, f.raw) ? f : XflowField.fromJson(raw);
+      }
+
+      return fields.map(applyOpts).toList(growable: false);
     } catch (_) {
       _hrError = '人事信息加载失败，请重试';
       if (key == 'hr-probation' || key == 'hr-resignation')

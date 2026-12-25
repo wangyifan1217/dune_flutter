@@ -9,8 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test('审批模板在每一边的目录里不重复，电子报销可以两边都有', () {
-    expect(xflowApprovalCatalogKeys, hasLength(36));
-    expect(xflowApprovalCatalogKeys.toSet(), hasLength(35));
+    expect(xflowApprovalCatalogKeys, hasLength(46));
+    expect(xflowApprovalCatalogKeys.toSet(), hasLength(45));
     for (final category in ['biz', 'adm']) {
       final keys = xflowApprovalGroupsForCategory(category)
           .expand((group) => group.templateKeys)
@@ -28,7 +28,7 @@ void main() {
       contains('electronic-reimbursement'),
     );
     expect(xflowApprovalGroupsForCategory('biz'), hasLength(7));
-    expect(xflowApprovalGroupsForCategory('adm'), hasLength(5));
+    expect(xflowApprovalGroupsForCategory('adm'), hasLength(6));
 
     expect(
       xflowApprovalGroupForTemplate('finance-invoice-request').title,
@@ -38,6 +38,19 @@ void main() {
       xflowApprovalGroupForTemplate('electronic-reimbursement').title,
       '内部费用与报销',
     );
+    expect(
+      xflowApprovalGroupForTemplate('hr-computer-subsidy', category: 'adm').id,
+      'adm-reimbursement',
+    );
+    final admGroups = xflowApprovalGroupsForCategory('adm');
+    final hrGroup = admGroups.singleWhere((group) => group.id == 'adm-hr');
+    final reimbGroup = admGroups.singleWhere(
+      (group) => group.id == 'adm-reimbursement',
+    );
+    expect(hrGroup.templateKeys, isNot(contains('hr-computer-subsidy')));
+    expect(hrGroup.description, isNot(contains('电脑补贴')));
+    expect(reimbGroup.templateKeys, contains('hr-computer-subsidy'));
+    expect(reimbGroup.description, contains('电脑补贴'));
     expect(xflowApprovalGroupForTemplate('unknown-template').title, '其他');
   });
 

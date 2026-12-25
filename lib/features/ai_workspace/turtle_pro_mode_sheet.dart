@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../auth/auth_session.dart';
 import '../chat/file_download.dart';
@@ -768,6 +771,54 @@ class _TurtleProModeSheetState extends State<_TurtleProModeSheet> {
     } catch (e) {
       if (mounted) showDunesToast(context, '取消失败：$e', kind: DunesToastKind.error);
     }
+  }
+
+  Future<void> _openJobPreview(TurtlePptJob job) async {
+    if (!job.hasPreview) return;
+    final title = job.fileName.isNotEmpty ? job.fileName : 'PPT 在线预览';
+    final isWide = MediaQuery.sizeOf(context).width >= 760;
+    final previewWidget = _TurtleProHtmlPreviewPage(
+      title: title,
+      loadHtml: () async {
+        final bytes = await _api.downloadFile(
+          jobId: job.jobId,
+          storedName: job.previewName,
+        );
+        return utf8.decode(bytes, allowMalformed: true);
+      },
+      onDownloadPptx: () => _downloadJobResult(job),
+      onSaveToDrive: () => _saveJobToDrive(job),
+      isDialog: isWide,
+    );
+    if (isWide) {
+      await showDialog<void>(
+        context: context,
+        useRootNavigator: true,
+        barrierDismissible: true,
+        builder: (dialogCtx) {
+          final size = MediaQuery.sizeOf(dialogCtx);
+          return Dialog(
+            insetPadding: const EdgeInsets.all(24),
+            clipBehavior: Clip.antiAlias,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: SizedBox(
+              width: (size.width * 0.84).clamp(640.0, 1180.0),
+              height: (size.height * 0.86).clamp(480.0, 880.0),
+              child: previewWidget,
+            ),
+          );
+        },
+      );
+      return;
+    }
+    await Navigator.of(context, rootNavigator: true).push<void>(
+      MaterialPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (_) => previewWidget,
+      ),
+    );
   }
 
   Future<void> _downloadJobResult(TurtlePptJob job) async {
@@ -2123,29 +2174,68 @@ class _TurtleProModeSheetState extends State<_TurtleProModeSheet> {
             ),
           ),
           const SizedBox(height: 16),
+          if (job.hasPreview) ...[
+            SizedBox(
+              width: double.infinity,
+              height: 46,
+              child: FilledButton.icon(
+                onPressed: () => _openJobPreview(job),
+                style: FilledButton.styleFrom(
+                  backgroundColor: accent,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                icon: const Icon(Icons.visibility_rounded, size: 19),
+                label: const Text('在线预览（手机 / PC 自适应）'),
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
           SizedBox(
             width: double.infinity,
             height: 46,
-            child: FilledButton.icon(
-              onPressed: _downloading ? null : () => _downloadJobResult(job),
-              style: FilledButton.styleFrom(
-                backgroundColor: accent,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-              icon: _downloading
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
+            child: job.hasPreview
+                ? OutlinedButton.icon(
+                    onPressed:
+                        _downloading ? null : () => _downloadJobResult(job),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: accent,
+                      side: BorderSide(color: accent.withValues(alpha: 0.6)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
                       ),
-                    )
-                  : const Icon(Icons.download_rounded, size: 19),
-              label: Text(_downloading ? '正在下载…' : '下载新版本 .pptx'),
-            ),
+                    ),
+                    icon: _downloading
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.download_rounded, size: 19),
+                    label: Text(_downloading ? '正在下载…' : '下载原生 .pptx'),
+                  )
+                : FilledButton.icon(
+                    onPressed:
+                        _downloading ? null : () => _downloadJobResult(job),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: accent,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    icon: _downloading
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Icon(Icons.download_rounded, size: 19),
+                    label: Text(_downloading ? '正在下载…' : '下载新版本 .pptx'),
+                  ),
           ),
           const SizedBox(height: 10),
           Row(
@@ -2424,6 +2514,16 @@ class _TurtleProModeSheetState extends State<_TurtleProModeSheet> {
                     const SizedBox(height: 10),
                     Row(
                       children: [
+                        if (job.hasPreview)
+                          TextButton.icon(
+                            onPressed: () => _openJobPreview(job),
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              foregroundColor: accent,
+                            ),
+                            icon: const Icon(Icons.visibility_rounded, size: 15),
+                            label: const Text('预览', style: TextStyle(fontSize: 12)),
+                          ),
                         TextButton.icon(
                           onPressed: () => _downloadJobResult(job),
                           style: TextButton.styleFrom(
@@ -2516,6 +2616,114 @@ class _TurtleProModeSheetState extends State<_TurtleProModeSheet> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _TurtleProHtmlPreviewPage extends StatefulWidget {
+  const _TurtleProHtmlPreviewPage({
+    required this.title,
+    required this.loadHtml,
+    required this.onDownloadPptx,
+    required this.onSaveToDrive,
+    this.isDialog = false,
+  });
+
+  final String title;
+  final Future<String> Function() loadHtml;
+  final VoidCallback onDownloadPptx;
+  final VoidCallback onSaveToDrive;
+  final bool isDialog;
+
+  @override
+  State<_TurtleProHtmlPreviewPage> createState() =>
+      _TurtleProHtmlPreviewPageState();
+}
+
+class _TurtleProHtmlPreviewPageState extends State<_TurtleProHtmlPreviewPage> {
+  String? _html;
+  String? _error;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final h = await widget.loadHtml();
+      if (!mounted) return;
+      setState(() {
+        _html = h;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = '$e';
+        _loading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        automaticallyImplyLeading: !widget.isDialog,
+        title: Text(
+          widget.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
+        ),
+        actions: [
+          IconButton(
+            tooltip: '下载原生 .pptx',
+            icon: const Icon(Icons.download_rounded, size: 19),
+            onPressed: widget.onDownloadPptx,
+          ),
+          IconButton(
+            tooltip: '存入微盘',
+            icon: const Icon(Icons.drive_folder_upload_rounded, size: 19),
+            onPressed: widget.onSaveToDrive,
+          ),
+          if (widget.isDialog)
+            IconButton(
+              tooltip: '关闭',
+              icon: const Icon(Icons.close_rounded, size: 20),
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+        ],
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
+          : _error != null
+          ? Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('加载预览失败：$_error'),
+                  const SizedBox(height: 12),
+                  FilledButton(onPressed: _load, child: const Text('重试')),
+                ],
+              ),
+            )
+          : kIsWeb
+          ? const Center(child: Text('请点击右上角下载原生 .pptx 查看'))
+          : InAppWebView(
+              initialData: InAppWebViewInitialData(data: _html ?? ''),
+              initialSettings: InAppWebViewSettings(
+                javaScriptEnabled: false,
+                transparentBackground: false,
+              ),
+            ),
     );
   }
 }

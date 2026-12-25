@@ -66,6 +66,7 @@ class TurtlePptJob {
     this.error = '',
     this.fileName = '',
     this.storedName = '',
+    this.previewName = '',
     this.size = 0,
     this.sha256 = '',
     this.touchedPages = const <int>[],
@@ -94,6 +95,7 @@ class TurtlePptJob {
   final String error;
   final String fileName;
   final String storedName;
+  final String previewName;
   final int size;
   final String sha256;
   final List<int> touchedPages;
@@ -118,6 +120,7 @@ class TurtlePptJob {
   bool get isTerminal =>
       status == 'succeeded' || status == 'failed' || status == 'cancelled';
   bool get isSucceeded => status == 'succeeded' && storedName.isNotEmpty;
+  bool get hasPreview => isSucceeded && previewName.isNotEmpty;
 
   factory TurtlePptJob.fromJson(Map<String, dynamic> json) {
     final res = json['result'] is Map
@@ -155,6 +158,7 @@ class TurtlePptJob {
       error: (json['error'] ?? '').toString(),
       fileName: (res['file_name'] ?? '').toString(),
       storedName: (res['stored_name'] ?? '').toString(),
+      previewName: (res['preview_name'] ?? '').toString(),
       size: (res['size'] as num?)?.toInt() ?? 0,
       sha256: (res['sha256'] ?? '').toString(),
       touchedPages: pages,

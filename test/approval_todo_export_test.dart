@@ -171,4 +171,132 @@ void main() {
     expect(csv, contains(',已回票'));
     expect(csv, contains(',无需回票'));
   });
+
+  test('invoice return filter recognizes open urge button items as need urge', () {
+    final urgeMissingStatus = XflowProposalItem(
+      id: 1870,
+      businessType: 'ADMIN_PROCUREMENT',
+      code: 'ADP-1870',
+      title: '行政采购申请单',
+      status: 'PENDING',
+      createdByName: '熊雅芳',
+      createdAt: DateTime.utc(2026, 12, 24),
+      primaryAction: 'URGE',
+      actionTitle: '催办回票',
+      todoHint: const XflowTodoHint(
+        id: 101,
+        businessType: 'ADMIN_PROCUREMENT',
+        businessId: 1870,
+        status: 'OPEN',
+      ),
+    );
+    final urgeMislabeled = urgeMissingStatus.copyWith(
+      invoiceReturnStatus: 'NOT_REQUIRED',
+      invoiceReturnDetail: '无需回票',
+    );
+    final urgeReturnedButOpen = urgeMissingStatus.copyWith(
+      invoiceReturnStatus: 'RETURNED',
+      invoiceReturnDetail: '已回票',
+    );
+    final urgeEmptyTodoStatus = XflowProposalItem(
+      id: 1871,
+      businessType: 'ADMIN_PROCUREMENT',
+      code: 'ADP-1871',
+      title: '行政采购申请单',
+      status: 'PENDING',
+      createdByName: '熊雅芳',
+      createdAt: DateTime.utc(2026, 12, 24),
+      primaryAction: 'URGE',
+      actionTitle: '催办回票',
+      todoHint: const XflowTodoHint(
+        id: 102,
+        businessType: 'ADMIN_PROCUREMENT',
+        businessId: 1871,
+        status: '',
+      ),
+    );
+    final doneUrgeReturned = XflowProposalItem(
+      id: 1872,
+      businessType: 'ADMIN_PROCUREMENT',
+      code: 'ADP-1872',
+      title: '行政采购申请单',
+      status: 'DONE',
+      createdByName: '熊雅芳',
+      createdAt: DateTime.utc(2026, 12, 24),
+      primaryAction: 'URGE',
+      actionTitle: '催办回票',
+      invoiceReturnStatus: 'RETURNED',
+      invoiceReturnDetail: '已回票',
+      todoHint: const XflowTodoHint(
+        id: 103,
+        businessType: 'ADMIN_PROCUREMENT',
+        businessId: 1872,
+        status: 'DONE',
+      ),
+    );
+    final urgeSign = XflowProposalItem(
+      id: 1873,
+      businessType: 'DATA_REQUEST',
+      code: 'DR-1873',
+      title: '用印申请',
+      status: 'PENDING',
+      createdByName: '张三',
+      createdAt: DateTime.utc(2026, 12, 24),
+      primaryAction: 'URGE',
+      actionTitle: '催办签回',
+      todoHint: const XflowTodoHint(
+        id: 104,
+        businessType: 'DATA_REQUEST',
+        businessId: 1873,
+        status: 'OPEN',
+      ),
+    );
+    final awaitingUploadSubStatus = XflowProposalItem(
+      id: 1874,
+      businessType: 'ADMIN_PROCUREMENT',
+      code: 'ADP-1874',
+      title: '行政采购申请单',
+      status: 'PENDING',
+      createdByName: '李四',
+      createdAt: DateTime.utc(2026, 12, 24),
+      tag1: '已付待回票',
+      todoHint: const XflowTodoHint(
+        id: 105,
+        businessType: 'ADMIN_PROCUREMENT',
+        businessId: 1874,
+        status: 'OPEN',
+      ),
+    );
+    final uploadInvoiceOpen = XflowProposalItem(
+      id: 1875,
+      businessType: 'ADMIN_PROCUREMENT',
+      code: 'ADP-1875',
+      title: '行政采购申请单',
+      status: 'PENDING',
+      createdByName: '王五',
+      createdAt: DateTime.utc(2026, 12, 24),
+      primaryAction: 'UPLOAD_INVOICE',
+      actionTitle: '补传发票',
+      todoHint: const XflowTodoHint(
+        id: 106,
+        businessType: 'ADMIN_PROCUREMENT',
+        businessId: 1875,
+        status: 'OPEN',
+      ),
+    );
+
+    expect(approvalTodoInvoiceStatusKey(urgeMissingStatus), 'NEED_URGE');
+    expect(approvalTodoInvoiceStatusKey(urgeMislabeled), 'NEED_URGE');
+    expect(approvalTodoInvoiceStatusText(urgeMislabeled), '需催办');
+    expect(approvalTodoInvoiceStatusKey(urgeReturnedButOpen), 'NEED_URGE');
+    expect(approvalTodoInvoiceStatusKey(urgeEmptyTodoStatus), 'NEED_URGE');
+    expect(approvalTodoInvoiceStatusKey(doneUrgeReturned), 'RETURNED');
+    expect(approvalTodoInvoiceStatusKey(urgeSign), 'NOT_REQUIRED');
+    expect(approvalTodoInvoiceStatusKey(awaitingUploadSubStatus), 'NEED_URGE');
+    expect(approvalTodoInvoiceStatusKey(uploadInvoiceOpen), 'NEED_URGE');
+    expect(
+      approvalTodoMatchesInvoiceFilter(urgeMissingStatus, filter: 'NEED_URGE'),
+      isTrue,
+    );
+  });
 }

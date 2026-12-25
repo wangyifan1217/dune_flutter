@@ -111,10 +111,43 @@ String approvalTodoInvoiceFilterLabel(String filter) {
   }
 }
 
+bool _isInvoiceUrgeActionItem(XflowProposalItem item) {
+  final action = (item.primaryAction ?? '').trim().toUpperCase();
+  final title = (item.actionTitle ?? '').trim();
+  if (title.contains('签回')) return false;
+  if (title.contains('催办回票')) return true;
+  return action == 'URGE' && title.contains('回票');
+}
+
+bool _isOpenTaskTodo(XflowProposalItem item) {
+  final todoStatus = (item.todoHint?.status ?? '').trim().toUpperCase();
+  if (todoStatus == 'OPEN') return true;
+  if (todoStatus.isEmpty) {
+    final status = item.status.trim().toUpperCase();
+    return status == 'OPEN' ||
+        ((item.todoHint?.id ?? 0) > 0 && status == 'PENDING');
+  }
+  return false;
+}
+
 String approvalTodoInvoiceStatusKey(XflowProposalItem item) {
+  // 与列表上的紫色「催办回票」按钮保持一致：待办仍为 OPEN 且动作是催办回票时，
+  // 即便后端暂未下发 invoiceReturnStatus 或误标为其它状态，也应计入「需催办」。
+  if (_isOpenTaskTodo(item) && _isInvoiceUrgeActionItem(item)) {
+    return 'NEED_URGE';
+  }
   final raw = (item.invoiceReturnStatus ?? '').trim().toUpperCase();
   if (raw == 'NEED_URGE' || raw == 'RETURNED' || raw == 'NOT_REQUIRED') {
     return raw;
+  }
+  final sub = (item.tag1 ?? '').trim();
+  if (sub == '已付待回票' || sub == '欠票待补传' || sub == '已上传待核验') {
+    return 'NEED_URGE';
+  }
+  final action = (item.primaryAction ?? '').trim().toUpperCase();
+  if (_isOpenTaskTodo(item) &&
+      (action == 'UPLOAD_INVOICE' || action == 'VERIFY_INVOICE')) {
+    return 'NEED_URGE';
   }
   return 'NOT_REQUIRED';
 }
@@ -129,9 +162,12 @@ bool approvalTodoMatchesInvoiceFilter(
 }
 
 String approvalTodoInvoiceStatusText(XflowProposalItem item) {
+  final key = approvalTodoInvoiceStatusKey(item);
   final detail = (item.invoiceReturnDetail ?? '').trim();
-  if (detail.isNotEmpty) return detail;
-  return switch (approvalTodoInvoiceStatusKey(item)) {
+  if (detail.isNotEmpty && !(key == 'NEED_URGE' && detail == '无需回票')) {
+    return detail;
+  }
+  return switch (key) {
     'NEED_URGE' => '需催办',
     'RETURNED' => '已回票',
     _ => '无需回票',
